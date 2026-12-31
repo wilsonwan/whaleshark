@@ -87,7 +87,7 @@ function sshArguments(
 export function generateKey(folder: string, comment: string, system = programs) {
   const args = ["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", keyFile];
   return new Promise<void>((resolve, reject) => {
-    const start = system.start("ssh-keygen", args);
+    const start = system.start("ssh-keygen", args, undefined, folder);
     execProgram(system, start, { cwd: folder, timeout: 60_000 }, (error) => {
       if (error) reject(error);
       else resolve();
@@ -120,7 +120,7 @@ export function startSsh(
 ): ChildProcessWithoutNullStreams {
   const env = sshEnvironment(process.env, system);
   const args = sshArguments(user, address, command, aliveSeconds, connectSeconds);
-  const start = system.start("ssh", args, env);
+  const start = system.start("ssh", args, env, folder);
   return spawn(start.command, start.args, {
     cwd: folder,
     env,

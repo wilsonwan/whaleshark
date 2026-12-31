@@ -87,8 +87,8 @@ const launcher = '@SET "NODE_PATH=D:\\libs"\n@node --no-warnings "%~dp0app.js" %
 const hidden = { windowsHide: true, detached: false };
 const stopped = new Error("Stopped at the start call");
 
-describe.each(["Linux", "Windows launcher", "Windows batch"])("%s", (kind) => {
-  const windows = kind !== "Linux";
+describe.each(["Linux", "macOS", "Windows launcher", "Windows batch"])("%s", (kind) => {
+  const windows = kind.startsWith("Windows");
   const batch = kind === "Windows batch";
   const path = windows ? bin : "/tools";
   const env = { PATH: path, SystemRoot: root };
@@ -176,15 +176,16 @@ describe.each(["Linux", "Windows launcher", "Windows batch"])("%s", (kind) => {
       overflow: "fail",
     });
     const base = gitEnvironment(env);
+    const common = windows ? [...gitOptions, "-c", "core.longpaths=true"] : gitOptions;
     expect(calls.spawn.mock.calls).toEqual([
-      expected("git", [...gitOptions, "--version"], {
+      expected("git", [...common, "--version"], {
         cwd: "/",
         env: base,
         detached: true,
         shell: false,
         stdio: ["ignore", "pipe", "ignore"],
       }),
-      expected("git", [...gitOptions, ...args], {
+      expected("git", [...common, ...args], {
         cwd: path,
         env: { ...base, GIT_INDEX_FILE: "index", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
         detached: true,
@@ -1042,3 +1043,77 @@ describe.each(["launcher", "batch"])("Windows %s cleanup", (kind) => {
     expect(clock.pending).toBe(0);
   });
 });
+
+test.each([
+  "\\\\server\\share",
+  "//server/share",
+  "\\\\?\\UNC\\server\\share",
+  "//?/unc/server/share",
+])("only a Windows command interpreter refuses %s", async (cwd) => {
+  const env = { PATH: bin, SystemRoot: root };
+  const system = new Programs(
+    true,
+    {
+      isFile: (file) => file === cmd || file.endsWith(".CMD") || file.endsWith("node.EXE"),
+      readLauncher: (file) => (file.endsWith("native.CMD") ? launcher : undefined),
+      checkExecute: vi.fn(),
+    },
+    { jobs: jobsForStarts() },
+  );
+  expect(() => system.start(cmd, [], env, cwd)).toThrow(/local drive/);
+  expect(system.start("native", [], env, cwd).command).toBe(bin + "\\node.EXE");
+  expect(
+    () =>
+      new SetupProcess(
+        {
+          command: "run",
+          args: [],
+          env,
+          cwd,
+          clock,
+          limitMs: 100,
+          onText: vi.fn(),
+          onEnd: vi.fn(),
+        },
+        system,
+      ),
+  ).toThrow(/local drive/);
+  await expect(
+    readProgramVersion({ command: "run", args: [], env, cwd, clock, system }),
+  ).rejects.toThrow(/local drive/);
+  expect(calls.pty).not.toHaveBeenCalled();
+  expect(calls.spawn).not.toHaveBeenCalled();
+});
+
+test.each(["C:/Code", "\\\\?\\C:\\Code"])(
+  "Windows Git keeps %s and every argument of a write",
+  async (cwd) => {
+    const env = { PATH: bin };
+    const system = new Programs(
+      true,
+      {
+        isFile: (file) => file.endsWith("git.EXE"),
+        readLauncher: vi.fn(),
+        checkExecute: vi.fn(),
+      },
+      { jobs: jobsForStarts() },
+    );
+    output("git version 2.49.1");
+    output("done", 10);
+    const run = gitRunner({ clock, environment: async () => env, system });
+    const args = ["worktree", "add", "--end-of-options", cwd + "/two words", "topic"];
+    await run({
+      args,
+      cwd,
+      startedAt: clock.now(),
+      timeLimitMs: 5000,
+      maxStdout: 100,
+      overflow: "fail",
+    });
+    const common = [...gitOptions, "-c", "core.longpaths=true"];
+    expect(calls.spawn.mock.calls).toEqual([
+      [bin + "\\git.EXE", [...common, "--version"], expect.objectContaining({ cwd: "/" })],
+      [bin + "\\git.EXE", [...common, ...args], expect.objectContaining({ cwd })],
+    ]);
+  },
+);

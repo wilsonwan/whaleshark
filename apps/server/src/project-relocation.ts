@@ -1,3 +1,5 @@
+import { programs, type Programs } from "./program.ts";
+import { localFolder } from "./host-paths.ts";
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { realpath } from "node:fs/promises";
@@ -14,6 +16,7 @@ import { repairRecord } from "./worktree-presence.ts";
 import type { SessionClock } from "./timeline.ts";
 
 interface Options {
+  system?: Programs;
   db: DatabaseSync;
   projects: Projects;
   runGit: RunGit;
@@ -47,6 +50,8 @@ async function git(options: Options, path: string, args: string[]) {
 }
 
 async function identify(options: Options, path: string): Promise<Identity | undefined> {
+  const system = options.system ?? programs;
+  localFolder(path, system);
   const common = await run(options, path, [
     "rev-parse",
     "--path-format=absolute",
@@ -57,9 +62,9 @@ async function identify(options: Options, path: string): Promise<Identity | unde
     return /not a git repository/.test(common.stderr)
       ? { repository: null, roots: [], remotes: [] }
       : undefined;
-  const repository = await realpath(common.stdout.toString("utf8").replace(/\n$/, "")).catch(
-    () => undefined,
-  );
+  const repository = await realpath(
+    localFolder(common.stdout.toString("utf8").replace(/\n$/, ""), system),
+  ).catch(() => undefined);
   if (!repository) return undefined;
   const roots = await git(options, path, ["rev-list", "--max-parents=0", "--all"]);
   const remotes = await git(options, path, ["remote", "-v"]);

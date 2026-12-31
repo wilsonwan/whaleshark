@@ -1,7 +1,9 @@
 import { access, constants, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { errorCode, type GitTarget } from "@whaleshark/protocol";
+import { localFolder } from "./host-paths.ts";
+import { programs, type Programs } from "./program.ts";
+import { errorCode, hostPathKey, type GitTarget } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
 import { gitMessage, type GitCommand, type GitOutput } from "./git-run.ts";
 import { folderOwner } from "./session-store.ts";
@@ -22,16 +24,19 @@ export interface Repository {
 }
 
 export interface GitTargetsOptions {
+  system?: Programs;
   db: DatabaseSync;
   projects: { get(id: string): { path: string; id?: string; withoutFolder?: true } | undefined };
   removal?: (session: string) => Promise<void>;
 }
 
 export class GitTargets {
+  readonly system: Programs;
   #options: GitTargetsOptions;
 
   constructor(options: GitTargetsOptions) {
     this.#options = options;
+    this.system = options.system ?? programs;
   }
 
   /**
@@ -42,23 +47,31 @@ export class GitTargets {
    * with `permission_denied` when the server cannot enter the folder. No message names the id, and
    * only `worktree_missing` names the folder.
    */
-  async folder(target: GitTarget): Promise<string> {
-    return (await this.workingFolder(target)).path;
+  async folder(target: GitTarget, system = this.system): Promise<string> {
+    return (await this.workingFolder(target, system)).path;
   }
 
-  async workingFolder(target: GitTarget) {
+  async workingFolder(target: GitTarget, system = this.system) {
     const { db, projects } = this.#options;
     let projectId = target.project;
-    let worktree: { state: string; folder: string; session_folder: string } | undefined;
+    let worktree:
+      | { state: string; folder: string; session_folder: string; repository: string }
+      | undefined;
     if (projectId === undefined) {
       const owner = folderOwner(db, target.session ?? "");
       await this.#options.removal?.(owner);
       const row = db
         .prepare(
-          "SELECT s.project_id, w.state, w.folder, w.session_folder FROM sessions s LEFT JOIN worktrees w ON w.id = s.worktree_id WHERE s.id = ?",
+          "SELECT s.project_id, w.state, w.folder, w.session_folder, w.repository FROM sessions s LEFT JOIN worktrees w ON w.id = s.worktree_id WHERE s.id = ?",
         )
         .get(owner) as
-        | { project_id: string; state: string | null; folder: string; session_folder: string }
+        | {
+            project_id: string;
+            state: string | null;
+            folder: string;
+            session_folder: string;
+            repository: string;
+          }
         | undefined;
       if (row === undefined) throw new MethodError(errorCode.notFound, "No session has this id.");
       projectId = row.project_id;
@@ -69,12 +82,22 @@ export class GitTargets {
     if (worktree?.state === "removed") throw worktreeRemoved();
     if (worktree !== undefined && worktree.state !== "ready")
       throw worktreeMissing(worktree.folder);
-    const path = worktree?.session_folder ?? project.path;
+    localFolder(project.path, system);
+    if (worktree) {
+      localFolder(worktree.folder, system);
+      localFolder(worktree.repository, system);
+    }
+    const path = localFolder(worktree?.session_folder ?? project.path, system);
     try {
-      if (worktree !== undefined && (await realpath(path)) !== path) throw new Error("a link");
+      if (
+        worktree !== undefined &&
+        hostPathKey(localFolder(await realpath(path), system)) !== hostPathKey(path)
+      )
+        throw new Error("a link");
       if (!(await stat(path)).isDirectory()) throw new Error("not a folder");
       await access(path, constants.R_OK | constants.X_OK);
     } catch (error) {
+      if (error instanceof MethodError) throw error;
       if (isSystemError(error) && (error.code === "EACCES" || error.code === "EPERM")) {
         throw new MethodError(
           errorCode.permissionDenied,
@@ -91,14 +114,18 @@ export class GitTargets {
   }
 
   /** The repository a folder is in, or null when the folder is not inside a working tree. */
-  async repository(run: Run, folder: string): Promise<Repository | null> {
-    const found = await this.discover(run, folder);
+  async repository(run: Run, folder: string, system = this.system): Promise<Repository | null> {
+    const found = await this.discover(run, folder, system);
     return found === "git-directory" ? null : found;
   }
 
-  async discover(run: Run, folder: string): Promise<Repository | "git-directory" | null> {
+  async discover(
+    run: Run,
+    folder: string,
+    system = this.system,
+  ): Promise<Repository | "git-directory" | null> {
     const output = await run({
-      cwd: folder,
+      cwd: localFolder(folder, system),
       args: ["rev-parse", "--show-toplevel", "--absolute-git-dir"],
       maxStdout: maxSmallOutputBytes,
       overflow: "fail",
@@ -112,13 +139,15 @@ export class GitTargets {
       );
     }
     const [top, gitDir] = outputLines(output.stdout, 2);
+    if (top) localFolder(top, system);
+    if (gitDir) localFolder(gitDir, system);
     if (top === undefined || !isAbsolute(top) || gitDir === undefined || !isAbsolute(gitDir)) {
       throw new MethodError(
         errorCode.gitFailed,
         "Git gave the repository's folder in a form the server cannot read.",
       );
     }
-    return { root: await realpath(top), gitDir };
+    return { root: localFolder(await realpath(top), system), gitDir };
   }
 }
 

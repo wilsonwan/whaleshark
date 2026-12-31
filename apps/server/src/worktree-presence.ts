@@ -1,7 +1,11 @@
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { errorCode } from "@whaleshark/protocol";
+import { programs } from "./program.ts";
+import { localFolder } from "./host-paths.ts";
+import { windowsWorktreeFiles } from "./windows-worktree-files.ts";
+import { windowsOwnership } from "./worktree-removal.ts";
+import { errorCode, hostPathKey } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
 import { MethodError } from "./method-error.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -80,22 +84,39 @@ export async function linkedRecord(
   files: PresenceFiles = systemPresenceFiles,
   purpose: "presence" | "removal" = "presence",
   previousRepository?: string,
+  system = programs,
 ): Promise<string | null> {
   try {
+    localFolder(worktree.folder, system);
+    localFolder(worktree.repository, system);
+    if (previousRepository) localFolder(previousRepository, system);
+    if (system.windows && files === systemPresenceFiles && !previousRepository) {
+      const owned = windowsOwnership(windowsWorktreeFiles, worktree, undefined, markFile);
+      return owned.linked && owned.marked ? owned.record : null;
+    }
     if (!(await files.isFolder(worktree.folder))) return null;
     const path = join(worktree.folder, ".git");
     if (purpose === "removal" && (await files.isFolder(path))) return null;
     const link = await files.readStart(path, maxLinkFileBytes);
     const target = linkTarget(worktree.folder, link.toString("utf8"));
     if (!target) return null;
+    localFolder(target, system);
     const record = await files.realPath(
-      previousRepository && dirname(target) === join(previousRepository, "worktrees")
+      previousRepository &&
+        hostPathKey(dirname(target)) === hostPathKey(join(previousRepository, "worktrees"))
         ? join(worktree.repository, "worktrees", basename(target))
         : target,
     );
-    if (dirname(record) !== join(worktree.repository, "worktrees")) return null;
+    if (
+      hostPathKey(dirname(localFolder(record, system))) !==
+      hostPathKey(join(worktree.repository, "worktrees"))
+    )
+      return null;
     const back = await files.readStart(join(record, "gitdir"), maxLinkFileBytes);
-    if (resolve(record, back.toString("utf8").trim()) !== join(worktree.folder, ".git")) {
+    if (
+      hostPathKey(resolve(record, localFolder(back.toString("utf8").trim(), system))) !==
+      hostPathKey(join(worktree.folder, ".git"))
+    ) {
       return null;
     }
     const mark = await files.readStart(join(record, markFile), maxMarkBytes);
@@ -137,6 +158,7 @@ export interface PresenceOptions {
   clock: SessionClock;
   log: (line: string) => void;
   files?: PresenceFiles;
+  system?: typeof programs;
 }
 
 /**
@@ -175,12 +197,14 @@ export class WorktreePresence {
   }
 
   async #probe(worktree: MadeWorktree & { sessionFolder: string }): Promise<boolean> {
-    if ((await linkedRecord(worktree, this.#files)) === null) return false;
+    const system = this.#options.system ?? programs;
+    if ((await linkedRecord(worktree, this.#files, "presence", undefined, system)) === null)
+      return false;
     const { sessionFolder } = worktree;
     try {
       return (
-        (await this.#files.realPath(sessionFolder)) === sessionFolder &&
-        (await this.#files.isFolder(sessionFolder))
+        hostPathKey(await this.#files.realPath(localFolder(sessionFolder, system))) ===
+          hostPathKey(sessionFolder) && (await this.#files.isFolder(sessionFolder))
       );
     } catch (error) {
       if (isSystemError(error)) return false;

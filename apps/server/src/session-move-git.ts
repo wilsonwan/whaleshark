@@ -1,7 +1,14 @@
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { z } from "zod";
-import { errorCode, isBranchName, isGitPath, maxBranchNameBytes } from "@whaleshark/protocol";
+import {
+  errorCode,
+  hostPathKey,
+  isBranchName,
+  isGitPath,
+  maxBranchNameBytes,
+} from "@whaleshark/protocol";
+import { localFolder } from "./host-paths.ts";
 import { gitDiskFull } from "./git-run.ts";
 import { storageFull } from "./full-disk.ts";
 import { MethodError } from "./method-error.ts";
@@ -61,6 +68,7 @@ export function moveRun(options: MovePackingOptions, signal?: AbortSignal): Run 
 export async function locate(options: MovePackingOptions, folder: string, signal?: AbortSignal) {
   const run = moveRun(options, signal);
   const targets = new GitTargets({
+    system: options.system,
     db: options.db,
     projects: { get: (id) => ({ path: options.projectFolder(id) }) },
   });
@@ -68,12 +76,12 @@ export async function locate(options: MovePackingOptions, folder: string, signal
   if (!found) return null;
   check(found !== "git-directory");
   const git = new MoveGit(run, found.root);
-  const common = await realpath(
-    outputLines(
-      await git.command(["rev-parse", "--path-format=absolute", "--git-common-dir"]),
-      1,
-    )[0]!,
+  const [reported] = outputLines(
+    await git.command(["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+    1,
   );
+  check(reported);
+  const common = localFolder(await realpath(localFolder(reported, targets.system)), targets.system);
   const source: Located = {
     ...found,
     folder,
@@ -245,10 +253,10 @@ async function validateSource(place: Place, dataDir: string, tree: SessionWorktr
     internal &&
     (!tree ||
       tree.state !== "ready" ||
-      tree.folder !== source.root ||
-      tree.repository !== source.common ||
-      (await realpath(tree.sessionFolder)) !== tree.sessionFolder ||
-      (await linkedRecord(tree)) !== source.gitDir)
+      hostPathKey(tree.folder) !== hostPathKey(source.root) ||
+      hostPathKey(tree.repository) !== hostPathKey(source.common) ||
+      hostPathKey(await realpath(tree.sessionFolder)) !== hostPathKey(tree.sessionFolder) ||
+      hostPathKey((await linkedRecord(tree)) ?? "") !== hostPathKey(source.gitDir))
   )
     throw new MoveProblem(
       "This folder is inside the server’s data folder. Choose another project.",

@@ -95,7 +95,7 @@ export function spawnAgentProcess(options: AgentProcessOptions, system = program
   const env = system.environment(options.env, mark ? { [agentVariable]: mark } : {});
   let tree: ProgramTree;
   try {
-    const start = system.start(options.command, options.args, env);
+    const start = system.start(options.command, options.args, env, options.folder);
     tree = startTree(
       system,
       start,

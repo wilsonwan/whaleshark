@@ -117,7 +117,7 @@ export async function piProviders(
     killSignal: "SIGKILL" as const,
   };
   function execute(args: string[]) {
-    const start = system.start(program.command, [...program.args, ...args], env);
+    const start = system.start(program.command, [...program.args, ...args], env, env.HOME);
     return new Promise<string>((resolve, reject) => {
       execProgram(system, start, options, (error, stdout) => {
         if (error) reject(error);

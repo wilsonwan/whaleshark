@@ -31,6 +31,8 @@ import {
   type RunGit,
 } from "./git-run.ts";
 import { MethodError } from "./method-error.ts";
+import { Programs } from "./program.ts";
+import { TestJobs } from "./test-jobs.ts";
 import { endProcessesWith } from "./test-processes.ts";
 import { TestClock } from "./test-sessions.ts";
 
@@ -780,4 +782,48 @@ test("a move's temporary index belongs only to its Git command", async () => {
   expect(move.stdout.toString()).toBe(indexFile);
   expect(ordinary.stdout.length).toBe(0);
   expect((await call(["ls-files"])).stdout.length).toBe(0);
+});
+
+test.each([
+  "\\\\server\\share",
+  "//server/share",
+  "\\\\?\\UNC\\server\\share",
+  "//?/UNC/server/share",
+])("Windows Git refuses %s before looking up Git or reading its version", async (cwd) => {
+  const files = { isFile: vi.fn(), readLauncher: vi.fn(), checkExecute: vi.fn() };
+  const prepare = vi.fn(async () => environment);
+  run = gitRunner({ clock, system: new Programs(true, files), environment: prepare });
+  await expect(call(["status"], { cwd })).rejects.toThrow(
+    /Windows network paths are not supported.*local drive/,
+  );
+  expect(prepare).not.toHaveBeenCalled();
+  expect(files.isFile).not.toHaveBeenCalled();
+});
+
+test("the Windows probe, clone and worktree commands get the same process-local options", async () => {
+  const jobs = new TestJobs();
+  const system = jobs.system(clock);
+  jobs.onResume = (pid) => {
+    const { args, pipes } = jobs.starts.at(-1)!;
+    pipes[1]!.end(args.at(-1) === "--version" ? "git version 2.45.1" : "");
+    pipes[2]?.end();
+    jobs.exit(pid);
+  };
+  const starts = vi
+    .spyOn(system, "start")
+    .mockImplementation((command, args) => ({ command, args, options: {} }));
+  run = gitRunner({ clock, system, environment: async () => environment });
+  const clone = ["clone", "--", "https://example.test/project", "two words"];
+  const write = ["worktree", "add", "--end-of-options", "two words", "branch"];
+  const cleanup = ["worktree", "unlock", "--end-of-options", "two words"];
+  await call(clone, { clone: { processes: { add: vi.fn(), remove: vi.fn() }, onStderr: vi.fn() } });
+  await call(write);
+  await call(cleanup);
+  expect(starts.mock.calls.map(([name, args, , cwd]) => [name, args, cwd])).toEqual(
+    [["--version"], clone, write, cleanup].map((args, i) => [
+      "git",
+      [...gitOptions, "-c", "core.longpaths=true", ...args],
+      i === 0 ? "/" : work,
+    ]),
+  );
 });

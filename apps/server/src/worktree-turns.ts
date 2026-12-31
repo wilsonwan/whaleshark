@@ -1,4 +1,4 @@
-import { errorCode } from "@whaleshark/protocol";
+import { errorCode, hostPathKey } from "@whaleshark/protocol";
 import { MethodError } from "./method-error.ts";
 import type { SessionClock } from "./timeline.ts";
 
@@ -35,13 +35,14 @@ export class WorktreeTurns {
     work: () => Promise<T>,
     signal?: AbortSignal,
   ): Promise<T> {
-    const queue = this.#queues.get(repository);
-    if (queue === undefined) this.#queues.set(repository, []);
+    const key = hostPathKey(repository);
+    const queue = this.#queues.get(key);
+    if (queue === undefined) this.#queues.set(key, []);
     else await this.#wait(queue, deadline, timedOut, signal);
     try {
       return await work();
     } finally {
-      this.#pass(repository);
+      this.#pass(key);
     }
   }
 

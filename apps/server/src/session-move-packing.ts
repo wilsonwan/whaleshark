@@ -1,3 +1,5 @@
+import { programs } from "./program.ts";
+import { localFolder } from "./host-paths.ts";
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -248,7 +250,7 @@ export class SessionMovePacking implements MovePacking {
       );
     if (freeSpace(this.#options.dataDir) < fullBelow + bytes * (place ? 3 : 2)) return false;
     if (!place) return true;
-    let work = this.#options.worktreeFolder();
+    let work = localFolder(this.#options.worktreeFolder(), this.#options.system ?? programs);
     while (!existsSync(work) && dirname(work) !== work) work = dirname(work);
     return (
       freeSpace(work) >= bytes + fullBelow && freeSpace(place.source.common) >= bytes + fullBelow

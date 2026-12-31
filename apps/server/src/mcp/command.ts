@@ -43,7 +43,7 @@ export function startCommand(options: Start, system = programs) {
   if (!program) return;
   let tree: ProgramTree;
   try {
-    const start = system.start(program, command.args, env);
+    const start = system.start(program, command.args, env, folder);
     tree = startTree(
       system,
       start,

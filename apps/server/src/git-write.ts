@@ -7,6 +7,7 @@ import { lockCommitIndex } from "./git-commit-index.ts";
 import { createHash } from "node:crypto";
 import {
   errorCode,
+  hostPathKey,
   gitCommitIdSchema,
   isBranchName,
   isGitPath,
@@ -137,13 +138,14 @@ export class GitWriteSlots {
 
   /** Runs `work` holding the slot of `gitDir`, or fails at once with `git_busy` when it is held. */
   async hold<T>(gitDir: string, work: () => Promise<T>): Promise<T> {
-    if (this.#held.has(gitDir)) throw new MethodError(errorCode.gitBusy, writeBusyMessage);
-    this.#held.add(gitDir);
+    const key = hostPathKey(gitDir);
+    if (this.#held.has(key)) throw new MethodError(errorCode.gitBusy, writeBusyMessage);
+    this.#held.add(key);
     this.#invalidate(gitDir);
     try {
       return await work();
     } finally {
-      this.#held.delete(gitDir);
+      this.#held.delete(key);
       this.#invalidate(gitDir);
     }
   }

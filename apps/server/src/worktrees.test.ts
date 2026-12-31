@@ -18,6 +18,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { errorCode, type WorktreeBase } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { Programs } from "./program.ts";
+import { testWorktreeFiles } from "./test-worktree-files.ts";
 import { Directory } from "./directory.ts";
 import { systemFiles } from "./files-system.ts";
 import { gitRunner } from "./git-run.ts";
@@ -78,6 +80,7 @@ afterEach(async () => {
 });
 
 interface SceneOptions {
+  windowsFiles?: ReturnType<typeof testWorktreeFiles>;
   environment?: GitEnvironment;
   clock?: SessionClock;
 }
@@ -97,15 +100,24 @@ function open(options: SceneOptions = {}) {
     environment: () => Promise.resolve(options.environment ?? env),
     clock,
   });
-  const targets = new GitTargets({ db, projects });
+  const system = options.windowsFiles
+    ? new Programs(true, { isFile: vi.fn(), readLauncher: vi.fn(), checkExecute: vi.fn() })
+    : undefined;
+  const targets = new GitTargets({ db, projects, system });
   const slots = new GitWriteSlots();
   const settings: { worktreeFolder: string | null; branchPrefix: string } = {
     worktreeFolder: null,
     branchPrefix: "ws/",
   };
   const held = { folders: new Set<string>(), branches: new Map<string, string>() };
+  const commands: string[][] = [];
   const worktrees = new Worktrees({
-    runGit,
+    system,
+    windowsFiles: options.windowsFiles,
+    runGit: (command) => {
+      commands.push([...command.args]);
+      return runGit(command);
+    },
     clock,
     targets,
     slots,
@@ -132,7 +144,7 @@ function open(options: SceneOptions = {}) {
     branchNaming: () => settings,
   });
   const add = (path: string) => projects.add(realpathSync(path)).id;
-  return { worktrees, projects, settings, held, logs, writer, add, project: add(repo) };
+  return { worktrees, projects, settings, held, logs, writer, add, project: add(repo), commands };
 }
 
 type Scene = ReturnType<typeof open>;
@@ -1612,4 +1624,276 @@ test("the remaining cleanup budget includes the repository queue and prevents a 
   await creation;
   expect(worktreeList()).toContain(made.folder);
   expect(branches()).toContain(made.branch);
+});
+
+describe("Windows removal with real Git and simulated file handles", () => {
+  function windows(clock?: SessionClock) {
+    const windowsFiles = testWorktreeFiles();
+    const scene = open({ windowsFiles, clock });
+    return {
+      ...scene,
+      windowsFiles,
+      async remove(made: CreatedWorktree, close?: () => Promise<void>) {
+        const { fingerprint } = await scene.worktrees.check(scene.project, made);
+        return scene.worktrees.remove(scene.project, made, {
+          fingerprint,
+          deleteUnpushed: true,
+          close,
+        });
+      },
+    };
+  }
+
+  test("a held file leaves rollback pending and a retry finishes without Git removal", async () => {
+    const clock = new TestClock();
+    const scene = windows(clock);
+    const made = await create(scene, { hint: "rollback" });
+    scene.windowsFiles.hooks.probe = (path) => {
+      if (path === join(made.folder, "a.txt")) {
+        queueMicrotask(() => clock.advance(1500));
+        throw Object.assign(new Error("Sharing violation"), { code: "EBUSY" });
+      }
+    };
+    await expect(scene.worktrees.rollBack(scene.project, made)).rejects.toMatchObject({
+      code: errorCode.gitFailed,
+      message: expect.stringContaining(made.folder),
+    });
+    expect(scene.windowsFiles.removed).toEqual([]);
+    expect(worktreeList()).toContain(made.folder);
+    expect(branches()).toContain(made.branch);
+    scene.windowsFiles.hooks.probe = vi.fn();
+    await scene.worktrees.rollBack(scene.project, { ...made, recoveryProject: scene.project });
+    expect(worktreeList()).toEqual([repo]);
+    expect(branches()).toEqual(["main"]);
+    noGitRemoval(scene);
+  });
+
+  test("a cleanup that loses eligibility during preflight leaves the record and branch", async () => {
+    const scene = windows();
+    const made = await create(scene, { hint: "cleanup" });
+    const check = await scene.worktrees.check(scene.project, made);
+    let eligible = true;
+    scene.windowsFiles.hooks.probe = () => {
+      eligible = false;
+    };
+    const window = new CleanupWindow(systemSessionClock, 30000, new AbortController().signal);
+    try {
+      const result = await scene.worktrees.remove(scene.project, made, {
+        fingerprint: check.fingerprint,
+        deleteUnpushed: false,
+        close: vi.fn(async () => {}),
+        cleanup: { window, started: vi.fn(), confirm: async () => true, ready: () => eligible },
+      });
+      expect(result).toEqual({ removed: false, check });
+      expect(scene.windowsFiles.removed).toEqual([]);
+      expect(branches()).toContain(made.branch);
+      noGitRemoval(scene);
+    } finally {
+      window.close();
+    }
+  });
+
+  test("a changed index stays available with the working copy", async () => {
+    const scene = windows();
+    const made = await create(scene, { hint: "staged" });
+    write(made.folder, "a.txt", "staged");
+    git(env, made.folder, "add", "a.txt");
+    write(made.folder, "a.txt", "working");
+    await expect(scene.remove(made)).rejects.toMatchObject({ code: errorCode.gitFailed });
+    expect(scene.windowsFiles.removed).toEqual([]);
+    expect(git(env, made.folder, "show", ":a.txt")).toBe("staged");
+    expect(readFileSync(join(made.folder, "a.txt"), "utf8")).toBe("working");
+  });
+
+  test("checks the project and both Git folders before using network paths", async () => {
+    const db = memoryDatabase();
+    const unc = "//host/share";
+    const system = new Programs(true, {
+      isFile: vi.fn(),
+      checkExecute: vi.fn(),
+      readLauncher: vi.fn(),
+    });
+    const targets = new GitTargets({ db, system, projects: { get: () => ({ path: unc }) } });
+    await expect(targets.folder({ project: "p" })).rejects.toThrow(/local drive/);
+    for (const [root, gitDir] of [
+      [unc, repo],
+      [repo, unc],
+    ]) {
+      await expect(
+        targets.discover(
+          async () => ({
+            code: 0,
+            cut: false,
+            stderr: "",
+            stdout: Buffer.from(root + "\n" + gitDir + "\n"),
+          }),
+          repo,
+        ),
+      ).rejects.toThrow(/local drive/);
+    }
+    db.close();
+  });
+
+  test("failed creation rolls back under its creation lock before the ownership mark exists", async () => {
+    const scene = windows();
+    let plan: PlannedWorktree | undefined;
+    const undone = vi.fn();
+    const cancelled = new Error("Cancelled after checkout");
+    await expect(
+      scene.worktrees.create({
+        id: randomUUID(),
+        project: scene.project,
+        branch: "cancelled",
+        base: { kind: "current" },
+        planned: (next) => {
+          plan = next;
+        },
+        check: () => {
+          if (plan && existsSync(join(plan.folder, ".git"))) throw cancelled;
+        },
+        undone,
+      }),
+    ).rejects.toBe(cancelled);
+    expect(undone).toHaveBeenCalledOnce();
+    expect(scene.windowsFiles.removed.at(-2)).toBe(plan!.folder);
+    expect(branches()).toEqual(["main"]);
+    expect(worktreeList()).toEqual([repo]);
+    noGitRemoval(scene);
+  });
+
+  function noGitRemoval(scene: Scene) {
+    expect(
+      scene.commands.filter(
+        ([command, action]) =>
+          command === "worktree" && (action === "remove" || action === "prune"),
+      ),
+    ).toEqual([]);
+  }
+
+  test("removes only the verified worktree, keeping another missing record and its branch", async () => {
+    const scene = windows();
+    const other = await create(scene, { hint: "other" });
+    rmSync(other.folder, { recursive: true });
+    const made = await create(scene, { hint: "mine" });
+    write(made.folder, ".env", "secret");
+    write(made.folder, "a.txt", "new");
+    expect(await scene.remove(made)).toEqual({
+      removed: true,
+      branchDeleted: true,
+      folderLeft: false,
+    });
+    expect(worktreeList()).toEqual([repo, other.folder]);
+    expect(branches()).toEqual(["main", other.branch]);
+    expect(scene.windowsFiles.removed.slice(-3, -1)).toEqual([
+      join(made.folder, ".git"),
+      made.folder,
+    ]);
+    noGitRemoval(scene);
+  });
+
+  test("rechecks after closing programs and after probing the record", async () => {
+    const scene = windows();
+    const made = await create(scene, { hint: "changed" });
+    const change = async () => {
+      write(made.folder, "new.txt", "after closing");
+    };
+    expect(await scene.remove(made, change)).toMatchObject({
+      removed: false,
+      check: { untracked: { count: 1 } },
+    });
+    let changed = false;
+    scene.windowsFiles.hooks.probe = (path) => {
+      if (path.endsWith("whaleshark") && !changed) {
+        changed = true;
+        write(made.folder, "late", "after probing");
+      }
+    };
+    expect(await scene.remove(made)).toMatchObject({
+      removed: false,
+      check: { untracked: { count: 2 } },
+    });
+    expect(scene.windowsFiles.removed).toEqual([]);
+    noGitRemoval(scene);
+  });
+
+  test.each([false, true])(
+    "only clears the verified record when the checkout is missing (replacement %s)",
+    async (replacement) => {
+      const scene = windows();
+      const made = await create(scene, { hint: "gone" });
+      rmSync(made.folder, { recursive: true });
+      if (replacement) write(made.folder, "mine", "safe");
+      expect(await scene.remove(made)).toEqual({
+        removed: true,
+        branchDeleted: true,
+        folderLeft: replacement,
+      });
+      if (replacement) expect(readFileSync(join(made.folder, "mine"), "utf8")).toBe("safe");
+      expect(worktreeList()).toEqual([repo]);
+      noGitRemoval(scene);
+    },
+  );
+
+  test("rollback accepts its own creation lock and respects a different lock", async () => {
+    const scene = windows();
+    const made = await create(scene, { hint: "locked" });
+    const record = git(env, made.folder, "rev-parse", "--absolute-git-dir").trim();
+    rmSync(join(record, "whaleshark"));
+    git(env, repo, "worktree", "lock", "--reason", "someone else", made.folder);
+    await expect(scene.worktrees.rollBack(scene.project, made)).rejects.toMatchObject({
+      code: errorCode.gitFailed,
+    });
+    expect(branches()).toContain(made.branch);
+    write(record, "locked", "Whaleshark is making the worktree " + made.id + "\n");
+    await scene.worktrees.rollBack(scene.project, made);
+    expect(worktreeList()).toEqual([repo]);
+    expect(branches()).toEqual(["main"]);
+    noGitRemoval(scene);
+  });
+
+  test("never drops a unique commit even when branch deletion was requested", async () => {
+    const scene = windows();
+    const made = await create(scene, { hint: "unique" });
+    write(made.folder, "only", "here");
+    commitAll(env, made.folder);
+    const tip = head(made.folder);
+    expect(await scene.remove(made)).toMatchObject({ removed: true, branchDeleted: false });
+    expect(head(repo, made.branch)).toBe(tip);
+    noGitRemoval(scene);
+  });
+
+  test("an ignored nested repository blocks removal and can be retried", async () => {
+    const scene = windows();
+    const made = await create(scene, { hint: "nested" });
+    write(made.folder, "build/nested/.git/config", "data");
+    await expect(scene.remove(made)).rejects.toMatchObject({ code: errorCode.gitFailed });
+    expect(scene.windowsFiles.removed).toEqual([]);
+    expect(branches()).toContain(made.branch);
+    rmSync(join(made.folder, "build"), { recursive: true });
+    expect(await scene.remove(made)).toMatchObject({ removed: true });
+    noGitRemoval(scene);
+  });
+
+  test.each(["//server/share", "\\\\?\\UNC\\host\\share"])(
+    "refuses network destinations and stored folders before Git or creation at %s",
+    async (path) => {
+      const scene = windows();
+      scene.settings.worktreeFolder = path;
+      await expect(create(scene)).rejects.toThrow(/local drive/);
+      const plan = {
+        id: "own",
+        folder: path,
+        repository: join(repo, ".git"),
+        branch: "mine",
+        commit: head(repo),
+      };
+      await expect(scene.worktrees.rollBack(scene.project, plan)).rejects.toThrow(/local drive/);
+      await expect(
+        scene.worktrees.check(scene.project, { ...plan, folder: repo, repository: path }),
+      ).rejects.toThrow(/local drive/);
+      expect(scene.commands).toEqual([]);
+      expect(branches()).toEqual(["main"]);
+      expect(scene.windowsFiles.opened).toEqual([]);
+    },
+  );
 });

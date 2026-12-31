@@ -10,6 +10,7 @@ import {
   type Version,
 } from "./agent-versions.ts";
 import { isSystemError, osReason } from "./exit.ts";
+import { localFolder } from "./host-paths.ts";
 import { programs, type Programs } from "./program.ts";
 import { MethodError } from "./method-error.ts";
 import { known, record, type Span } from "./record/index.ts";
@@ -31,6 +32,10 @@ export const gitOptions: readonly string[] = [
   "-c",
   "color.ui=false",
 ];
+
+function optionsFor(system = programs) {
+  return system.windows ? [...gitOptions, "-c", "core.longpaths=true"] : gitOptions;
+}
 
 export const missingGitMessage =
   "Git is not installed on this connection, or is not on the PATH the server gives agents.";
@@ -233,6 +238,7 @@ class GitRunner {
       span.end({ "whaleshark.outcome": "cancelled" });
       throw command.signal.reason;
     }
+    localFolder(command.cwd, this.#options.system ?? programs);
     const controller = new AbortController();
     const { signal } = controller;
     let outside: { reason: unknown } | undefined;
@@ -337,7 +343,7 @@ class GitRunner {
       const version = await readProgramVersion({
         command: "git",
         system: this.#options.system,
-        args: gitOptions,
+        args: optionsFor(this.#options.system),
         env,
         cwd: "/",
         clock,
@@ -460,7 +466,12 @@ function runGit(
         : env;
     let tree: ProgramTree;
     try {
-      const start = system.start("git", [...gitOptions, ...command.args], environment);
+      const start = system.start(
+        "git",
+        [...optionsFor(system), ...command.args],
+        environment,
+        command.cwd,
+      );
       tree = startTree(
         system,
         start,

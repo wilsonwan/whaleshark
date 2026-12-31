@@ -1,4 +1,5 @@
 import type { AgentEnvironment } from "./agent-environment.ts";
+import { MethodError } from "./method-error.ts";
 import { programs, type Programs } from "./program.ts";
 import { startTree, type ProgramTree } from "./program-tree.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -62,7 +63,7 @@ export interface ProgramOutput {
 /**
  * Runs the program and gives its exit code and stdout. It gives undefined when
  * the program cannot be started, or does not finish in time or before the signal is aborted, in
- * which case its process group gets `SIGKILL`. It never rejects.
+ * which case its process group gets `SIGKILL`. It rejects for an unsupported working folder.
  */
 export async function runProgram(options: ProgramRunOptions): Promise<ProgramOutput | undefined> {
   const result = await run(options, "stdout");
@@ -95,15 +96,16 @@ function run(
   output: "stdout" | "ignore" | "stderr",
 ): Promise<RunResult | undefined> {
   const { clock, timeoutMs = readLimitMs, signal } = options;
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let settled = false;
     let tree: ProgramTree | undefined;
-    const settle = (output: RunResult | undefined) => {
+    const settle = (output: RunResult | undefined, error?: MethodError) => {
       if (settled) return;
       settled = true;
       clock.clearTimeout(timer);
       signal?.removeEventListener("abort", end);
-      resolve(output);
+      if (error) reject(error);
+      else resolve(output);
     };
     const end = () => {
       tree?.force();
@@ -117,7 +119,7 @@ function run(
     signal?.addEventListener("abort", end, { once: true });
     try {
       const system = options.system ?? programs;
-      const start = system.start(options.command, options.args, options.env);
+      const start = system.start(options.command, options.args, options.env, options.cwd);
       tree = startTree(
         system,
         start,
@@ -134,8 +136,8 @@ function run(
         },
         { onExit: "force" },
       );
-    } catch {
-      settle(undefined);
+    } catch (error) {
+      settle(undefined, error instanceof MethodError ? error : undefined);
       return;
     }
     const { child } = tree;
@@ -157,8 +159,7 @@ function run(
 /**
  * Runs the program with `--version` after its arguments and gives the version it prints to
  * stdout. It gives undefined when the program cannot be started, exits with an error, prints no
- * version, or does not finish in time, in which case its process group gets `SIGKILL`. It never
- * rejects.
+ * version, or does not finish in time, in which case its process group gets `SIGKILL`. It rejects for an unsupported working folder.
  */
 export async function readProgramVersion(options: ProgramRunOptions): Promise<Version | undefined> {
   const output = await runProgram({ ...options, args: [...options.args, "--version"] });
