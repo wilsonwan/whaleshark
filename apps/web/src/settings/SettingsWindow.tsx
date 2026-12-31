@@ -56,7 +56,7 @@ function SettingsPageView({ shown, inUse }: { shown: SettingsPage; inUse: string
   const inner = innerPages.find((entry) => entry.id === shown);
   const { platform, browser } = useDesktop();
   const pages = pagesOn(platform).filter(
-    (entry) => entry.id !== "browser" || browser?.pane?.website,
+    (entry) => entry.id !== "browser" || typeof browser?.pane?.website === "function",
   );
   const page = inner ?? pages.find((entry) => entry.id === shown) ?? pages[0]!;
   const parent = inner?.parent ?? pages.find((item) => item.id === settingsParents?.at(-1));

@@ -681,7 +681,7 @@ export function CommandPalette() {
         serverDiscovery,
         titleInstructions,
       )
-        .filter((item) => item.page !== "browser" || browser?.pane?.website)
+        .filter((item) => item.page !== "browser" || typeof browser?.pane?.website === "function")
         .map(settingChoice);
       if (settings.length) found.push({ value: "Settings", items: choiceItems(settings) });
     }
