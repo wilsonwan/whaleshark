@@ -108,9 +108,9 @@ const remote = "123456789abc";
 const token = "12345678-aaaa-bbbb-cccc-111111111111";
 const upload = { name: "archive.zip", source: { attachment: "sent" } };
 
-async function transfers(bytes: Buffer) {
-  const root = await mkdtemp(join(process.cwd(), ".media-file-"));
-  onTestFinished(() => rm(root, { recursive: true, force: true }));
+async function transfers(bytes: Buffer, previous?: string) {
+  const root = previous ?? (await mkdtemp(join(process.cwd(), ".media-file-")));
+  if (!previous) onTestFinished(() => rm(root, { recursive: true, force: true }));
   userData.mockReturnValue(root);
   const target = join(root, upload.name);
   const handle = vi.fn();
@@ -198,6 +198,35 @@ test.each([
 ])("only Windows needs to change %s", (name, windows) => {
   expect(safeFilename(name, "linux")).toBe(name);
   expect(safeFilename(name, "win32")).toBe(windows);
+});
+
+test("startup reclaims an interrupted copy and keeps live, replaced and unmarked files", async () => {
+  const { run, root } = await transfers(Buffer.from("private copy"));
+  const copy = async () => {
+    expect(await run("copy")).toBe("done");
+    return vi.mocked(publishFile).mock.calls.at(-1)!;
+  };
+  const [abandoned, , marker] = await copy();
+  const [live] = await copy();
+  const [changed, , changedMarker] = await copy();
+  const other = await mkdtemp(join(root, "paste-"));
+  await writeFile(join(other, "notes"), "unrelated");
+  await writeFile(marker, "2147483647");
+  await writeFile(changedMarker, "2147483647");
+  await writeFile(changed, "edited");
+  await transfers(Buffer.alloc(0), root);
+  await vi.waitFor(async () => expect(await readdir(root)).toHaveLength(3));
+  await expect(readFile(abandoned)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(live, "utf8")).toBe("private copy");
+  expect(await readFile(changed, "utf8")).toBe("edited");
+  expect(await readFile(join(other, "notes"), "utf8")).toBe("unrelated");
+});
+
+test("a refused clipboard publication cleans up its ownership marker too", async () => {
+  const { run, root } = await transfers(Buffer.from("copy"));
+  vi.mocked(publishFile).mockRejectedValueOnce(new Error("Clipboard unavailable"));
+  expect(await run("copy")).toBe("clipboard");
+  expect(await readdir(root)).toEqual([]);
 });
 
 test("zero-byte clipboard copies have private safe paths and native file formats", async () => {

@@ -6,6 +6,7 @@ import { mediaFeature, mediaPageBytes, methods } from "@whaleshark/protocol";
 import { app, dialog, type BrowserWindow, type IpcMain } from "electron";
 import { publishFile } from "./file-clipboard";
 import { originalFile, useOriginal } from "./original-file";
+import { markPaste, reclaimPastes } from "./paste-copies";
 import { serverChannels } from "./server-channels";
 import { localMachine } from "./server-state";
 import type { MachineServers } from "./ssh/machines";
@@ -105,6 +106,7 @@ export function installFileTransfers(
   server: MachineServers,
   linux?: LinuxHere,
 ) {
+  void reclaimPastes(app.getPath("userData")).catch(() => undefined);
   const active = new Map<string, AbortController>();
   const page = window.webContents;
   function stopAll() {
@@ -175,6 +177,7 @@ export function installFileTransfers(
       let publishing = false;
       let partial: string | undefined;
       let folder: string | undefined;
+      let marker: string | undefined;
       try {
         if (!current()) return lost();
         if (action === "available" || action === "editor" || action === "reveal") {
@@ -265,9 +268,11 @@ export function installFileTransfers(
           } else partial = await publishNew(path, place.target, current);
         } else {
           if (!current()) return lost();
+          marker = await markPaste(path);
+          if (!current()) return lost();
           publishing = true;
-          await publishFile(path, current);
-          partial = folder = undefined;
+          await publishFile(path, current, marker);
+          partial = marker = folder = undefined;
         }
         return "done";
       } catch {
@@ -282,6 +287,7 @@ export function installFileTransfers(
       } finally {
         active.delete(id);
         if (partial) await unlink(partial).catch(() => undefined);
+        if (marker) await unlink(marker).catch(() => undefined);
         if (folder) await rmdir(folder).catch(() => undefined);
       }
     },

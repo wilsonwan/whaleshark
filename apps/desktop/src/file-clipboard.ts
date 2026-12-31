@@ -39,6 +39,9 @@ def clear(board, data):
 print('prepared', flush=True)
 if sys.stdin.readline().strip() != 'publish':
     sys.exit(1)
+marker = os.environ['WHALESHARK_MARKER']
+with open(marker, 'w') as owner:
+    owner.write(str(os.getpid()))
 if not gtk.gtk_clipboard_set_with_data(board, targets, 2, give, clear, None):
     sys.exit(1)
 if not gtk.gdk_selection_owner_get(clipboard):
@@ -49,6 +52,7 @@ time.sleep(60)
 now = os.lstat(path)
 if os.path.samestat(saved, now) and saved.st_ctime_ns == now.st_ctime_ns:
     os.unlink(path)
+    os.unlink(marker)
     os.rmdir(os.path.dirname(path))
 `;
 
@@ -61,6 +65,7 @@ $files = New-Object System.Collections.Specialized.StringCollection
 $copy = [IO.File]::Open($env:WHALESHARK_COPY, 'Open', 'Read', 'Read')
 [Console]::WriteLine('prepared')
 if ([Console]::ReadLine() -ne 'publish') { exit 1 }
+[IO.File]::WriteAllText($env:WHALESHARK_MARKER, [string]$PID)
 [System.Windows.Forms.Clipboard]::SetFileDropList($files)
 [Console]::WriteLine('ready')
 do {
@@ -71,31 +76,42 @@ do {
 Start-Sleep -Seconds 60
 $copy.Dispose()
 [IO.File]::Delete($env:WHALESHARK_COPY)
+[IO.File]::Delete($env:WHALESHARK_MARKER)
 [IO.Directory]::Delete([IO.Path]::GetDirectoryName($env:WHALESHARK_COPY))
 `;
 
-export async function publishFile(path: string, current: () => boolean) {
-  const windows = process.platform === "win32";
-  const program = windows
-    ? windowsProgram(process.env, "WindowsPowerShell", "v1.0", "powershell.exe")
-    : "/usr/bin/python3";
-  if (!program) throw new Error("Clipboard unavailable");
-  const args = windows
-    ? [
-        "-NoProfile",
-        "-NonInteractive",
-        "-STA",
-        "-EncodedCommand",
-        Buffer.from(windowsDrop, "utf16le").toString("base64"),
-      ]
-    : ["-I", "-c", gtkOwner, ...Object.entries(linuxFormats(path)).flat()];
+function windowsOwner() {
+  const program = windowsProgram(process.env, "cmd.exe");
+  const shell = windowsProgram(process.env, "WindowsPowerShell", "v1.0", "powershell.exe");
+  if (!program || !shell || shell.includes("%")) throw new Error("Clipboard unavailable");
+  const encoded = Buffer.from(windowsDrop, "utf16le").toString("base64");
+  const command = `""${shell}" -NoProfile -NonInteractive -STA -EncodedCommand ${encoded}"`;
+  return { program, args: ["/d", "/v:off", "/s", "/c", command] };
+}
+
+export async function publishFile(
+  path: string,
+  current: () => boolean,
+  marker: string,
+  platform: NodeJS.Platform = process.platform,
+) {
+  const windows = platform === "win32";
+  const { program, args } = windows
+    ? windowsOwner()
+    : {
+        program: "/usr/bin/python3",
+        args: ["-I", "-c", gtkOwner, ...Object.entries(linuxFormats(path)).flat()],
+      };
   const child = spawn(program, args, {
-    detached: true,
+    // Node stops its direct children on Windows. The hidden cmd process lets PowerShell outlive it without DETACHED_PROCESS.
+    windowsVerbatimArguments: windows,
+    detached: !windows,
     windowsHide: true,
     stdio: ["pipe", "pipe", "ignore"],
     env: {
       ...process.env,
       WHALESHARK_COPY: path,
+      WHALESHARK_MARKER: marker,
       // A background Wayland client has no input serial to claim the selection. Use XWayland.
       ...(!windows && { GDK_BACKEND: "x11" }),
     },
@@ -105,6 +121,7 @@ export async function publishFile(path: string, current: () => boolean) {
     let answer = "";
     const fail = () => reject(new Error("Clipboard unavailable"));
     const timeout = setTimeout(() => {
+      child.stdin.destroy();
       child.kill();
       fail();
     }, 15000);
