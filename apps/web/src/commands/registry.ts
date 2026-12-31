@@ -590,6 +590,25 @@ const definitions: readonly Command[] = [
     run: goForward,
   },
   {
+    id: "appearance.themes",
+    title: "Choose a colour theme",
+    words: ["look", "color", "appearance", "settings"],
+    shortcut: "Ctrl+Alt+A",
+    available: always,
+    run: () => openSettings("general", "Light theme"),
+  },
+  {
+    id: "appearance.cycle",
+    title: "Cycle dark, system and light modes",
+    words: ["theme", "colour", "color", "appearance"],
+    shortcut: "Ctrl+Alt+Shift+A",
+    available: always,
+    run: () => {
+      const next = { dark: "system", system: "light", light: "dark" } as const;
+      writeSavedSetting("theme", next[readSavedSetting("theme")]);
+    },
+  },
+  {
     id: "appearance.switch",
     title: "Switch between light and dark",
     words: ["theme", "mode", "colour", "color", "appearance", "toggle"],

@@ -5,12 +5,13 @@ const editorKeys = terminalNames.map(
   (name) => "terminal.ansi" + name[0]!.toUpperCase() + name.slice(1),
 );
 
-export function exportTheme({ terminal, ...theme }: ColourTheme) {
+export function exportTheme({ terminal, selection, ...theme }: ColourTheme) {
   const base = colourThemeSchema.parse(theme);
-  if (!terminal) return JSON.stringify(base, null, 2);
+  if (!terminal) return JSON.stringify({ ...base, selection }, null, 2);
   return JSON.stringify(
     {
       name: base.name,
+      selection,
       colors: {
         "editor.background": base.surface,
         "editor.foreground": base.text,
@@ -51,8 +52,14 @@ export function importTheme(source: string): ColourTheme {
   } catch {
     throw new Error("This file is not valid JSON.");
   }
+  let selection: string | undefined;
+  if (value && typeof value === "object" && "selection" in value) {
+    const { selection: colour, ...rest } = value;
+    if (typeof colour === "string" && /^#[\da-f]{6}$/i.test(colour)) selection = colour;
+    value = rest;
+  }
   const own = colourThemeSchema.safeParse(value);
-  if (own.success) return own.data;
+  if (own.success) return selection ? { ...own.data, selection } : own.data;
   if (
     !value ||
     typeof value !== "object" ||
@@ -82,5 +89,9 @@ export function importTheme(source: string): ColourTheme {
   });
   if (!parsed.success) throw new Error("Use a theme name of 1 to 64 characters.");
   const terminal = editorKeys.map((key) => pick(key) ?? null);
-  return terminal.some(Boolean) ? { ...parsed.data, terminal } : parsed.data;
+  return {
+    ...parsed.data,
+    ...(selection && { selection }),
+    ...(terminal.some(Boolean) && { terminal }),
+  };
 }

@@ -58,7 +58,9 @@ internal class PhoneSettings(
             shared.colourThemes.let { saved ->
                 saved
                     .mapNotNull { (id, value) ->
-                        readTheme(value, saved["$id/terminal"])?.let { id to it }
+                        readTheme(value, saved["$id/terminal"], saved["$id/selection"])?.let {
+                            id to it
+                        }
                     }
                     .toMap()
             },

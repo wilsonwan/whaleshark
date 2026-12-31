@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "vite-plus/test";
 import {
   readBindings,
   writeBindings,
+  readSavedSetting,
   resetSavedSettings,
   writeSavedSetting,
 } from "../saved-settings";
@@ -21,6 +22,24 @@ const store = (choices: KeyChoices) => writeSavedSetting("keyboard.shortcuts", c
 const keysOf = (id: string) => commandById(id).shortcuts;
 
 describe("the command registry", () => {
+  test("appearance keys can be reassigned without replacing the two-mode switch", () => {
+    const press = (shiftKey: boolean) =>
+      commandForKey(key({ key: "a", code: "KeyA", ctrlKey: true, altKey: true, shiftKey }));
+    expect(press(false)?.id).toBe("appearance.themes");
+    expect(press(true)?.id).toBe("appearance.cycle");
+    writeSavedSetting("theme", "dark");
+    for (const mode of ["system", "light", "dark"]) {
+      press(true)?.run();
+      expect(readSavedSetting("theme")).toBe(mode);
+    }
+    commandById("appearance.switch").run();
+    expect(readSavedSetting("theme")).toBe("light");
+    store({ "appearance.themes": "Alt+9", "appearance.cycle": null });
+    expect(keysOf("appearance.themes")).toEqual(["Alt+9"]);
+    expect(press(false)).toBeUndefined();
+    expect(press(true)).toBeUndefined();
+  });
+
   test("no two commands share a shortcut", () => {
     const shortcuts = commands.flatMap((command) =>
       command.shortcut ? [shortcutId(command.shortcut)] : [],
@@ -216,6 +235,8 @@ describe("chosen keys", () => {
       "terminal.previous Ctrl+PageUp",
       "history.back Alt+Left",
       "history.forward Alt+Right",
+      "appearance.themes Ctrl+Alt+A",
+      "appearance.cycle Ctrl+Alt+Shift+A",
       "session.sendNext Ctrl+Shift+Enter",
       "session.sideChat Ctrl+Shift+S",
       "composer.model Ctrl+Alt+1",

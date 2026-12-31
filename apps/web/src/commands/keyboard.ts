@@ -29,7 +29,10 @@ const isInBrowserPane = (target: EventTarget | null) =>
 const isForTerminals = ({ id }: Command) => id.startsWith("terminal.") || id === "layout.bottom";
 
 const hasPlace = (command: Command) =>
-  currentView(getHistory()).kind !== "start" || command.id.startsWith("settings.");
+  currentView(getHistory()).kind !== "start" ||
+  command.id.startsWith("settings.") ||
+  command.id === "appearance.themes" ||
+  command.id === "appearance.cycle";
 
 /** Whether a press of its key would run the command now, with the focus where it is. */
 function canRun(command: Command, target: EventTarget | null) {

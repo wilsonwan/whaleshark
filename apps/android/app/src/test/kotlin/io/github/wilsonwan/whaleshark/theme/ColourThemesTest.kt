@@ -19,6 +19,21 @@ class ColourThemesTest {
     }
 
     @Test
+    fun olderAndInvalidSelectionsUseTheAutomaticColour() {
+        val theme = buildJsonObject {
+            put("name", "Sea")
+            put("scheme", "light")
+            for (key in listOf("background", "surface", "text", "accent", "border"))
+                put(key, "#abcdef")
+        }
+        val automatic = checkNotNull(readTheme(theme))
+        assertNull(automatic.selection)
+        for (value in listOf(JsonNull, JsonPrimitive(42), JsonPrimitive("#12345678")))
+            assertEquals(automatic, readTheme(theme, selection = value))
+        assertEquals(0x123abc, readTheme(theme, selection = JsonPrimitive("#123aBC"))?.selection)
+    }
+
+    @Test
     fun desktopExamplesMatchEveryTokenAndRemainReadable() {
         val source =
             checkNotNull(javaClass.getResourceAsStream("/themes.json")).bufferedReader().use {
@@ -26,7 +41,10 @@ class ColourThemesTest {
             }
         for (item in Json.parseToJsonElement(source).jsonArray) {
             val example = item.jsonObject
-            val theme = checkNotNull(readTheme(example.getValue("theme"), example["terminal"]))
+            val theme =
+                checkNotNull(
+                    readTheme(example.getValue("theme"), example["terminal"], example["selection"])
+                )
             val builtIn = example.getValue("builtIn").jsonPrimitive.boolean
             val palette =
                 if (builtIn) presets.single { it.name == theme.name && it.dark == theme.dark }
@@ -83,6 +101,7 @@ class ColourThemesTest {
                 for (look in looks) assertContrast(ground, look, 3f)
             }
             with(ColorTokens) {
+                assertContrast(bgWindow, bgWindowChosen, 1.15f)
                 for (ground in
                     soft +
                         listOf(

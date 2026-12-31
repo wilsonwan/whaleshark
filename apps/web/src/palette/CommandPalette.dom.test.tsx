@@ -114,6 +114,8 @@ describe("command palette", () => {
       "Hide or show the sidebar",
       "Side panel",
       "Terminal",
+      "Choose a colour theme",
+      "Cycle dark, system and light modes",
       "Switch between light and dark",
       "Use light mode",
       "Use dark mode",
@@ -169,12 +171,12 @@ describe("command palette", () => {
     await user.clear(search);
     await user.paste("MODE");
     const matches = [
+      "Cycle dark, system and light modes",
       "Use light mode",
       "Use dark mode",
       "Agent and model…",
       "Permission mode…",
-      "Colour mode…",
-      "Show all 6",
+      "Show all 7",
       "Colours",
       "What to show",
       "Agent and model",
@@ -188,6 +190,8 @@ describe("command palette", () => {
       }),
     );
     expect(titles()).toEqual([...matches, "Model by API key"]);
+    await user.click(screen.getByRole("option", { name: "Show all 7" }));
+    expect(titles()).toContain("Colour mode…");
     await user.clear(search);
     await user.paste("nothing like this");
     expect(titles()).toEqual([]);

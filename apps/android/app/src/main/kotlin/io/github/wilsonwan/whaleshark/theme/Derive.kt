@@ -159,13 +159,22 @@ internal fun derive(
         val background =
             reserve(theme.background).adjust(paper) { controlsReadable(surface, ink, hover(it)) }
         val sidebar = hover(background)
+        val selection =
+            theme.selection?.let {
+                val requested = ground(it)
+                val windowLevel = background.level()
+                val level = requested.level()
+                val contrast =
+                    (maxOf(windowLevel, level) + 0.05) / (minOf(windowLevel, level) + 0.05)
+                if (contrast >= 1.15) requested else ground(requested.readable(ink, windowLevel, 1.15))
+            } ?: ground(sidebar.readable(ink, sidebar.level(), 1.08))
         val fills =
             mapOf(
                 bgWindow to background,
                 bgSheet to surface,
                 bgFloat to surface,
                 bgWindowHover to sidebar,
-                bgWindowChosen to ground(sidebar.readable(ink, sidebar.level(), 1.08)),
+                bgWindowChosen to selection,
                 bgFill to fill(surface),
                 bgFillStrong to strong(surface),
             )

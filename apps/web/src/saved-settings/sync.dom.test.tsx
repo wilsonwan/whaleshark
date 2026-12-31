@@ -1,9 +1,8 @@
 import type { SavedSetting, SettingStamp } from "@whaleshark/protocol";
-import { act, render, renderHook, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { ColourThemes } from "../settings";
-import { InStepText } from "../settings";
+import { ColourThemes, InStepText, ThemeEditorHost } from "../settings";
 import { connectedState, fakeServer, result } from "../test/server";
 import { restoreRealTimers } from "../test/timers";
 import {
@@ -389,9 +388,33 @@ test("an older peer can change mode without losing the new themes", async () => 
   );
 });
 
+test("only saving sends the selection colour alongside a readable base theme", async () => {
+  const server = await connect([]);
+  render(
+    <ThemeEditorHost>
+      <ColourThemes />
+    </ThemeEditorHost>,
+  );
+  fireEvent.click(screen.getAllByRole("button", { name: "Make your own" })[0]!);
+  fireEvent.change(screen.getByLabelText("Sidebar selection"), { target: { value: "#d0c4ee" } });
+  await quiet();
+  expect(sent(server)).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Save theme" }));
+  await quiet();
+  const key = "colourTheme/" + readSavedSetting("theme.light");
+  const changes = new Map(sent(server).flat() as [string, unknown][]);
+  expect(changes.get(key)).toMatchObject({ name: "Original copy" });
+  expect(changes.get(key)).not.toHaveProperty("selection");
+  expect(changes.get(key + "/selection")).toBe("#d0c4ee");
+});
+
 test("offline themes survive a newer preset and deleted themes stay deleted", async () => {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<ColourThemes />);
+  render(
+    <ThemeEditorHost>
+      <ColourThemes />
+    </ThemeEditorHost>,
+  );
   await user.click(screen.getAllByRole("button", { name: "Make your own" })[0]!);
   await user.click(screen.getByRole("button", { name: "Save theme" }));
   const server = await connect([setting("theme.light", "Paper", now + 1000)]);
@@ -413,7 +436,11 @@ test("offline themes survive a newer preset and deleted themes stay deleted", as
 
 test("offline choices of a light and a dark theme both survive reconnecting", async () => {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<ColourThemes />);
+  render(
+    <ThemeEditorHost>
+      <ColourThemes />
+    </ThemeEditorHost>,
+  );
   await user.click(screen.getByRole("button", { name: "Paper" }));
   const other = await connect([setting("theme.dark", "Midnight", now + 1000)]);
   await quiet();
