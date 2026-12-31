@@ -21,7 +21,8 @@ To keep receiving desktop notifications when you close the window, open **Settin
 only to this copy of the app. Closing the window now hides it. Choose **Open** from the system
 tray icon to return to the same session, or **Quit** to stop desktop notifications. The Linux
 server keeps running. If the desktop has no usable tray, the switch is unavailable and closing
-the window quits the app.
+the window quits the app. If the tray disappears, Whaleshark shows the window again. When
+the tray returns, background mode resumes automatically if you had it turned on.
 
 If the app does not open and a terminal shows **Cannot mount AppImage**, install the `fuse3` package,
 for example with `sudo apt install fuse3`.

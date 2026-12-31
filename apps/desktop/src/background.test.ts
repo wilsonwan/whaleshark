@@ -218,6 +218,58 @@ test("a lost Linux tray restores the hidden window and allows a normal close", a
   }
 });
 
+test("Linux resumes hiding only after the replacement tray icon registers", async () => {
+  vi.useFakeTimers();
+  try {
+    const { background, check, close, restore, showIcon, hideIcon, window, tellWhere } = native();
+    await background.set(true);
+    close();
+    await background.look();
+    check.mockResolvedValue(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(restore).toHaveBeenCalledOnce();
+    expect(showIcon).toHaveBeenCalledOnce();
+    check.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(background.state).toEqual({ on: false, trayAvailable: false });
+    expect(hideIcon).toHaveBeenCalledTimes(2);
+    check.mockResolvedValue(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(background.state).toEqual({ on: true, trayAvailable: true });
+    expect(showIcon).toHaveBeenCalledTimes(3);
+    expect(window.hide).toHaveBeenCalledOnce();
+    expect(close()).toBe(true);
+    await background.look();
+    expect(window.hide).toHaveBeenCalledTimes(2);
+    expect(tellWhere).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("Linux waits for a tray at startup only while the saved preference is on", async () => {
+  vi.useFakeTimers();
+  try {
+    const previous = native();
+    await previous.background.set(true);
+    previous.background.stop();
+    const { background, check, showIcon } = native();
+    check.mockResolvedValueOnce(false);
+    await background.start();
+    expect(background.state).toEqual({ on: false, trayAvailable: false });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(background.state).toEqual({ on: true, trayAvailable: true });
+    expect(showIcon).toHaveBeenCalledOnce();
+    await background.set(false);
+    check.mockClear();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(check).not.toHaveBeenCalled();
+    expect(background.state.on).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a tray lost just before close falls back to closing without a hide or notice", async () => {
   const { background, check, close, ordinaryClose, window, tellWhere } = native();
   await background.set(true);

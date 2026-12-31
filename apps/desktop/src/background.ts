@@ -108,6 +108,7 @@ export class Background {
   stop(): void {
     this.shutDown();
     this.#lifetime.abort();
+    this.#stopMonitoring();
     this.#removeIcon();
   }
 
@@ -119,8 +120,8 @@ export class Background {
   /** Call once when the app is ready. */
   async start(): Promise<void> {
     if (this.#options.platform.name === "linux") {
-      if (this.#savedOn) await this.#enable(false);
-      else await this.look();
+      if (this.#savedOn) this.#monitorTray();
+      await this.look();
       return;
     }
     if (!this.state.on) return;
@@ -173,6 +174,7 @@ export class Background {
       } catch {
         return saveFailed;
       }
+      this.#stopMonitoring();
       this.#disable(this.state.trayAvailable === true);
       return { ok: true };
     }
@@ -230,8 +232,8 @@ export class Background {
           this.#disable(true);
           return saveFailed;
         }
+        this.#monitorTray();
       }
-      this.#monitor = setInterval(() => void this.look(), 5000);
       this.#show({ on: true, trayAvailable: true });
       return { ok: true };
     } finally {
@@ -239,8 +241,16 @@ export class Background {
     }
   }
 
-  #removeIcon(): void {
+  #monitorTray(): void {
+    this.#monitor ??= setInterval(() => void this.look(), 5000);
+  }
+
+  #stopMonitoring(): void {
     clearInterval(this.#monitor);
+    this.#monitor = undefined;
+  }
+
+  #removeIcon(): void {
     this.#hideIcon?.();
     this.#hideIcon = undefined;
   }
@@ -265,6 +275,10 @@ export class Background {
   async look(): Promise<void> {
     if (this.#options.platform.name === "linux") {
       if (this.#enabling || this.#quitting) return;
+      if (this.#monitor && !this.state.on) {
+        await this.#enable(false);
+        return;
+      }
       return (this.#checking ??= this.#lookForTray().finally(() => {
         this.#checking = undefined;
       }));
