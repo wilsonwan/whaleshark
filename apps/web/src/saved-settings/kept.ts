@@ -14,6 +14,7 @@ import {
 const prefix = "whaleshark.setting.";
 // Earlier versions send unknown names under the settings prefix to every connected server.
 const shortcutsKey = "whaleshark.keyboard.shortcuts";
+const conditionsKey = "whaleshark.keyboard.conditions";
 const layoutKey = "whaleshark.session.summaryLayout";
 const storageKey = (name: string) =>
   name === "keyboard.shortcuts"
@@ -22,7 +23,7 @@ const storageKey = (name: string) =>
       ? layoutKey
       : prefix + name;
 const settingName = (key: string) =>
-  key === shortcutsKey
+  key === shortcutsKey || key === conditionsKey
     ? "keyboard.shortcuts"
     : key === layoutKey
       ? "session.summaryLayout"
@@ -142,6 +143,13 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
     remove,
     now,
 
+    conditionText: () => unsaved.get(conditionsKey) ?? storedText(conditionsKey),
+
+    keepConditions(next: string) {
+      save(conditionsKey, next);
+      announce("keyboard.shortcuts");
+    },
+
     hasUnsaved: () => unsaved.size > 0,
 
     retryUnsaved() {
@@ -159,7 +167,9 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
     },
 
     names(): string[] {
-      const names = new Set([...unsaved.keys()].map(settingName));
+      const names = new Set(
+        [...unsaved.keys()].filter((key) => key !== conditionsKey).map(settingName),
+      );
       try {
         const stored = storage();
         for (let index = 0; index < stored.length; index++) {
@@ -229,7 +239,12 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
       if (key === null) {
         unsaved.clear();
         for (const listener of listeners) listener("");
-      } else if (key === shortcutsKey || key === layoutKey || key.startsWith(prefix)) {
+      } else if (
+        key === shortcutsKey ||
+        key === conditionsKey ||
+        key === layoutKey ||
+        key.startsWith(prefix)
+      ) {
         if (newestCopy(key) === "mine") return;
         unsaved.delete(key);
         announce(settingName(key));

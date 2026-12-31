@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test } from "vite-plus/test";
-import { resetSavedSettings, writeSavedSetting } from "../saved-settings";
+import {
+  readBindings,
+  writeBindings,
+  resetSavedSettings,
+  writeSavedSetting,
+} from "../saved-settings";
 import { freePlace, type KeyChoices, withKeys, withoutKeys, withUsualKeys } from "./chosen-keys";
 import { folderCommandId } from "./folder-id";
 import { setInDesktopApp } from "./in-desktop";
@@ -225,4 +230,45 @@ describe("chosen keys", () => {
       "forge.refresh F5",
     ]);
   });
+});
+
+test("a false rule cannot win or consume a fallback, even on a second binding", () => {
+  const keys = "Ctrl+Alt+Y";
+  const pressed = key({ key: "y", code: "KeyY", ctrlKey: true, altKey: true });
+  writeBindings({
+    "layout.bottom/3": { keys, when: "inTerminal" },
+    "layout.tools": { keys, when: "!inTerminal" },
+    "layout.tools/4": { keys: "Alt+4", when: "false" },
+    "terminal.new": { keys, when: "false" },
+  });
+  expect(commandForKey(pressed, true)?.id).toBe("layout.bottom");
+  expect(commandForKey(pressed, false)?.id).toBe("layout.tools");
+  expect(commandForKey(key({ key: "4", code: "Digit4", altKey: true }))).toBeUndefined();
+  const changed = withKeys(readBindings(), commandById("layout.bottom"), "Alt+H", keys);
+  expect(changed["layout.bottom/3"]).toEqual({ keys: "Alt+H", when: "inTerminal" });
+  writeBindings(changed);
+  expect(commandForKey(pressed, true)).toBeUndefined();
+  expect(commandById("layout.bottom").shortcuts).toEqual(["Ctrl+`", "Alt+H"]);
+});
+
+test("an invalid saved rule disables its binding and cannot expose the default", () => {
+  writeBindings({ "session.new": { keys: "Ctrl+N", when: "inComposer &&" } });
+  expect(keysOf("session.new")).toEqual([]);
+  expect(commandForKey(key({ key: "n", code: "KeyN", ctrlKey: true }))).toBeUndefined();
+  expect(commandById("session.new").available()).toBe(true);
+});
+
+test("false exact and shifted bindings give way to an eligible default on this device", () => {
+  const slash = key({ key: "/", code: "Digit7", ctrlKey: true, shiftKey: true });
+  writeBindings({
+    "layout.bottom": { keys: "Ctrl+/", when: "inDesktopApp && onMac" },
+    "layout.tools": { keys: "Ctrl+Shift+/", when: "false" },
+  });
+  expect(commandForKey(slash, false, () => true)?.id).toBe("help.shortcuts");
+  setInDesktopApp({ platform: "macos" });
+  try {
+    expect(commandForKey(slash, false, () => true)?.id).toBe("layout.bottom");
+  } finally {
+    setInDesktopApp({});
+  }
 });

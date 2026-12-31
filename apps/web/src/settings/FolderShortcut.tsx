@@ -1,3 +1,4 @@
+import type { Bindings } from "../saved-settings";
 import { useState } from "react";
 import {
   allCommands,
@@ -10,7 +11,6 @@ import {
   withKeys,
   withoutKeys,
   withUsualKeys,
-  type KeyChoices,
 } from "../commands";
 import type { Project } from "../sessions";
 import { Button } from "../ui/Button";
@@ -25,7 +25,7 @@ export interface ShortcutEdit {
 }
 
 export function changeName(
-  choices: KeyChoices,
+  choices: Bindings,
   projects: readonly Project[] | undefined,
   project: Project,
   original: string,
@@ -46,7 +46,7 @@ export function changeName(
     return shared ? choices : withUsualKeys(choices, { id: old });
   const places = new Set(keysInPlace(old, choices).map(({ place }) => place));
   if (!places.size) return choices;
-  const next: Record<string, string | null> = {};
+  const next: Record<string, Bindings[string]> = {};
   for (const [place, keys] of Object.entries(choices)) {
     if (shared || !places.has(place)) next[place] = keys;
     if (places.has(place)) next[id + place.slice(old.length)] = keys;
@@ -55,7 +55,7 @@ export function changeName(
 }
 
 export function shortcutEdit(
-  choices: KeyChoices,
+  choices: Bindings,
   projects: readonly Project[] | undefined,
   project: Project,
   draft: ShortcutEdit & { name: string; original?: { name: string } },

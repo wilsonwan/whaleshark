@@ -1244,6 +1244,23 @@ shortcut** in the menu of a row, a command gets a second key, and up to four. If
 the key, you can move it or choose **Use for both**. Both rows then say who shares the key, and which
 command runs when both can.
 
+Each shortcut has a **When** control under the command name. **Always** means the shortcut
+works wherever that command normally can. While recording a new shortcut you can choose
+**When** before pressing the keys. For example, give **Terminal** and **Side panel** the same
+**Ctrl+Alt+Y**, with `inTerminal` for the first and `inComposer` for the second. The key then
+works in the terminal and the message box and stays free elsewhere.
+
+Choose **Add condition** and search by name or description. **Not** reverses a condition.
+**All** requires every condition and **Any** needs just one. Use **Add group** to nest them.
+You can also type the rule. For example, `!inTerminal && (sidePanelOpen || inComposer)`
+works outside the terminal when the side panel is visible or the message box has focus.
+Parentheses group conditions, then `!` applies before `&&`, and `&&` before `||`.
+
+Close the editor to keep a valid rule. **Esc** cancels, an invalid rule leaves the old one
+in place, and **Clear rule** restores **Always**. Rules stay on this device. Where rules
+overlap, the most recently assigned shortcut that can run wins, with defaults last.
+You can still use a command directly from a menu or the command palette.
+
 A short **Ctrl+Q** does not quit the desktop app, in case you meant another key. Hold it until the app
 says **Let go to quit**, or press it twice quickly. To quit only with two presses, or with one, open
 **Settings**, then **General**, and change **Quit with Ctrl+Q**.

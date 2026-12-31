@@ -7,7 +7,7 @@ import {
   type SavedSettingValue,
 } from "@whaleshark/protocol";
 import { useCallback, useSyncExternalStore } from "react";
-import { ownKept } from "./kept";
+import { ownKept, sameValue } from "./kept";
 
 type Computer<Name extends SavedSettingName> = Name extends PerComputerSettingName
   ? [computer: string]
@@ -20,6 +20,28 @@ const wholeName = (name: SavedSettingName, computer?: string) =>
   computer === undefined ? name : `${name}/${computer}`;
 
 ownKept.onChange((changed) => {
+  if (changed === "keyboard.shortcuts") {
+    readBefore.delete(changed);
+    const saved = ownKept.get(changed);
+    const choices = saved
+      ? savedSettings["keyboard.shortcuts"].read(saved.value)
+      : savedSettings["keyboard.shortcuts"].initial;
+    if (choices) {
+      const rules = conditions();
+      let stale = false;
+      for (const slot of Object.keys(rules)) {
+        if (
+          choices[slot] === null ||
+          (!Object.hasOwn(choices, slot) && !Object.hasOwn(previousBindings?.legacy ?? {}, slot))
+        )
+          continue;
+        delete rules[slot];
+        stale = true;
+      }
+      if (stale) return ownKept.keepConditions(JSON.stringify(rules));
+    }
+    readBindings();
+  }
   const names = changed === "" ? [...listeners.keys()] : [changed.split("/", 1)[0]!];
   for (const name of names) for (const listener of listeners.get(name) ?? []) listener();
 });
@@ -141,4 +163,77 @@ export function renameComputer(from: string, to: string) {
 /** Forgets what storage did not take. */
 export function resetSavedSettings() {
   ownKept.reset();
+  previousBindings = undefined;
+}
+
+export type ConditionalKey = { keys: string; when: string };
+export type Bindings = Readonly<Record<string, string | null | ConditionalKey>>;
+
+function conditions(): Record<string, unknown> {
+  try {
+    const stored: unknown = JSON.parse(ownKept.conditionText() ?? "{}");
+    if (stored && typeof stored === "object" && !Array.isArray(stored)) return { ...stored };
+  } catch {
+    return {};
+  }
+  return {};
+}
+
+function conditional(value: unknown): value is ConditionalKey {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    "keys" in value &&
+    typeof value.keys === "string" &&
+    "when" in value &&
+    typeof value.when === "string"
+  );
+}
+
+let previousBindings: { legacy: Bindings; text: string | null; value: Bindings } | undefined;
+
+export function readBindings(): Bindings {
+  const legacy = readSavedSetting("keyboard.shortcuts");
+  const text = ownKept.conditionText();
+  if (previousBindings?.legacy === legacy && previousBindings.text === text)
+    return previousBindings.value;
+  const rules = conditions();
+  const value = Object.fromEntries(
+    Object.entries(legacy).map(([slot, keys]) => {
+      const rule = rules[slot];
+      return [slot, keys === null && conditional(rule) ? rule : keys] as const;
+    }),
+  );
+  previousBindings = { legacy, text, value };
+  return value;
+}
+
+export const legacyKeys = (bindings: Bindings) =>
+  Object.fromEntries(
+    Object.entries(bindings).map(
+      ([slot, key]) => [slot, typeof key === "string" ? key : null] as const,
+    ),
+  );
+
+export function writeBindings(bindings: Bindings) {
+  const legacy = legacyKeys(bindings);
+  if (!savedSettings["keyboard.shortcuts"].read(legacy)) return;
+  const rules = conditions();
+  const previous = readBindings();
+  for (const slot of Object.keys(previous)) {
+    if (previous[slot] !== bindings[slot]) delete rules[slot];
+  }
+  for (const [slot, value] of Object.entries(bindings)) {
+    if (value && typeof value === "object") rules[slot] = value;
+    else if (previous[slot] !== value || value !== null) delete rules[slot];
+  }
+  writeSavedSetting("keyboard.shortcuts", legacy);
+  if (!sameValue(conditions(), rules)) ownKept.keepConditions(JSON.stringify(rules));
+}
+
+const watchBindings = (listener: () => void) =>
+  watchSavedSettings(["keyboard.shortcuts"], listener);
+
+export function useBindings() {
+  return [useSyncExternalStore(watchBindings, readBindings, readBindings), writeBindings] as const;
 }

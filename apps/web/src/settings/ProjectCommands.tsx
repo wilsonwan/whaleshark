@@ -11,8 +11,8 @@ import {
 } from "@whaleshark/protocol";
 import { useId, useState } from "react";
 import { hasFeature, useSource, type Project } from "../sessions";
-import { differentKeys, folderCommandId, type KeyChoices } from "../commands";
-import { useSavedSetting, readSavedSetting } from "../saved-settings";
+import { differentKeys, folderCommandId } from "../commands";
+import { useBindings, readBindings, type Bindings } from "../saved-settings";
 import { KeyCaps } from "../ui/KeyHint";
 import { changeName, FolderShortcut, shortcutEdit, type ShortcutEdit } from "./FolderShortcut";
 import { Button } from "../ui/Button";
@@ -28,8 +28,8 @@ const shortPage = (page = "") =>
 interface Removal {
   before: readonly SavedCommand[];
   after: CommandChoice[];
-  choices: KeyChoices;
-  next: KeyChoices;
+  choices: Bindings;
+  next: Bindings;
 }
 
 interface Draft extends ShortcutEdit {
@@ -61,7 +61,7 @@ export function ProjectCommands({
   const [busy, setBusy] = useState(false);
   const [failure, fail] = useState<string | null>(null);
   const locked = busy || offline;
-  const [choices, setChoices] = useSavedSetting("keyboard.shortcuts");
+  const [choices, setChoices] = useBindings();
   const [removal, undo] = useState<Removal>();
   const shortcut = draft && shortcutEdit(choices, source.getState()?.projects, project, draft);
   const blocked = shortcut?.full || !!shortcut?.question;
@@ -83,7 +83,7 @@ export function ProjectCommands({
     const next = changeName(choices, source.getState()?.projects, project, row.name);
     void save(after, next, { before: rows, after, choices, next });
   }
-  async function save(commands: readonly CommandChoice[], next: KeyChoices, removed?: Removal) {
+  async function save(commands: readonly CommandChoice[], next: Bindings, removed?: Removal) {
     if (locked) return;
     setBusy(true);
     const result = await source.setProjectChoices(project.id, {
@@ -94,7 +94,7 @@ export function ProjectCommands({
     fail(result.ok ? null : result.failure.message);
     if (result.ok) {
       if (next !== choices) {
-        if (readSavedSetting("keyboard.shortcuts") === choices) setChoices(next);
+        if (readBindings() === choices) setChoices(next);
         else fail("The commands were saved, but shortcuts changed. Check Keyboard shortcuts.");
       }
       undo(removed);

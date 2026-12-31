@@ -1,6 +1,6 @@
 import { folderCommandsFeature } from "@whaleshark/protocol";
 import { currentView, getHistory, useHistory } from "../history";
-import { readSavedSetting, useSavedSetting } from "../saved-settings";
+import { readBindings, useBindings } from "../saved-settings";
 import {
   commandSource,
   hasFeature,
@@ -22,7 +22,7 @@ export function useFolderCommands() {
   const source = useSource();
   const state = useSourceState();
   const view = currentView(useHistory());
-  const [choices] = useSavedSetting("keyboard.shortcuts");
+  const [choices] = useBindings();
   return folderCommandsOf(source, state, view).map((item) => ({
     ...item,
     shortcut: differentKeys(shortcutId(item), choices)[0],
@@ -43,7 +43,7 @@ function forFolder(id: string, title: string): AppCommand {
     id,
     title,
     get shortcuts() {
-      return differentKeys(id, readSavedSetting("keyboard.shortcuts"));
+      return differentKeys(id, readBindings());
     },
     get shortcut() {
       return this.shortcuts[0];

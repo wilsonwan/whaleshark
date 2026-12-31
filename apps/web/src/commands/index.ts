@@ -34,6 +34,6 @@ export {
   runCommand,
   shownComposer,
 } from "./registry";
-export { eventKey, matchesShortcut } from "./shortcuts";
+export { eventKey, matchesShortcut, shortcutId } from "./shortcuts";
 export { handleShortcut } from "./keyboard";
 export { setInDesktopApp } from "./in-desktop";

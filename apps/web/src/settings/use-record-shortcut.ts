@@ -21,6 +21,7 @@ export function useRecordShortcut(recording?: Recording) {
     const inUse = allCommands().flatMap((other) => (overlap(id, other.id) ? other.shortcuts : []));
     if (normalShortcut) inUse.push(normalShortcut);
     function record(event: KeyboardEvent) {
+      if (document.querySelector("[data-key-condition]")) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.repeat || event.isComposing || event.keyCode === 229) return;

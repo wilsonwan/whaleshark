@@ -1,9 +1,12 @@
 import { type Desktop, startupDesktop } from "../desktop";
 
-let isInApp = startupDesktop.platform !== undefined;
+let localPlatform = startupDesktop.platform;
 
-export const isInDesktopApp = () => isInApp;
+export const isInDesktopApp = () => localPlatform !== undefined;
+
+export const onMac = () =>
+  localPlatform ? localPlatform === "macos" : /Mac/.test(globalThis.navigator?.platform ?? "");
 
 export function setInDesktopApp({ platform }: Desktop) {
-  isInApp = platform !== undefined;
+  localPlatform = platform;
 }

@@ -1,4 +1,6 @@
-import { readSavedSetting } from "../saved-settings";
+import { readBindings } from "../saved-settings";
+import { canMeet, readRule } from "./conditions";
+import { keysInPlace, sameKeys } from "./chosen-keys";
 import { acceptsNative, refusal } from "./choices";
 import { isFolderCommand } from "./folder-id";
 import { handleShortcut } from "./keyboard";
@@ -15,14 +17,25 @@ export function commandBindings(place: "browser" | "page" = "page") {
     if (same) same.release ||= release;
     else bindings.set(id, { ...combo, code: shortcutCode(combo.key), release });
   }
+  const choices = readBindings();
   for (const command of commands) {
     if (!acceptsNative(command.id, place)) continue;
     const release =
       "press" in command || !!command.release || (!command.normalShortcut && !!command.focusAfter);
-    for (const keys of command.shortcuts) register(keys, release);
+    for (const { keys, when } of keysInPlace(command.id, choices, command.normalShortcut)) {
+      if (command.shortcuts.some((key) => sameKeys(key, keys)) && canMeet(false, when, "inPreview"))
+        register(keys, release);
+    }
   }
-  for (const [slot, keys] of Object.entries(readSavedSetting("keyboard.shortcuts"))) {
-    if (isFolderCommand(slot) && keys && !refusal(keys)) register(keys, true);
+  for (const [slot, binding] of Object.entries(choices)) {
+    if (!isFolderCommand(slot) || !binding) continue;
+    const keys = typeof binding === "string" ? binding : binding.keys;
+    if (
+      !refusal(keys) &&
+      (typeof binding === "string" ||
+        (readRule(binding.when) && canMeet(false, binding.when, "inPreview")))
+    )
+      register(keys, true);
   }
   return [...bindings.values()];
 }

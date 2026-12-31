@@ -1,3 +1,4 @@
+import { applies, parseRule, ruleText, type Context } from "./conditions";
 import { expect, test } from "vite-plus/test";
 import {
   acceptsFocus,
@@ -122,4 +123,58 @@ test("a web page gives the app the keys that open the Forge, and not those for w
       "forge.issues",
       "forge.runs",
     ]);
+});
+
+test("conditions keep grouping, negation and precedence through the block format", () => {
+  const text = "!inTerminal && (sidePanelOpen || inComposer)";
+  const rule = parseRule("  " + text + "  ");
+  expect(ruleText(rule)).toBe(text);
+  const context: Context = {
+    inTerminal: false,
+    inPreview: false,
+    inComposer: false,
+    inTextField: false,
+    terminalOpen: true,
+    previewOpen: false,
+    sidePanelOpen: false,
+    modelPickerOpen: false,
+    usageOpen: false,
+    agentRunning: false,
+    composerEmpty: true,
+    newSession: true,
+    onMac: false,
+    inBrowser: true,
+    inDesktopApp: false,
+  };
+  expect(applies(rule, context)).toBe(false);
+  expect(applies(rule, { ...context, sidePanelOpen: true })).toBe(true);
+  expect(applies(rule, { ...context, sidePanelOpen: true, inTerminal: true })).toBe(false);
+  expect(applies(parseRule("true || false && !true"), context)).toBe(true);
+  expect(applies(parseRule("!(inBrowser && !onMac)"), context)).toBe(false);
+  for (const bad of [
+    "inTerminal &&",
+    "inMac",
+    "constructor",
+    "true | false",
+    "!()",
+    "(true",
+    "true()",
+    "false; true",
+    "inComposer inBrowser",
+  ]) {
+    expect(() => parseRule(bad), bad).toThrow();
+  }
+});
+
+test("only feasible combinations within both command scopes conflict", () => {
+  const meet = (a: string, b: string) => overlap("layout.tools", "layout.bottom", a, b);
+  expect(meet("inTerminal", "inComposer || inPreview")).toBe(false);
+  expect(meet("!inTerminal && (inComposer || inPreview)", "!(inTextField || inPreview)")).toBe(
+    false,
+  );
+  expect(meet("inBrowser", "inDesktopApp")).toBe(false);
+  expect(meet("inTerminal", "inTextField")).toBe(false);
+  expect(meet("terminalOpen", "inComposer")).toBe(true);
+  expect(meet("inComposer", "inTextField")).toBe(true);
+  expect(overlap("terminal.next", "layout.tools", undefined, "!inTerminal")).toBe(false);
 });
