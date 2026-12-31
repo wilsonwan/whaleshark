@@ -4,7 +4,8 @@ import type { McpDefinition } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "../agent-environment.ts";
 import { describeExit, killGraceMs, killProcessGroup } from "../agent-process.ts";
 import type { AgentProcessRecorder } from "../agent-records.ts";
-import { findProgram, pathFolders } from "../agent-program.ts";
+import { programs } from "../program.ts";
+import { findOnPath } from "../agent-program.ts";
 
 export type Command = Extract<McpDefinition["transport"], { kind: "command" }>;
 
@@ -13,10 +14,12 @@ export function commandEnvironment(
   command: Command,
   secrets: AgentEnvironment,
 ) {
-  const inherited = Object.entries(env).filter(([key]) =>
-    /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_.*|TZ|TMPDIR)$/.test(key),
+  const inherited = Object.entries(env).filter(
+    ([key]) =>
+      /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_.*|TZ|TMPDIR)$/.test(key) ||
+      (programs.windows && /^PATH(?:EXT)?$/i.test(key)),
   );
-  return { ...Object.fromEntries(inherited), ...command.env, ...secrets };
+  return programs.environment(Object.fromEntries(inherited), command.env, secrets);
 }
 
 interface Start {
@@ -41,9 +44,10 @@ function signal(pid: number, kind: NodeJS.Signals | 0) {
 
 export function startCommand(options: Start) {
   const { command, env, folder, processes, log, server, session, ended } = options;
-  const program = command.command.startsWith("/")
-    ? command.command
-    : findProgram(command.command, pathFolders(env.PATH));
+  const program =
+    !programs.windows && command.command.startsWith("/")
+      ? command.command
+      : findOnPath(command.command, env);
   if (!program) return;
   const child = spawn(program, command.args, {
     cwd: folder,

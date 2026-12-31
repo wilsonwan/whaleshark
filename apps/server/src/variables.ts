@@ -5,6 +5,7 @@ import {
   type AgentVariable,
 } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "./agent-environment.ts";
+import { programs } from "./program.ts";
 import { TextCleaner } from "./clean-text.ts";
 import { GivenSecrets } from "./given-secrets.ts";
 import { Secrets, shortCredential } from "./mcp/secrets.ts";
@@ -46,7 +47,7 @@ export function agentEnvironment(
   project?: AgentVariableValues,
 ): AgentRunEnvironment {
   const values = variables?.(agent);
-  return withSecrets({ ...inherited, ...values?.env, ...project?.env }, [
+  return withSecrets(programs.environment(inherited, values?.env ?? {}, project?.env ?? {}), [
     ...(values?.secrets ?? []),
     ...(project?.secrets ?? []),
   ]);

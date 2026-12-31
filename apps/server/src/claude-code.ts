@@ -35,7 +35,7 @@ import type {
 } from "./adapter.ts";
 import { letsThrough, prepareCopy, OnlyToolsError } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
-import { findProgram, pathFolders } from "./agent-program.ts";
+import { findOnPath } from "./agent-program.ts";
 import {
   checkFolder,
   killGraceMs,
@@ -192,7 +192,7 @@ const noRecorder = { add: () => {}, remove: () => {} };
 /** `claude` in the folders of the environment's `PATH`, then in `~/.local/bin`. */
 export function installedClaudeCode(env: AgentEnvironment): ClaudeCodeProgram | undefined {
   const home = env.HOME !== undefined && isAbsolute(env.HOME) ? env.HOME : homedir();
-  const command = findProgram("claude", [...pathFolders(env.PATH), join(home, ".local", "bin")]);
+  const command = findOnPath("claude", env, [join(home, ".local", "bin")]);
   return command === undefined ? undefined : { command, args: [] };
 }
 

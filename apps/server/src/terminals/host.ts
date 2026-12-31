@@ -12,6 +12,7 @@ import {
 } from "@whaleshark/protocol";
 import { isSystemError } from "../exit.ts";
 import { systemSessionClock, type SessionClock } from "../timeline.ts";
+import { programs } from "../program.ts";
 import { findProgram } from "./launch.ts";
 import { hostLogger } from "./host-log.ts";
 import { HostedTerminal, scrollbackLines } from "./hosted-terminal.ts";
@@ -300,7 +301,7 @@ export class TerminalHost {
         `This ${request.target.project === undefined ? "session" : "folder"} already has ${maxTerminalsPerTarget} terminals, its most.`,
       );
     }
-    const shell = resolveShell(request.shell, request.env.PATH);
+    const shell = resolveShell(request.shell, request.env);
     if (shell === undefined) {
       throw new RequestError(errorCode.internal, "The shell could not be started.");
     }
@@ -433,8 +434,8 @@ export class TerminalHost {
   }
 }
 
-function resolveShell(shell: string, path: string | undefined): string | undefined {
-  if (!shell.includes("/")) return findProgram(shell, path);
+function resolveShell(shell: string, env: NodeJS.ProcessEnv): string | undefined {
+  if (programs.windows || !shell.includes("/")) return findProgram(shell, env);
   try {
     accessSync(shell, constants.X_OK);
     return statSync(shell).isFile() ? shell : undefined;

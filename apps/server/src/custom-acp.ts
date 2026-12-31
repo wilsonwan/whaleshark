@@ -28,7 +28,7 @@ import { isObject } from "./acp-updates.ts";
 import { acpAdapter, initializeParams, validateInitialize } from "./acp.ts";
 import type { AgentAdapter, CheckOptions } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
-import { findProgram, pathFolders } from "./agent-program.ts";
+import { findOnPath, findProgram } from "./agent-program.ts";
 import { bestEffort } from "./best-effort.ts";
 import { compareVersions, parseVersion } from "./agent-versions.ts";
 import { maxJsonFileBytes, readJsonFile, writeJsonFile } from "./dictation/json-file.ts";
@@ -56,10 +56,10 @@ function refuse(text: string): never {
 }
 function executable(command: string, env: AgentEnvironment) {
   return isAbsolute(command)
-    ? findProgram(basename(command), [dirname(command)])
+    ? findProgram(basename(command), [dirname(command)], env)
     : command.includes("/")
       ? undefined
-      : findProgram(command, pathFolders(env.PATH));
+      : findOnPath(command, env);
 }
 function program(row: Definition, env: AgentEnvironment) {
   const command = executable(row.command, env);
