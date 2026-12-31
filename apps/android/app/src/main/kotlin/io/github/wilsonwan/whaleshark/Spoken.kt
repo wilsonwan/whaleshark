@@ -103,17 +103,18 @@ private class Passage(
 
     fun annotated(part: Int, speech: String, offset: Int = 0): AnnotatedString {
         if (starts == null || ends == null || speech.isEmpty()) return original
-        val words = word.findAll(speech).iterator()
         return buildAnnotatedString {
             append(original)
             addStringAnnotation(SPOKEN_PART, part.toString(), 0, length)
+            var spoken = word.find(speech)
             for (match in renderedWord.findAll(raw)) {
-                if (!words.hasNext()) break
-                val start = offset + words.next().range.first
+                val current = spoken ?: break
+                val start = offset + current.range.first
                 val from = starts[match.range.first]
                 val to = ends[match.range.last]
                 if (to <= length) addStringAnnotation(SPOKEN_WORD, "$part:$start", from, to)
-                if (webAddress.matches(match.value) && words.hasNext()) words.next()
+                val next = current.next()
+                spoken = if (webAddress.matches(match.value)) next?.next() else next
             }
         }
     }
