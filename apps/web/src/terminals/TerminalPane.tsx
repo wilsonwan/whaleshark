@@ -9,16 +9,18 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { commandPagesFeature, folderCommandsFeature, type Terminal } from "@whaleshark/protocol";
+import {
+  commandPagesFeature,
+  folderCommandsFeature,
+  type FolderCommand,
+  type Terminal,
+} from "@whaleshark/protocol";
 import { machineOf } from "../composer/drafts";
 import type { Excerpt } from "../composer";
 import { connectionSummary, UpdateAfter } from "../connection";
 import { plainText } from "../git/paths";
 import { beginCommandPage, useDiscovery, useOpenAddress } from "../browser";
-import { differentKeys } from "../commands/chosen-keys";
-import { folderCommandId } from "../commands/folder-id";
-import { useSavedSetting } from "../saved-settings";
-import { currentView, useHistory, type View } from "../history";
+import type { View } from "../history";
 import {
   connectionId,
   hasFeature,
@@ -72,8 +74,11 @@ function useTyping(records: Terminal[]) {
   return (t: Terminal) => t.agentInputAt !== null && now < t.agentInputAt + 5000;
 }
 
+type MenuCommands = readonly { id: string; command: FolderCommand; shortcut?: string }[];
+
 function SessionTerminals({
   session,
+  commands,
   machine,
   id,
   ask,
@@ -81,6 +86,7 @@ function SessionTerminals({
 }: {
   RelocateFolder: typeof FolderRecovery;
   ask: Ask;
+  commands: MenuCommands;
   session: Session;
   machine: string;
   id: string;
@@ -170,7 +176,6 @@ function SessionTerminals({
       ),
     };
   });
-  const commands = useFolderCommands();
   const controls = (
     <div className="flex shrink-0 items-center gap-0.5">
       <div ref={setMenu} />
@@ -307,11 +312,13 @@ function SessionTerminals({
 
 export function TerminalPane({
   session,
+  commands,
   ask,
   RelocateFolder,
 }: {
   session: Session | null;
   ask: Ask;
+  commands: MenuCommands;
   RelocateFolder: typeof FolderRecovery;
 }) {
   const machine = machineOf(useConnection());
@@ -338,21 +345,11 @@ export function TerminalPane({
       id={id}
       machine={machine}
       session={session}
+      commands={commands}
       ask={ask}
       RelocateFolder={RelocateFolder}
     />
   );
-}
-
-export function useFolderCommands() {
-  const source = useSource();
-  const state = useSourceState();
-  const view = currentView(useHistory());
-  const [choices] = useSavedSetting("keyboard.shortcuts");
-  return folderCommandsOf(source, state, view).map((item) => ({
-    ...item,
-    shortcut: differentKeys(item.shortcutId, choices)[0],
-  }));
 }
 
 export function folderCommandsOf(
@@ -372,7 +369,7 @@ export function folderCommandsOf(
     state?.projects.find((p) => p.id === session.project && p.machine === session.machine)
       ?.commands ?? [];
   return commands.map((command) => ({
-    shortcutId: folderCommandId(session.machine, command.name),
+    machine: session.machine,
     id: "terminal.saved." + JSON.stringify([session.machine, session.project, command.name]),
     command,
   }));
@@ -382,7 +379,7 @@ export function TerminalCommands({
   commands,
   disabled = false,
 }: {
-  commands: ReturnType<typeof useFolderCommands>;
+  commands: MenuCommands;
   disabled?: boolean;
 }) {
   if (!commands.length) return null;

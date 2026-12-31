@@ -1,4 +1,4 @@
-import { folderCommandId } from "../commands/folder-id";
+import { folderCommandId } from "../commands";
 import { useBrowserMark } from "../browser";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import {

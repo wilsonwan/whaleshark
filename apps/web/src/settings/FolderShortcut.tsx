@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   allCommands,
   differentKeys,
+  folderCommandId,
   isKept,
   keysInPlace,
   sameKeys,
@@ -11,7 +12,6 @@ import {
   withUsualKeys,
   type KeyChoices,
 } from "../commands";
-import { folderCommandId } from "../commands/folder-id";
 import type { Project } from "../sessions";
 import { Button } from "../ui/Button";
 import { KeyCaps } from "../ui/KeyHint";

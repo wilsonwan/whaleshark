@@ -38,7 +38,8 @@ import {
 } from "../missions";
 import { AllCloneNotices, RelocateFolder } from "../projects";
 import { observe, useWaitingUpdate } from "../update";
-import { TerminalPane, TerminalCommands, useFolderCommands } from "../terminals";
+import { TerminalPane, TerminalCommands } from "../terminals";
+import { useFolderCommands } from "../commands";
 import { WorktreeDialogs } from "../worktrees/SessionWorktree";
 import { PageProvider } from "../pages/PageProvider";
 import type { DesktopPages } from "../pages/desktop";
@@ -685,7 +686,14 @@ function useFocusRescue(
 }
 
 function AskingTerminals({ session }: { session: Session | null }) {
-  return <TerminalPane session={session} ask={useAsk(session)} RelocateFolder={RelocateFolder} />;
+  return (
+    <TerminalPane
+      session={session}
+      commands={useFolderCommands()}
+      ask={useAsk(session)}
+      RelocateFolder={RelocateFolder}
+    />
+  );
 }
 
 const drawAs =

@@ -1,12 +1,33 @@
 import { folderCommandsFeature } from "@whaleshark/protocol";
-import { currentView, getHistory } from "../history";
-import { readSavedSetting } from "../saved-settings/store";
-import { commandSource, hasFeature, type SessionSource } from "../sessions";
+import { currentView, getHistory, useHistory } from "../history";
+import { readSavedSetting, useSavedSetting } from "../saved-settings";
+import {
+  commandSource,
+  hasFeature,
+  useSource,
+  useSourceState,
+  type SessionSource,
+} from "../sessions";
 import { canCreate, folderCommandsOf, startTerminal, terminalFocus } from "../terminals";
 import { differentKeys } from "./chosen-keys";
 import { isCovered } from "./covered";
 import { folderCommandId } from "./folder-id";
 import type { AppCommand } from "./registry";
+
+function shortcutId({ machine, command }: ReturnType<typeof folderCommandsOf>[number]) {
+  return folderCommandId(machine, command.name);
+}
+
+export function useFolderCommands() {
+  const source = useSource();
+  const state = useSourceState();
+  const view = currentView(useHistory());
+  const [choices] = useSavedSetting("keyboard.shortcuts");
+  return folderCommandsOf(source, state, view).map((item) => ({
+    ...item,
+    shortcut: differentKeys(shortcutId(item), choices)[0],
+  }));
+}
 
 function currentCommands() {
   const source = commandSource();
@@ -16,7 +37,7 @@ function currentCommands() {
 function forFolder(id: string, title: string): AppCommand {
   function resolve() {
     if (!canCreate() || isCovered()) return;
-    return currentCommands().find((item) => item.shortcutId === id)?.command;
+    return currentCommands().find((item) => shortcutId(item) === id)?.command;
   }
   return {
     id,
@@ -37,7 +58,7 @@ function forFolder(id: string, title: string): AppCommand {
 }
 
 export function currentFolderCommands() {
-  return currentCommands().map(({ shortcutId, command }) => forFolder(shortcutId, command.name));
+  return currentCommands().map((item) => forFolder(shortcutId(item), item.command.name));
 }
 
 export function folderCommands(source: SessionSource | null) {

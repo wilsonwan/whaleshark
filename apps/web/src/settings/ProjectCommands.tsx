@@ -11,8 +11,7 @@ import {
 } from "@whaleshark/protocol";
 import { useId, useState } from "react";
 import { hasFeature, useSource, type Project } from "../sessions";
-import { differentKeys, type KeyChoices } from "../commands";
-import { folderCommandId } from "../commands/folder-id";
+import { differentKeys, folderCommandId, type KeyChoices } from "../commands";
 import { useSavedSetting, readSavedSetting } from "../saved-settings";
 import { KeyCaps } from "../ui/KeyHint";
 import { changeName, FolderShortcut, shortcutEdit, type ShortcutEdit } from "./FolderShortcut";

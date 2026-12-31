@@ -4,13 +4,8 @@ import {
   useServerDiscovery,
   useTitleInstructionsAvailable,
 } from "../settings";
-import {
-  useFolderCommands,
-  startTerminal,
-  canCreate,
-  useCanCreate,
-  terminalFocus,
-} from "../terminals";
+import { useFolderCommands } from "../commands";
+import { startTerminal, canCreate, useCanCreate, terminalFocus } from "../terminals";
 import { useOrderedFolders } from "../folder-pins";
 import { useSavedSetting } from "../saved-settings";
 import { downloadAction } from "../update/current";

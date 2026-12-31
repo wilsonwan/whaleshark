@@ -1,4 +1,4 @@
-import { folderCommandId } from "../commands/folder-id";
+import { folderCommandId } from "../commands";
 import { writeSavedSetting } from "../saved-settings/store";
 import { FitAddon } from "@xterm/addon-fit";
 import { connectedState, fakeServer, result } from "../test/server";

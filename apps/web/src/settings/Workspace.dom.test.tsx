@@ -3,7 +3,7 @@ import { act, screen, waitFor, within, fireEvent } from "@testing-library/react"
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
 import { createMockSource, type MockSource } from "../sessions/mock";
-import { folderCommandId } from "../commands/folder-id";
+import { folderCommandId } from "../commands";
 import { failed } from "../sessions";
 import { openSettings } from "../shell/overlays";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
