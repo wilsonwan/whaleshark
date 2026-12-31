@@ -41,7 +41,7 @@ export interface AuthorizedKeysOptions {
 
 export interface KeysChange {
   remove?: (line: OwnLine) => boolean;
-  add?: string;
+  add?: string | OwnLine;
 }
 
 interface KeyLines {
@@ -49,7 +49,9 @@ interface KeyLines {
   hasElsewhere: (key: string) => boolean;
 }
 
-type Edit = KeysChange | ((lines: KeyLines) => Pick<KeysChange, "remove">);
+export type KeyStore = Pick<AuthorizedKeys, "read" | "change" | "removePartials">;
+
+export type Edit = KeysChange | ((lines: KeyLines) => Pick<KeysChange, "remove">);
 
 interface Held {
   fd: number;
@@ -148,6 +150,7 @@ export class AuthorizedKeys {
       return !own || !remove?.(own);
     });
     if (add !== undefined) {
+      if (typeof add !== "string") throw new KeysFileError("Expected an authorized_keys line.");
       if (lines.at(-1) === "") lines.splice(-1, 0, add);
       else lines.push(add);
     }

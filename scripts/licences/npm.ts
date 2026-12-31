@@ -23,6 +23,7 @@ const packageNotices: Readonly<Record<string, PackageNotice>> = {
   "@xterm/headless": { version: "6.0.0", text: "xterm.txt" },
   "onnxruntime-common": { version: "1.31.1", text: "onnx-runtime.txt" },
   "onnxruntime-node": { version: "1.31.1", text: "onnx-runtime.txt" },
+  ssh2: { licence: "MIT" },
 };
 
 const noticeFile = /^(?:licen[cs]e|copying|notice|third.?party)/i;

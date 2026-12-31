@@ -1,3 +1,6 @@
+import { BuiltInSsh } from "../phones/built-in-ssh.ts";
+import { fakeSsh, memorySsh } from "../phones/test-phones.ts";
+import { ComputerDescription } from "../other-computers/description.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -458,4 +461,93 @@ test("joining the same hub keeps a device connected", async () => {
   expect(lamp.shown().reachHere!.state).toBe("open");
   stream.send("still here");
   await world.until(() => stream.text === "lamp\nstill here");
+});
+
+function describeWindows(server: BuiltInSsh) {
+  const description = new ComputerDescription({
+    id: lampId,
+    user: server.user,
+    shown: () => ({ name: "Lamp" }),
+    clock: world.clock,
+    ssh: fakeSsh({
+      find: async () => {
+        throw new Error("Unexpected discovery");
+      },
+    }),
+    outside: { list: [], add: () => false },
+    inWindows: false,
+    builtInSsh: server,
+    log: () => {},
+    osRelease: () => "",
+  });
+  description.door(null);
+  return description;
+}
+
+test("a Windows door advertises only outward addresses with the built-in host key", async () => {
+  const { server } = memorySsh(root);
+  await server.start();
+  const description = describeWindows(server);
+  try {
+    await description.settled();
+    expect(description.current).toMatchObject({ addresses: [], hostKeys: [server.publicKey] });
+    description.door({ port: 28222, addresses: ["127.0.0.1", "::1", "192.0.2.5"] });
+    await description.settled();
+    expect(description.current).toMatchObject({
+      addresses: [{ address: "192.0.2.5", port: 28222 }],
+      hostKeys: [server.publicKey],
+    });
+    description.door(null);
+    await description.settled();
+    expect(await description.sshServer(new AbortController().signal)).toBe(server.endpoint);
+  } finally {
+    description.stop();
+    await server.stop();
+  }
+});
+
+test("hub reach leads to built-in SSH with the desktop door closed", async () => {
+  const server = new BuiltInSsh({ dataDir: root, log: () => {}, port: 0 });
+  await server.start();
+  const description = describeWindows(server);
+  try {
+    const endpoint = await description.sshServer(new AbortController().signal);
+    if (!endpoint || endpoint === "blocked") throw new Error("No built-in listener");
+    const { kiln } = await world.hubWith({ id: lampId, server: endpoint });
+    const device = world.device(kiln.hub);
+    const stream = device.open(lampId);
+    expect(await stream.result).toBe("ok");
+    await world.until(() => stream.text.startsWith("SSH-2.0-Whaleshark"));
+    await server.stop();
+    stream.end();
+    await world.until(() => stream.isGone);
+    expect(await device.open(lampId).result).toBe("connect_failed");
+  } finally {
+    description.stop();
+    await server.stop();
+  }
+});
+
+test("hub reach stays offline if another listener has the inner port", async () => {
+  const other = await world.echo("other");
+  const server = new BuiltInSsh({ dataDir: root, log: () => {}, port: other.endpoint.port });
+  await server.start();
+  const description = describeWindows(server);
+  try {
+    const endpoint = await description.sshServer(new AbortController().signal);
+    expect(endpoint).toBeUndefined();
+    const { kiln } = await world.hubWith();
+    const lamp = world.computer(lampId, endpoint === "blocked" ? undefined : endpoint);
+    lamp.set("hub.computer", hubId);
+    const { key } = (await lamp.call("hub.key", { hub: hubId })) as { key: string };
+    await world.admit(kiln, lampId, key);
+    lamp.call("hub.join", { hub: hubId, ...way });
+    lamp.call("hub.reach", { hub: hubId, on: true });
+    await world.until(() => lamp.shown().reachHere?.state === "no-ssh");
+    expect(await world.device(kiln.hub).open(lampId).result).toBe("offline");
+    expect(other.taken()).toBe(0);
+  } finally {
+    description.stop();
+    await server.stop();
+  }
 });

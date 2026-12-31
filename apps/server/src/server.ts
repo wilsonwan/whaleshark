@@ -20,6 +20,7 @@ import { prepareDataDir, type DataDirSystem, type DataDir } from "./data-dir.ts"
 import { ExitError, exitCode, unusable } from "./exit.ts";
 import { freeSpace as diskSpace, refuseWhenFull } from "./full-disk.ts";
 import { acquireLock } from "./lock.ts";
+import { serverSsh } from "./phones/built-in-ssh.ts";
 import { log } from "./log.ts";
 import { isDamageError, isStorageError } from "./database.ts";
 import { Directory } from "./directory.ts";
@@ -50,6 +51,7 @@ const socketCheckMs = 1000;
 const stopWorkMs = 3500;
 
 export interface ServerSetup {
+  builtInSsh?: boolean;
   migrations: readonly Migration[];
   handlers: (parts: ServerParts) => Handlers;
   hostName: HostNameSetup;
@@ -151,7 +153,7 @@ export async function start(
 ): Promise<Running> {
   const folder = await step("data_folder", () => prepareDataDir(dataDir, system));
   return serve(folder, local, (path, onClose) =>
-    openSession(folder, path, setup, pendingSignal, onClose),
+    openSession(folder, local, path, setup, pendingSignal, onClose),
   );
 }
 
@@ -260,6 +262,7 @@ export async function serve(
 
 async function openSession(
   { path: realDataDir, identity }: DataDir,
+  system: LocalSystem,
   socketPath: string,
   {
     migrations,
@@ -267,6 +270,7 @@ async function openSession(
     hostName,
     clock = systemSessionClock,
     outputLimits,
+    builtInSsh: enabled,
     freeSpace = diskSpace,
   }: ServerSetup,
   pendingSignal: () => StopSignal | undefined,
@@ -322,6 +326,11 @@ async function openSession(
     log,
   });
   const stopWork: (() => Promise<void>)[] = [];
+  const builtInSsh = serverSsh({ dataDir: realDataDir, log }, enabled, system);
+  if (builtInSsh) {
+    await builtInSsh.start();
+    stopWork.push(() => builtInSsh.stop());
+  }
   const pool = new ConnectionPool({
     ...outputLimits,
     app: serverApp,
@@ -329,6 +338,7 @@ async function openSession(
     handlers: step("sessions", () =>
       refuseWhenFull(
         handlers({
+          builtInSsh,
           directory,
           db,
           dataDir: realDataDir,
@@ -348,6 +358,7 @@ async function openSession(
       if (isDamageError(error) || isStorageError(error)) fail(error);
     },
   });
+  if (builtInSsh) builtInSsh.attach = (stream, id) => pool.accept(stream, id);
   const stopWatchingMachine = machine.watch(hostName.checkIntervalMs);
   return {
     pool,

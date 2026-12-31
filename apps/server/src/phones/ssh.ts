@@ -26,6 +26,7 @@ const keptMs = 30_000;
 const keptRefusalMs = 5_000;
 
 export interface Endpoint {
+  available?: () => boolean;
   host: string;
   port: number;
 }

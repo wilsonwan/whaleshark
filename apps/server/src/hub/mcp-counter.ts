@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import type { Socket } from "node:net";
+import type { Duplex } from "node:stream";
 import { join } from "node:path";
 import { minSecretLength, readTrace, type McpServer } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "../agent-environment.ts";
@@ -18,7 +18,7 @@ import { relayedHttp } from "../tools/relayed-http.ts";
 import { LineReader, maxRequestBytes, readRequest, type McpRequest } from "./mcp-requests.ts";
 import { appReply, McpSession, type Outcome } from "./mcp-session.ts";
 import type { McpShares } from "./mcp-shares.ts";
-import { MemberDoor, type Caller } from "./member-door.ts";
+import { endOnEof, MemberDoor, type MemberDoors, type Caller } from "./member-door.ts";
 import { hubSocketName } from "./program.ts";
 
 export const maxCalls = 8;
@@ -33,6 +33,7 @@ export const stalledMs = 60_000;
 const goodbyeMs = 2000;
 
 export interface CounterOptions {
+  doors?: MemberDoors | undefined;
   dataDir: string;
   log: (line: string) => void;
   clock: SessionClock;
@@ -77,6 +78,7 @@ export class McpCounter {
       programs: 0,
     };
     this.#door = new MemberDoor({
+      doors: options.doors,
       path: join(dataDir, hubSocketName),
       clock,
       log,
@@ -141,7 +143,7 @@ interface Open {
 /** One computer at the hub, with its limits. */
 class Customer {
   readonly ended: Promise<void>;
-  readonly #socket: Socket;
+  readonly #socket: Duplex;
   readonly #computer: string;
   readonly #line: string;
   readonly #shared: Shared;
@@ -160,7 +162,7 @@ class Customer {
   #idle: unknown;
 
   constructor(
-    socket: Socket,
+    socket: Duplex,
     computer: string,
     line: string,
     shared: Shared,
@@ -175,7 +177,7 @@ class Customer {
     this.ended = new Promise((resolve) => (this.#finish = resolve));
     socket.on("data", (chunk: Buffer) => this.receive(chunk));
     socket.on("drain", () => socket.resume());
-    socket.once("end", () => this.end());
+    endOnEof(socket, () => this.end());
     socket.once("close", () => {
       this.end();
       shared.clock.setTimeout(() => this.#gone.abort(), goodbyeMs);

@@ -1,3 +1,4 @@
+import type { BuiltInSsh } from "../phones/built-in-ssh.ts";
 import {
   listedComputerSchema,
   maxComputerAddresses,
@@ -28,6 +29,7 @@ type Closed = "no-ssh" | "no-address" | "windows";
 type Where = { addresses: ListedComputer["addresses"]; hostKeys: HostKey[] } | { closed: Closed };
 
 export interface DescriptionOptions {
+  builtInSsh?: BuiltInSsh | undefined;
   id: string;
   /** Undefined for one that no other device could sign in as. */
   user: string | undefined;
@@ -88,6 +90,7 @@ export class ComputerDescription {
   door(door: Door): void {
     if (JSON.stringify(door) === JSON.stringify(this.#door)) return;
     this.#door = door;
+    if (this.#options.builtInSsh) this.#options.builtInSsh.door = door;
     this.#look();
   }
 
@@ -103,6 +106,7 @@ export class ComputerDescription {
 
   /** This computer's own SSH server, at the port at which other devices know it. */
   async sshServer(signal: AbortSignal): Promise<SshServer | "blocked" | undefined> {
+    if (this.#options.builtInSsh) return this.#options.builtInSsh.endpoint;
     const door = this.#options.inWindows ? this.#door : undefined;
     if (door === null) return undefined;
     return this.#options.ssh.find(door ? phoneSshPort : undefined, signal);
@@ -122,6 +126,7 @@ export class ComputerDescription {
   }
 
   #network(): string {
+    if (this.#options.builtInSsh) return JSON.stringify(this.#options.builtInSsh.addresses);
     return (this.#options.network ?? ownNetwork)();
   }
 
@@ -159,7 +164,11 @@ export class ComputerDescription {
   }
 
   async #find(signal: AbortSignal): Promise<Where | undefined> {
-    const { ssh, inWindows, outside } = this.#options;
+    const { ssh, inWindows, outside, builtInSsh } = this.#options;
+    if (builtInSsh) {
+      const key = builtInSsh.publicKey;
+      return key ? { addresses: builtInSsh.addresses, hostKeys: [key] } : { closed: "windows" };
+    }
     const door = inWindows ? this.#door : undefined;
     if (door === null) return { closed: "windows" };
     const server = await this.sshServer(signal);
@@ -207,6 +216,8 @@ export class ComputerDescription {
 
   #closedText(closed: Closed, given: string): string {
     const name = given.length > 60 ? "This computer" : given;
+    if (this.#options.builtInSsh)
+      return `${name} could not start its SSH listener. Check the Whaleshark server log there.`;
     if (closed === "windows")
       return `${name} lets no other device in yet. Open Whaleshark there and choose Add a phone in Connections.`;
     if (closed === "no-address")

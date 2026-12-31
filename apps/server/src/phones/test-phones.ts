@@ -1,3 +1,9 @@
+import type { Socket } from "node:net";
+import { Duplex } from "node:stream";
+import { TransformStream } from "node:stream/web";
+import { once } from "node:events";
+import ssh2, { type ClientChannel, type ConnectConfig, type ExecOptions } from "ssh2";
+import { type BuiltInSsh, serverSsh } from "./built-in-ssh.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { getuid } from "node:process";
 import { join } from "node:path";
@@ -118,4 +124,71 @@ export class PhonesWorld {
     this.phones.cancel({ pairing }, app);
     return this.phones.list().phones.at(-1)!;
   }
+}
+
+export function deviceKey() {
+  for (let i = 0; i < 10; i++) {
+    const pair = ssh2.utils.generateKeyPairSync("ed25519");
+    const parsed = ssh2.utils.parseKey(pair.private);
+    if (!(parsed instanceof Error))
+      return { privateKey: pair.private, key: parsed.getPublicSSH().toString("base64"), parsed };
+  }
+  throw new Error("Could not generate a device key");
+}
+
+export async function connectDevice(server: BuiltInSsh, options: ConnectConfig) {
+  const client = new ssh2.Client();
+  client.on("error", () => {});
+  const ready = once(client, "ready");
+  client.connect({
+    host: "127.0.0.1",
+    port: server.endpoint!.port,
+    username: server.user,
+    hostVerifier: (key: Buffer) => key.toString("base64") === server.publicKey?.encoded,
+    readyTimeout: 3000,
+    ...options,
+  });
+  try {
+    await ready;
+    return client;
+  } catch (error) {
+    client.destroy();
+    throw error;
+  }
+}
+
+export function execute(client: ssh2.Client, command: string, options: ExecOptions = {}) {
+  return new Promise<ClientChannel>((resolve, reject) => {
+    client.exec(command, options, (error, channel) => (error ? reject(error) : resolve(channel)));
+  });
+}
+
+export function memorySsh(dataDir: string) {
+  let accept: (socket: Socket) => void;
+  const server = serverSsh(
+    {
+      dataDir,
+      user: "sam",
+      log: () => {},
+      listener: async (port, open) => {
+        accept = open;
+        return { port, close: async () => {} };
+      },
+    },
+    undefined,
+    { platform: "win32" },
+  )!;
+  const connect = (options: ConnectConfig) => {
+    const toServer = new TransformStream<Buffer, Buffer>();
+    const toClient = new TransformStream<Buffer, Buffer>();
+    const client = Duplex.fromWeb({ readable: toClient.readable, writable: toServer.writable });
+    const peer = Duplex.fromWeb({ readable: toServer.readable, writable: toClient.writable });
+    client.once("end", () => client.end());
+    peer.once("end", () => peer.end());
+    client.once("close", () => peer.destroy());
+    peer.once("close", () => client.destroy());
+    accept(peer as Socket);
+    return connectDevice(server, { ...options, sock: client });
+  };
+  return { server, connect };
 }

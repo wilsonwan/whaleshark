@@ -1,11 +1,11 @@
-import type { Socket } from "node:net";
+import type { Duplex } from "node:stream";
 import { join } from "node:path";
 import { maxHubMembers, type ForwardRequest, type HubState } from "@whaleshark/protocol";
 import { z } from "zod";
 import type { Refusal } from "../forward-socket.ts";
 import type { SessionClock } from "../timeline.ts";
 import { LineReader } from "./mcp-requests.ts";
-import { MemberDoor, type Caller } from "./member-door.ts";
+import { endOnEof, MemberDoor, type MemberDoors, type Caller } from "./member-door.ts";
 import { reachSocketName } from "./program.ts";
 import { maxFirstLineBytes, ReachPipe, reachVersion, silentMs } from "./reach-pipe.ts";
 import { streamPair } from "./stream-pair.ts";
@@ -20,6 +20,7 @@ const firstByte = "{".charCodeAt(0);
 const firstLineSchema = z.strictObject({ reach: z.int().min(1).max(1000) });
 
 export interface ReachDeskOptions {
+  doors?: MemberDoors | undefined;
   dataDir: string;
   clock: SessionClock;
   log: (line: string) => void;
@@ -42,6 +43,7 @@ export class ReachDesk {
     const { dataDir, clock, log, computerOf } = options;
     this.#options = options;
     this.#door = new MemberDoor({
+      doors: options.doors,
       path: join(dataDir, reachSocketName),
       clock,
       log,
@@ -124,7 +126,7 @@ export class ReachDesk {
 }
 
 interface LineOptions {
-  socket: Socket;
+  socket: Duplex;
   computer: string;
   id: string;
   clock: SessionClock;
@@ -150,7 +152,7 @@ class Line {
     this.id = id;
     this.#options = options;
     socket.on("data", (chunk: Buffer) => this.receive(chunk));
-    socket.once("end", () => this.end());
+    endOnEof(socket, () => this.end());
     socket.once("close", () => this.end());
     this.#watch = options.clock.setTimeout(() => this.end(), firstLineMs);
   }

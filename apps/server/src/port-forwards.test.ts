@@ -1,3 +1,5 @@
+import { BuiltInSsh } from "./phones/built-in-ssh.ts";
+import { temporaryFolder } from "./test-support.ts";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { MethodError } from "./method-error.ts";
@@ -749,4 +751,95 @@ test("phones take no more than their share of the streams", async () => {
   const phones = Array.from({ length: 33 }, () => client.openPhones(endpoint().io));
   expect(await phones[32]!.result).toBe("limit_reached");
   expect(sockets).toHaveLength(32);
+});
+
+function openPhones(server: BuiltInSsh, socket?: ForwardSocketFactory) {
+  const controller = new AbortController();
+  const forwards = new PortForwards({
+    builtInSsh: server,
+    clock: new TestClock(),
+    socket,
+    allowed: () => false,
+    sessions: { check: () => {}, isArchived: () => false },
+    fail: (error) => {
+      throw error;
+    },
+  });
+  return new Promise<ForwardEndpoint | string>((resolve) =>
+    forwards.open(
+      { type: "open-phones", stream: 1 },
+      {
+        signal: controller.signal,
+        reset: () => controller.abort(),
+        refuse: (code) => {
+          controller.abort();
+          resolve(code);
+        },
+        accept: resolve,
+      },
+    ),
+  );
+}
+
+test("open-phones fails closed when the private host key cannot be read", async () => {
+  const server = new BuiltInSsh({
+    dataDir: "unused",
+    log: () => {},
+    files: {
+      read() {
+        throw new Error("Unreadable");
+      },
+      create: () => {},
+      replace: () => {},
+    },
+  });
+  const socket = vi.fn<ForwardSocketFactory>();
+  await server.start();
+  try {
+    expect(await openPhones(server, socket)).toBe("connect_failed");
+    expect(socket).not.toHaveBeenCalled();
+  } finally {
+    await server.stop();
+  }
+});
+
+test("open-phones reaches only the owned listener, even if another server already has the port", async () => {
+  const folder = await temporaryFolder();
+  const options = { dataDir: folder.path, log: () => {} };
+  const owner = new BuiltInSsh({ ...options, port: 0 });
+  const accepted = vi.fn();
+  const other = createServer((socket) => {
+    accepted();
+    socket.destroy();
+  }).listen(0, "127.0.0.1");
+  try {
+    await once(other, "listening");
+    await owner.start();
+    const result = await openPhones(owner);
+    if (typeof result === "string") throw new Error(result);
+    try {
+      const first = await new Promise<Uint8Array | null>((resolve) =>
+        result.read(result.readSize, resolve),
+      );
+      expect(Buffer.from(first!).toString()).toContain("SSH-2.0-Whaleshark");
+    } finally {
+      result.destroy();
+    }
+    await owner.stop();
+    expect(await openPhones(owner)).toBe("connect_failed");
+    const address = other.address();
+    if (!address || typeof address === "string") throw new Error("No port");
+    const failed = new BuiltInSsh({ ...options, port: address.port });
+    await failed.start();
+    try {
+      expect(await openPhones(failed)).toBe("connect_failed");
+      expect(accepted).not.toHaveBeenCalled();
+    } finally {
+      await failed.stop();
+    }
+  } finally {
+    other.close();
+    await owner.stop();
+    await folder.remove();
+  }
 });
