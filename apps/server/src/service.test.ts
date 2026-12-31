@@ -2,6 +2,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { listenWindows } from "../../../packages/local-server/src/local-server.ts";
+import { standIn } from "../../../packages/local-server/src/test-system.ts";
+import { checkServer } from "./check.ts";
 import { setUpFakeService, uid, type FakeService } from "./bundle/test-bundle.ts";
 import { install, status, uninstall, unitPath, type ServiceContext } from "./service.ts";
 import { listenFakeServer, temporaryFolder } from "./test-support.ts";
@@ -257,6 +260,31 @@ describe("status", () => {
       expect(await answer).toBe(1);
     } finally {
       vi.runAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  test("Windows status waits until the deadline when a pipe authenticates but stays silent", async () => {
+    const { system } = standIn();
+    const folder = "C:\\data";
+    let received!: () => void;
+    const hello = new Promise<void>((resolve) => {
+      received = resolve;
+    });
+    const listener = await listenWindows(folder, system, (socket) => socket.once("data", received));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const result = vi.fn();
+      const checking = checkServer(folder, 200, system).then(result);
+      await hello;
+      await vi.advanceTimersByTimeAsync(199);
+      expect(result).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(result).toHaveBeenCalledExactlyOnceWith({ kind: "no_answer" });
+      await checking;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      listener.close();
       vi.useRealTimers();
     }
   });

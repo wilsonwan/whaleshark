@@ -1,3 +1,7 @@
+import {
+  connectLocalServer,
+  localSystem,
+} from "../../../../packages/local-server/src/local-server.ts";
 import { EventEmitter, once } from "node:events";
 import { mkdirSync } from "node:fs";
 import { connect as connectNet, createServer, type Server, type Socket } from "node:net";
@@ -404,7 +408,7 @@ const pipeProgram =
 /** Lets the real `ssh` of a device reach a computer through a connection to the hub's server. */
 export async function throughHub(path: string, hubServer: string, computer: string) {
   const codes: string[] = [];
-  const line = connectNet(hubServer);
+  const line = await connectLocalServer(hubServer, localSystem(process.platform));
   const client = new ClientConnection({
     app: { name: "test-device", version: "1.0.0" },
     write: (bytes) => line.write(bytes),

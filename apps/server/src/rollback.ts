@@ -28,6 +28,7 @@ import { readManifest, verifyBundle, type BundleManifest } from "./bundle/manife
 import { compareVersions, parseVersion, type ServerVersion } from "./bundle/version.ts";
 import { busyTimeoutMs, databaseFileName, readNumber } from "./database.ts";
 import { ExitError, exitCode, isSystemError } from "./exit.ts";
+import { localSystem, type LocalSystem } from "../../../packages/local-server/src/local-server.ts";
 import { acquireLock } from "./lock.ts";
 import { defaultDataDir } from "./paths.ts";
 import { removeIndex, searchFileName } from "./search/index-file.ts";
@@ -57,6 +58,7 @@ export const rollbackSteps = [
 export type RollbackStep = (typeof rollbackSteps)[number];
 
 export interface RollbackHooks {
+  local?: LocalSystem;
   now(): Date;
   beforeStep(step: RollbackStep): void;
 }
@@ -293,7 +295,7 @@ async function apply(
     if (manager !== undefined && !manager.systemctl("stop", unitName).ok) {
       throw new ExitError(exitCode.failed, "Cannot stop the service, so nothing was rolled back.");
     }
-    const lock = await takeLock(context.uid, plan.dataDir);
+    const lock = await takeLock(context.uid, plan.dataDir, hooks.local);
     try {
       restored = changeOver(plan, context, hooks);
     } finally {
@@ -344,9 +346,15 @@ async function apply(
   return 0;
 }
 
-async function takeLock(uid: number, dataDir: string): Promise<Server> {
+async function takeLock(
+  uid: number,
+  dataDir: string,
+  system = localSystem(process.platform),
+): Promise<Server> {
   try {
-    return await acquireLock(uid, dataDir);
+    if (system.platform === "win32")
+      return await acquireLock(undefined, system.realpath(dataDir), system);
+    return await acquireLock(uid, dataDir, system);
   } catch (error) {
     if (error instanceof ExitError && error.exitCode === exitCode.locked) {
       throw new ExitError(

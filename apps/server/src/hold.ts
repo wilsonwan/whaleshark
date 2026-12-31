@@ -1,6 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { connect } from "node:net";
+import {
+  connectLocalServer,
+  localSystem,
+} from "../../../packages/local-server/src/local-server.ts";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { setTimeout } from "node:timers/promises";
@@ -9,7 +12,7 @@ import { ClientConnection, runningJob, sessionWorking } from "@whaleshark/protoc
 import { serverApp } from "./app.ts";
 import { errorLine } from "./attach.ts";
 import { exitCode } from "./exit.ts";
-import { resolveDataDir, socketPathFor } from "./paths.ts";
+import { resolveDataDir } from "./paths.ts";
 
 const answerMs = 5_000;
 
@@ -22,8 +25,15 @@ export interface HoldTimes {
 export const holdTimes: HoldTimes = { checkMs: 5_000, idleMs: 60_000 };
 
 /** Whether an agent works on the server, or left something running there. False as well when no server answers. */
-export async function agentWorks(socketPath: string): Promise<boolean> {
-  const socket = connect(socketPath);
+export async function agentWorks(
+  dataDir: string,
+  system = localSystem(process.platform),
+): Promise<boolean> {
+  const limit = AbortSignal.timeout(answerMs);
+  const socket = await connectLocalServer(dataDir, system, { signal: limit }).catch(
+    () => undefined,
+  );
+  if (!socket) return false;
   const client = new ClientConnection({
     app: { name: "whaleshark-hold", version: serverApp.version },
     write: (bytes) => {
@@ -34,7 +44,6 @@ export async function agentWorks(socketPath: string): Promise<boolean> {
   socket.on("data", (chunk: Buffer) => client.receive(chunk));
   socket.on("error", () => {});
   socket.on("close", () => client.streamClosed());
-  const limit = AbortSignal.timeout(answerMs);
   limit.addEventListener("abort", () => client.close(), { once: true });
   client.open();
   try {
@@ -117,7 +126,6 @@ export async function runHold(args: readonly string[]): Promise<void> {
   // The session that started it may hang up, and it goes on until no agent works.
   process.on("SIGHUP", () => {});
   const dataDir = resolveDataDir(given);
-  const socketPath = socketPathFor(dataDir);
-  await hold(dataDir, process.stdin, () => agentWorks(socketPath));
+  await hold(dataDir, process.stdin, () => agentWorks(dataDir));
   process.exit(0);
 }

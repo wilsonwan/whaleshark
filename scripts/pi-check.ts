@@ -22,7 +22,6 @@ import {
   piSessionFolder,
   type PiProgram,
 } from "../apps/server/src/pi-program.ts";
-import { socketPathFor } from "../apps/server/src/paths.ts";
 import {
   logsFolderName,
   rawLogFileName,
@@ -636,7 +635,7 @@ export async function runPiCheck(mode?: string) {
       "The server did not start",
     );
     const view = new CheckView(model);
-    connection = await connectToServer(socketPathFor(data), view, "whaleshark-pi-check");
+    connection = await connectToServer(data, view, "whaleshark-pi-check");
     view.applyEntities((await connection.client.call("directory.subscribe", {})).entities);
     if (mode !== "--conversation") await requireModel(connection.client, "pi", model);
     return { client: connection.client, view };

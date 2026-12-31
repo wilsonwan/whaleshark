@@ -4,7 +4,7 @@ import type { HubState } from "@whaleshark/protocol";
 import { afterEach, expect } from "vite-plus/test";
 import { holder } from "../phones/test-phones-sshd.ts";
 import { sshPortVariable, TestSshd } from "../phones/test-sshd.ts";
-import { root, socketPath } from "../test-session-server.ts";
+import { root, dataDir } from "../test-session-server.ts";
 import { connectProtocolClient, startTestServer, type ProtocolClient } from "../test-support.ts";
 import { chooseHub, joinHub, serverId } from "./test-hub-sshd.ts";
 import { throughHub } from "./test-reach.ts";
@@ -60,7 +60,7 @@ export async function reachable(app: ProtocolClient, ...computers: string[]): Pr
 }
 
 export const through = async (computer: string) => {
-  const way = await throughHub(join(root, `w${ends.length}.sock`), socketPath, computer);
+  const way = await throughHub(join(root, `w${ends.length}.sock`), dataDir, computer);
   ends.push(way.close);
   return way;
 };

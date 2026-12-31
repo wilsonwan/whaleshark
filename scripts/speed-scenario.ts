@@ -192,7 +192,7 @@ async function twoComputers(root: string, checkout: string, ends: EndWork[]) {
     `restrict ssh-ed25519 ${device.sshKey}\n`,
     { mode: 0o600 },
   );
-  const way = await throughHub(join(root, "way.sock"), join(hub.dataDir, "server.sock"), other.id);
+  const way = await throughHub(join(root, "way.sock"), hub.dataDir, other.id);
   ends.push(() => way.close());
   const signedIn = await timed(() => device.run("true", { args: way.args }));
   if (signedIn.value.code !== 0) throw new Error("Signing in through the hub failed");

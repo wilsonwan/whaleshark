@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import type { Agent, KnownEvent, Params, SetupRun } from "../packages/protocol/src/index.ts";
 import { checkCacheMs } from "../apps/server/src/agent-checks.ts";
-import { socketPathFor } from "../apps/server/src/paths.ts";
 import {
   CheckView,
   connectToServer,
@@ -93,7 +92,7 @@ export async function runSetupCheck(args: string[]) {
   try {
     if (!(await waitUntilListening(server, log, () => abort.signal.aborted))) return 1;
     const view = new SetupView();
-    const connection = await connectToServer(socketPathFor(dir), view, "whaleshark-setup-check");
+    const connection = await connectToServer(dir, view, "whaleshark-setup-check");
     close = connection.close;
     const { client } = connection;
     const readAgent = async () =>

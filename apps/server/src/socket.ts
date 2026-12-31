@@ -1,5 +1,10 @@
 import { chmodSync, lstatSync, unlinkSync, type Stats } from "node:fs";
-import { connect, createServer, type Server, type Socket } from "node:net";
+import { createServer, type Server, type Socket } from "node:net";
+import {
+  connectLocalServer,
+  localSystem,
+  errorCode,
+} from "../../../packages/local-server/src/local-server.ts";
 import { ExitError, exitCode, isSystemError, unusable } from "./exit.ts";
 import { log } from "./log.ts";
 import { maxSocketPathBytes } from "./paths.ts";
@@ -36,7 +41,7 @@ export async function clearStaleSocket(path: string, dataDir: string): Promise<v
       `${path} exists and is not a socket, so the server leaves it alone and does not start`,
     );
   }
-  const probe = await probeSocket(path, 2000);
+  const probe = await probeSocket(dataDir, 2000);
   if (probe === "gone") return;
   if (probe === "answers" || probe === "timeout") {
     throw new ExitError(
@@ -53,25 +58,23 @@ export async function clearStaleSocket(path: string, dataDir: string): Promise<v
   log(`Replaced the socket file ${path} left by a server that did not stop cleanly`);
 }
 
-function probeSocket(
-  path: string,
-  timeoutMs: number,
-): Promise<"answers" | "refused" | "gone" | "timeout" | Error> {
-  return new Promise((resolve) => {
-    const socket = connect(path);
-    const done = (outcome: "answers" | "refused" | "gone" | "timeout" | Error) => {
-      clearTimeout(timer);
-      socket.destroy();
-      resolve(outcome);
-    };
-    const timer = setTimeout(() => done("timeout"), timeoutMs);
-    socket.once("connect", () => done("answers"));
-    socket.once("error", (error) => {
-      if (isSystemError(error) && error.code === "ECONNREFUSED") done("refused");
-      else if (isSystemError(error) && error.code === "ENOENT") done("gone");
-      else done(error);
-    });
-  });
+async function probeSocket(dataDir: string, timeoutMs: number) {
+  try {
+    const socket = await connectLocalServer(dataDir, localSystem(process.platform), { timeoutMs });
+    socket.destroy();
+    return "answers";
+  } catch (error) {
+    switch (errorCode(error)) {
+      case "ENOENT":
+        return "gone";
+      case "ECONNREFUSED":
+        return "refused";
+      case "ETIMEDOUT":
+        return "timeout";
+      default:
+        return error;
+    }
+  }
 }
 
 /** Which file a socket is: a removed or replaced socket file has another identity. */

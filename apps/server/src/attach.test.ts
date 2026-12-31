@@ -1,12 +1,17 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { connect, createServer, type Server, type Socket } from "node:net";
+import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { PassThrough, Readable, Writable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { encodeMessage, MessageReader, preamble, type Message } from "@whaleshark/protocol";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { listenWindows, endpointPath } from "../../../packages/local-server/src/local-server.ts";
+import { standIn } from "../../../packages/local-server/src/test-system.ts";
 import {
+  attachWaitMs,
+  connectWaiting,
+  phoneGreeting,
   errorLine,
   failedConnection,
   maxErrorLineBytes,
@@ -18,6 +23,7 @@ import { exitCode } from "./exit.ts";
 import { entryPath } from "./paths.ts";
 import {
   clientHello,
+  connectClient,
   isolatedEnvironment,
   killStartedServers,
   ping,
@@ -175,12 +181,7 @@ describe("the status line", () => {
       `require("node:net").createServer().listen(${JSON.stringify(socketPath)}, () => process.kill(process.pid, "SIGKILL"))`,
     ]);
     await new Promise((resolve) => holder.once("exit", resolve));
-    const refused = await new Promise<string | undefined>((resolve) => {
-      const socket = connect(socketPath);
-      socket.once("connect", () => resolve(undefined));
-      socket.once("error", (error: NodeJS.ErrnoException) => resolve(error.code));
-    });
-    expect(refused).toBe("ECONNREFUSED");
+    await expect(connectClient(socketPath)).rejects.toMatchObject({ code: "ECONNREFUSED" });
 
     const attach = startAttach(["--data-dir", dataDir]);
     expect(await exitOf(attach)).toEqual({ code: exitCode.notRunning, signal: null });
@@ -279,10 +280,7 @@ describe("the relay", () => {
   test("after the socket closes, it ends only once the output has taken every byte", async () => {
     const socketPath = join(root, "server.sock");
     await listenStandIn(socketPath, (socket) => socket.end("last bytes"));
-    const socket = await new Promise<Socket>((resolve, reject) => {
-      const client = connect(socketPath, () => resolve(client));
-      client.once("error", reject);
-    });
+    const socket = await connectClient(socketPath);
     const taken: string[] = [];
     const pending: (() => void)[] = [];
     const output = new Writable({
@@ -335,10 +333,7 @@ describe("the relay", () => {
     const ended = new Promise<void>((resolve) => {
       void listenStandIn(socketPath, (socket) => socket.once("end", resolve));
     });
-    const socket = await new Promise<Socket>((resolve, reject) => {
-      const client = connect(socketPath, () => resolve(client));
-      client.once("error", reject);
-    });
+    const socket = await connectClient(socketPath);
     const input = new PassThrough();
     void relay(socket, input, new PassThrough());
     input.destroy(new Error("read failed"));
@@ -361,10 +356,7 @@ describe("the relay", () => {
       };
       offer();
     });
-    const socket = await new Promise<Socket>((resolve, reject) => {
-      const client = connect(socketPath, () => resolve(client));
-      client.once("error", reject);
-    });
+    const socket = await connectClient(socketPath);
     const stalled = new Writable({ write: () => {} });
     void relay(socket, new PassThrough(), stalled);
     let maxHeld = 0;
@@ -397,10 +389,7 @@ describe("what attach holds from its input", () => {
     const bound = 1024 * 1024;
     const socketPath = join(root, "server.sock");
     await listenStandIn(socketPath, (socket) => socket.pause());
-    const socket = await new Promise<Socket>((resolve, reject) => {
-      const client = connect(socketPath, () => resolve(client));
-      client.once("error", reject);
-    });
+    const socket = await connectClient(socketPath);
     const chunk = Buffer.alloc(64 * 1024);
     let produced = 0;
     const input = new Readable({
@@ -476,5 +465,78 @@ registerHooks({
     expect(loaded).toEqual(
       [beside("attach.ts"), beside("exit.ts"), beside("main.ts"), beside("paths.ts")].sort(),
     );
+  });
+});
+
+describe("Windows attach", () => {
+  const dataDir = "D:\\data";
+  const path = endpointPath(dataDir, "win32");
+
+  test("waits across publication and relays only the status, greeting and original bytes", async () => {
+    const { system } = standIn();
+    vi.useFakeTimers();
+    try {
+      const read = vi.spyOn(system.files, "read");
+      const waiting = connectWaiting(dataDir, attachWaitMs, system);
+      await vi.advanceTimersByTimeAsync(199);
+      expect(read).toHaveBeenCalledOnce();
+      const listener = await listenWindows(dataDir, system, (socket) => socket.pipe(socket));
+      await vi.advanceTimersByTimeAsync(1);
+      const result = await waiting;
+      expect(result.kind).toBe("ok");
+      if (result.kind !== "ok") throw new Error(statusLine(result));
+      const bytes = Buffer.from([0, 255, 10, 7, 0, 1]);
+      const greeting = phoneGreeting("1".repeat(32));
+      const output = new PassThrough();
+      output.write(statusLine(result));
+      result.socket.write(greeting);
+      await relay(result.socket, Readable.from([bytes]), output);
+      expect(output.read(output.readableLength)).toEqual(
+        Buffer.concat([Buffer.from(okLine + greeting), bytes]),
+      );
+      listener.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("retries only a missing record or absent listener and stops after eight seconds", async () => {
+    const { system, listeners } = standIn();
+    expect(statusLine(await connectWaiting(dataDir, 0, system))).toBe(
+      "WHALESHARK-ATTACH 1 not-running\n",
+    );
+    const listener = await listenWindows(dataDir, system, vi.fn());
+    listeners.clear();
+    const connect = vi.spyOn(system, "connect");
+    vi.useFakeTimers();
+    try {
+      const waiting = connectWaiting(dataDir, attachWaitMs, system);
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(statusLine(await waiting)).toBe("WHALESHARK-ATTACH 1 not-running\n");
+      expect(connect).toHaveBeenCalledTimes(40);
+    } finally {
+      vi.useRealTimers();
+      listener.close();
+    }
+  });
+
+  test("reports invalid data, rejected proof and denied access once, even with --wait", async () => {
+    const { system, listeners } = standIn();
+    system.files.write(path, "bad");
+    const status = async () => statusLine(await connectWaiting(dataDir, attachWaitMs, system));
+    expect(await status()).toBe("WHALESHARK-ATTACH 1 unusable EINVAL\n");
+    system.files.remove(path);
+    const listener = await listenWindows(dataDir, system, vi.fn());
+    const [name] = listeners.keys();
+    listeners.set(name, (socket) => socket.once("data", () => socket.end(Buffer.alloc(64))));
+    const connect = vi.spyOn(system, "connect");
+    expect(await status()).toBe("WHALESHARK-ATTACH 1 unusable EACCES\n");
+    expect(connect).toHaveBeenCalledOnce();
+    connect.mockImplementation(() => {
+      throw Object.assign(new Error(name), { code: "EACCES" });
+    });
+    expect(await status()).toBe("WHALESHARK-ATTACH 1 unusable EACCES\n");
+    expect(connect).toHaveBeenCalledTimes(2);
+    listener.close();
   });
 });

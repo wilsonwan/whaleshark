@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import {
   ServerConnection,
   type Backoff,
@@ -110,7 +111,7 @@ export function connectPage(connection: ServerConnection) {
 
 export function connectDesktop(socketPath: string, backoff?: Backoff) {
   let carrier: Carrier | undefined;
-  const open = socketCarrier(socketPath);
+  const open = socketCarrier(dirname(socketPath));
   const connection = new ServerConnection({
     socket: socketPath,
     app: { name: "whaleshark-desktop", version: "0.0.0" },

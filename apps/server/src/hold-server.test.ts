@@ -5,7 +5,7 @@ import { agentWorks } from "./hold.ts";
 import {
   addProject,
   connect,
-  socketPath,
+  dataDir,
   startSession,
   useSessionServers,
   waitForState,
@@ -18,8 +18,8 @@ test("tells a server on which an agent works from an idle one", async () => {
   await begin();
   const client = await connect();
   const session = await startSession(client, antigravity.id, await addProject(client));
-  expect(await agentWorks(socketPath)).toBe(false);
+  expect(await agentWorks(dataDir)).toBe(false);
   await client.client.call("sessions.send", { session, text: "slow" });
   await waitForState(client, session, "working");
-  expect(await agentWorks(socketPath)).toBe(true);
+  expect(await agentWorks(dataDir)).toBe(true);
 });

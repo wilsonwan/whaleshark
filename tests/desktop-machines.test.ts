@@ -122,7 +122,7 @@ function startApp(local: Machine, remote: Machine) {
     local: new ServerConnection({
       app,
       socket,
-      openCarrier: socketCarrier(socket),
+      openCarrier: socketCarrier(local.dataDir),
       nextConnection,
     }),
     store,

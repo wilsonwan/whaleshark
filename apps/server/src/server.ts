@@ -1,6 +1,12 @@
 import { unlinkSync } from "node:fs";
+import type { Socket } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import {
+  endpointPath,
+  listenWindows,
+  localSystem,
+  type LocalSystem,
+} from "../../../packages/local-server/src/local-server.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { serverApp } from "./app.ts";
 import { ToolsEndpoint } from "./tools/endpoint.ts";
@@ -9,8 +15,8 @@ import { recoverCommitIndexes } from "./git-commit-index.ts";
 import { recoverClones } from "./clone.ts";
 import { AgentRecords, endLeftoverAgents, prepareRecordsFolder } from "./agent-records.ts";
 import { removeEmptyTitleFolders } from "./title-queue.ts";
-import { prepareDataDir, type DataDirSystem } from "./data-dir.ts";
-import { ExitError, exitCode } from "./exit.ts";
+import { prepareDataDir, type DataDirSystem, type DataDir } from "./data-dir.ts";
+import { ExitError, exitCode, unusable } from "./exit.ts";
 import { freeSpace as diskSpace, refuseWhenFull } from "./full-disk.ts";
 import { acquireLock } from "./lock.ts";
 import { log } from "./log.ts";
@@ -19,7 +25,6 @@ import { Directory } from "./directory.ts";
 import { Machine, type HostNameSetup } from "./machine.ts";
 import type { Handlers, ServerParts } from "./methods.ts";
 import type { Migration } from "./migrations.ts";
-import { socketFileName } from "./paths.ts";
 import { known, record, type Attributes } from "./record/index.ts";
 import { startPulse } from "./record/pulse.ts";
 import type { StepName } from "./record/attributes.ts";
@@ -138,6 +143,123 @@ interface Running {
 
 export async function start(
   dataDir: string,
+  setup: ServerSetup,
+  pendingSignal: () => StopSignal | undefined,
+  system?: DataDirSystem,
+  local = localSystem(system?.platform ?? process.platform),
+): Promise<Running> {
+  const folder = await step("data_folder", () => prepareDataDir(dataDir, system));
+  return serve(folder, local, (path, onClose) =>
+    openSession(folder, path, setup, pendingSignal, onClose),
+  );
+}
+
+interface Session {
+  pool: Pick<ConnectionPool, "accept" | "stop">;
+  finish(): Promise<void>;
+}
+
+export async function serve(
+  { path: realDataDir, identity }: DataDir,
+  system: LocalSystem,
+  open: (path: string, onClose: (close: () => void) => void) => Promise<Session>,
+  exit: (code: number) => void = (code) =>
+    code === exitCode.stopped ? process.exit(code) : exitWith(code),
+): Promise<Running> {
+  const windows = system.platform === "win32";
+  if (windows !== (identity.kind === "windows"))
+    throw new ExitError(exitCode.unusable, "The folder identity is for another system");
+  const path = endpointPath(realDataDir, system.platform);
+  if (!windows) checkSocketPathLength(path);
+  const lock = await step("lock", () =>
+    acquireLock(identity.kind === "posix" ? identity.uid : undefined, realDataDir, system),
+  );
+  let closeStorage = (): void => {};
+  let opened: Session | undefined;
+  let listener: { isOurs(): boolean; close(): void };
+  try {
+    const session = await open(path, (work) => {
+      closeStorage = work;
+    });
+    opened = session;
+    const accept = (socket: Socket) => session.pool.accept(socket);
+    listener = await step("socket", async () => {
+      if (windows) {
+        try {
+          return await listenWindows(realDataDir, system, accept);
+        } catch (error) {
+          throw unusable(`Cannot publish the server endpoint ${path}`, error);
+        }
+      }
+      const bound = await listen(path, accept);
+      const isOurs = () => sameFile(socketIdentity(path), bound.identity);
+      return { isOurs, close: () => stopListener(bound, path, isOurs) };
+    });
+  } catch (error) {
+    try {
+      opened?.pool.stop();
+      await opened?.finish();
+    } finally {
+      closeStorage();
+      lock.close();
+    }
+    throw error;
+  }
+  const session = opened;
+  const stopPulse = startPulse();
+  log(`Listening on ${path}`);
+  const watch = setInterval(() => {
+    try {
+      if (listener.isOurs()) return;
+    } catch (error) {
+      fail(error);
+    }
+    log(
+      `The ${windows ? "discovery" : "socket"} file ${path} was removed or replaced, so the server stops`,
+    );
+    if (windows) stop();
+    else {
+      // Closing a Unix listener would unlink the replacement.
+      closeStorage();
+      exit(exitCode.failed);
+    }
+  }, socketCheckMs);
+
+  let stopping = false;
+  function stop(signal?: StopSignal) {
+    if (stopping) return;
+    stopping = true;
+    if (signal) log("Stopping after " + signal);
+    clearInterval(watch);
+    stopPulse();
+    session.pool.stop();
+    try {
+      listener.close();
+    } catch (error) {
+      log(unusable("Cannot remove the discovery file " + path, error).message);
+    }
+    void session.finish().then(async () => {
+      closeStorage();
+      if (!signal) {
+        lock.close();
+        exit(exitCode.failed);
+        return;
+      }
+      await record.close({
+        "whaleshark.outcome": "stopped",
+        "process.exit.signal": signal,
+      });
+      lock.close();
+      log("Stopped");
+      exit(exitCode.stopped);
+    });
+  }
+  return { stop };
+}
+
+async function openSession(
+  { path: realDataDir, identity }: DataDir,
+  socketPath: string,
   {
     migrations,
     handlers,
@@ -147,33 +269,25 @@ export async function start(
     freeSpace = diskSpace,
   }: ServerSetup,
   pendingSignal: () => StopSignal | undefined,
-  system?: DataDirSystem,
-): Promise<Running> {
-  const { path: realDataDir, identity } = await step("data_folder", () =>
-    prepareDataDir(dataDir, system),
-  );
+  onClose: (close: () => void) => void,
+): Promise<Session> {
   if (identity.kind === "windows") {
-    return step("lock", () => {
-      throw new ExitError(
-        exitCode.unusable,
-        `The native Windows server cannot yet acquire its one-instance lock for the data folder ${realDataDir}`,
-      );
-    });
+    throw new ExitError(
+      exitCode.unusable,
+      `The native Windows server cannot yet verify private storage in the data folder ${realDataDir}`,
+    );
   }
   const { uid } = identity;
-  const socketPath = join(realDataDir, socketFileName);
-  checkSocketPathLength(socketPath);
-  const lock = await step("lock", () => acquireLock(uid, realDataDir));
   record.useFolder({ dataDir: realDataDir, uid, log });
   const stopRequested = () => pendingSignal() !== undefined;
   const storage = await step("database", () =>
     openStorage({ dataDir: realDataDir, uid, migrations, stopRequested }),
   );
   const { db } = storage;
+  onClose(() => closeDatabase(db, storage.path));
   if (storage.stopped || (await stopSeen(stopRequested))) {
     log(`Stopping after ${pendingSignal() ?? "a signal"}, before listening`);
     closeDatabase(db, storage.path);
-    lock.close();
     log("Stopped");
     process.exit(exitCode.stopped);
   }
@@ -232,46 +346,12 @@ export async function start(
     },
   });
   const stopWatchingMachine = machine.watch(hostName.checkIntervalMs);
-  const listener = await step("socket", () => listen(socketPath, (socket) => pool.accept(socket)));
-  const stopPulse = startPulse();
-  log(`Listening on ${socketPath}`);
-
-  const isOurs = () => sameFile(socketIdentity(socketPath), listener.identity);
-  const watch = setInterval(() => {
-    let ours: boolean;
-    try {
-      ours = isOurs();
-    } catch (error) {
-      fail(error);
-    }
-    if (ours) return;
-    // Exit without closing the listener: closing it would unlink whatever is at the path now.
-    log(`The socket file ${socketPath} was removed or replaced, so the server stops`);
-    closeDatabase(db, storage.path);
-    exitWith(exitCode.failed);
-  }, socketCheckMs);
-
-  let stopping = false;
   return {
-    stop(signal) {
-      if (stopping) return;
-      stopping = true;
-      log(`Stopping after ${signal}`);
-      clearInterval(watch);
+    pool,
+    finish() {
       stopWatchingMachine();
-      stopPulse();
       const toolsStopped = tools.stop();
-      stopListener(listener, pool, socketPath, isOurs);
-      void finishWork([...stopWork, () => toolsStopped], clock).then(async () => {
-        closeDatabase(db, storage.path);
-        await record.close({
-          "whaleshark.outcome": "stopped",
-          "process.exit.signal": signal,
-        });
-        lock.close();
-        log("Stopped");
-        process.exit(exitCode.stopped);
-      });
+      return finishWork([...stopWork, () => toolsStopped], clock);
     },
   };
 }
@@ -311,19 +391,13 @@ function closeDatabase(db: DatabaseSync, path: string): void {
   }
 }
 
-function stopListener(
-  listener: Listener,
-  pool: ConnectionPool,
-  socketPath: string,
-  isOurs: () => boolean,
-): void {
+function stopListener(listener: Listener, socketPath: string, isOurs: () => boolean): void {
   let ours = false;
   try {
     ours = isOurs();
   } catch (error) {
     log(`Cannot check the socket file ${socketPath}: ${String(error)}`);
   }
-  pool.stop();
   if (!ours) {
     log(
       `The socket file ${socketPath} is no longer the one this server created, so it is left alone`,

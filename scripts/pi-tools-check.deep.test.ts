@@ -7,7 +7,6 @@ import { expect, test } from "vite-plus/test";
 import {
   start,
   stop,
-  socketPath,
   root,
   home,
   dataDir,
@@ -32,7 +31,7 @@ test("the person's tools check passes a working Pi with a chosen model and finds
   const store = join(root, "sessions");
   const server = await start("pi", { PI_CODING_AGENT_SESSION_DIR: store });
   const view = new CheckView("other/reason/v2");
-  const connection = await connectToServer(socketPath, view, "pi-tools");
+  const connection = await connectToServer(dataDir, view, "pi-tools");
   const { client } = connection;
   const lines: string[] = [];
   const { log, issued } = issuedLog();

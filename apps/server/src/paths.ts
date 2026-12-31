@@ -1,7 +1,10 @@
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { LocalSystem } from "../../../packages/local-server/src/local-server.ts";
+
+export type { LocalSystem };
 
 export const socketFileName = "server.sock";
 
@@ -42,5 +45,25 @@ export function socketPathFor(dataDir: string): string {
   } catch {
     real = dataDir;
   }
-  return join(real, socketFileName);
+  return join(real, process.platform === "win32" ? "server.pipe.json" : socketFileName);
+}
+
+/** Loads the transport only for a possible connection. The deadline uses performance.now() in milliseconds. */
+export async function connectForAttach(
+  dataDir: string,
+  until: number | undefined,
+  system?: LocalSystem,
+) {
+  if (
+    !system &&
+    process.platform !== "win32" &&
+    Buffer.byteLength(join(dataDir, socketFileName)) <= maxSocketPathBytes
+  ) {
+    statSync(dataDir);
+  }
+  const { connectLocalServer, localSystem } =
+    await import("../../../packages/local-server/src/local-server.ts");
+  return connectLocalServer(dataDir, system ?? localSystem(process.platform), {
+    timeoutMs: until === undefined ? undefined : until - performance.now(),
+  });
 }
