@@ -229,6 +229,52 @@ class PageFrameTest {
     }
 
     @Test
+    fun thePdfReaderLoadsOnlyItsBundledPageAndModulesAndAllowsPinchZoom() {
+        PageCalls.finishes = false
+        val reader = PdfReading { _, _, _ -> error("No document yet") }
+        val client = PdfClient(activity, reader) { error("No message yet") }
+        frame.loadPdf(client) { reason = it }
+        place(View.MeasureSpec.EXACTLY)
+        val view = frame.getChildAt(0) as WebView
+        assertTrue(view.settings.blockNetworkLoads)
+        assertFalse(view.settings.allowFileAccess)
+        assertFalse(view.settings.allowContentAccess)
+        assertFalse(view.settings.domStorageEnabled)
+        assertTrue(view.settings.builtInZoomControls)
+        assertFalse(view.isSaveEnabled)
+        assertEquals(client.address, shadowOf(view).lastLoadedUrl)
+        val assets =
+            listOf(
+                "reader.html",
+                "reader.js",
+                "pdf.min.mjs",
+                "pdf.worker.min.mjs",
+                "jbig2_nowasm_fallback.js",
+                "openjpeg_nowasm_fallback.js",
+                "90ms-RKSJ-H.bcmap",
+                "Adobe-Japan1-UCS2.bcmap",
+                "UniGB-UTF16-H.bcmap",
+                "UniKS-UTF16-H.bcmap",
+            )
+        for (name in assets) {
+            val response =
+                view.request(
+                    client.address.substringBeforeLast('/') + "/" + name,
+                    name == "reader.html",
+                )
+            assertTrue(response!!.data.use { it.read() >= 0 })
+            if (name.endsWith(".bcmap")) assertEquals("application/octet-stream", response.mimeType)
+            if (name.endsWith(".js")) assertEquals("text/javascript", response.mimeType)
+        }
+        assertNull(view.request("https://example.org/90ms-RKSJ-H.bcmap", false)!!.data)
+        assertNull(view.request("https://pdf.invalid/other/90ms-RKSJ-H.bcmap", false)!!.data)
+        assertNull(view.request("https://example.org/reader.js", false)!!.data)
+        assertNull(view.request("file:///report.pdf")!!.data)
+        frame.release()
+        assertTrue(shadowOf(view).wasDestroyCalled())
+    }
+
+    @Test
     fun settingsAndClientsAreInPlaceBeforeLoading() {
         val view = load { RecordingView(it) { view -> checkSettings(view) } }!!
         assertNotNull(shadowOf(view).lastLoadedUrl)

@@ -591,6 +591,26 @@ A large file shows its beginning and says how large it is. **Load all** loads th
 stop and go on with later. On mobile data the phone says so first, with the amount. On the web and
 desktop, Ctrl+End (Cmd+Down on a Mac) goes to the last line.
 
+## Read a PDF
+
+Choose a PDF in **Files**, follow a file name or link in an answer, or open a PDF on a message you
+sent earlier. An attachment opens the copy you sent, even if the session folder has a file with the
+same name. On desktop and web, choose **Open in Files** in a linked file’s dialog to move it to
+the side pane. Close the dialog or go Back on the phone to return to the message.
+
+Scroll through the pages or use the arrows beside the page count. On the phone, pinch to zoom.
+On desktop and web, use **Zoom in** or **Zoom out** and press the percentage to fit the width again.
+
+On desktop and web, click in the PDF and press Ctrl+F (Cmd+F on a Mac). Type a few words to
+search all pages, even ones you haven’t seen yet. Enter goes to the next match and Shift+Enter
+goes to the previous one. Both wrap around. Escape closes the search. A scanned picture of text
+needs a text layer for search to find words.
+
+If the PDF needs a password, enter it and choose **Unlock**. The password stays on this device
+and you’ll need it again when you reopen the file. **Save** gives you the original PDF, still
+protected if it needed a password. You can save even if the file won’t open. If it changed while
+you were reading, choose **Reload** to open the new copy.
+
 ## Commit, push and open a pull request
 
 If the folder has no remote, press **Put on GitHub** and choose an owner and a name. The repository is private unless you choose **Public**, which lets everyone read all the files and their history.

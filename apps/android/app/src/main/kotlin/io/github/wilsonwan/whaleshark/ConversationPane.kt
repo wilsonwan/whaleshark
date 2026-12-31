@@ -649,6 +649,11 @@ private fun rememberSessionFolder(
                 Unit
             }
                 .takeIf { opensFiles },
+            { upload: PdfUpload ->
+                toPage?.invoke(upload.route)
+                Unit
+            }
+                .takeIf { opensFiles },
         )
     }
 }

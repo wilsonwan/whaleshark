@@ -65,6 +65,13 @@ test("a notice written by hand fails once its package changes, has a licence of 
   expect(() => packageEntry(own, [], notices)).toThrow("not needed");
 });
 
+test("the PDF reader includes the character map and image decoder notices", () => {
+  const { text } = packageEntry("apps/web/node_modules/pdfjs-dist", []);
+  expect(text).toContain("Adobe Systems Incorporated");
+  expect(text).toContain("The PDFium Authors");
+  expect(text).toContain("Universite catholique de Louvain");
+});
+
 test("matching the start of a grammar version range does not replace a licence review", () => {
   const langs = put("node_modules/@shikijs/langs", {
     version: "5.0.0",

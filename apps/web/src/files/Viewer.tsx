@@ -1,5 +1,5 @@
 import { mediaTypeFor } from "@whaleshark/protocol";
-import { MediaFile } from "../sessions";
+import { MediaFile, useConnection } from "../sessions";
 import { Clock } from "lucide-react";
 import { Copy } from "lucide-react";
 import {
@@ -26,6 +26,8 @@ import { readingArea } from "./reading-area";
 import { Shown, useFileView } from "./Shown";
 import { FileText } from "./FileText";
 import type { FilesStore } from "./store";
+import { Pdf } from "./PdfReader";
+import { isPdf, pdfConnection } from "./pdf";
 import { LoadBar } from "./LoadBar";
 import { boxHeight, endsEarly, placeAfter, placeOf } from "./scrolling";
 import { UpdateAfter } from "../connection";
@@ -222,7 +224,9 @@ export function Viewer({
   const [isEndInSight, setEndInSight] = useState(false);
   const { control, shown } = useFileView(file, store, !inDialog);
   const contents = useCopyContents(file, store);
-  const isLines = file.kind === "text" && file.version !== undefined && !shown;
+  const connection = useConnection();
+  const pdf = isPdf(file.path) && file.version !== undefined && pdfConnection(connection);
+  const isLines = !pdf && file.kind === "text" && file.version !== undefined && !shown;
   const hasBar = isLines && !file.fitsInMemory;
   const isOldPage = shown === "html" && file.changed;
   useLayoutEffect(() => {
@@ -334,7 +338,7 @@ export function Viewer({
           icon={<Copy />}
           onClick={() => void copy()}
         />
-        {contents.button}
+        {!pdf && contents.button}
       </div>
       <div role="status" className="px-2">
         {file.loading && file.rest !== "loading" ? (
@@ -356,7 +360,17 @@ export function Viewer({
           <p>Line {file.awaited.toLocaleString("en-GB")} is not loaded yet.</p>
         ) : null}
       </div>
-      {file.version !== undefined && mediaTypeFor(file.path) ? (
+      {pdf ? (
+        file.changed ? null : (
+          <Pdf
+            source={{ session, path: file.path }}
+            name={file.path.split("/").at(-1)!}
+            version={file.version}
+            reload={() => store.reload()}
+            connection={pdf}
+          />
+        )
+      ) : file.version !== undefined && mediaTypeFor(file.path) ? (
         <div className="min-h-0 overflow-auto p-2">
           <MediaFile
             session={session}

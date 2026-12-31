@@ -8,6 +8,7 @@ interface PackageNotice {
   version?: string;
   /** The file in `texts`, for a package that ships no licence file. */
   text?: string;
+  inside?: readonly string[];
   /** For a package whose own licence field names none. */
   licence?: string;
   terms?: string;
@@ -21,6 +22,15 @@ const packageNotices: Readonly<Record<string, PackageNotice>> = {
   "@lobehub/icons-static-svg": { version: "1.107.0", text: "lobehub-icons.txt" },
   "@xterm/addon-serialize": { version: "0.14.0", text: "xterm.txt" },
   "@xterm/headless": { version: "6.0.0", text: "xterm.txt" },
+  "pdfjs-dist": {
+    inside: [
+      "cmaps/LICENSE",
+      "wasm/LICENSE_JBIG2",
+      "wasm/LICENSE_PDFJS_JBIG2",
+      "wasm/LICENSE_OPENJPEG",
+      "wasm/LICENSE_PDFJS_OPENJPEG",
+    ],
+  },
   "onnxruntime-common": { version: "1.31.1", text: "onnx-runtime.txt" },
   "onnxruntime-node": { version: "1.31.1", text: "onnx-runtime.txt" },
   ssh2: { licence: "MIT" },
@@ -83,6 +93,8 @@ export function packageEntry(
       throw new Error(`The licence text of ${name} is for ${notice.version}, not ${version}`);
     text = licenceText(notice.text);
   }
+  for (const file of notice.inside ?? [])
+    text += "\n\n" + tidy(readFileSync(join(folder, file), "utf8"));
   if (notice.terms !== undefined && !text.includes(notice.terms))
     throw new Error(`The licence of ${name} does not name ${notice.terms}`);
   const source = repositoryAddress(repository);

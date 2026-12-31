@@ -14,6 +14,7 @@ overrides:
   "app-builder-lib>plist": "5.2.2"
   "semver@>=7.0.0 <7.8.6": "7.8.6"
   "@anthropic-ai/claude-agent-sdk-*:optional": "-"
+  "pdfjs-dist>@napi-rs/canvas": "-"
 allowBuilds:
   cpu-features: false
   electron: true

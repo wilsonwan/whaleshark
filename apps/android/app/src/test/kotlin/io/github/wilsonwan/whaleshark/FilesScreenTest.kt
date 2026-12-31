@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -13,6 +14,7 @@ import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -194,6 +196,165 @@ class FilesScreenTest : ShellFixture() {
         compose
             .onNode(hasTestTag("excerpt-0") and hasAnyAncestor(hasTestTag("side-chat")))
             .assertTextEquals("Walk.md:2 · River")
+    }
+
+    @Test
+    fun anOlderConnectionLeavesThePdfNoticeAndMakesNoMediaRequests() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf(FILE_VIEWS)
+        fake.files.list = { fake.files.listing("", listOf("lake.pdf")) }
+        fake.files.read = { fake.files.page(null, kind = "binary") }
+        openList(fake)
+        enter()
+        tap("entry-0")
+        repeat(4) { settle() }
+        compose.onNodeWithText("Binary file").assertExists()
+        tag("pdf-save").assertDoesNotExist()
+        assertTrue(fake.params("media.read").isEmpty())
+    }
+
+    @Test
+    fun pdfInFilesUnlocksOnThePhoneSavesAndGoesBackToTheFolder() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.mediaReplies()
+        fake.files.list = { fake.files.listing("", listOf("lake.PDF")) }
+        fake.files.read = { fake.files.page(null, kind = "binary", size = 3) }
+        openList(fake)
+        var tries = 0
+        shell.machines.value!!.single().sessions!!.pdfSurface = { reader ->
+            LaunchedEffect(reader) {
+                reader.post = { message ->
+                    if (message.startsWith("unlock:")) {
+                        tries++
+                        backgroundScope.launch {
+                            if (tries == 1) reader.receive("wrong")
+                            else {
+                                reader.receive("pages:500")
+                                reader.receive("visible:1:1")
+                                reader.receive("ready")
+                            }
+                        }
+                    }
+                    if (message == "go:2") backgroundScope.launch { reader.receive("visible:2:2") }
+                }
+                reader.receive("password")
+            }
+        }
+        enter()
+        tap("entry-0")
+        repeat(5) { settle() }
+        val request = fake.params("media.read").single()
+        assertEquals(JsonPrimitive("v"), request["version"])
+        assertEquals(JsonPrimitive("lake.PDF"), request.getValue("source").jsonObject["path"])
+        tag("pdf-save").assertIsEnabled()
+        val password = tag("pdf-password")
+        assertTrue(password.fetchSemanticsNode().config.contains(SemanticsProperties.Password))
+        password.performTextInput("wrong-secret")
+        password.performImeAction()
+        repeat(3) { settle() }
+        compose.onNodeWithText("Incorrect password. Try again.").assertExists()
+        password.assertIsFocused()
+        password.performTextInput("right-secret")
+        tap("pdf-unlock")
+        repeat(3) { settle() }
+        assertFalse(fake.calls.toString().contains("-secret"))
+        tag("pdf-count").assertTextEquals("1 / 500")
+        tag("pdf-previous").assertIsNotEnabled()
+        tap("pdf-next")
+        repeat(3) { settle() }
+        tag("pdf-count").assertTextEquals("2 / 500")
+        tap("pdf-save")
+        val save = shadowOf(compose.activity).nextStartedActivityForResult
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, save.intent.action)
+        assertEquals("lake.PDF", save.intent.getStringExtra(Intent.EXTRA_TITLE))
+        val place = Uri.parse("content://files.example/lake")
+        val written = ByteArrayOutputStream()
+        shadowOf(compose.activity.contentResolver).registerOutputStream(place, written)
+        compose.runOnUiThread {
+            compose.activity.activityResultRegistry.dispatchResult(
+                save.requestCode,
+                Activity.RESULT_OK,
+                Intent().setData(place),
+            )
+        }
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            written.size() == 3
+        }
+        assertEquals("abc", written.toString())
+        tap("back")
+        settle()
+        tag("entry-0").assertExists()
+    }
+
+    @Test
+    fun anEarlierAttachmentOpensByIdAndAnAnswerOpensTheSessionCopy() = runTest {
+        val sent = buildJsonObject {
+            put("kind", "user")
+            put("id", "u1")
+            put("seq", 1)
+            put("rev", 1)
+            put("time", 1)
+            put("text", "Read this")
+            putJsonArray("attachments") {
+                addJsonObject {
+                    put("kind", "file")
+                    put("name", "lake.pdf")
+                    put("size", 3)
+                    put("id", "earlier")
+                    put("mediaType", JsonNull)
+                }
+            }
+        }
+        val answer = buildJsonObject {
+            put("kind", "agent")
+            put("id", "a2")
+            put("seq", 2)
+            put("rev", 2)
+            put("time", 2)
+            put("text", "See [the report](lake.pdf).")
+            put("author", "fake")
+            put("streaming", false)
+            put("model", JsonNull)
+        }
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.session("s1")),
+                mapOf("s1" to listOf(sent, answer)),
+            )
+        fake.mediaReplies()
+        fake.locatedFiles["lake.pdf"] = "lake.pdf"
+        fake.files.read = { fake.files.page(null, kind = "binary", size = 3) }
+        openList(fake)
+        shell.machines.value!!.single().sessions!!.pdfSurface = { reader ->
+            LaunchedEffect(reader) { reader.receive("broken") }
+        }
+        tap("session-s1")
+        waitForText("See the report.")
+        assertTrue(fake.params("media.read").isEmpty())
+        tap("open-pdf-earlier")
+        repeat(5) { settle() }
+        tag("pdf-upload").assertExists()
+        assertEquals(
+            JsonPrimitive("earlier"),
+            fake.params("media.read").single().getValue("source").jsonObject["attachment"],
+        )
+        tag("pdf-retry").assertExists()
+        tag("pdf-save").assertIsEnabled()
+        tap("back")
+        repeat(4) { settle() }
+        tag("open-pdf-earlier").assertExists()
+        compose.onNodeWithText("See the report.").performFirstLinkClick()
+        repeat(6) { settle() }
+        val file = fake.params("media.read").last().getValue("source").jsonObject
+        assertEquals(JsonPrimitive("s1"), file["session"])
+        assertEquals(JsonPrimitive("lake.pdf"), file["path"])
+        tap("back")
+        settle()
+        tag("open-pdf-earlier").assertExists()
     }
 
     @Test

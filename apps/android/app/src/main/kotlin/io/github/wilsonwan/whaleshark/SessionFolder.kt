@@ -18,6 +18,7 @@ internal class SessionFolder(
     val open: ((FilePlace) -> Unit)? = null,
     /** Opens a file of a thread over the chat of its project. */
     val openOf: ((ThreadFilePlace) -> Unit)? = null,
+    val openPdf: ((PdfUpload) -> Unit)? = null,
 ) {
     fun shown(path: String) = pathInside(path, this.path)
 

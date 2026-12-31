@@ -407,6 +407,20 @@ abstract class BundleGuides : DefaultTask() {
     }
 }
 
+abstract class BundlePdf : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val modules: ConfigurableFileCollection
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun bundle() {
+        val folder = outputDirectory.dir("pdf").get().asFile
+        folder.mkdirs()
+        modules.forEach { it.copyTo(folder.resolve(it.name), overwrite = true) }
+    }
+}
+
 abstract class GenerateLicences : DefaultTask() {
     /** A JSON object for each library: its id and the notices in it. */
     @get:Input abstract val libraries: ListProperty<String>
@@ -518,6 +532,18 @@ val releaseLibraries = provider {
 }
 
 androidComponents.onVariants { variant ->
+    val pdf =
+        tasks.register<BundlePdf>("bundle${variant.name.replaceFirstChar(Char::uppercase)}Pdf") {
+            val library = repository.dir("apps/web/node_modules/pdfjs-dist")
+            modules.from(
+                library.file("legacy/build/pdf.min.mjs"),
+                library.file("legacy/build/pdf.worker.min.mjs"),
+                library.file("wasm/jbig2_nowasm_fallback.js"),
+                library.file("wasm/openjpeg_nowasm_fallback.js"),
+                library.dir("cmaps").asFileTree.matching { include("*.bcmap") },
+            )
+        }
+    variant.sources.assets?.addGeneratedSourceDirectory(pdf, BundlePdf::outputDirectory)
     val guides =
         tasks.register<BundleGuides>(
             "bundle${variant.name.replaceFirstChar(Char::uppercase)}Guides"
