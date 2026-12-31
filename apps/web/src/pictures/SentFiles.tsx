@@ -22,7 +22,7 @@ const alone = {
 export function SentFiles({ item, files }: { item: string; files: readonly Attachment[] }) {
   const session = useContext(PicturesSession);
   const [open, setOpen] = useState<number | null>(null);
-  if (session === null) return <AttachmentChips sent chips={uploaded(files)} />;
+  if (session === null) return <AttachmentChips chips={uploaded(files)} />;
   const sent = files.filter((file) => file.kind === "image");
   const others = files.filter((file) => file.kind !== "image");
   const pictures = sent.map(({ id, name }) => ({ session, kind: "sent" as const, item, id, name }));
