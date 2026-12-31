@@ -153,7 +153,7 @@ export async function start(
 ): Promise<Running> {
   const folder = await step("data_folder", () => prepareDataDir(dataDir, system));
   return serve(folder, local, (path, onClose) =>
-    openSession(folder, path, setup, pendingSignal, onClose),
+    openSession(folder, local, path, setup, pendingSignal, onClose),
   );
 }
 
@@ -262,6 +262,7 @@ export async function serve(
 
 async function openSession(
   { path: realDataDir, identity }: DataDir,
+  system: LocalSystem,
   socketPath: string,
   {
     migrations,
