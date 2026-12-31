@@ -4,7 +4,7 @@ import { hubDevicesFeature } from "./hub-devices.ts";
 import { phoneSignOutFeature } from "./phones.ts";
 import { moveSettingsFeature, moveHistoryFeature, sessionMoveFeature } from "./session-move.ts";
 import { webhooksFeature, webhookDeliveriesFeature } from "./webhooks.ts";
-import { computerUseFeature } from "./computer-use.ts";
+import { computerUseFeature, computerProcessesFeature } from "./computer-use.ts";
 import { mediaFeature } from "./media.ts";
 import { otherComputersFeature } from "./computers.ts";
 import { forgeSignInFeature, forgeToolFeature } from "./forge-sign-in.ts";
@@ -356,6 +356,7 @@ export const supportedFeatures: readonly string[] = [
   startAnewFeature,
   restartAgentFeature,
   computerUseFeature,
+  computerProcessesFeature,
   agentUpdatesFeature,
   customAcpFeature,
   acpDetailsFeature,
@@ -788,6 +789,7 @@ export const serverFeatures: readonly string[] = [
   startAnewFeature,
   restartAgentFeature,
   computerUseFeature,
+  computerProcessesFeature,
   agentUpdatesFeature,
   archiveAfterMergeFeature,
   resetIdFeature,

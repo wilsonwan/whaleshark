@@ -18,6 +18,7 @@ import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.CLI_CONVERSATIONS
 import io.github.wilsonwan.whaleshark.protocol.COMMAND_PAGES
+import io.github.wilsonwan.whaleshark.protocol.COMPUTER_PROCESSES
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_USE
 import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.CUSTOM_ACP
@@ -272,6 +273,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         START_ANEW,
         RESTART_AGENT,
         COMPUTER_USE,
+        COMPUTER_PROCESSES,
         AGENT_UPDATES,
         CUSTOM_ACP,
         "acp-details",

@@ -7329,6 +7329,36 @@ const deviceExamples = {
 };
 const recordTrace = "4bf92f3577b34da6a3ce929d0e0e4736";
 const recordExamples = {
+  "computer.processes": {
+    params: [{}],
+    result: [
+      {
+        sampledAt: 1782000012000,
+        speedLimit: 90,
+        processes: [
+          { id: "srv:1", pid: 20, name: "Whaleshark", kind: "server" },
+          {
+            id: "task:2",
+            parent: "srv:1",
+            pid: 23,
+            name: "builder",
+            kind: "agent",
+            session: sessionId,
+            processor: 142,
+            cpuMs: 8423,
+            bytes: 525000,
+            readBytes: 4096,
+            writtenBytes: 0,
+            stopToken: "sample-ticket",
+          },
+        ],
+      },
+    ],
+  },
+  "computer.stopProcess": {
+    params: [{ session: sessionId, stopToken: "sample-ticket", action: "interrupt" }],
+    result: [{}],
+  },
   "computer.use": {
     params: [{}],
     result: [
@@ -8425,6 +8455,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("record.add", 9460, recordExamples["record.add"].params),
     ...requests("record.export", 9465, recordExamples["record.export"].params),
     ...requests("computer.use", 39480, recordExamples["computer.use"].params),
+    ...requests("computer.stopProcess", 39482, recordExamples["computer.stopProcess"].params),
+    ...requests("computer.processes", 39481, recordExamples["computer.processes"].params),
     ...requests("record.report", 9480, recordExamples["record.report"].params),
     ...requests("record.receiver", 31220, recordExamples["record.receiver"].params),
     ...requests("record.setReceiver", 31223, recordExamples["record.setReceiver"].params),
@@ -8662,6 +8694,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(9460, recordExamples["record.add"].result),
     ...replies(9465, recordExamples["record.export"].result),
     ...replies(39480, recordExamples["computer.use"].result),
+    ...replies(39482, recordExamples["computer.stopProcess"].result),
+    ...replies(39481, recordExamples["computer.processes"].result),
     ...replies(9480, recordExamples["record.report"].result),
     ...replies(31220, recordExamples["record.receiver"].result),
     ...replies(31223, recordExamples["record.setReceiver"].result),

@@ -922,6 +922,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     ...args: [...T, agent: string, name: string, value: string | null, replace?: string]
   ) => Promise<Outcome<void | "replaced">>;
 
+  computerProcesses: (...args: T) => Promise<Outcome<Result<"computer.processes">>>;
+  stopProcess: (...args: [...T, params: Params<"computer.stopProcess">]) => Promise<Outcome<void>>;
   computerUse: (...args: T) => Promise<Outcome<Result<"computer.use">>>;
   /** What was slow or failed on the server's computer, and where the time went. */
   diagnostics: (

@@ -2562,6 +2562,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       answers: () => state.settings?.usageSources,
       ownName: (agent) => details?.[agent]?.name,
     }),
+    computerProcesses: async () => ok({ sampledAt: Date.now(), processes: [] }),
+    stopProcess: async () => failed("There is no server running here."),
     computerUse: () =>
       Promise.resolve(ok({ lowDisk: false, lowMemory: false, sessions: [], other: {} })),
     diagnostics: ({ range }) =>

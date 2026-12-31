@@ -1,4 +1,6 @@
-import { readFile, readdir } from "node:fs/promises";
+import type { PortLaunch, PortLaunches } from "./port-launches.ts";
+import { basename } from "node:path";
+import { readFile, readdir, readlink, stat as fileInfo } from "node:fs/promises";
 import { cpus, freemem, totalmem } from "node:os";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -17,6 +19,11 @@ export function space(total: number, free: number): Space | undefined {
 }
 
 interface Program {
+  name?: string;
+  readBytes?: number;
+  writtenBytes?: number;
+  launch?: PortLaunch;
+  owned?: boolean;
   parent: number;
   start: number;
   ticks: number;
@@ -28,6 +35,9 @@ export interface Counters {
   memory: ReturnType<typeof space>;
   processes: Map<number, Program> | undefined;
   unitsPerMs?: number;
+  ticksPerSecond?: number;
+  monitor?: number;
+  speedLimit?: number;
   /** Time of the reading in the same units and epoch as process start times. */
   sampleStart?: number | undefined;
 }
@@ -67,10 +77,65 @@ async function linuxUnits() {
   return { page: value(6), hz: value(17) };
 }
 
+async function speedLimit() {
+  const base = "/sys/devices/system/cpu/cpu0/cpufreq/";
+  const [limit, maximum] = await Promise.all(
+    ["scaling_max_freq", "cpuinfo_max_freq"].map(async (file) =>
+      Number(await contents(base + file)),
+    ),
+  );
+  return limit && maximum && limit > 0 && maximum > 0
+    ? Math.round((100 * limit) / maximum)
+    : undefined;
+}
+
+async function linuxDetails(processes: Map<number, Program>, owners: Map<number | string, string>) {
+  const pending: number[] = [];
+  for (const [pid, row] of processes) {
+    let ancestor: Program | undefined = row;
+    let id = pid;
+    for (let depth = 0; ancestor && depth < 128 && ancestor.start <= row.start; depth++) {
+      if (ancestor.launch || owners.has(id) || pid === process.pid) {
+        pending.push(pid);
+        break;
+      }
+      if (ancestor.parent <= 1 || ancestor.parent === process.pid) break;
+      id = ancestor.parent;
+      ancestor = processes.get(id);
+    }
+  }
+  async function collect() {
+    for (let pid = pending.pop(); pid !== undefined; pid = pending.pop()) {
+      const row = processes.get(pid)!;
+      const dir = "/proc/" + pid;
+      const [exe, io, uid] = await Promise.all([
+        readlink(dir + "/exe").catch(() => ""),
+        contents(dir + "/io"),
+        fileInfo(dir)
+          .then((info) => info.uid)
+          .catch(() => undefined),
+      ]);
+      const check = linuxProgram(await contents(dir + "/stat"), undefined);
+      if (check?.start !== row.start) {
+        processes.delete(pid);
+        continue;
+      }
+      row.owned = uid !== undefined && uid === process.getuid?.();
+      row.name = basename(exe);
+      const read = Number(/^read_bytes:\s+(\d+)/m.exec(io)?.[1]);
+      const written = Number(/^write_bytes:\s+(\d+)/m.exec(io)?.[1]);
+      if (Number.isSafeInteger(read)) row.readBytes = read;
+      if (Number.isSafeInteger(written)) row.writtenBytes = written;
+    }
+  }
+  await Promise.all(Array.from({ length: 12 }, collect));
+}
+
 async function linuxCounters(
   includeProcesses: boolean,
   owners: Map<number | string, string>,
   previous: Counters | undefined,
+  launches?: PortLaunches,
 ): Promise<Counters> {
   const [{ page, hz }, uptime, stat, mem, names] = await Promise.all([
     linuxUnits(),
@@ -91,10 +156,21 @@ async function linuxCounters(
   const pids = (names ?? []).filter((name) => /^\d+$/.test(name));
   async function collect() {
     for (let pid = pids.pop(); pid !== undefined; pid = pids.pop()) {
-      const row = linuxProgram(await contents("/proc/" + pid + "/stat"), page);
+      const statLine = await contents("/proc/" + pid + "/stat");
+      const row = linuxProgram(statLine, page);
       if (!row) continue;
       const id = Number(pid);
       processes.set(id, row);
+      if (launches) {
+        if (statLine[statLine.lastIndexOf(")") + 2] === "Z") {
+          processes.delete(id);
+          continue;
+        }
+        const dir = "/proc/" + pid;
+        const launch = launches.identify(await contents(dir + "/environ"));
+        if (launch) row.launch = launch;
+        continue;
+      }
       const before = previous?.processes?.get(id);
       if (
         !markers ||
@@ -114,7 +190,10 @@ async function linuxCounters(
     }
   }
   await Promise.all(Array.from({ length: 12 }, collect));
+  if (launches) await linuxDetails(processes, owners);
   return {
+    ticksPerSecond: hz,
+    speedLimit: launches ? await speedLimit() : undefined,
     sampleStart: hz && Number.parseFloat(uptime) * hz,
     cpu: times.length >= 4 && total > 0 && idle >= 0 ? { total, idle } : undefined,
     memory,
@@ -125,7 +204,8 @@ async function linuxCounters(
 export function windowsPrograms(text: string) {
   const processes = new Map<number, Program>();
   for (const line of text.split(/\r?\n/)) {
-    const fields = line.split(",");
+    const [data, name, read, written] = line.split("|");
+    const fields = data!.split(",");
     if (fields.length !== 5 || !fields.every((value) => /^\d+$/.test(value))) continue;
     const [pid, parent, start, ticks, bytes] = fields.map(Number) as [
       number,
@@ -134,15 +214,21 @@ export function windowsPrograms(text: string) {
       number,
       number,
     ];
-    processes.set(pid, { parent, start, ticks, bytes });
+    const row: Program = { parent, start, ticks, bytes };
+    if (name) row.name = name;
+    if (read && /^\d+$/.test(read) && Number.isSafeInteger(Number(read)))
+      row.readBytes = Number(read);
+    if (written && /^\d+$/.test(written) && Number.isSafeInteger(Number(written)))
+      row.writtenBytes = Number(written);
+    processes.set(pid, row);
   }
   return processes.size ? processes : undefined;
 }
 
 const script = `while ($null -ne [Console]::ReadLine()) {
-Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,KernelModeTime,UserModeTime,WorkingSetSize | ForEach-Object {
+Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,KernelModeTime,UserModeTime,WorkingSetSize,Name,ReadTransferCount,WriteTransferCount | ForEach-Object {
  if ($_.CreationDate -and $null -ne $_.KernelModeTime -and $null -ne $_.UserModeTime) {
- "$($_.ProcessId),$($_.ParentProcessId),$(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()),$($_.KernelModeTime + $_.UserModeTime),$($_.WorkingSetSize)"
+ "$($_.ProcessId),$($_.ParentProcessId),$(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()),$($_.KernelModeTime + $_.UserModeTime),$($_.WorkingSetSize)|$($_.Name)|$($_.ReadTransferCount)|$($_.WriteTransferCount)"
  }
  }
  [Console]::WriteLine("end")
@@ -172,7 +258,7 @@ function windowsReader(system: Programs) {
     const lines = createInterface({ input: child.stdout });
     return { child, lines };
   }
-  return () =>
+  const read = () =>
     new Promise<string>((resolve) => {
       clearTimeout(idle);
       const active = (worker ??= start());
@@ -207,6 +293,7 @@ function windowsReader(system: Programs) {
       lines.once("close", stop);
       child.stdin.write("read\n");
     });
+  return { read, pid: () => worker?.child.pid };
 }
 
 async function windowsCounters(read?: () => Promise<string>): Promise<Counters> {
@@ -221,19 +308,24 @@ async function windowsCounters(read?: () => Promise<string>): Promise<Counters> 
     sampleStart: Date.now(),
     cpu: total > 0 ? { total, idle } : undefined,
     unitsPerMs: cores.length * 10000,
+    ticksPerSecond: 10000000,
     memory: space(totalmem(), freemem()),
     processes: read ? windowsPrograms(await read()) : new Map(),
   };
 }
 
-export function counterReader(system = programs) {
+export function counterReader(system = programs, launches?: PortLaunches) {
   const read = windowsReader(system);
   return async (
     includeProcesses: boolean,
     owners: Map<number | string, string>,
     previous: Counters | undefined,
   ) => {
-    if (system.windows) return windowsCounters(includeProcesses ? read : undefined);
-    return linuxCounters(includeProcesses, owners, previous);
+    if (system.windows) {
+      const result: Counters = await windowsCounters(includeProcesses ? read.read : undefined);
+      if (launches) result.monitor = read.pid();
+      return result;
+    }
+    return linuxCounters(includeProcesses, owners, previous, launches);
   };
 }

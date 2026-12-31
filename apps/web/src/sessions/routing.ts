@@ -378,6 +378,23 @@ export function routed(
             })
           : reply;
       }),
+    computerProcesses: (machine) =>
+      call(machine, async (source, { translate }) => {
+        const reply = await source.computerProcesses();
+        return reply.ok
+          ? ok({
+              ...reply.value,
+              processes: reply.value.processes.map((row) =>
+                row.session ? { ...row, session: translate.key(row.session) } : row,
+              ),
+            })
+          : reply;
+      }),
+    stopProcess: (machine, params) => {
+      const key = splitId(params.session);
+      if (!key || key.machine !== machine) return Promise.resolve(failed(missingMachine));
+      return call(machine, (source) => source.stopProcess({ ...params, session: key.id }));
+    },
     computerUse: (machine) =>
       call(machine, async (source, { translate }) => {
         const reply = await source.computerUse();
@@ -554,6 +571,8 @@ export function bind(source: Explicit, machine: string): SessionSource {
     ...source,
     cleanupPlan: (signal) => source.cleanupPlan(machine, signal),
     cleanUp: (selection) => source.cleanUp(machine, selection),
+    computerProcesses: () => source.computerProcesses(machine),
+    stopProcess: (params) => source.stopProcess(machine, params),
     computerUse: () => source.computerUse(machine),
     diagnostics: (params) => source.diagnostics(machine, params),
     exportRecord: (hours) => source.exportRecord(machine, hours),

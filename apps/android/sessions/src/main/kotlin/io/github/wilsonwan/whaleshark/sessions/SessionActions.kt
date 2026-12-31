@@ -50,6 +50,7 @@ import io.github.wilsonwan.whaleshark.protocol.cancelWorktreeSetup as cancelSetu
 import io.github.wilsonwan.whaleshark.protocol.changeSettings as settingsCall
 import io.github.wilsonwan.whaleshark.protocol.checkTitleApi
 import io.github.wilsonwan.whaleshark.protocol.compactSession
+import io.github.wilsonwan.whaleshark.protocol.computerProcesses
 import io.github.wilsonwan.whaleshark.protocol.computerUse
 import io.github.wilsonwan.whaleshark.protocol.diagnosticsReport
 import io.github.wilsonwan.whaleshark.protocol.editQueuedMessage
@@ -112,6 +113,7 @@ import io.github.wilsonwan.whaleshark.protocol.spendReset as resetCall
 import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopBackground as backgroundStop
 import io.github.wilsonwan.whaleshark.protocol.stopPort as portStop
+import io.github.wilsonwan.whaleshark.protocol.stopProcess as processStop
 import io.github.wilsonwan.whaleshark.protocol.stopSession
 import io.github.wilsonwan.whaleshark.protocol.stopSubagent as subagentStop
 import io.github.wilsonwan.whaleshark.protocol.suggestName
@@ -483,6 +485,14 @@ class SessionActions(
             kotlinx.coroutines.withTimeoutOrNull(120.seconds) {
                 client.call(resetCall(agent, accountKey, resetId, handle), writeOn = connection)
             } ?: Failure("The reset answer was lost.", replyLost = true)
+        }
+
+    suspend fun readProcesses(connection: Connected) =
+        withContext(dispatcher) { client.call(computerProcesses(), writeOn = connection) }
+
+    suspend fun stopProcess(connection: Connected, session: String, token: String, action: String) =
+        withContext(dispatcher) {
+            client.call(processStop(session, token, action), writeOn = connection)
         }
 
     suspend fun readComputerUse(connection: Connected) =

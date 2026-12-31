@@ -7,6 +7,7 @@ import {
   addProject,
   createTerminal,
   attach,
+  input,
 } from "./terminals/test-terminal-server.ts";
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -39,4 +40,65 @@ test("an agent, a terminal and a background job are accounted for on their own s
     [agent, session, jobSession].sort(),
   );
   for (const row of result.sessions) expect(row.bytes).toBeGreaterThan(0);
+});
+
+test("a live terminal child can be interrupted or separately forced only in its own session", async () => {
+  const server = await startTerminalServer({ SHELL: "/bin/sh" });
+  const client = await terminalClient();
+  const project = await addProject(client, folder);
+  const start = async () =>
+    (await client.client.call("sessions.start", { project, agent: "fake" })).session.id;
+  const session = await start();
+  const other = await start();
+  await client.client.call("sessions.send", { session: other, text: "slow" });
+  const agent = await firstAgentPid(server, other);
+  const terminal = await createTerminal(client, { session });
+  await client.client.call("terminals.attach", { terminal: terminal.id, transfer: 1 });
+  const rows = async () => (await client.client.call("computer.processes", {})).processes;
+  const stop = (stopToken: string, action: "interrupt" | "force", owner = session) =>
+    client.client.call("computer.stopProcess", { session: owner, stopToken, action });
+  for (const ignore of [false, true]) {
+    const label = ignore ? "ignoring" : "listening";
+    await input(
+      client,
+      terminal.id,
+      `/bin/sh -c 'trap "${ignore ? "" : "exit 0"}" INT; echo ${label}-$$; while :; do :; done'\n`,
+    );
+    await client.waitForText(1, label + "-");
+    await vi.waitFor(() => expect(client.text(1)).toMatch(new RegExp(label + "-[0-9]+")));
+    const pid = Number(new RegExp(label + "-([0-9]+)").exec(client.text(1))![1]);
+    const sample = await rows();
+    const child = sample.find((row) => row.pid === pid)!;
+    expect(child).toMatchObject({ session, kind: "child", stopToken: expect.any(String) });
+    expect(sample.find((row) => row.id === child.parent)).toMatchObject({
+      kind: "terminal",
+      session,
+    });
+    const main = sample.find((row) => row.kind === "server")!;
+    expect(main.stopToken).toBeUndefined();
+    expect(sample.find((row) => row.pid === agent)).toMatchObject({
+      kind: "agent",
+      session: other,
+      stopToken: expect.any(String),
+    });
+    expect(JSON.stringify(sample)).not.toContain(label + "-");
+    await expect
+      .poll(async () => (await rows()).find((row) => row.id === child.id)?.processor ?? 0, {
+        timeout: 5000,
+        interval: 200,
+      })
+      .toBeGreaterThan(0);
+    await expect(stop(String(main.pid), "force")).rejects.toThrow();
+    const token = child.stopToken!;
+    await expect(stop(token, "force", other)).rejects.toThrow();
+    if (ignore) {
+      await expect(stop(token, "interrupt")).rejects.toThrow(/still running/);
+      expect((await rows()).some((row) => row.id === child.id)).toBe(true);
+      await stop(token, "force");
+    } else await stop(token, "interrupt");
+    await expect(stop(token, "force")).rejects.toThrow();
+    const after = await rows();
+    expect(after.some((row) => row.id === child.id)).toBe(false);
+    expect(after.some((row) => row.session === other)).toBe(true);
+  }
 });

@@ -1,5 +1,6 @@
 import { statfs } from "node:fs/promises";
-import type { ComputerUse } from "@whaleshark/protocol";
+import type { PortLaunch } from "./port-launches.ts";
+import type { ComputerUse, ComputerProcess } from "@whaleshark/protocol";
 import { space, type Space, counterReader, type Counters } from "./computer-counters.ts";
 
 type Share = ComputerUse["other"];
@@ -144,4 +145,101 @@ export function computerReader(
     });
     return answer;
   };
+}
+
+export function processRows(
+  current: Counters,
+  previous: Counters | undefined,
+  elapsed: number,
+  agents: Map<number | string, string>,
+  shells: Map<number | string, string>,
+  ticket: (pid: number, start: number, name: string, launch: PortLaunch) => string | undefined,
+) {
+  const rows = new Map<number, ComputerProcess>();
+  const programs = current.processes;
+  if (!programs) return;
+  const hz = current.ticksPerSecond;
+  for (const [pid, p] of programs) {
+    if (pid <= 0) continue;
+    const server = pid === process.pid;
+    const monitor = pid === current.monitor;
+    const root = agents.get(pid) ?? shells.get(pid);
+    const launch = p.launch;
+    let session = root ?? launch?.session;
+    let ambiguous = agents.has(pid) && shells.has(pid);
+    let parent = p.parent;
+    const seen = new Set([pid]);
+    while (parent > 1 && !seen.has(parent) && seen.size < 128) {
+      seen.add(parent);
+      const ancestor = programs.get(parent);
+      if (!ancestor || ancestor.start > p.start || parent === process.pid) break;
+      const owner = agents.get(parent) ?? shells.get(parent) ?? ancestor.launch?.session;
+      if (owner) {
+        if (session && session !== owner) ambiguous = true;
+        if (launch && ancestor.launch && launch !== ancestor.launch) ambiguous = true;
+        session ??= owner;
+        break;
+      }
+      parent = ancestor.parent;
+    }
+    if (!server && !monitor && !session) continue;
+    if (server || monitor) session = undefined;
+    const id = pid + "-" + p.start;
+    const kind = server
+      ? "server"
+      : monitor
+        ? "monitor"
+        : agents.has(pid)
+          ? "agent"
+          : shells.has(pid)
+            ? "terminal"
+            : "child";
+    const name = server
+      ? "Whaleshark"
+      : p.name?.replace(/\p{C}/gu, "").slice(0, 80) || "Unknown program";
+    const cpuMs = hz ? Math.round((p.ticks * 1000) / hz) : undefined;
+    const before = previous?.processes?.get(pid);
+    const processor =
+      hz && before?.start === p.start && elapsed > 0 && elapsed <= 5000 && p.ticks >= before.ticks
+        ? Math.round(((p.ticks - before.ticks) * 100000) / (elapsed * hz))
+        : undefined;
+    const row: ComputerProcess = {
+      id,
+      pid,
+      name,
+      kind,
+      processor,
+      cpuMs,
+      bytes: p.bytes,
+      readBytes: p.readBytes,
+      writtenBytes: p.writtenBytes,
+    };
+    if (session) row.session = session;
+    if (
+      launch &&
+      launch.session === session &&
+      !ambiguous &&
+      p.owned &&
+      p.name &&
+      pid > 1 &&
+      (!root || launch.root === pid) &&
+      (!root || launch.source === kind)
+    ) {
+      const token = ticket(pid, p.start, p.name, launch);
+      if (token) row.stopToken = token;
+    }
+    rows.set(pid, row);
+  }
+  for (const row of rows.values()) {
+    const p = programs.get(row.pid)!;
+    const parent = rows.get(p.parent);
+    if (
+      parent &&
+      parent !== row &&
+      programs.get(parent.pid)!.start <= p.start &&
+      row.kind !== "server"
+    )
+      row.parent = parent.id;
+  }
+  return [...rows.values()];
 }

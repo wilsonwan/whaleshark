@@ -56,6 +56,7 @@ internal val announcedFeatures =
         "start-anew",
         "restart-agent",
         "computer-use",
+        "computer-processes",
         "agent-updates",
         "custom-acp",
         "acp-details",

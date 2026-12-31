@@ -1395,6 +1395,27 @@ test("computer use belongs to the requested computer even with the same session 
     value: { sessions: [{ session: key, bytes: 50 }] },
   });
   expect(localRead).not.toHaveBeenCalled();
+  const row = {
+    id: "7-10",
+    pid: 7,
+    kind: "child" as const,
+    name: "test",
+    session: raw,
+    stopToken: "ticket",
+  };
+  for (const part of parts)
+    part.computerProcesses = async () => ok({ sampledAt: 10, processes: [row] });
+  const localStop = vi.spyOn(parts[0]!, "stopProcess");
+  const stop = vi.spyOn(parts[1]!, "stopProcess").mockResolvedValue(ok(undefined));
+  const remote = source.forMachine(forgeId);
+  expect(await remote.computerProcesses()).toEqual(
+    ok({ sampledAt: 10, processes: [{ ...row, session: key }] }),
+  );
+  const request = { session: key, stopToken: "ticket", action: "interrupt" as const };
+  expect((await remote.stopProcess({ ...request, session: "local/" + raw })).ok).toBe(false);
+  expect(await remote.stopProcess(request)).toEqual(ok(undefined));
+  expect(stop).toHaveBeenCalledExactlyOnceWith({ ...request, session: raw });
+  expect(localStop).not.toHaveBeenCalled();
 });
 
 test("an older computer's branch cannot displace newer titles from another computer", async () => {

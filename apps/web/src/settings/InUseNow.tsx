@@ -1,8 +1,14 @@
+import { useState } from "react";
 import { ChevronRight } from "lucide-react";
-import { type ComputerUse } from "@whaleshark/protocol";
+import { computerProcessesFeature, type ComputerUse } from "@whaleshark/protocol";
+import { Processes } from "./Processes";
 import { formatSize } from "../dictation";
 import { useComputerReading, warningWords } from "../machines";
 import {
+  connectionId,
+  hasFeature,
+  ready,
+  useConnection,
   openSession,
   sessionTitle,
   useSessionReference,
@@ -28,7 +34,13 @@ function SessionName({ id }: { id: string }) {
   );
 }
 
-export function Reading({ reading }: { reading: ComputerUse }) {
+export function Reading({
+  reading,
+  show,
+}: {
+  reading: ComputerUse;
+  show?: (session: string) => void;
+}) {
   const { processor, memory, disk, sessions, other } = reading;
   const warning = warningWords(reading);
   const measures = [
@@ -77,7 +89,18 @@ export function Reading({ reading }: { reading: ComputerUse }) {
               <tr key={row.session}>
                 <td className="py-1 text-left [&>button]:max-w-full">
                   {row.session ? (
-                    <SessionName id={row.session} />
+                    <>
+                      <SessionName id={row.session} />
+                      {show && (
+                        <button
+                          type="button"
+                          className="text-muted hover:underline"
+                          onClick={() => show(row.session)}
+                        >
+                          View processes
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <span className="text-muted">Everything else</span>
                   )}
@@ -93,16 +116,36 @@ export function Reading({ reading }: { reading: ComputerUse }) {
   );
 }
 
-function Monitor() {
+function Monitor({ machine }: { machine: string }) {
+  const [filter, setFilter] = useState<{ session: string }>();
   const reading = useComputerReading(true);
-  return reading ? <Reading reading={reading} /> : null;
+  const connection = useConnection();
+  const processes = ready(connection) && hasFeature(connection, computerProcessesFeature);
+  return (
+    <>
+      {reading && (
+        <Reading
+          reading={reading}
+          show={processes ? (session) => setFilter({ session }) : undefined}
+        />
+      )}
+      {processes && (
+        <Processes
+          key={connectionId(connection)}
+          machine={machine}
+          filter={filter}
+          clear={() => setFilter(undefined)}
+        />
+      )}
+    </>
+  );
 }
 
 export function InUseNow({ machine }: { machine: string }) {
   const source = useSource();
   return (
     <SourceProvider source={source.forMachine?.(machine) ?? source}>
-      <Monitor />
+      <Monitor key={machine} machine={machine} />
     </SourceProvider>
   );
 }

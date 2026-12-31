@@ -99,6 +99,7 @@ import { join } from "node:path";
 import { Favicons } from "./favicons.ts";
 import { Images } from "./images.ts";
 import { counterReader } from "./computer-counters.ts";
+import { processHandlers } from "./computer-processes.ts";
 import { computerReader } from "./computer-use.ts";
 import { SessionServers } from "./session-ports.ts";
 import { gitTextRules } from "./git-text-rules.ts";
@@ -837,6 +838,12 @@ function serverHandlers(
   });
   let sideChats: SideChats | undefined;
   let folderFiles: FolderFiles | undefined;
+  function checkControl(session: string) {
+    sessions.check(session);
+    sessions.checkComputerMove(session);
+    if (sessions.isArchived(session))
+      throw new MethodError(errorCode.sessionArchived, "This session is archived.");
+  }
   const servers: SessionServers = new SessionServers({
     agents: join(parts.dataDir, agentRecordsFolder),
     enabled: () => settings.values.discoverSessionPorts !== false,
@@ -846,12 +853,7 @@ function serverHandlers(
     },
     background: (session) => sessions.backgroundCommands(session),
     controlPort: (port) => sessions.agentControlsPort(port),
-    checkControl(session) {
-      sessions.check(session);
-      sessions.checkComputerMove(session);
-      if (sessions.isArchived(session))
-        throw new MethodError(errorCode.sessionArchived, "This session is archived.");
-    },
+    checkControl,
   });
   const sessions: Sessions = new Sessions({
     agentLaunched: (session, pid, mark) => servers.launches.agent(session, pid, mark),
@@ -2447,6 +2449,14 @@ function serverHandlers(
           : params,
       ),
     "computer.use": readUse,
+    ...processHandlers({
+      agents: () => sessions.agentOwners(),
+      shells: () => terminals.sessionShells(),
+      launches: servers.launches,
+      checkControl,
+      read: counterReader(system, servers.launches),
+      windows,
+    }),
     "media.read": async ({ source, offset, length, version }) => {
       if ("session" in source)
         return files.media(source.session, source.path, offset, length, version);
