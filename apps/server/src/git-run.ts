@@ -1,9 +1,8 @@
 import { errorCode } from "@whaleshark/protocol";
-import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
-import { killProcessGroup } from "./agent-process.ts";
+import { startTree, type ProgramTree } from "./program-tree.ts";
 import {
   compareVersions,
   formatVersion,
@@ -459,21 +458,26 @@ function runGit(
       : command.clone
         ? { ...env, GIT_ALLOW_PROTOCOL: "https:ssh" }
         : env;
-    let start;
+    let tree: ProgramTree;
     try {
-      start = system.start("git", [...gitOptions, ...command.args], environment);
+      const start = system.start("git", [...gitOptions, ...command.args], environment);
+      tree = startTree(
+        system,
+        start,
+        {
+          cwd: command.cwd,
+          env: environment,
+          detached: true,
+          shell: false,
+          stdio: ["pipe", "pipe", "pipe"],
+        },
+        { onExit: "force" },
+      );
     } catch (error) {
       const missing = isSystemError(error) && error.code === "ENOENT";
       return reject(unavailable(missing ? missingGitMessage : osReason(error)));
     }
-    const child = spawn(start.command, start.args, {
-      cwd: command.cwd,
-      env: environment,
-      detached: true,
-      ...start.options,
-      shell: false,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const { child } = tree;
     let ending: "timeout" | "cut" | "overflow" | "unrecorded" | undefined;
     let done = false;
     const finish = (settle: () => void) => {
@@ -485,13 +489,23 @@ function runGit(
     const end = (reason: NonNullable<typeof ending>) => {
       if (ending !== undefined) return;
       ending = reason;
-      if (child.pid !== undefined) killProcessGroup(child.pid);
+      tree.force();
       child.stdout?.destroy();
       child.stderr?.destroy();
     };
     const onAbort = () => end("timeout");
-    child.once("error", () => {
-      if (child.pid === undefined) finish(() => reject(unavailable(missingGitMessage)));
+    let removed = false;
+    const remove = () => {
+      if (removed || child.pid === undefined) return;
+      removed = true;
+      processes?.remove(child.pid, tree);
+    };
+    child.once("error", (error) => {
+      if (child.pid === undefined || tree.windows) {
+        remove();
+        if (!ending)
+          finish(() => reject(unavailable(tree.windows ? osReason(error) : missingGitMessage)));
+      }
     });
     if (child.pid === undefined) return;
     const pid = child.pid;
@@ -526,7 +540,10 @@ function runGit(
       const stdout: AsyncIterable<Buffer> = child.stdout;
       for await (const data of stdout) {
         if (ending !== undefined) break;
-        keep(await filter(data));
+        const filtered = filter(data);
+        keep(
+          await (tree.windows ? untilAborted(Promise.resolve(filtered), signal, ended) : filtered),
+        );
       }
     };
     const output = read().catch((error: unknown) => {
@@ -550,14 +567,14 @@ function runGit(
     child.stderr?.on("error", () => {});
     if (processes) {
       try {
-        processes.add(pid);
+        processes.add(pid, undefined, tree);
       } catch {
         end("unrecorded");
       }
     }
     child.once("exit", () => {
-      killProcessGroup(pid);
-      processes?.remove(pid);
+      tree.force();
+      remove();
     });
     child.once("close", (code) => {
       void output.then(() =>
@@ -576,7 +593,7 @@ function runGit(
             reject(new MethodError(errorCode.tooLarge, tooLargeMessage));
           else
             resolve({
-              code,
+              code: tree.windows && ending === "cut" ? null : code,
               stdout: Buffer.concat(chunks),
               cut: ending === "cut",
               stderr: stderr.text(),

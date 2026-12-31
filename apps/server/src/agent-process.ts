@@ -1,4 +1,5 @@
-import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { basename } from "node:path";
@@ -7,17 +8,15 @@ import type { AgentEnvironment } from "./agent-environment.ts";
 import { agentVariable, programsOf, signalPrograms } from "./agent-programs.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import { handoverOpening } from "./handover.ts";
-import { isSystemError, osReason } from "./exit.ts";
+import { osReason } from "./exit.ts";
+import { killGraceMs, ProgramTree, startTree } from "./program-tree.ts";
 import { programs } from "./program.ts";
 import { LineSplitter } from "./line-splitter.ts";
 import { genAi } from "./record/genai.ts";
 import { known, record, type Span } from "./record/index.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
-export { LineSplitter };
-
-/** How long a closed agent has after `SIGTERM` before its process group gets `SIGKILL`. */
-export const killGraceMs = 2000;
+export { LineSplitter, killGraceMs };
 
 /** How long the programs that a failed agent left have after `SIGTERM` before they get `SIGKILL`. */
 const programGraceMs = 1000;
@@ -80,39 +79,52 @@ export function checkFolder(folder: string): void {
  * its input and output. On Unix it has its own process group. Standard error goes to the raw log.
  * It rejects with a message for people when the process cannot be started.
  */
-export async function startAgentProcess(options: AgentProcessOptions): Promise<AgentProcess> {
+export async function startAgentProcess(
+  options: AgentProcessOptions,
+  system = programs,
+): Promise<AgentProcess> {
   checkFolder(options.folder);
-  const agent = spawnAgentProcess(options);
+  const agent = spawnAgentProcess(options, system);
   await agent.started;
   return agent;
 }
 
-/**
- * Starts the process without waiting, and without checking the folder, which `checkFolder`
- * does. An invalid Windows command throws before spawn. A spawn failure rejects `started`
- * without calling `onExit`.
- */
-export function spawnAgentProcess(
-  options: AgentProcessOptions,
-  system = programs,
-  startChild: (
-    command: string,
-    args: readonly string[],
-    options: SpawnOptions,
-  ) => ChildProcess = spawn,
-): AgentProcess {
-  const mark = randomUUID();
-  const env = system.environment(options.env, { [agentVariable]: mark });
-  const start = system.start(options.command, options.args, env);
-  const child = startChild(start.command, start.args, {
-    cwd: options.folder,
-    detached: true,
-    env,
-    ...start.options,
-    shell: false,
-    stdio: options.extraPipe ? ["pipe", "pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe"],
-  });
-  return new AgentProcess(child, options, mark);
+/** Starts without checking the folder. A launch failure rejects started without calling onExit. */
+export function spawnAgentProcess(options: AgentProcessOptions, system = programs): AgentProcess {
+  const mark = system.windows ? undefined : randomUUID();
+  const env = system.environment(options.env, mark ? { [agentVariable]: mark } : {});
+  let tree: ProgramTree;
+  try {
+    const start = system.start(options.command, options.args, env);
+    tree = startTree(
+      system,
+      start,
+      {
+        cwd: options.folder,
+        detached: true,
+        env,
+        shell: false,
+        stdio: options.extraPipe ? ["pipe", "pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe"],
+      },
+      { clock: options.clock, log: options.log, onExit: "stop" },
+    );
+  } catch (error) {
+    if (!system.windows) throw error;
+    const child = Object.assign(new EventEmitter(), {
+      stdin: null,
+      stdout: null,
+      stderr: null,
+      stdio: [],
+      exitCode: null,
+      signalCode: null,
+    });
+    queueMicrotask(() => {
+      child.emit("error", error);
+      child.emit("close", null, null);
+    });
+    return new AgentProcess(new ProgramTree(child), options);
+  }
+  return new AgentProcess(tree, options, mark);
 }
 
 export type AgentWriteCallback = (result: "written" | "skipped" | "failed") => void;
@@ -124,7 +136,8 @@ export class AgentProcess {
   readonly pid: number | undefined;
   /** Resolves once the process runs, and rejects with a message for people when it cannot start. */
   readonly started: Promise<void>;
-  #child: ChildProcess;
+  #tree: ProgramTree;
+  #child: ProgramTree["child"];
   #options: AgentProcessOptions;
   #clock: SessionClock;
   #ended: Promise<void>;
@@ -133,11 +146,14 @@ export class AgentProcess {
   readonly #mark: string | undefined;
   #failed = false;
 
-  constructor(child: ChildProcess, options: AgentProcessOptions, mark?: string) {
+  constructor(started: ChildProcess | ProgramTree, options: AgentProcessOptions, mark?: string) {
+    this.#tree =
+      started instanceof ProgramTree ? started : new ProgramTree(started, {}, { log: options.log });
+    const child = this.#tree.child;
     this.#mark = mark;
     this.#child = child;
     this.#clock = options.clock ?? systemSessionClock;
-    if (options.extraPipe) {
+    if (options.extraPipe && child.stdio?.[3]) {
       this.extraPipe = child.stdio[3] as Duplex;
       this.extraPipe.on("error", () => {});
       child.once("exit", () => this.extraPipe?.destroy());
@@ -152,9 +168,9 @@ export class AgentProcess {
     this.started = new Promise<void>((resolve, reject) => {
       child.once("spawn", () => {
         try {
-          options.processes.add(this.pid as number, mark);
+          options.processes.add(this.pid as number, mark, this.#tree);
         } catch (error) {
-          killProcessGroup(this.pid as number);
+          this.#tree.force();
           reject(
             new Error(
               `Cannot start the agent ${basename(options.command)}: its process cannot be recorded: ${osReason(error)}`,
@@ -206,6 +222,10 @@ export class AgentProcess {
     child.once("exit", (code, signal) => {
       if (signal !== null || (!this.#closing && code !== 0)) this.#failed = true;
       void this.close();
+      if (this.#tree.windows) {
+        this.resumeOutput();
+        return;
+      }
       destroyTimer = this.#clock.setTimeout(() => {
         child.stdout?.destroy();
         child.stderr?.destroy();
@@ -215,12 +235,12 @@ export class AgentProcess {
       }
     });
     this.#ended = new Promise((resolve) => {
-      child.once("close", (code: number | null, signal: NodeJS.Signals | null) => {
+      const report = (code: number | null, signal: NodeJS.Signals | null) => {
         this.#clock.clearTimeout(destroyTimer);
         stderr.end();
         this.#hasEnded = true;
         if (spawned) {
-          options.processes.remove(this.pid as number);
+          options.processes.remove(this.pid as number, this.#tree);
           const exit = { code, signal };
           life?.end({
             "process.exit.code": code ?? undefined,
@@ -232,6 +252,10 @@ export class AgentProcess {
           options.onExit(exit);
         }
         resolve();
+      };
+      child.once("close", (code, signal) => {
+        if (this.#tree.windows) void this.#tree.stop().then(() => report(code, signal));
+        else report(code, signal);
       });
     });
   }
@@ -268,8 +292,8 @@ export class AgentProcess {
   }
 
   /**
-   * Ends the process group: `SIGTERM`, then `SIGKILL` after 2 seconds to whatever of the group is
-   * left. It can be called any number of times, never fails, and resolves once the process ended.
+   * Requests shutdown and forces the remaining tree to end after two seconds.
+   * Repeated calls share the same completion, after output has drained.
    */
   close(): Promise<void> {
     this.#closing ??= this.#close();
@@ -279,18 +303,22 @@ export class AgentProcess {
   async #close(): Promise<void> {
     if (this.pid === undefined) return;
     this.extraPipe?.destroy();
-    this.#signalGroup("SIGTERM");
-    this.#child.stdin?.end();
+    if (this.#tree.windows) {
+      await this.#tree.stop();
+      await this.#ended;
+      return;
+    }
+    this.#tree.requestStop();
     const deadline = this.#clock.now() + killGraceMs;
     await this.#waitForClose(killGraceMs);
-    while (this.#groupAlive() && this.#clock.now() < deadline) {
+    while (this.#tree.alive() && this.#clock.now() < deadline) {
       await this.#wait(Math.min(50, Math.max(1, deadline - this.#clock.now())));
     }
-    if (this.#groupAlive()) {
+    if (this.#tree.alive()) {
       this.#options.log(
         `The agent process group ${this.pid} of session ${this.#options.sessionId} did not end within ${killGraceMs / 1000} seconds of SIGTERM, so it gets SIGKILL`,
       );
-      this.#signalGroup("SIGKILL");
+      this.force();
       this.#failed = true;
     }
     if (this.#failed) await this.#endPrograms();
@@ -333,25 +361,7 @@ export class AgentProcess {
     }
   }
 
-  #signalGroup(signal: NodeJS.Signals): void {
-    if (this.pid === undefined) return;
-    try {
-      process.kill(-this.pid, signal);
-    } catch (error) {
-      if (isSystemError(error) && error.code === "ESRCH") return;
-      this.#options.log(
-        `Cannot send ${signal} to the agent process group ${this.pid}: ${osReason(error)}`,
-      );
-    }
-  }
-
-  #groupAlive(): boolean {
-    if (this.pid === undefined) return false;
-    try {
-      process.kill(-this.pid, 0);
-      return true;
-    } catch (error) {
-      return !(isSystemError(error) && error.code === "ESRCH");
-    }
+  force(): void {
+    this.#tree.force();
   }
 }

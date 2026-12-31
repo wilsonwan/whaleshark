@@ -1,8 +1,7 @@
-import { spawn } from "node:child_process";
-import { setTimeout as sleep } from "node:timers/promises";
+import { startTree, type ProgramTree } from "../program-tree.ts";
 import type { McpDefinition } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "../agent-environment.ts";
-import { describeExit, killGraceMs, killProcessGroup } from "../agent-process.ts";
+import { describeExit } from "../agent-process.ts";
 import type { AgentProcessRecorder } from "../agent-records.ts";
 import { programs } from "../program.ts";
 import { isSystemError } from "../exit.ts";
@@ -35,14 +34,6 @@ interface Start {
   ended: (missing: boolean) => void;
 }
 
-function signal(pid: number, kind: NodeJS.Signals | 0) {
-  try {
-    return process.kill(-pid, kind);
-  } catch {
-    return false;
-  }
-}
-
 export function startCommand(options: Start, system = programs) {
   const { command, env, folder, processes, log, server, session, ended } = options;
   const program =
@@ -50,32 +41,37 @@ export function startCommand(options: Start, system = programs) {
       ? command.command
       : system.find(command.command, env, "agent");
   if (!program) return;
-  let start;
+  let tree: ProgramTree;
   try {
-    start = system.start(program, command.args, env);
+    const start = system.start(program, command.args, env);
+    tree = startTree(
+      system,
+      start,
+      {
+        cwd: folder,
+        env,
+        stdio: "pipe",
+        shell: false,
+        detached: true,
+      },
+      { log, onExit: "stop" },
+    );
   } catch (error) {
     if (isSystemError(error) && error.code === "ENOENT") return;
     throw error;
   }
-  const child = spawn(start.command, start.args, {
-    cwd: folder,
-    env,
-    stdio: "pipe",
-    shell: false,
-    detached: true,
-    ...start.options,
-  });
+  const { child } = tree;
+  const input = child.stdin!;
   const pid = child.pid;
   const label = "MCP server " + server + " for session " + session;
-  const failed = () => ended(false);
-  child.stderr.resume();
-  child.stderr.on("error", failed);
-  child.stdin.on("error", failed);
-  child.stdout.on("error", failed).on("data", options.output).once("end", failed);
+  let notified = false;
+  let recorded = false;
+  let stopping: Promise<void> | undefined;
   const exited = new Promise<void>((resolve) => {
+    if (tree.windows) child.once("close", () => resolve());
     child.on("error", (error: NodeJS.ErrnoException) => {
-      if (pid === undefined) resolve();
-      ended(error.code === "ENOENT");
+      resolve();
+      failed(error.code === "ENOENT");
     });
     child.once("exit", (code, signal) => {
       log("Ended " + label + " with " + describeExit({ code, signal }));
@@ -83,30 +79,41 @@ export function startCommand(options: Start, system = programs) {
       failed();
     });
   });
+  function failed(missing = false) {
+    if (notified) return;
+    notified = true;
+    ended(missing);
+    if (system.windows) void stop();
+  }
+  child.stderr!.resume();
+  child.stderr!.on("error", () => failed());
+  input.on("error", () => failed());
+  child
+    .stdout!.on("error", () => failed())
+    .on("data", options.output)
+    .once("end", () => failed());
   child.once("spawn", () => {
     if (pid === undefined) return;
     log("Started " + label);
     try {
-      processes.add(pid);
+      processes.add(pid, undefined, tree);
+      recorded = true;
     } catch {
-      killProcessGroup(pid);
+      tree.force();
       failed();
     }
   });
-  return {
-    input: child.stdin,
-    async stop() {
-      child.stdin.destroy();
-      child.stdout.destroy();
-      child.stderr.destroy();
-      if (pid === undefined) return;
-      signal(pid, "SIGTERM");
-      const deadline = Date.now() + killGraceMs;
-      while (signal(pid, 0) && Date.now() < deadline)
-        await sleep(Math.min(25, deadline - Date.now()));
-      if (signal(pid, 0)) killProcessGroup(pid);
-      await exited;
-      processes.remove(pid);
-    },
-  };
+  async function close() {
+    if (!system.windows) input.destroy();
+    child.stdout!.destroy();
+    child.stderr!.destroy();
+    if (pid === undefined) return;
+    await tree.stop();
+    await exited;
+    if (recorded || !system.windows) processes.remove(pid, tree);
+  }
+  function stop() {
+    return (stopping ??= close());
+  }
+  return { input, stop };
 }

@@ -1,3 +1,6 @@
+import { setup } from "./sessions-test-support.ts";
+import { TestJobs } from "./test-jobs.ts";
+import { startTree } from "./program-tree.ts";
 import {
   chmodSync,
   mkdirSync,
@@ -308,4 +311,73 @@ test("the programs of an agent that is gone are ended by its mark, and no others
   expect(log).toEqual(["Ended the programs of agents that an earlier server left running (1)"]);
   expect(readProcess(other.pid as number)).toBeDefined();
   other.kill("SIGKILL");
+});
+
+test("Windows records follow a live job and ignore even matching old records at startup", async () => {
+  const jobs = new TestJobs();
+  const clock = new TestClock();
+  const system = jobs.system(clock);
+  record(100, "44");
+  const log = () => {};
+  const readProcess = () => {
+    throw new Error("unexpected process lookup");
+  };
+  const records = new AgentRecords({ system, folder, log, readProcess });
+  const signals: number[] = [];
+  await endLeftoverAgents({
+    system,
+    folder,
+    clock,
+    log,
+    readProcess,
+    kill: (pid) => signals.push(pid),
+  });
+  expect(signals).toEqual([]);
+  expect(() => records.add(100)).toThrow(/job/);
+  const tree = startTree(system, system.start("C:\\agent.exe", []), {});
+  await Promise.resolve();
+  records.add(100, undefined, tree);
+  jobs.join(100, 200, 133777888999111333n);
+  jobs.exit(100);
+  clock.advance(20);
+  expect(records.members()).toEqual([{ pid: 200, group: 100, start: "133777888999111333" }]);
+  expect(JSON.parse(readFileSync(join(folder, "100"), "utf8")).start).toBe("44");
+  records.remove(100, tree);
+  expect(records.members()).toEqual([]);
+  tree.force();
+  clock.advance(2000);
+  expect(readdirSync(folder)).toEqual(["100"]);
+  expect(clock.pending).toBe(0);
+});
+
+test("a replacement leader with the same PID cannot take the first job's session", async () => {
+  const { sessions, clock, db } = setup();
+  const starts: number[] = [];
+  const owners = ["first", "second"].map((session) => {
+    const jobs = new TestJobs();
+    const system = jobs.system(clock);
+    const tree = startTree(system, system.start("C:\\agent.exe", []), {});
+    const recorder = sessions.processesFor(session, (pid) => starts.push(pid));
+    recorder.add(100, undefined, tree);
+    return { tree, recorder, jobs };
+  });
+  await Promise.resolve();
+  const first = owners[0]!;
+  const second = owners[1]!;
+  first.jobs.join(100, 200);
+  first.jobs.exit(100);
+  clock.advance(20);
+  expect(starts).toEqual([100, 100]);
+  expect([...sessions.agentOwners()]).toEqual([
+    [200, "first"],
+    [100, "second"],
+  ]);
+  first.tree.force();
+  first.recorder.remove(100, first.tree);
+  expect([...sessions.agentOwners()]).toEqual([[100, "second"]]);
+  second.tree.force();
+  second.recorder.remove(100, second.tree);
+  clock.advance(2000);
+  expect([...sessions.agentOwners()]).toEqual([]);
+  db.close();
 });

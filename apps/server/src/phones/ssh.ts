@@ -89,6 +89,7 @@ export function runTool(
       return resolve({ code: null, stdout: "", stderr: "" });
     }
     execProgram(
+      system,
       start,
       {
         env: environment,

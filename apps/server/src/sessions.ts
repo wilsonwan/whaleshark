@@ -1,3 +1,4 @@
+import type { ProgramTree } from "./program-tree.ts";
 import { z } from "zod";
 import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
@@ -873,7 +874,7 @@ export class Sessions implements ToolSessions {
     return this.#options.adapters.find((adapter) => adapter.id === id);
   }
   readonly #agentProcesses = new Map<
-    number,
+    number | ProgramTree,
     { session: string; mark: string | undefined; controlPort?: number }
   >();
   #sessions = new Map<string, Live>();
@@ -1388,8 +1389,12 @@ export class Sessions implements ToolSessions {
   }
 
   *agentOwners(): Iterable<[number | string, string]> {
-    for (const [pid, { session, mark }] of this.#agentProcesses) {
-      yield [pid, session];
+    for (const [owner, { session, mark }] of this.#agentProcesses) {
+      if (typeof owner !== "number") {
+        for (const member of owner.members()) yield [member.pid, session];
+        continue;
+      }
+      yield [owner, session];
       if (mark) yield [agentVariable + "=" + mark, session];
     }
   }
@@ -1402,19 +1407,31 @@ export class Sessions implements ToolSessions {
   processesFor(session: string, started?: (pid: number) => void): AgentProcessRecorder {
     const recorder = this.#options.processes;
     return {
-      add: (pid, mark) => {
-        recorder.add(pid, mark);
-        this.#agentProcesses.set(pid, { session, mark });
-        if (mark) this.#options.agentLaunched?.(session, pid, mark);
-        started?.(pid);
+      add: (pid, mark, tree) => {
+        recorder.add(pid, mark, tree);
+        const owner = tree?.windows ? tree : pid;
+        this.#agentProcesses.set(owner, { session, mark });
+        try {
+          if (mark) this.#options.agentLaunched?.(session, pid, mark);
+          started?.(pid);
+        } catch (error) {
+          this.#agentProcesses.delete(owner);
+          recorder.remove(pid, tree);
+          throw error;
+        }
       },
       controlPort: (pid, port) => {
-        const agent = this.#agentProcesses.get(pid);
-        if (agent?.session === session) agent.controlPort = port;
+        for (const [owner, agent] of this.#agentProcesses) {
+          if (
+            agent.session === session &&
+            (typeof owner === "number" ? owner : owner.child.pid) === pid
+          )
+            agent.controlPort = port;
+        }
       },
-      remove: (pid) => {
-        this.#agentProcesses.delete(pid);
-        recorder.remove(pid);
+      remove: (pid, tree) => {
+        this.#agentProcesses.delete(tree?.windows ? tree : pid);
+        recorder.remove(pid, tree);
       },
     };
   }

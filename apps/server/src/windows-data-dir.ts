@@ -65,6 +65,7 @@ export function windowsDataDir(system: Programs) {
     const start = system.start(exe, ["-NoProfile", "-NonInteractive", "-Command", script], env);
     return new Promise<string>((resolve, reject) => {
       execProgram(
+        system,
         start,
         { env, timeout: 10_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 },
         (error, stdout) => {

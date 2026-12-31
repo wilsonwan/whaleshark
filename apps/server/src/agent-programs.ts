@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { readProcess } from "./process-stat.ts";
 
@@ -79,4 +80,30 @@ export function signalPrograms(programs: readonly Program[], signal: NodeJS.Sign
       continue;
     }
   }
+}
+
+export function groupPrograms(group: number): Program[] {
+  const members: Program[] = [];
+  for (const name of readdirSync("/proc")) {
+    if (!/^\d+$/.test(name)) continue;
+    const pid = Number(name);
+    const found = readProcess(pid);
+    if (found?.group === group && found.state !== "Z")
+      members.push({ group, pid, start: found.start });
+  }
+  return members;
+}
+
+export function macGroupPrograms(
+  group: number,
+  listing = execFileSync("/bin/ps", ["-axo", "pid=,pgid=,lstart="], {
+    env: { LC_ALL: "C" },
+    encoding: "utf8",
+  }),
+): Program[] {
+  return listing.split("\n").flatMap((line) => {
+    const row = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+    if (!row || Number(row[2]) !== group) return [];
+    return [{ pid: Number(row[1]), group, start: row[3]! }];
+  });
 }

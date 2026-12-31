@@ -119,7 +119,7 @@ export async function piProviders(
   function execute(args: string[]) {
     const start = system.start(program.command, [...program.args, ...args], env);
     return new Promise<string>((resolve, reject) => {
-      execProgram(start, options, (error, stdout) => {
+      execProgram(system, start, options, (error, stdout) => {
         if (error) reject(error);
         else resolve(stdout);
       });

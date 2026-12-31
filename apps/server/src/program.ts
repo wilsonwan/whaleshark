@@ -1,3 +1,5 @@
+import { macGroupPrograms } from "./agent-programs.ts";
+import type { TreePlatform } from "./program-tree.ts";
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
 
@@ -40,7 +42,10 @@ export class Programs {
   readonly windows: boolean;
   readonly #files: ProgramFiles;
 
-  constructor(windows: boolean, files: ProgramFiles) {
+  readonly trees?: TreePlatform;
+
+  constructor(windows: boolean, files: ProgramFiles, trees?: TreePlatform) {
+    this.trees = trees;
     this.windows = windows;
     this.#files = files;
   }
@@ -204,23 +209,27 @@ function batchWord(word: string) {
   return '"' + word + word.slice(end) + '"';
 }
 
-export const programs = new Programs(process.platform === "win32", {
-  isFile(path) {
-    try {
-      return statSync(path).isFile();
-    } catch {
-      return false;
-    }
+export const programs = new Programs(
+  process.platform === "win32",
+  {
+    isFile(path) {
+      try {
+        return statSync(path).isFile();
+      } catch {
+        return false;
+      }
+    },
+    checkExecute: (path) => accessSync(path, constants.X_OK),
+    readLauncher(path) {
+      try {
+        return statSync(path).size <= 64 * 1024 ? readFileSync(path, "utf8") : undefined;
+      } catch {
+        return undefined;
+      }
+    },
   },
-  checkExecute: (path) => accessSync(path, constants.X_OK),
-  readLauncher(path) {
-    try {
-      return statSync(path).size <= 64 * 1024 ? readFileSync(path, "utf8") : undefined;
-    } catch {
-      return undefined;
-    }
-  },
-});
+  process.platform === "darwin" ? { members: macGroupPrograms } : undefined,
+);
 
 type Launcher =
   | { kind: "exe"; target: string; nodePath?: string }
