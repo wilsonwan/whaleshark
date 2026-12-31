@@ -188,8 +188,10 @@ class RequestPanelTest : ConversationFixture() {
             }
         machine.showRequest(1, request)
         settle()
-        for (words in listOf("Branch", branch, "Remote", "origin", "Hooks", reason))
-            panelText(words).assertExists()
+        for (words in listOf("Branch", branch, "Remote", "origin", "Hooks", reason)) panelText(
+                words
+            )
+            .assertExists()
         panelText("/work/.git/hooks/pre-push\n/work/hidden$spoken/pre-push").assertExists()
         tag("choice-0").assertContentDescriptionEquals("Allow")
         tag("choice-1").assertContentDescriptionEquals("Do not push")
