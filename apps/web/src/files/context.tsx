@@ -22,7 +22,8 @@ function storesFor(source: FilesSource) {
 }
 type Stores = ReturnType<typeof storesFor>;
 const FilesContext = createContext<Stores | null>(null);
-export const SessionFolder = createContext<string | null>(null);
+export const MoveToFiles = createContext<(() => void) | null>(null);
+export { SessionFolder } from "../sessions";
 let current: Stores | null = null;
 
 export function FilesProvider({ source, children }: { source?: FilesSource; children: ReactNode }) {

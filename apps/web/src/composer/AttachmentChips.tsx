@@ -1,6 +1,6 @@
 import { mediaTypeFor } from "@whaleshark/protocol";
 import { isPdf, PdfAttachment } from "../files";
-import { MediaFile } from "../sessions";
+import { MediaFile, SentAttachment } from "../sessions";
 import { Button as BaseButton } from "@base-ui/react/button";
 import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
@@ -20,12 +20,14 @@ const iconLabels: Partial<Record<Chip["state"], string>> = {
 };
 
 function AttachmentChip({
+  sent,
   chip,
   remove,
   retry,
   putIn,
   disabled,
 }: {
+  sent: boolean;
   chip: Chip;
   putIn?: (chip: Chip) => void;
   remove?: (chip: Chip) => void;
@@ -146,16 +148,31 @@ function AttachmentChip({
       )}
     </span>
   );
-  if (!remove && chip.state === "ready" && file.kind === "file" && !paste && isPdf(file.name))
-    return (
+  if (chip.state !== "ready") return regular;
+  const pdf = !remove && file.kind === "file" && !paste && isPdf(file.name);
+  if (pdf || file.kind !== "file" || paste || !mediaTypeFor(name)) {
+    const content = pdf ? (
       <PdfAttachment key={chip.file.id} id={chip.file.id} name={file.name} size={file.size}>
         {regular}
       </PdfAttachment>
+    ) : (
+      regular
     );
-  if (chip.state !== "ready" || file.kind !== "file" || paste || !mediaTypeFor(name))
-    return regular;
+    return sent ? (
+      <SentAttachment id={chip.file.id} name={file.name}>
+        {content}
+      </SentAttachment>
+    ) : (
+      content
+    );
+  }
   return (
-    <MediaFile name={name} attachment={chip.file.id} otherwise={regular}>
+    <MediaFile
+      draft={!sent}
+      name={sent ? file.name : name}
+      attachment={chip.file.id}
+      otherwise={regular}
+    >
       <span className="flex min-w-0 items-center gap-1">
         <span className="min-w-0 flex-1 truncate">
           <Revealed text={name} />
@@ -175,12 +192,14 @@ function AttachmentChip({
 }
 
 export function AttachmentChips({
+  sent = false,
   chips,
   remove,
   retry,
   putIn,
   disabled,
 }: {
+  sent?: boolean;
   chips: readonly Chip[];
   putIn?: (chip: Chip) => void;
   remove?: (chip: Chip) => void;
@@ -197,6 +216,7 @@ export function AttachmentChips({
     >
       {chips.map((chip, index) => (
         <AttachmentChip
+          sent={sent}
           key={
             chip.clip?.id ??
             (chip.file.kind === "audio" && "id" in chip.file

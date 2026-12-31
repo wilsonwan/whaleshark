@@ -11,6 +11,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { MenuItem } from "../ui/Menu";
+import { useActionMenu } from "../ui/use-action-menu";
 import { Revealed } from "../ui/Revealed";
 import { cx } from "../ui/classes";
 import { ArrivingContext, ArrivingText } from "./ArrivingText";
@@ -28,26 +30,56 @@ import { parseMarkdown, type Align, type Block, type Inline } from "./parse";
 */
 
 function Link({
+  image,
   href,
   children,
   streaming,
 }: {
+  image?: boolean;
   streaming: boolean;
   href: string;
   children: ReactNode;
 }) {
+  const popup = useActionMenu();
+  const [status, setStatus] = useState<string>();
+  const path = new URL(href).pathname;
+  const media =
+    /^https?:/i.test(href) &&
+    (image || mediaTypeFor(path) || /\.(?:png|jpe?g|webp|gif|svg|ico|avif|bmp)$/i.test(path));
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(href);
+      setStatus("Copied web address");
+    } catch {
+      setStatus("Could not copy the web address.");
+    }
+  }
   return (
-    <a
-      href={href}
-      title={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      referrerPolicy="no-referrer"
-      className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent"
-    >
-      <CitationIcon href={href} streaming={streaming} />
-      {children}
-    </a>
+    <>
+      <a
+        {...(media ? popup.events : {})}
+        href={href}
+        title={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        referrerPolicy="no-referrer"
+        className="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent"
+      >
+        <CitationIcon href={href} streaming={streaming} />
+        {children}
+      </a>
+      {media && (
+        <>
+          {popup.button()}
+          {popup.menu(<MenuItem onClick={() => void copy()}>Copy web address</MenuItem>)}
+        </>
+      )}
+      {status && (
+        <span role="status" className="sr-only">
+          {status}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -205,7 +237,7 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
       }
       case "image":
         return node.href ? (
-          <Link streaming={options.streaming} key={index} href={node.href}>
+          <Link image streaming={options.streaming} key={index} href={node.href}>
             {words(node.text)}
           </Link>
         ) : (

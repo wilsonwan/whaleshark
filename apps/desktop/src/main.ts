@@ -597,7 +597,7 @@ async function openWindow() {
     app.isPackaged || smoke ? 0 : Number(app.commandLine.getSwitchValue("web-dev-port")),
   );
   browserChanged = installBrowserBridge(ipcMain, window, panes.request);
-  installMedia(ipcMain, window, registry.server);
+  installMedia(ipcMain, window, registry.server, linux);
   installServerBridge(ipcMain, window, registry.server, install && (() => setup.localInstall()));
   installReleaseNotesBridge(ipcMain, window, releaseNotes(app.getVersion(), app.isPackaged));
   if (platform.localServer)

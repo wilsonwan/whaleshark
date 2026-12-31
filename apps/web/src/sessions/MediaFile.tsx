@@ -5,6 +5,8 @@ import { PlaybackButton } from "../ui/PlaybackButton";
 import { IconButton } from "../ui/IconButton";
 import { useConnection, useSource } from "./data";
 import { momentText, TimeLine } from "../ui/TimeLine";
+import { useFileActions } from "./FileActions";
+import { startupDesktop } from "../desktop";
 import type { Playback } from "../media";
 
 type Props = (
@@ -12,6 +14,7 @@ type Props = (
   | { session?: never; path?: never; attachment: string; mission?: never; file?: never }
   | { session?: never; path?: never; attachment?: never; mission: string; file: string }
 ) & {
+  draft?: boolean;
   version?: string;
   name: string;
   otherwise?: ReactNode;
@@ -43,9 +46,28 @@ export function MediaFile(props: Props) {
   );
 }
 
-function Player({ session, path, name, version, attachment, mission, file, children }: Props) {
+function Player({
+  draft,
+  session,
+  path,
+  name,
+  version,
+  attachment,
+  mission,
+  file,
+  children,
+}: Props) {
   const source = useSource();
   const [stream, setStream] = useState<Playback>();
+  const actions = useFileActions(
+    draft || mission !== undefined
+      ? undefined
+      : {
+          name,
+          version: version ?? stream?.version,
+          source: attachment !== undefined ? { attachment } : { session, path },
+        },
+  );
   const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -100,6 +122,7 @@ function Player({ session, path, name, version, attachment, mission, file, child
   }
   return (
     <span
+      {...actions.events}
       className={`my-1 flex ${version ? "w-full" : "w-96"} max-w-full min-w-0 flex-col gap-1 text-small first:mt-0 last:mb-0`}
     >
       {children}
@@ -161,12 +184,18 @@ function Player({ session, path, name, version, attachment, mission, file, child
         ) : (
           <LoaderCircle aria-label="Loading" className="size-4 animate-spin" />
         )}
+        {actions.button}
+        {actions.controls}
         {stream && (
           <IconButton
             label={"Save " + name}
             icon={<Download />}
             disabled={saving}
-            onClick={() => void save()}
+            onClick={
+              (stream.version || startupDesktop.fileAction) && actions.save
+                ? actions.save
+                : () => void save()
+            }
           />
         )}
       </span>

@@ -1,3 +1,5 @@
+import { createAgentSource } from "../test/agents";
+import { startupDesktop } from "../desktop";
 import { fileViewsFeature, mediaFeature } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
@@ -419,6 +421,14 @@ test.each([
   const dialog = await screen.findByRole("dialog", { name });
   const open = await within(dialog).findByRole("button", { name: "Open picture, " + name });
   expect(open.querySelector("img")?.src).toBe(url);
+  fireEvent.contextMenu(open);
+  await user.click(await screen.findByRole("menuitem", { name: "Open in Files" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const pane = viewer(name);
+  pane.focus();
+  await user.keyboard("{Shift>}{F10}{/Shift}");
+  await user.click(await screen.findByRole("menuitem", { name: "Copy full path" }));
+  expect(await navigator.clipboard.readText()).toBe("/code/p1/" + name);
 });
 
 test("an HTML preview takes the keyboard and has a way out on both sides", async () => {
@@ -566,4 +576,69 @@ test("the dialog's Raw choice does not change a Markdown preview in Files", asyn
   await user.keyboard("{Escape}");
   expect(within(viewer("open.md")).getByRole("heading")).toBe(heading);
   expect(readSavedSetting("files.markdown")).toBe(false);
+});
+
+test("the file menu copies the resolved path without a line and uses the worktree folder", async () => {
+  const { source, user } = setup(folder);
+  const details = source.worktreeDetails;
+  source.worktreeDetails = async (id) => {
+    const result = await details(id);
+    return result.ok ? ok({ ...result.value, sessionFolder: "/trees/red/app" }) : result;
+  };
+  await act(async () =>
+    source.put({ sessions: [session("s1", { worktree: { branch: "red", state: "ready" } })] }),
+  );
+  await openSession("s1");
+  await act(async () => source.write("s1", agentItem(1, "See retry.ts:2.")));
+  const link = await screen.findByTitle("Open src/pay/retry.ts:2");
+  link.focus();
+  await user.keyboard("{Shift>}{F10}{/Shift}");
+  await screen.findByRole("menu");
+  expect(screen.queryByText("Copy file")).toBeNull();
+  expect(screen.queryByText("Open in editor")).toBeNull();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(link));
+  fireEvent.contextMenu(link, { clientX: 30, clientY: 50 });
+  await user.click(await screen.findByRole("menuitem", { name: "Copy path" }));
+  expect(await navigator.clipboard.readText()).toBe("src/pay/retry.ts");
+  fireEvent.contextMenu(link);
+  await user.click(await screen.findByRole("menuitem", { name: "Copy full path" }));
+  expect(await navigator.clipboard.readText()).toBe("/trees/red/app/src/pay/retry.ts");
+  await user.click(link);
+  expect(
+    viewer("src/pay/retry.ts").querySelector('[aria-current="location"]')?.textContent,
+  ).toContain("two");
+});
+
+test("only a verified working file can be revealed or opened in an editor", async () => {
+  const source = createAgentSource({
+    features: ["media"],
+    sessions: [session("s1")],
+    timelines: { s1: [agentItem(1, "See retry.ts:2.")] },
+  });
+  const { user } = renderApp({ source, files: createMockFilesSource(folder) });
+  const fileAction = vi.fn(async () => "done");
+  const previous = startupDesktop.fileAction;
+  startupDesktop.fileAction = fileAction;
+  onTestFinished(() => {
+    startupDesktop.fileAction = previous;
+  });
+  await openSession("s1");
+  const link = await screen.findByTitle("Open src/pay/retry.ts:2");
+  fireEvent.contextMenu(link);
+  const editor = await screen.findByText("Open in editor");
+  expect(screen.getByText("Show in folder")).toBeTruthy();
+  await user.click(editor);
+  expect(fileAction).toHaveBeenCalledWith(
+    "editor",
+    expect.any(String),
+    { name: "retry.ts", source: { session: "s1", path: "src/pay/retry.ts" } },
+    "local",
+    1,
+    expect.any(Function),
+  );
+  fileAction.mockResolvedValueOnce("missing");
+  fireEvent.contextMenu(link);
+  await screen.findByText("Save as…");
+  expect(screen.queryByText("Open in editor")).toBeNull();
 });

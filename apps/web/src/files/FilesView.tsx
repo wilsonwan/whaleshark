@@ -1,7 +1,7 @@
 import type { SelectionArea as QuoteArea } from "../composer";
 import { type ComponentType, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { agentRunning } from "../sessions/current";
-import type { Session } from "../sessions";
+import { type Session, SessionFolder, useSessionFolder } from "../sessions";
 import { useFiles } from "./context";
 import { useFileMarks } from "./marks";
 import type { RelocateFolder as FolderRecovery } from "../projects";
@@ -24,6 +24,7 @@ export function FilesView({
 }) {
   const { store, connection } = useFiles(session.id, branch);
   useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+  const folder = useSessionFolder(session);
   const marks = useFileMarks(session);
   const rootFailure = store.folders.get("")?.failure;
   const checkFolder =
@@ -77,7 +78,9 @@ export function FilesView({
       </div>
       {store.file ? (
         <SelectionArea key={store.file.path} session={session}>
-          <Viewer store={store} file={store.file} session={session.id} Picture={Picture} />
+          <SessionFolder value={folder}>
+            <Viewer store={store} file={store.file} session={session.id} Picture={Picture} />
+          </SessionFolder>
         </SelectionArea>
       ) : null}
     </>

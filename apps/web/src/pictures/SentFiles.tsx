@@ -22,7 +22,7 @@ const alone = {
 export function SentFiles({ item, files }: { item: string; files: readonly Attachment[] }) {
   const session = useContext(PicturesSession);
   const [open, setOpen] = useState<number | null>(null);
-  if (session === null) return <AttachmentChips chips={uploaded(files)} />;
+  if (session === null) return <AttachmentChips sent chips={uploaded(files)} />;
   const sent = files.filter((file) => file.kind === "image");
   const others = files.filter((file) => file.kind !== "image");
   const pictures = sent.map(({ id, name }) => ({ session, kind: "sent" as const, item, id, name }));
@@ -35,14 +35,14 @@ export function SentFiles({ item, files }: { item: string; files: readonly Attac
               key={picture.id}
               picture={picture}
               label={picture.name}
-              otherwise={<AttachmentChips chips={uploaded([sent[index]!])} />}
+              otherwise={<AttachmentChips sent chips={uploaded([sent[index]!])} />}
               classes={pictures.length === 1 ? alone : tile}
               open={() => setOpen(index)}
             />
           ))}
         </div>
       )}
-      <AttachmentChips chips={uploaded(others)} />
+      <AttachmentChips sent chips={uploaded(others)} />
       {open !== null && (
         <PictureViewer pictures={pictures} start={open} close={() => setOpen(null)} />
       )}

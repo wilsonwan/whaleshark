@@ -1,3 +1,9 @@
+import { useContext } from "react";
+import { MoveToFiles, SessionFolder, openFile } from "../files";
+import { picturePath } from "../markdown";
+import { useFileActions } from "../sessions";
+import { gitPathSchema } from "@whaleshark/protocol";
+import type { PictureRef } from "./store";
 import { Download } from "lucide-react";
 import { CopyButton } from "../ui/CopyButton";
 import { IconButton } from "../ui/IconButton";
@@ -21,7 +27,48 @@ export async function png(url: string) {
   );
 }
 
-export function PictureActions({ url, name }: { url?: string; name: string }) {
+export function usePictureActions(picture: PictureRef, name: string, close?: () => void) {
+  const move = useContext(MoveToFiles);
+  const folder = useContext(SessionFolder);
+  const raw = picture.kind === "reply" ? picturePath(picture.id) : picture.id;
+  const base = folder?.replaceAll("\\", "/").replace(/\/+$/, "") + "/";
+  const absolute = raw && (/^[a-z]:\//i.test(raw) || raw.startsWith("/"));
+  const path = absolute
+    ? folder && raw.startsWith(base)
+      ? raw.slice(base.length)
+      : undefined
+    : raw;
+  const file =
+    picture.kind === "sent"
+      ? { source: { attachment: picture.id }, name }
+      : path && gitPathSchema.safeParse(path).success
+        ? {
+            source: { session: picture.session, path },
+            name: path.split("/").at(-1)!,
+            version: picture.kind === "file" ? picture.item : undefined,
+          }
+        : undefined;
+  return useFileActions(
+    file,
+    file && "path" in file.source && path
+      ? () => {
+          close?.();
+          if (move) move();
+          else openFile(path);
+        }
+      : undefined,
+  );
+}
+
+export function PictureActions({
+  url,
+  name,
+  actions,
+}: {
+  url?: string;
+  name: string;
+  actions?: ReturnType<typeof usePictureActions>;
+}) {
   return (
     <>
       {typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function" && (
@@ -35,12 +82,14 @@ export function PictureActions({ url, name }: { url?: string; name: string }) {
           }
         />
       )}
+      {actions?.button}
+      {actions?.controls}
       <IconButton
         label="Save picture"
         icon={<Download />}
         focusableWhenDisabled
         disabled={!url}
-        onClick={() => url && savePicture(name, url)}
+        onClick={actions?.save ?? (() => url && savePicture(name, url))}
       />
     </>
   );

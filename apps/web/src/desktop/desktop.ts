@@ -33,6 +33,7 @@ const platforms = ["linux", "windows", "macos"] as const;
 export type DesktopPlatform = (typeof platforms)[number];
 
 export interface Desktop {
+  fileAction?: (...args: unknown[]) => unknown;
   media?: (...args: unknown[]) => unknown;
   mcpSignIn?: Bridge;
   update?: DesktopUpdate;
@@ -198,6 +199,7 @@ export function readDesktop(source: unknown): Desktop {
   const releaseNotes = part(readReleaseNotes, "releaseNotes");
   return {
     ...(mcpSignIn && { mcpSignIn }),
+    ...(callable(desktop?.fileAction) && { fileAction: desktop.fileAction }),
     ...(callable(desktop?.media) && { media: desktop.media }),
     ...(platform && { platform }),
     ...(path && {
