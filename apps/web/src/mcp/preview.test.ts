@@ -81,3 +81,14 @@ test("the frame includes the reply envelope, UTF-8 text and kind byte", () => {
   expect(fitsReply(result, bytes + 1)).toBe(true);
   expect(fitsReply(result, bytes)).toBe(false);
 });
+
+test("a command from a preview follows the input rule", () => {
+  const transport = {
+    kind: "command" as const,
+    command: "\\\\s\\share\\tool",
+    env: {},
+    args: [],
+    secretEnv: [],
+  };
+  expect(publicDefinition({ name: "notes", transport }, false)).toBeUndefined();
+});

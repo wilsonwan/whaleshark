@@ -462,6 +462,7 @@ A notification about guests or a change may have `by`: 12 hexadecimal digits tha
 
 - 1 to 4,096 characters, with no NUL character.
 - An absolute path starts with `/` or a Windows drive root such as `C:\` or `d:/`. A drive letter alone or a drive-relative path such as `C:code` fails with `invalid_params`. Windows network paths such as `\\server\share` and `\\?\UNC\server\share` also fail with `invalid_params`.
+- The server accepts absolute paths for its own system. A Windows host expects a drive path. Other hosts expect a POSIX path starting with `/`. A long drive path starts with `\\?\` followed by the drive root and cannot contain `.` or `..` components.
 - A client can also send `~` or a path starting with `~/` or `~\`. The server replaces that leading `~` with its own home folder.
 - The server resolves the path to its real path, following symbolic links and removing `.`, `..` and repeated slashes, before it does anything else with it.
 - A path whose real path is not valid UTF-8 cannot be listed or added, because it cannot travel in a message. It fails with `not_allowed`.

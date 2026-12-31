@@ -211,3 +211,36 @@ test("an offer and an insert count the same 64 KiB including the id and timestam
   args[15] += "x".repeat(65536 - JSON.stringify(definition).length);
   expect(await scan()).toEqual([]);
 });
+
+test("configuration commands pass the input and host rules before preview and import", async () => {
+  const imports = new Imports(home, [adapter], Date.now, "win32");
+  for (const command of [
+    "\\\\server\\share\\tool",
+    "\\\\?\\C:\\..\\UNC\\server\\share",
+    "\\\\.\\UNC\\server\\share\\tool",
+    "//server/share/tool",
+  ]) {
+    writeFileSync(path, config(command));
+    expect(ids(await imports.scan())).toEqual([]);
+  }
+  writeFileSync(path, config("C:/Tools/notes.exe"));
+  expect(ids(await new Imports(home, [adapter], Date.now, "linux").scan())).toEqual([]);
+  const scanned = await imports.scan();
+  const transport = { command: "C:\\Tools\\notes.exe" };
+  expect(scanned.found).toMatchObject([{ transport }]);
+  const db = memoryDatabase();
+  try {
+    const list = new McpList({
+      db,
+      directory: new Directory(),
+      dataDir: home,
+      uid: process.getuid!(),
+      platform: "win32",
+    });
+    expect((await imports.import(ids(scanned), list)).servers).toMatchObject([
+      { server: { transport } },
+    ]);
+  } finally {
+    db.close();
+  }
+});

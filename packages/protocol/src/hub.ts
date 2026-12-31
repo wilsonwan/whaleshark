@@ -17,6 +17,7 @@ import {
 import {
   maxMcpSwitches,
   maxMcpServers,
+  mcpDefinitionSchema,
   mcpIdSchema,
   mcpInputSchema,
   mcpServerSchema,
@@ -314,7 +315,7 @@ export const hubMethods = {
     params: z.object({
       server: mcpIdSchema,
       to: mcpIdSchema.nullable(),
-      ifUnchanged: mcpInputSchema.optional(),
+      ifUnchanged: mcpDefinitionSchema.optional(),
     }),
     result: z.object({}),
   },

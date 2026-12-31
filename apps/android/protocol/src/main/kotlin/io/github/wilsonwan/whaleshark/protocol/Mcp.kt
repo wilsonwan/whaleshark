@@ -170,14 +170,17 @@ fun validMcpAddress(address: String): Boolean {
     return scheme.equals("https", ignoreCase = true) || loopbackHost.matches(host)
 }
 
-private val networkCommand = Regex("""(?i)^\\\\(?:\?\\UNC\\|(?![?.]\\))[^\\]+\\[^\\]+""")
+private fun commandName(name: String) = "/" !in name && name != "." && name != ".."
 
-private fun commandName(name: String) =
-    "/" !in name && name != "." && name != ".." && !networkCommand.containsMatchIn(name)
+fun mcpCommandProblem(command: String): String? {
+    val local = isLocalPath(command)
+    if (!local && command.startsWith("\\\\")) return "Windows network paths are not supported"
+    if (!cleanText(command, MAX_COMMAND_LENGTH) || (!local && !commandName(command)))
+        return "Use a program's name or its full path."
+    return null
+}
 
-/** A name to look up, or an absolute path. */
-fun validMcpCommand(command: String) =
-    cleanText(command, MAX_COMMAND_LENGTH) && (isLocalPath(command) || commandName(command))
+fun validMcpCommand(command: String) = mcpCommandProblem(command) == null
 
 fun validMcpArgument(argument: String) = cleanText(argument, MAX_ARGUMENT_LENGTH)
 
@@ -244,11 +247,16 @@ private fun call(server: String, key: String = "server", more: JsonObjectBuilder
         more()
     }
 
-private fun JsonObjectBuilder.transport(transport: McpTransport) =
+private fun JsonObjectBuilder.transport(transport: McpTransport, stored: Boolean = false) =
     putJsonObject("transport") {
         when (transport) {
             is McpTransport.Program -> {
-                require(validMcpCommand(transport.command))
+                val command = transport.command
+                val savedName =
+                    stored && cleanText(command, MAX_COMMAND_LENGTH) && commandName(command)
+                if (!savedName) {
+                    mcpCommandProblem(command)?.let { throw IllegalArgumentException(it) }
+                }
                 require(transport.args.size <= MAX_MCP_ARGUMENTS)
                 require(transport.args.all(::validMcpArgument))
                 require(transport.env.size <= MAX_MCP_VARIABLES)
@@ -300,10 +308,10 @@ private fun JsonObjectBuilder.name(name: String) {
     put("name", name)
 }
 
-internal fun JsonObjectBuilder.definition(definition: McpDefinition) {
+internal fun JsonObjectBuilder.definition(definition: McpDefinition, stored: Boolean = false) {
     name(definition.name)
     put("enabled", definition.enabled)
-    transport(definition.transport)
+    transport(definition.transport, stored)
 }
 
 fun addMcpServer(definition: McpDefinition) =
@@ -328,7 +336,7 @@ fun updateMcpServer(
                 putJsonObject("ifUnchanged") {
                     if (name != null) name(original.name)
                     if (enabled != null) put("enabled", original.enabled)
-                    if (transport != null) transport(original.transport)
+                    if (transport != null) transport(original.transport, stored = true)
                 }
         },
     )

@@ -7,13 +7,14 @@ interface Root {
 }
 
 const posixRoot: Root = { kind: "posix", length: 1, separator: "/" };
-const driveRoot = /^(?:\\\\\?[/\\])?[A-Za-z]:([/\\])/;
+const driveRoot = /^(?:\\\\\?\\)?[A-Za-z]:([/\\])/;
 const shareRoot = /^\\\\(?:\?[/\\]UNC[/\\]|(?![?.][/\\]))[^/\\]+([/\\])[^/\\]+/i;
 const longPrefix = "\\\\?\\";
 const longSharePrefix = longPrefix + "unc\\";
 
 function hostRoot(path: string): Root | undefined {
   if (path.startsWith("/")) return posixRoot;
+  if (path.startsWith(longPrefix) && /[/\\]\.{1,2}(?:[/\\]|$)/.test(path)) return undefined;
   const drive = driveRoot.exec(path);
   if (drive) return { kind: "drive", length: drive[0].length, separator: drive[1] };
   const share = shareRoot.exec(path);
@@ -40,7 +41,7 @@ export function hostPathKey(path: string): string {
   return comparisonKey(path, hostPathKind(path));
 }
 
-/** Both paths must already be resolved. Relative Git paths use literal slash boundaries. */
+/** Both paths must already be resolved. Dot parts and repeated separators are compared literally. */
 export function isInsideHostFolder(path: string, folder: string): boolean {
   const kind = hostPathKind(folder);
   if (hostPathKind(path) !== kind) return false;
@@ -76,8 +77,9 @@ export function joinHostPath(folder: string, ...parts: string[]): string {
   const root = hostRoot(folder);
   const windows = root?.kind === "drive" || root?.kind === "unc";
   const endsWithSeparator = windows ? /[/\\]$/ : /\/$/;
-  const separator = root?.separator ?? "/";
-  let path = folder;
+  const long = windows && folder.startsWith(longPrefix);
+  const separator = long ? "\\" : (root?.separator ?? "/");
+  let path = long ? folder.replaceAll("/", "\\") : folder;
   for (const part of parts) {
     if (!endsWithSeparator.test(path)) path += separator;
     path += windows ? part.replaceAll(/[/\\]/g, separator) : part;

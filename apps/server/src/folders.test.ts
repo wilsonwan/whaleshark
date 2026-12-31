@@ -760,3 +760,57 @@ describe("listings at a time", () => {
     expect(folders.running).toBe(0);
   });
 });
+
+test.each([
+  ["linux", "D:\\Code", "POSIX"],
+  ["darwin", "d:/Code", "POSIX"],
+  ["win32", "/srv/code", "Windows drive"],
+  ["win32", "//server/share", "Windows drive"],
+  ["win32", "/\\server\\share", "Windows drive"],
+] as const)("folder requests on %s reject %s before reading it", async (platform, path, form) => {
+  const reader = new FakeReader(folder());
+  const reads: FsPath[] = [];
+  reader.realPath = async (value) => {
+    reads.push(value);
+    return bytes(text(value));
+  };
+  const folders = new Folders({
+    platform,
+    reader,
+    home: platform === "win32" ? "C:\\Users\\Ada" : "/home/ada",
+    dataDir: platform === "win32" ? "C:\\Data" : "/data",
+    projectAt: () => undefined,
+  });
+  for (const request of [
+    () => folders.list({ path }),
+    () => folders.checkProjectFolder(path),
+    () => folders.checkNamedFolder(path),
+    () => folders.make("api", path),
+    () => folders.freeName("api", path),
+    () => folders.destination("api", path),
+    () => folders.checkCloneParent(path, "api", "temp"),
+  ]) {
+    await expect(request()).rejects.toMatchObject({
+      code: errorCode.invalidParams,
+      message: expect.stringContaining(form),
+    });
+  }
+  expect(reads).toEqual([]);
+});
+
+test("a Windows host expands home and reads drive paths without changing the request spelling", async () => {
+  const reader = new FakeReader(folder());
+  reader.resolve = (path) => ({ real: path, node: folder() });
+  const folders = new Folders({
+    platform: "win32",
+    reader,
+    home: "C:\\Users\\Ada",
+    dataDir: "D:\\Data",
+    projectAt: () => undefined,
+  });
+  expect(await folders.checkProjectFolder("c:/Code")).toBe("c:/Code");
+  expect(await folders.checkProjectFolder("~\\Code")).toBe("C:\\Users\\Ada\\Code");
+  await expect(folders.checkProjectFolder("d:/data/logs")).rejects.toMatchObject({
+    code: errorCode.notAllowed,
+  });
+});

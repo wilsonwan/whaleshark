@@ -10,7 +10,7 @@ export const networkPathError = "Windows network paths are not supported";
 export function localPathSchema(schema: z.ZodString, home?: "any" | "child") {
   return schema.superRefine((path, context) => {
     const kind = hostPathKind(path);
-    if (kind === "unc") {
+    if (path.startsWith("\\\\") && kind !== "drive") {
       context.addIssue({ code: "custom", message: networkPathError });
       return;
     }

@@ -371,3 +371,51 @@ test("startup and hourly pruning remove abandoned server folders and refresh mis
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test("only new commands follow the host and Windows commands stay readable after a reload", ({
+  onTestFinished,
+}) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "mcp-"));
+  const db = memoryDatabase();
+  onTestFinished(() => {
+    db.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+  const open = (platform: NodeJS.Platform) =>
+    new McpList({ directory: new Directory(), db, dataDir, uid: process.getuid!(), platform });
+  const program = (command: string) => ({
+    kind: "command" as const,
+    command,
+    args: [],
+    env: {},
+    secretEnv: [],
+  });
+  const add = (list: McpList, command: string) =>
+    list.add({ ...definition, transport: program(command) });
+  for (const platform of ["linux", "darwin"] as const) {
+    const list = open(platform);
+    expect(() => add(list, "C:/Tools/notes.exe")).toThrow(/POSIX/);
+    expect(() => add(list, "D:\\Tools\\notes.exe")).toThrow(/POSIX/);
+    expect(list.names()).toEqual([]);
+  }
+  const list = open("win32");
+  expect(() => add(list, "//s/share/tool")).toThrow(/Windows drive/);
+  expect(() => add(list, "/\\s\\share\\tool")).toThrow(/Windows drive/);
+  const { id, transport } = add(list, "C:/Tools/notes.exe");
+  expect(transport).toMatchObject({ command: "C:\\Tools\\notes.exe" });
+  expect(open("win32").transport(id)).toEqual(program("C:\\Tools\\notes.exe"));
+  expect(() => list.update({ id, transport: program("/bin/tool") })).toThrow(/Windows drive/);
+  expect(() => open("linux").update({ id, transport: program("C:/tool") })).toThrow(/POSIX/);
+  list.update({ id, transport: program("d:/bin\\tool.exe") });
+  expect(open("win32").transport(id)).toEqual(program("d:\\bin\\tool.exe"));
+  const legacy = program("\\\\server\\share\\tool");
+  db.prepare("UPDATE mcp_servers SET transport=?, enabled=1 WHERE id=?").run(
+    JSON.stringify(legacy),
+    id,
+  );
+  const again = open("linux");
+  const ifUnchanged = { transport: legacy };
+  expect(again.update({ id, enabled: false, ifUnchanged }).enabled).toBe(false);
+  again.update({ id, transport: program("tool"), ifUnchanged });
+  expect(again.transport(id)).toEqual(program("tool"));
+});

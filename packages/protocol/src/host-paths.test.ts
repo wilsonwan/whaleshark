@@ -123,3 +123,22 @@ test("Windows rejects empty names, forbidden characters and trailing dots or spa
   for (const char of '<>:"/\\|?*\0\t\n\u001f')
     expect(unusableWindowsName("a" + char + "b")).toBe(true);
 });
+
+test("long drives need a literal prefix and resolved components", () => {
+  expect(hostPathKind("\\\\?/C:\\Code")).toBeUndefined();
+  expect(hostPathKind(longDrive + "..\\UNC\\s\\h")).toBeUndefined();
+  expect(hostPathKind(longDrive + "work/./code")).toBeUndefined();
+  expect(hostPathKind("C:\\..\\..")).toBe("drive");
+});
+
+test("long paths use backslashes throughout a join", () => {
+  expect(joinHostPath("\\\\?\\C:/Code/", "a/b")).toBe(longDrive + "Code\\a\\b");
+  expect(joinHostPath(longShare + "/Code", "a/b")).toBe(longShare + "\\Code\\a\\b");
+});
+
+test("containment compares unresolved parts literally", () => {
+  expect(isInsideHostFolder("C:\\a\\..\\b", "C:\\a")).toBe(true);
+  expect(isInsideHostFolder("C:\\a\\..\\b", "C:\\b")).toBe(false);
+  expect(isInsideHostFolder("C:\\a\\\\b", "C:\\a\\b")).toBe(false);
+  expect(isInsideHostFolder("C:\\a\\\\b", "C:\\a")).toBe(true);
+});

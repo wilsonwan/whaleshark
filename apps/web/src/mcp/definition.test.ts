@@ -138,3 +138,16 @@ test("Off overrides On, On overrides the default for every pair of scopes", () =
         expect(eligible(enabled, project, agent, true)).toBe(false);
       }
 });
+
+test("the form refuses network commands before review", () => {
+  for (const address of [
+    "\\\\s\\share\\tool",
+    "\\\\.\\UNC\\s\\share",
+    "\\\\?\\C:\\..\\UNC\\s\\share",
+  ]) {
+    const result = check({ ...draft(command), address });
+    expect(result.errors.address).toMatch(/network paths are not supported/);
+    expect(result.review).toBeUndefined();
+  }
+  expect(valid({ address: "C:/Tools/notes.exe" })).toBeDefined();
+});

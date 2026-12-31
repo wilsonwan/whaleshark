@@ -21,11 +21,18 @@ function fingerprint(file: string, entry: Candidate) {
 export class Imports {
   #choices = new Map<string, Choice>();
   #home: string;
+  #platform: NodeJS.Platform | undefined;
   #adapters: readonly AgentAdapter[];
   #now: () => number;
 
-  constructor(home: string, adapters: readonly AgentAdapter[], now: () => number) {
+  constructor(
+    home: string,
+    adapters: readonly AgentAdapter[],
+    now: () => number,
+    platform?: NodeJS.Platform,
+  ) {
     this.#home = home;
+    this.#platform = platform;
     this.#adapters = adapters;
     this.#now = now;
   }
@@ -34,7 +41,7 @@ export class Imports {
     const found: Result<"mcp.scanImports">["found"] = [];
     for (const adapter of this.#adapters) {
       if (!adapter.ownMcpServers) continue;
-      const result = await adapter.ownMcpServers(this.#home);
+      const result = await adapter.ownMcpServers(this.#home, this.#platform);
       const source = { agent: adapter.id, file: result.file };
       if ("reason" in result) found.push({ ...source, reason: result.reason });
       else {
@@ -63,7 +70,7 @@ export class Imports {
     const choices = ids.map((id) => this.#choices.get(id));
     for (const choice of choices) {
       if (!choice || choice.expires <= this.#now() || sources.has(choice.adapter)) continue;
-      sources.set(choice.adapter, await choice.adapter.ownMcpServers!(this.#home));
+      sources.set(choice.adapter, await choice.adapter.ownMcpServers!(this.#home, this.#platform));
     }
     const servers: Result<"mcp.importServers">["servers"] = [];
     try {

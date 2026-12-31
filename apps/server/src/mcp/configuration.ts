@@ -1,10 +1,11 @@
 import {
   jsonObject,
-  mcpDefinitionSchema,
+  mcpInputSchema,
   mcpSecretSchema,
   type McpDefinition,
 } from "@whaleshark/protocol";
-import { newServer } from "./list.ts";
+import { nativePlatform } from "../host-paths.ts";
+import { hostTransport, newServer } from "./list.ts";
 import { marked } from "./secrets.ts";
 
 export interface Candidate {
@@ -13,7 +14,7 @@ export interface Candidate {
 }
 export type OwnMcpServers = { file: string } & ({ servers: Candidate[] } | { reason: string });
 
-function candidate(name: string, raw: unknown): Candidate {
+function candidate(name: string, raw: unknown, platform: NodeJS.Platform): Candidate {
   const entry = jsonObject.parse(raw);
   const http = entry.type === "http" || entry.type === "streamable-http";
   if (!http && entry.type !== undefined && entry.type !== "stdio")
@@ -30,7 +31,8 @@ function candidate(name: string, raw: unknown): Candidate {
         env: {},
         secretEnv: keys,
       };
-  const definition = mcpDefinitionSchema.parse({ name, enabled: false, transport });
+  const definition = mcpInputSchema.parse({ name, enabled: false, transport });
+  definition.transport = hostTransport(definition.transport, platform);
   const values = Object.fromEntries(
     pairs
       .filter(([, value]) => value !== "")
@@ -40,11 +42,14 @@ function candidate(name: string, raw: unknown): Candidate {
   return { definition, values };
 }
 
-export function parseConfiguration(text: string): Candidate[] {
+export function parseConfiguration(
+  text: string,
+  platform: NodeJS.Platform = nativePlatform,
+): Candidate[] {
   const raw = jsonObject.parse(JSON.parse(text));
   if (raw.mcpServers === undefined) return [];
   return Object.entries(jsonObject.parse(raw.mcpServers)).map(([name, entry]) =>
-    candidate(name, entry),
+    candidate(name, entry, platform),
   );
 }
 

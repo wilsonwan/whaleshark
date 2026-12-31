@@ -29,7 +29,7 @@ class ProjectRulesTest {
         assertEquals("/raw ", entryPath("/", "raw "))
         assertEquals("/a/b", entryPath("/a", "b"))
         assertEquals("/a/b", entryPath("/a/", "b"))
-        val windows = listOf("C:\\Code", "d:/Code", "~\\Code", "\\\\?\\C:\\Code")
+        val windows = listOf("C:\\Code", "d:/Code", "~\\Code", "\\\\?\\C:\\Code", "C:\\..\\..")
         for (value in listOf(path, "/", "~", "~/a ", "/\t") + windows) {
             assertEquals(value, listFolders(value).params.str("path"))
             assertEquals(value, addProject(value).params.str("path"))
@@ -42,6 +42,10 @@ class ProjectRulesTest {
                 "~abc",
                 "C:",
                 "C:Code",
+                "\\\\?/C:\\Code",
+                "\\\\?\\C:\\..\\UNC\\server\\share",
+                "\\\\?\\D:/code/.",
+                "\\\\?\\C:\\.\\work",
                 "\\\\server\\share",
                 "\\\\?\\UNC\\server\\share",
                 "C:\\Code\u0000",

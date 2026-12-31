@@ -89,9 +89,15 @@ internal fun readFolders(result: Fields): FolderListing {
 fun entryPath(folder: String, name: String) =
     if (folder.endsWith('/')) folder + name else "$folder/$name"
 
-private val driveRoot = Regex("""^(?:\\\\\?[/\\])?[A-Za-z]:[/\\]""")
+private val driveRoot = Regex("""^[A-Za-z]:[/\\]""")
 
-internal fun isLocalPath(path: String) = path.startsWith('/') || driveRoot.containsMatchIn(path)
+internal fun isLocalPath(path: String): Boolean {
+    if (path.startsWith('/')) return true
+    if (!path.startsWith("\\\\?\\")) return driveRoot.containsMatchIn(path)
+    val drive = path.substring(4)
+    if (!driveRoot.containsMatchIn(drive)) return false
+    return drive.split('/', '\\').none { it == "." || it == ".." }
+}
 
 fun validClientPath(path: String) =
     (isLocalPath(path) || path == "~" || path.startsWith("~/") || path.startsWith("~\\")) &&

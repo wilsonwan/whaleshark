@@ -18,6 +18,7 @@ import {
 import { isStagingFolder } from "./clone-staging.ts";
 import { systemClock, type Clock } from "./connection.ts";
 import { findGitFolders } from "./git-folders.ts";
+import { hostPathError, nativePlatform } from "./host-paths.ts";
 import { MethodError } from "./method-error.ts";
 import { suffixed } from "./worktree-names.ts";
 
@@ -183,6 +184,7 @@ export interface NamedFolder {
 }
 
 export interface FoldersOptions {
+  platform?: NodeJS.Platform | undefined;
   reader?: FolderReader;
   /** The server's home folder, as the operating system gives it. */
   home: string;
@@ -232,6 +234,7 @@ interface Waiting {
  */
 export class Folders {
   #reader: FolderReader;
+  #platform: NodeJS.Platform;
   #home: string;
   #dataDir: string;
   #projectAt: (realPath: string) => string | undefined;
@@ -245,6 +248,7 @@ export class Folders {
   constructor(options: FoldersOptions) {
     this.#reader = options.reader ?? systemFolderReader;
     this.#home = options.home;
+    this.#platform = options.platform ?? nativePlatform;
     this.#dataDir = options.dataDir;
     this.#projectAt = options.projectAt;
     this.#clock = options.clock ?? systemClock;
@@ -285,7 +289,7 @@ export class Folders {
       const found = await findGitFolders({
         reader: this.#reader,
         start,
-        platform: place === "windows" ? "windows drive" : process.platform,
+        platform: place === "windows" ? "windows drive" : this.#platform,
         clock: this.#clock,
         leaveOut,
       });
@@ -372,7 +376,7 @@ export class Folders {
   freeName(name: string, parentPath?: string): Promise<string> {
     return this.#limited("Looking for a free name", async (abandon) => {
       const place = parentPath ?? this.#projectsFolder();
-      const folder = expandHome(place, this.#home);
+      const folder = this.#localFolder(place);
       if (parentPath === undefined && !(await call(abandon, () => this.#reader.exists(folder))))
         return name;
       for (const candidate of suffixed(name, maxNewFolderNameBytes)) {
@@ -396,9 +400,15 @@ export class Folders {
     });
   }
 
+  #localFolder(path: string) {
+    const error = hostPathError(path, this.#platform);
+    if (error) throw new MethodError(errorCode.invalidParams, error);
+    return expandHome(path, this.#home);
+  }
+
   async #makeProjectsFolder(abandon: Abandon): Promise<string> {
     const place = this.#projectsFolder();
-    const folder = expandHome(place, this.#home);
+    const folder = this.#localFolder(place);
     try {
       await call(abandon, () => mkdir(folder, { recursive: true }));
     } catch (error) {
@@ -520,7 +530,7 @@ export class Folders {
   }
 
   async #checkProjectFolder(path: string, abandon: Abandon): Promise<string> {
-    const expanded = expandHome(path, this.#home);
+    const expanded = this.#localFolder(path);
     const bytes = await this.#realPath(expanded, abandon);
     const shown = decode(bytes) ?? expanded;
     let type: Exclude<EntryType, "unknown">;
@@ -573,7 +583,7 @@ export class Folders {
   }
 
   async #list(path: string, hidden: boolean, abandon: Abandon): Promise<FoldersListResult> {
-    const expanded = expandHome(path, this.#home);
+    const expanded = this.#localFolder(path);
     const real = this.#decodeRealPath(await this.#realPath(expanded, abandon), expanded);
     const home = await this.#realHome(abandon);
     const listing = await listFolder({

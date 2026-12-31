@@ -76,7 +76,7 @@ export interface AgentAdapter {
   /** The agent's name, for people. */
   readonly name: string;
   readonly canResumeInAnotherFolder?: boolean | ((options: CheckOptions) => Promise<boolean>);
-  ownMcpServers?(home: string): Promise<OwnMcpServers>;
+  ownMcpServers?(home: string, platform?: NodeJS.Platform): Promise<OwnMcpServers>;
   projectMcpFiles?(): readonly string[];
   /** Whether it starts in a folder that is not trusted, and leaves out what the folder brings. */
   readonly startsUntrusted?: boolean;

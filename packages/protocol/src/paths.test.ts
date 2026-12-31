@@ -6,11 +6,27 @@ import { clientPathSchema, maxPathLength } from "./paths.ts";
 import { projectsFolderSchema, worktreeFolderSchema } from "./worktrees.ts";
 
 const networkPaths = [
+  "\\\\?\\C:\\..\\UNC\\server\\share",
+  "\\\\?\\C:\\.\\notes",
+  "\\\\?\\D:/Code/..",
+  "\\\\?/C:\\Code",
+  "\\\\.\\UNC\\server\\share\\x.exe",
+  "\\\\?\\GLOBALROOT\\Device\\Mup\\server\\share\\x.exe",
+  "\\\\server\\\\share\\x.exe",
+  "\\\\s/h/x",
+  "\\\\server",
   "\\\\server\\share",
   "\\\\server/share/Code",
   "\\\\?\\UNC\\server\\share\\Code",
 ];
-const drivePaths = ["C:\\", "C:\\Users\\Ada\\Code\\", "d:/Code", "\\\\?\\D:\\Code"];
+const drivePaths = [
+  "C:\\..\\..",
+  "\\\\?\\C:\\.hidden\\file..",
+  "C:\\",
+  "C:\\Users\\Ada\\Code\\",
+  "d:/Code",
+  "\\\\?\\D:\\Code",
+];
 
 test("a client path keeps its spelling and character limit", () => {
   for (const path of [...drivePaths, "~\\", "~\\Code", "~/a\\b", "//server/share", "C:/a\tb"])
@@ -102,16 +118,6 @@ const cases = [
     methods["hub.mcpAdd"].params,
     (path: string) => ({ ...definition(path), computers: null, by: "0123456789ab" }),
   ],
-  [
-    "hub.mcpMove",
-    methods["hub.mcpMove"].params,
-    (path: string) => ({ server: "tool", to: null, ifUnchanged: definition(path) }),
-  ],
-  [
-    "mcp.update guard",
-    methods["mcp.update"].params,
-    (path: string) => ({ id: "tool", enabled: false, ifUnchanged: definition(path) }),
-  ],
 ] as const;
 
 for (const [name, schema, example] of cases) {
@@ -119,6 +125,7 @@ for (const [name, schema, example] of cases) {
     for (const path of drivePaths) expect(schema.parse(example(path))).toEqual(example(path));
     for (const path of networkPaths) {
       const result = schema.safeParse(example(path));
+      expect(result.error?.issues, path).toHaveLength(1);
       expect(result.error?.issues[0].message).toMatch(/network paths are not supported/i);
     }
   });
@@ -128,5 +135,15 @@ test("a reported clone parent must be absolute and free of control characters", 
   for (const parent of ["~/Code", "~\\Code", "D:Code", "C:/Code\n"]) {
     const result = { clones: [{ ...clone, parent }] };
     expect(methods["clones.subscribe"].result.safeParse(result).success).toBe(false);
+  }
+});
+
+test("update and move guards can compare a previously stored command", () => {
+  for (const command of ["\\\\server\\share\\tool", "\\\\.\\UNC\\s\\h", "\\\\?\\C:\\..\\tool"]) {
+    const ifUnchanged = definition(command);
+    const move = { server: "tool", to: null, ifUnchanged };
+    const edit = { id: "tool", transport: transport("fixed"), ifUnchanged };
+    expect(methods["hub.mcpMove"].params.parse(move)).toEqual(move);
+    expect(methods["mcp.update"].params.parse(edit)).toEqual(edit);
   }
 });
