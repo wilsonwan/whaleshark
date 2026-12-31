@@ -20,22 +20,22 @@ client.once("connect", () => client.end(JSON.stringify([
 ])));
 `;
   return `#!/bin/sh
-case "$1" in
-  [Hh][Tt][Tt][Pp]://*|[Hh][Tt][Tt][Pp][Ss]://*)
-    case "$1" in *[[:cntrl:]]*) exit 1 ;; esac
-    printf '%s\\n' "$1"
-    exec ${quote(process.execPath)} -e ${quote(send)} -- "$1"
-    ;;
-  *)
-    PATH=\${PATH#${quote(folder)}:}
-    export PATH
-    if [ "$BROWSER" = whaleshark-open ]; then unset BROWSER; fi
-    original=$WHALESHARK_XDG_OPEN
-    unset WHALESHARK_XDG_OPEN
-    [ -n "$original" ] || exit 127
-    exec "$original" "$@"
-    ;;
-esac
+if [ -z "$BROWSER" ] || [ "$BROWSER" = whaleshark-open ]; then
+  case "$1" in
+    [Hh][Tt][Tt][Pp]://*|[Hh][Tt][Tt][Pp][Ss]://*)
+      case "$1" in *[[:cntrl:]]*) exit 1 ;; esac
+      printf '%s\\n' "$1"
+      exec ${quote(process.execPath)} -e ${quote(send)} -- "$1"
+      ;;
+  esac
+fi
+PATH=\${PATH#${quote(folder)}:}
+export PATH
+if [ "$BROWSER" = whaleshark-open ]; then unset BROWSER; fi
+original=$WHALESHARK_XDG_OPEN
+unset WHALESHARK_XDG_OPEN
+[ -n "$original" ] || exit 127
+exec "$original" "$@"
 `;
 }
 
@@ -88,10 +88,11 @@ export function pageOpener(dataDir: string, open: (id: string, mark: string, url
   }
   return {
     install(env: Record<string, string>) {
+      if (env.BROWSER !== undefined) return;
       env.PATH ??= "/usr/bin:/bin";
       env.WHALESHARK_XDG_OPEN = programs.find("xdg-open", env, "terminal") ?? "";
       env.PATH = folder + ":" + env.PATH;
-      env.BROWSER ??= "whaleshark-open";
+      env.BROWSER = "whaleshark-open";
     },
     close() {
       for (const client of clients) client.destroy();

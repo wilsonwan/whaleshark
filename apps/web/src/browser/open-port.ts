@@ -19,7 +19,7 @@ export function useOpenAddress(session: Session) {
         ? await forwardAddress(browser.source, target, connection, address, signal)
         : String(destination);
     if (!text || signal.aborted) return false;
-    const opened = await new Promise<boolean>((resolve) => {
+    const opened = await new Promise<boolean | "limit_reached">((resolve) => {
       showBeside(() => {
         if (signal.aborted) return resolve(false);
         selectPage();
@@ -27,7 +27,7 @@ export function useOpenAddress(session: Session) {
         resolve(pane.load(target, connection, text, personalOnly));
       });
     });
-    if (opened) endCommandPage(session.id);
+    if (opened === true) endCommandPage(session.id);
     return opened;
   };
 }

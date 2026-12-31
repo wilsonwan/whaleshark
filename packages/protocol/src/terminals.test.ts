@@ -261,6 +261,15 @@ test("opening a terminal page preserves the complete address and uses a valid at
   const link = "https://example.org:4321/π?from=terminal#continue";
   const event = { terminal: "t-1", transfer: maxTransfer, url: link };
   expect(terminalsOpenPageSchema.parse(event)).toEqual(event);
+  for (const url of [
+    "http://localhost:4321/?q=a|b",
+    "http://localhost:4321/#/x?y={z}",
+    "http://localhost:4321/#a#b",
+    "http://dev_box:3000/",
+    "http://%6cocalhost:4321/",
+    "https://münchen.de/",
+  ])
+    expect(terminalsOpenPageSchema.parse({ ...event, url }).url).toBe(url);
   const prefix = "http://[::1]/";
   const full = prefix + "🐋".repeat(2048 - prefix.length);
   expect(terminalsOpenPageSchema.parse({ ...event, url: full }).url).toBe(full);

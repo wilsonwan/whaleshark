@@ -2261,3 +2261,13 @@ test("a terminal request cannot navigate a shared view and does not restore stop
   expect(await b.request(page)).toBe(true);
   expect(b.last().sharing).not.toBe("shared");
 });
+
+test("a terminal reports the page limit without displacing another session", async () => {
+  const b = setup();
+  for (const session of ["a", "b", "c", "d"]) await b.request({ ...load, session });
+  await tick();
+  expect(await b.request({ ...load, action: "loadPersonal" })).toBe("limit_reached");
+  expect(contents).toHaveLength(4);
+  expect(contents.every((page) => !page.dead)).toBe(true);
+  expect(await b.request({ ...load, session: "b", action: "loadPersonal" })).toBe(true);
+});

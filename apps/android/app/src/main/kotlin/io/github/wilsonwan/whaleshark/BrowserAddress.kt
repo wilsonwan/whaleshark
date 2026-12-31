@@ -65,6 +65,7 @@ internal fun requestedAddress(url: String): WebAddress {
     val address = webAddress(url)
     if (address is WebAddress.Web) {
         val host = address.host
+        if ('%' in host) return WebAddress.Unreadable
         val numeric = host.all { it.isDigit() || it == '.' }
         if (host.endsWith(".localhost") || (numeric && (host.startsWith("127.") || '.' !in host)))
             return WebAddress.Unreadable

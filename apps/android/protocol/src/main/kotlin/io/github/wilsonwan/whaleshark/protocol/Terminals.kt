@@ -173,19 +173,32 @@ private const val OPEN_PAGE = "terminals.openPage"
 
 data class TerminalPage(val terminal: String, val transfer: Long, val url: String)
 
+private val pageOrigin =
+    Regex(
+        """^https?://(\[[0-9a-f:.]+]|[^/?#:@\[\]<>^|]+)(?::([0-9]+))?(?=[/?#]|$)""",
+        RegexOption.IGNORE_CASE,
+    )
+private val badPageEscape = Regex("""%(?![0-9a-fA-F]{2})|\p{Cs}""")
+
+private fun validPageUrl(url: String): Boolean {
+    if (
+        url.any { it.isWhitespace() || it.isISOControl() || it in "\\\ufeff" } ||
+            badPageEscape.containsMatchIn(url)
+    )
+        return false
+    val match = pageOrigin.find(url) ?: return false
+    val (host, port) = match.destructured
+    if (port.isNotEmpty() && port.toIntOrNull() !in 1..65535) return false
+    // URI rejects some browser paths and requires a DNS name for getHost().
+    if (host.startsWith('[')) return runCatching { URI("http://$host").host }.getOrNull() != null
+    if ('%' !in host) return true
+    val decoded = runCatching { URI("http://$host").authority }.getOrNull() ?: return false
+    return decoded.none { it.isWhitespace() || it.isISOControl() || it in "/:?#@\\[]<>^|%\ufffd" }
+}
+
 private fun readPage(f: Fields): TerminalPage {
     val url = f.text("url", 2048)
-    val uri = runCatching { URI(url) }.getOrNull()
-    if (
-        uri == null ||
-            !(uri.scheme.equals("http", true) || uri.scheme.equals("https", true)) ||
-            uri.host.isNullOrEmpty() ||
-            uri.rawUserInfo != null ||
-            uri.rawAuthority.endsWith(':') ||
-            (uri.port != -1 && uri.port !in 1..65535) ||
-            url.any { it.isWhitespace() || it.isISOControl() || it == '\\' }
-    )
-        invalid(f.at("url"), "expected a web address without credentials")
+    if (!validPageUrl(url)) invalid(f.at("url"), "expected a web address without credentials")
     return TerminalPage(f.terminalId("terminal"), f.transfer(), url)
 }
 

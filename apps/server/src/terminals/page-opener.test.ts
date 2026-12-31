@@ -61,3 +61,28 @@ test.runIf(process.platform === "linux")(
     }
   },
 );
+
+test.runIf(process.platform === "linux")(
+  "xdg-open still invokes the configured browser for web addresses",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ws-browser-"));
+    const opener = pageOpener(dir, vi.fn());
+    try {
+      writeFileSync(join(dir, "xdg-open"), '#!/bin/sh\nexec "$BROWSER" "$@"\n', { mode: 0o700 });
+      writeFileSync(join(dir, "my-browser"), '#!/bin/sh\nprintf "custom %s" "$1"\n', {
+        mode: 0o700,
+      });
+      const env = { PATH: dir + ":/usr/bin:/bin", BROWSER: "my-browser" };
+      opener!.install(env);
+      const url = "http://localhost:4321/x";
+      expect((await exec("xdg-open", [url], { env })).stdout).toBe("custom " + url);
+      const shell: Record<string, string> = { PATH: env.PATH };
+      opener!.install(shell);
+      shell.BROWSER = "my-browser";
+      expect((await exec("xdg-open", [url], { env: shell })).stdout).toBe("custom " + url);
+    } finally {
+      opener?.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);

@@ -457,12 +457,14 @@ export default function Screen({
     }
     setRequest(undefined);
     const opened = await browse(address, signal, true).catch(() => false);
-    if (!opened && !signal.aborted)
-      setRequest({
-        url,
-        reason:
-          "Could not open a personal page. Check port forwarding and whether your page is shared.",
-      });
+    if (opened === true || signal.aborted) return;
+    setRequest({
+      url,
+      reason:
+        opened === "limit_reached"
+          ? "Four Browser pages are already open. Close one and try again."
+          : "Could not open a personal page. Check port forwarding and whether your page is shared.",
+    });
   });
   const openTerminal = useEffectEvent((port: TerminalPort) => {
     const lifetime = new AbortController();

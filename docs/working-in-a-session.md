@@ -879,8 +879,8 @@ computer without a screen. This works for saved commands too. For example, run
 The session’s **Browser** opens the local page through the session connection. A request for another
 website shows the address first. Choose **Open in browser** to open it yourself.
 
-Whaleshark supplies a terminal-only `xdg-open` and sets `BROWSER` if you have not set it. Your own
-`BROWSER` takes precedence for programs that use it. Files and other kinds of links still go to
+If you already set `BROWSER`, the terminal keeps your browser and the computer’s usual `xdg-open`.
+Otherwise, Whaleshark supplies both for this terminal. Files and other kinds of links still go to
 the computer’s usual opener. The supplied opener prints the web address even when nobody is watching.
 You can copy it if forwarding is off, the page is unavailable or your app is older. Returning to the
 terminal does not reopen old requests. A program that only prints a link never opens it for you.

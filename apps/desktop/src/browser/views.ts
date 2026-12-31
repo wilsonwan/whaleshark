@@ -142,6 +142,7 @@ export function browsers(
   const previews = new Map<string, { preview: BrowserPreview; scheme: "light" | "dark" }>();
   const ended = new Map<string, ReturnType<typeof snapshot>>();
   const slots: Slot[] = [];
+  const maxViews = 4;
   let serial = 0;
   let bindings: ReturnType<typeof shortcuts> = [];
   let listener: ReturnType<typeof sink> | undefined;
@@ -740,7 +741,7 @@ export function browsers(
   }
   function acquire() {
     let slot = slots.find((s) => !s.busy && !s.broken);
-    if (!slot && slots.length < 4) {
+    if (!slot && slots.length < maxViews) {
       const partition = session.fromPartition(randomBytes(16).toString("hex"), { cache: false });
       slot = { partition, ready: Promise.resolve(true), busy: false, broken: true };
       slots.push(slot);
@@ -869,7 +870,7 @@ export function browsers(
         end(old, "empty", "retry");
       } else end(old, "empty");
     }
-    if (slots.length === 4 && !slots.some((s) => !s.busy && !s.broken)) {
+    if (slots.length === maxViews && !slots.some((s) => !s.busy && !s.broken)) {
       if (page) throw new BrowserReadError("limit_reached");
       if (personalOnly) return;
       const oldest = live.values().next().value;
@@ -961,8 +962,10 @@ export function browsers(
       count === 6 &&
       positive(connection) &&
       bounded(text)
-    )
+    ) {
+      if (action === "loadPersonal" && !row && live.size === maxViews) return "limit_reached";
       return open(target, connection, text, action === "loadPersonal");
+    }
     if (action === "closeTab" && count === 4) {
       const tab = tabKey(target);
       if (

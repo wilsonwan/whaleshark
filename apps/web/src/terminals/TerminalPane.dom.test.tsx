@@ -1199,7 +1199,7 @@ test("an explicit page request selects the personal Browser and forwards the who
   const { readBrowser } = await import("../browser");
   const workspace = createWorkspace({});
   const target = { machine: "000000000001", route: 1, session: "s01" };
-  let available = true;
+  let available: boolean | "limit_reached" = true;
   const request = vi.fn(async ({ action }: { action: string }) => {
     if (action === "create") return 7;
     if (action !== "list") return action === "loadPersonal" && available;
@@ -1261,6 +1261,12 @@ test("an explicit page request selects the personal Browser and forwards the who
   expect(notice.queryByText("Open in browser")).toBeNull();
   await user.click(notice.getByRole("button", { name: "Copy address" }));
   expect(await navigator.clipboard.readText()).toBe(blocked);
+  available = "limit_reached";
+  const fifth = "http://localhost:4321/fifth";
+  act(() => open!(fifth));
+  await screen.findByText("Four Browser pages are already open. Close one and try again.");
+  await user.click(screen.getByRole("button", { name: "Copy address" }));
+  expect(await navigator.clipboard.readText()).toBe(fifth);
 });
 
 test("terminal output does not navigate and an external request waits for consent", async () => {
