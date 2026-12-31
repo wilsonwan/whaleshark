@@ -160,6 +160,7 @@ describe("client connection", () => {
           "guest-notices",
           "guest-loans",
           "webhooks",
+          "webhook-deliveries",
           "change-notices",
           "conversation-search",
           "project-conversation-search",

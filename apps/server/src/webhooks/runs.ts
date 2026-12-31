@@ -9,10 +9,12 @@ import {
 } from "../schedules/delivery.ts";
 import { inTransaction } from "../session-store.ts";
 import type { ServerParts } from "../methods.ts";
+import { systemSessionClock, type SessionClock } from "../timeline.ts";
 import type { Job, Store, Receipt } from "./store.ts";
 
 export interface RunOptions extends DeliverySessions, Pick<ServerParts, "db" | "log"> {
   now: () => number;
+  clock?: SessionClock;
   checkSession: (id: string, hook: Webhook) => boolean;
 }
 
@@ -38,6 +40,8 @@ export class Runs {
   #stop = new AbortController();
   #active: Promise<void> | undefined;
   #timer: NodeJS.Timeout | undefined;
+  #deadline: unknown;
+  #clock: SessionClock;
   #waiting = new Map<string, { receipt: Receipt; resolve: (delivery: WebhookDelivery) => void }>();
   #options: RunOptions;
   #store: Store;
@@ -51,6 +55,7 @@ export class Runs {
     changed: () => void,
   ) {
     this.#options = options;
+    this.#clock = options.clock ?? systemSessionClock;
     this.#store = store;
     this.#enabled = enabled;
     this.#changed = changed;
@@ -58,6 +63,7 @@ export class Runs {
   async stop() {
     this.#stop.abort();
     clearTimeout(this.#timer);
+    this.#clock.clearTimeout(this.#deadline);
     await this.#active;
     this.cancelMissing();
   }
@@ -94,9 +100,20 @@ export class Runs {
   }
   async #drain() {
     while (!this.#stop.signal.aborted) {
-      const job = this.#store.next();
-      if (!job) return;
       requireDurableWrite(this.#options.db);
+      const now = this.#options.now();
+      this.#store.release(now);
+      const job = this.#store.next();
+      if (!job) {
+        this.#clock.clearTimeout(this.#deadline);
+        const due = this.#store.deadline();
+        if (due !== undefined)
+          this.#deadline = this.#clock.setTimeout(
+            () => this.wake(),
+            Math.min(3600000, Math.max(1, due - now)),
+          );
+        return;
+      }
       const result = await this.#run(job);
       if (!result) return;
       this.#waiting.get(result.id)?.resolve(result);
@@ -131,7 +148,7 @@ export class Runs {
         guard();
         if (!session) throw new Error("Missing webhook session");
         result = { ...receipt, outcome: "started", session };
-        this.#store.started(result, this.#options.now());
+        this.#store.started(result, this.#options.now(), text);
       },
     };
     try {

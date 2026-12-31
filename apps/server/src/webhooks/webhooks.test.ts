@@ -22,7 +22,7 @@ import { scheduled } from "../schedules/delivery.ts";
 import { sender } from "../sessions.ts";
 import { setupHandlers } from "../test-connection.ts";
 import { root as suiteRoot, useSessionServers } from "../test-session-server.ts";
-import { testAdapter } from "../test-sessions.ts";
+import { TestClock, testAdapter } from "../test-sessions.ts";
 import { systemSessionClock } from "../timeline.ts";
 import { wayPlaces } from "../guests/way/places.ts";
 import { Device } from "../guests/way/device.ts";
@@ -44,6 +44,7 @@ import { Webhooks, type ReceiverOptions } from "./index.ts";
 useSessionServers("all");
 const test = base.concurrent;
 const call = {} as Call;
+const modern = { ...call, features: ["webhooks", "webhook-deliveries"] };
 const here = { on: true, to: "here" } as const;
 const plan = webhookMethods["webhooks.create"].params.parse({
   name: "Review",
@@ -76,7 +77,9 @@ function setup(
   const changes: boolean[] = [];
   const starts: ParsedParams<"sessions.start">[] = [];
   const messages: string[] = [];
+  const clock = new TestClock();
   const options = {
+    clock,
     db,
     directory,
     dataDir,
@@ -154,6 +157,7 @@ function setup(
     dataDir,
     db,
     originalSchema,
+    clock,
     directory,
     state,
     logs,
@@ -436,12 +440,34 @@ test("other senders sign the seconds and body and may omit id and event", async 
   for (const seconds of [-301, 301, -300, 300])
     expect(await s.server.receive(input(seconds))).toEqual({ status: 202 });
   await vi.waitFor(() => expect(s.starts).toHaveLength(2));
-  expect((await s.history(webhook.id)).map((d) => d.outcome)).toEqual([
-    "started",
-    "started",
-    "too-old",
-    "too-old",
-  ]);
+  const rows = await s.history(webhook.id);
+  expect(rows.map((d) => d.outcome)).toEqual(["started", "started", "too-old", "too-old"]);
+  const key = { id: webhook.id, delivery: rows[0]!.id };
+  const detail = await s.server.handlers["webhooks.delivery"](key, modern);
+  expect(detail.headers).toEqual({
+    "x-webhook-timestamp": input(300).headers["x-webhook-timestamp"],
+  });
+  expect(detail.prompt).toBe(s.messages[1]);
+  const legacy = { ...rows[0]!, id: "L".repeat(22) };
+  s.db
+    .prepare("INSERT INTO webhook_history VALUES(?,?,?,?,?)")
+    .run(legacy.id, webhook.id, legacy.at, JSON.stringify(legacy), Buffer.from("{}"));
+  expect(
+    await s.server.handlers["webhooks.delivery"]({ id: webhook.id, delivery: legacy.id }, modern),
+  ).toEqual({
+    delivery: legacy,
+    body: "{}",
+    headers: null,
+    prompt: null,
+  });
+  s.db
+    .prepare("INSERT INTO webhook_details(id,extra) VALUES(?,?)")
+    .run(legacy.id, JSON.stringify({ outcome: "waiting", dueAt: legacy.at + 10000 }));
+  const completedByOlderRunner = await s.server.handlers["webhooks.deliveries"](
+    { id: webhook.id },
+    modern,
+  );
+  expect(completedByOlderRunner.deliveries.find((d) => d.id === legacy.id)).toEqual(legacy);
 });
 
 test("filters run before the hourly limit, and a manual repeat uses a fresh worktree and mark", async (context) => {
@@ -1029,4 +1055,248 @@ test("a delivery is refused if the disk fills as its transaction begins", async 
   expect(await s.history(key.webhook.id)).toEqual([]);
   expect(await s.server.receive(delivery)).toEqual({ status: 202 });
   await vi.waitFor(() => expect(s.messages).toHaveLength(1));
+});
+
+const coalesce = { path: "issue.id", seconds: 10 };
+async function grouped(s: ReturnType<typeof setup>, perHour = 2) {
+  const created = await s.server.handlers["webhooks.create"](
+    {
+      ...plan,
+      coalesce,
+      perHour,
+      filter: { events: ["issues"], conditions: [{ path: "issue.id", op: "exists", text: "" }] },
+    },
+    modern,
+  );
+  await s.enable();
+  const { id } = created.webhook;
+  const history = async () =>
+    (await s.server.handlers["webhooks.deliveries"]({ id }, modern)).deliveries;
+  const detail = (delivery: string) =>
+    s.server.handlers["webhooks.delivery"]({ id, delivery }, modern);
+  const send = (n: number, key = "12345678901234567890") =>
+    s.server.receive(
+      s.github(created, String(n), '{"issue":{"id":' + key + '},"update":' + n + "}"),
+    );
+  const advance = (ms: number) => {
+    s.state.now += ms;
+    s.clock.advance(ms);
+  };
+  return { created, history, detail, send, id, advance };
+}
+
+test("three signed updates keep the first deadline, one reservation and only the last message", async (context) => {
+  const s = setup(context);
+  const { created, history, detail, send, id, advance } = await grouped(s, 1);
+  const dueAt = s.state.now + 10000;
+  expect(await send(1)).toEqual({ status: 202 });
+  await vi.waitFor(() => expect(s.clock.pending).toBe(1));
+  advance(4000);
+  await send(2);
+  advance(5000);
+  await send(3);
+  const rows = await history();
+  expect(rows).toMatchObject([
+    { outcome: "waiting", dueAt },
+    { outcome: "superseded", replacedBy: rows[0]!.id },
+    { outcome: "superseded", replacedBy: rows[1]!.id },
+  ]);
+  expect((await detail(rows[1]!.id)).prompt).toBeNull();
+  expect(await s.history(id)).toEqual([]);
+  expect((await s.server.handlers["webhooks.list"]({}, call)).webhooks[0]).not.toHaveProperty(
+    "coalesce",
+  );
+  await expect(
+    s.server.handlers["webhooks.again"]({ id, delivery: rows[0]!.id }, modern),
+  ).rejects.toThrow();
+  await send(1);
+  expect((await history())[0]?.outcome).toBe("seen");
+  expect(await send(4, "12345678901234567891")).toEqual({ status: 429 });
+  await s.server.receive(s.github(created, "5", '{"issue":{"id":12345678901234567890}}', "push"));
+  advance(999);
+  expect(s.starts).toHaveLength(0);
+  advance(1);
+  await vi.waitFor(() => expect(s.messages).toHaveLength(1));
+  expect(s.messages[0]).toContain('"update":3');
+  expect(s.messages[0]).toContain("12345678901234567890");
+  const sent = await detail(rows[0]!.id);
+  expect(sent.prompt).toBe(s.messages[0]);
+  expect(sent.delivery).toMatchObject({ outcome: "started", session: "session-1" });
+  expect(s.starts).toHaveLength(1);
+  expect(await send(6)).toEqual({ status: 429 });
+});
+
+test("independent exact keys survive restart, rollover and a delivery at the deadline", async (context) => {
+  const s = setup(context);
+  const { created, send, advance, history } = await grouped(s, 10);
+  await send(1);
+  advance(1000);
+  await send(2, "12345678901234567891");
+  await send(3, "null");
+  await vi.waitFor(() => expect(s.messages).toHaveLength(1));
+  expect(s.messages[0]).toContain('"update":3');
+  for (let i = 0; i < 101; i++) await s.server.receive(s.github(created, String(i + 10), "{}"));
+  expect(await history()).toHaveLength(100);
+  await s.restart();
+  await vi.waitFor(() => expect(s.clock.pending).toBe(1));
+  advance(9000);
+  await send(4);
+  await vi.waitFor(() => expect(s.messages).toHaveLength(2));
+  expect(s.messages[1]).toContain('"update":1');
+  expect((await history())[0]).toMatchObject({ outcome: "waiting", dueAt: s.state.now + 10000 });
+  advance(1000);
+  await s.restart();
+  await vi.waitFor(() => expect(s.messages).toHaveLength(3));
+  expect(s.messages[2]).toContain('"update":2');
+  s.state.hub = false;
+  s.server.hubChanged();
+  advance(12000);
+  s.state.hub = true;
+  await s.restart();
+  expect((await history())[0]?.outcome).toBe("off");
+  expect(s.messages).toHaveLength(3);
+});
+
+test("only people inspect safe signed data and preview samples without using a slot", async (context) => {
+  const s = setup(context);
+  const { id, created, history, detail, send } = await grouped(s, 1);
+  const h = s.server.handlers;
+  const preview = (body: string, event: string | null = "issues") =>
+    h["webhooks.preview"]({ id, event, body }, modern);
+  const body = '{"issue":{"id":12345678901234567890}}';
+  expect(await preview(body)).toMatchObject({
+    matches: true,
+    group: "12345678901234567890",
+    prompt: expect.stringContaining("BEGIN "),
+  });
+  expect(await preview(body, null)).toMatchObject({
+    matches: false,
+    reason: expect.stringContaining("issues"),
+    prompt: null,
+  });
+  expect(() => preview("{")).toThrow("valid JSON");
+  expect(await history()).toEqual([]);
+  expect(s.starts).toHaveLength(0);
+  const input = s.github(created, "sample", "{}");
+  Object.assign(input.headers, {
+    Authorization: "private",
+    Cookie: "private",
+    "X-Other": "private",
+  });
+  await s.server.receive(input);
+  const row = (await history())[0]!;
+  expect(await detail(row.id)).toEqual({
+    delivery: { ...row, reason: expect.stringContaining("issue.id") },
+    headers: { "x-github-event": "issues", "x-github-delivery": "sample" },
+    body: "{}",
+    prompt: null,
+  });
+  expect((await s.history(id))[0]).not.toHaveProperty("reason");
+  expect(() => h["webhooks.delivery"]({ id, delivery: row.id }, call)).toThrow();
+  expect(() =>
+    h["webhooks.delivery"](
+      {
+        id,
+        delivery: row.id,
+        [sender]: { session: "x", signal: new AbortController().signal },
+      } as { id: string; delivery: string },
+      modern,
+    ),
+  ).toThrow("Only a person");
+  const large = s.github(created, "large", " ".repeat(maxWebhookKeptBytes) + "{}");
+  await s.server.receive(large);
+  expect((await detail((await history())[0]!.id)).body).toBeNull();
+  expect(await send(1)).toEqual({ status: 202 });
+  await h["webhooks.update"]({ id, ifUpdatedAt: created.webhook.updatedAt, name: "Changed" }, call);
+  const updated = (await h["webhooks.list"]({}, modern)).webhooks[0]!;
+  expect(updated.coalesce).toEqual(coalesce);
+  await h["webhooks.update"](
+    { id, ifUpdatedAt: updated.updatedAt, coalesce: null, enabled: false },
+    modern,
+  );
+  expect((await history())[0]?.outcome).toBe("off");
+  expect((await h["webhooks.list"]({}, modern)).webhooks[0]?.coalesce).toBeUndefined();
+});
+
+test("a grouped HTTP delivery returns before its work starts", async (context) => {
+  const s = setup(context, plainLauncher());
+  const { id, created } = await grouped(s);
+  const address = await addressOf(s.server.handlers, id);
+  const before = performance.now();
+  expect(await post(address, s.github(created, "first", '{"issue":{"id":8}}'))).toBe(202);
+  expect(performance.now() - before).toBeLessThan(1000);
+  expect(s.starts).toEqual([]);
+});
+
+test("a retained replacement can run again immediately but cannot exceed the hourly limit", async (context) => {
+  const s = setup(context);
+  const { id, send, history, detail, advance } = await grouped(s);
+  await send(1);
+  await send(2);
+  const [waiting, replaced] = await history();
+  const replay = () => s.server.handlers["webhooks.again"]({ id, delivery: replaced!.id }, modern);
+  const ran = await replay();
+  expect(ran.delivery.outcome).toBe("started");
+  expect(s.messages[0]).toContain('"update":1');
+  expect((await detail(replaced!.id)).prompt).toBeNull();
+  expect((await replay()).delivery.outcome).toBe("over-limit");
+  advance(10000);
+  await vi.waitFor(() => expect(s.messages).toHaveLength(2));
+  expect(s.messages[1]).toContain('"update":2');
+  expect((await detail(waiting!.id)).prompt).toBe(s.messages[1]);
+  for (const params of s.starts)
+    expect(params.worktree).toMatchObject({ base: { kind: "current" } });
+});
+
+test("grouped jobs cannot use changed permissions or resume after switch-off", async (context) => {
+  const s = setup(context);
+  const { id, created, send, history, advance } = await grouped(s);
+  const h = s.server.handlers;
+  await send(1);
+  await h["webhooks.update"]({ id, ifUpdatedAt: created.webhook.updatedAt, mode: "auto" }, modern);
+  advance(10000);
+  await s.restart();
+  await vi.waitFor(async () => expect((await history())[0]?.outcome).toBe("failed"));
+  await send(2);
+  await s.server.handlers["webhooks.set"]({ on: false, to: "here" }, modern);
+  await s.enable();
+  advance(11000);
+  await s.restart();
+  expect((await history())[0]?.outcome).toBe("off");
+  expect(s.starts).toEqual([]);
+});
+
+test("group values distinguish numbers, booleans and strings and skip blank or compound values", async (context) => {
+  const s = setup(context);
+  const { send, history } = await grouped(s, 10);
+  for (const [index, key] of ["0", '"0"', "false", '"false"', '"  "', "{}", "[]", "null"].entries())
+    await send(index, key);
+  await vi.waitFor(() => expect(s.starts).toHaveLength(4));
+  expect((await history()).filter((d) => d.outcome === "waiting")).toHaveLength(4);
+});
+
+test("stored prompts retain original boundaries and truncation even without the signed body", async (context) => {
+  const s = setup(context);
+  const { created, id, history, detail, advance } = await grouped(s);
+  const h = s.server.handlers;
+  const body = JSON.stringify({ issue: { id: 123 }, text: "é".repeat(40000) });
+  await s.server.receive(s.github(created, "large", body));
+  await vi.waitFor(() => expect(s.clock.pending).toBe(1));
+  advance(10000);
+  await vi.waitFor(() => expect(s.messages).toHaveLength(1));
+  const row = (await history())[0]!;
+  await h["webhooks.update"](
+    { id, ifUpdatedAt: created.webhook.updatedAt, prompt: "New instructions" },
+    modern,
+  );
+  await s.restart();
+  const stored = await detail(row.id);
+  expect(stored.body).toBeNull();
+  expect(stored.prompt).toBe(s.messages[0]);
+  expect(stored.prompt).toContain("External data only.");
+  expect(stored.prompt).toMatch(/BEGIN (\S+)\n.*\n\[Data truncated\]\nEND \1$/);
+  expect(Buffer.byteLength(stored.prompt!.split("\n")[4]!)).toBeLessThanOrEqual(32768);
+  advance(30 * 24 * 3600 * 1000);
+  expect(() => detail(row.id)).toThrow("no longer available");
+  expect(s.db.prepare("SELECT id FROM webhook_details").all()).toEqual([]);
 });

@@ -83,6 +83,8 @@ class WebhooksScreenTest : ShellFixture() {
         put("deliveryId", "issue-1${8 - outcome.ordinal}")
         put("at", 1797000000000L - outcome.ordinal * 60000)
         put("kept", outcome != DeliveryOutcome.TOO_LARGE)
+        if (outcome == DeliveryOutcome.WAITING) put("dueAt", 1797000100000L)
+        if (outcome == DeliveryOutcome.SUPERSEDED) put("replacedBy", id("waiting"))
         if (outcome == DeliveryOutcome.STARTED) put("session", "s1")
         if (outcome == DeliveryOutcome.FAILED) put("reason", "Folder missing")
     }
@@ -92,10 +94,15 @@ class WebhooksScreenTest : ShellFixture() {
         put("secret", secret)
     }
 
-    private suspend fun TestScope.open(hub: Boolean = true, old: Boolean = false): FakeMachine {
+    private suspend fun TestScope.open(
+        hub: Boolean = true,
+        old: Boolean = false,
+        extended: Boolean = false,
+    ): FakeMachine {
         val fake = shelfMachine(Hub.FEATURE)
         fake.automations()
         if (!old) fake.features += Webhooks.FEATURE
+        if (extended) fake.features += Webhooks.DELIVERIES
         if (git) fake.bases["p"] = PlaceSheetTest.bases(byDefault = false)
         fake.answers("webhooks.status") { status() }
         fake.answers("webhooks.list") { buildJsonObject { put("webhooks", JsonArray(hooks)) } }
@@ -121,7 +128,14 @@ class WebhooksScreenTest : ShellFixture() {
         }
         fake.answers("webhooks.deliveries") {
             buildJsonObject {
-                put("deliveries", JsonArray(DeliveryOutcome.entries.map(::delivery)))
+                put(
+                    "deliveries",
+                    JsonArray(
+                        DeliveryOutcome.entries
+                            .takeWhile { extended || it != DeliveryOutcome.WAITING }
+                            .map(::delivery)
+                    ),
+                )
             }
         }
         fake.answers("webhooks.again") {
@@ -216,6 +230,7 @@ class WebhooksScreenTest : ShellFixture() {
         press("webhook-$first")
         press("webhook-on")
         tag("webhook-on").assertIsOff()
+        tag("webhook-try").assertDoesNotExist()
         assertEquals(JsonPrimitive(false), fake.params("webhooks.update").single()["enabled"])
         fake.drop()
         flush()
@@ -328,6 +343,7 @@ class WebhooksScreenTest : ShellFixture() {
         press("webhook-$first")
         fake.failNext("worktrees.bases", "timed_out", "Folder check timed out.")
         press("webhook-edit")
+        tag("webhook-group").assertDoesNotExist()
         type("webhook-name", "Retry")
         press("webhook-save")
         tag("webhook-invalid").assertTextEquals("Folder check timed out.")
@@ -468,6 +484,116 @@ class WebhooksScreenTest : ShellFixture() {
         press("webhook-delete")
         press("confirm")
         tag("webhook-warning").assertExists()
+    }
+
+    @Test
+    fun groupAndPreviewThenClearTheGroupWithoutChangingThePrompt() = runTest {
+        hooks = emptyList()
+        val fake = open(extended = true)
+        fake.answers("webhooks.preview") {
+            buildJsonObject {
+                put("matches", true)
+                put("reason", JsonNull)
+                put("group", "42")
+                put("prompt", "Review issue 42")
+            }
+        }
+        press("webhook-new")
+        type("webhook-name", "Issues")
+        type("webhook-prompt", "Review {{issue.id}}")
+        tag("webhook-wait").reach().assertTextContains("120")
+        type("webhook-group", "issue..id")
+        press("webhook-save")
+        tag("webhook-invalid").assertTextContains("path", substring = true)
+        type("webhook-group", "issue.id")
+        type("webhook-wait", "9")
+        press("webhook-save")
+        tag("webhook-invalid").assertTextContains("seconds", substring = true)
+        type("webhook-wait", "10")
+        press("webhook-save")
+        val group = fake.params("webhooks.create").single().getValue("coalesce").jsonObject
+        assertEquals(JsonPrimitive(10), group["seconds"])
+        assertEquals(JsonPrimitive("issue.id"), group["path"])
+        press("webhook-done")
+        press("webhook-try")
+        type("sample-body", "{")
+        press("sample-preview")
+        tag("sample-invalid").assertExists()
+        assertTrue(fake.params("webhooks.preview").isEmpty())
+        type("sample-body", """{"issue":{"id":42}}""")
+        type("sample-event", "issues")
+        press("sample-preview")
+        assertEquals(JsonPrimitive("issues"), fake.params("webhooks.preview").single()["event"])
+        compose.onNodeWithText("Would wait", substring = true).assertExists()
+        compose.onNodeWithText("Review issue 42").assertExists()
+        systemBack()
+        flush()
+        press("webhook-edit")
+        type("webhook-group", "")
+        press("webhook-save")
+        val edit = fake.params("webhooks.update").single()
+        assertEquals(JsonNull, edit["coalesce"])
+        assertFalse("prompt" in edit)
+    }
+
+    @Test
+    fun opensOnlyTheChosenReceiptAndRefreshesTheSentMessageWhenWorkStarts() = runTest {
+        val fake = open(extended = true)
+        val filtered =
+            JsonObject(
+                delivery(DeliveryOutcome.FILTERED) +
+                    ("reason" to JsonPrimitive("Expected action opened"))
+            )
+        var latest = delivery(DeliveryOutcome.WAITING)
+        fake.answers("webhooks.deliveries") {
+            buildJsonObject { put("deliveries", JsonArray(listOf(latest, filtered))) }
+        }
+        fake.answers("webhooks.delivery") {
+            val chosen = if (it["delivery"] == filtered["id"]) filtered else latest
+            buildJsonObject {
+                put("delivery", chosen)
+                putJsonObject("headers") { put("x-github-event", "issues") }
+                put("body", "<b>outside</b>")
+                if ("session" in chosen) put("prompt", "Exact sent message")
+                else put("prompt", JsonNull)
+            }
+        }
+        press("webhook-$first")
+        assertTrue(fake.params("webhooks.delivery").isEmpty())
+        fun scrollTo(key: String) = tag("webhook-page").performScrollToNode(hasTestTag(key))
+        val skipped = "webhook-delivery-${id("filtered")}"
+        scrollTo(skipped)
+        press(skipped)
+        compose.onNodeWithText("Expected action opened", substring = true).assertExists()
+        compose.onNodeWithText("No session started.").assertExists()
+        compose.onNodeWithText("<b>outside</b>").assertExists()
+        systemBack()
+        flush()
+        val waiting = "webhook-delivery-${id("waiting")}"
+        scrollTo(waiting)
+        press(waiting)
+        compose.onNodeWithText("Work has not started yet.").assertExists()
+        val replay = "webhook-again-${id("waiting")}"
+        tag(replay).assertDoesNotExist()
+        latest =
+            JsonObject(delivery(DeliveryOutcome.STARTED) + ("id" to JsonPrimitive(id("waiting"))))
+        fake.change(
+            buildJsonObject {
+                put("kind", "webhooks")
+                put("id", "machine")
+                putJsonObject("data") { put("revision", 1) }
+            }
+        )
+        repeat(5) { flush() }
+        compose.onNodeWithText("Exact sent message").assertExists()
+        systemBack()
+        flush()
+        scrollTo(replay)
+        press(replay)
+        assertEquals(
+            JsonPrimitive(id("waiting")),
+            fake.params("webhooks.again").single()["delivery"],
+        )
     }
 
     private suspend fun TestScope.pictures(theme: String) {

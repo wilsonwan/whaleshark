@@ -70,15 +70,48 @@ If a name contains a comma, keep using one line per name even when you switch to
 Any one of those names will do. All the conditions must match. You can have ten.
 
 The agent gets your prompt first, then the event and the JSON marked as data from outside.
-The hub cuts the body at 32 KB and says when it did. You can name a value in your prompt, such
+The hub cuts the outside data at 32 KiB and says when it did. You can name a value in your prompt, such
 as `{{issue.title}}`. Its value goes with the data after your instructions.
+
+## Group rapid updates
+
+On desktop or phone, open the webhook and choose **Edit**. Below the filters, enter a path such
+as `issue.id` in **Group by**. Set **Wait (seconds)** to a whole number from 10 through 3,600.
+The default is 120. Leave the path blank to start each matching delivery immediately.
+
+For example, the first update to issue 42 at 10:00 starts a two-minute wait. If nine more
+updates arrive for that issue before 10:02, the agent gets only the last one at 10:02.
+The next update at 10:02 starts a new wait. Issue 43 gets its own wait. Each wait reserves
+one run against the hourly limit. Repeated delivery IDs and updates that fail the filter
+cannot replace a waiting update.
+
+Use a string, number or boolean as the group value. The number `42` and the string `"42"`
+are separate groups. If the value is missing, null, blank, an array or an object, a matching
+delivery starts immediately. The hub remembers waits across a restart. Switching off cancels them.
+A waiting delivery cannot start under settings you changed after it arrived.
+
+## Try a delivery
+
+Open a saved webhook and choose **Try sample**. Enter an optional event name and a JSON body.
+For example, try `issues` and `{"action":"opened","issue":{"id":42}}`. Press **Preview** to see
+which rule failed, or whether the delivery would start immediately or wait, along with the
+proposed message. This checks your saved rules without contacting the sender, creating a
+session, adding history or using a run.
 
 ## See what happened
 
-Open the webhook. **Deliveries** shows what started, what it skipped and why. Press a session’s
-title to open it. Wrong signatures get a count only.
+Open the webhook. **Deliveries** shows the newest requests first. A waiting row shows when
+the wait ends. If a newer delivery takes its place, the row says so. Press a row for the
+outcome, the message actually sent, the event, delivery ID and timestamp headers when available,
+and the received body. Press the session link to open the work. Press Back or Escape to return.
+The list and open detail update as deliveries arrive and work starts.
 
-The hub keeps the last 100 deliveries for up to 30 days. **Start again** starts another session
-when the hub still has the body. It keeps only bodies with a good signature and at most 64 KB.
+Wrong signatures get a count only. The hub keeps the last 100 deliveries for up to 30 days.
+Only signed bodies up to 64 KiB are kept. Older records can lack headers or the sent message.
+For a completed delivery with a retained body, **Start again** skips the wait and uses a fresh
+session and worktree. It still counts against the hourly limit.
+
+If grouping, details or samples are missing, update both the app and the hub. You can still
+edit a webhook from an older app without changing its grouping.
 
 Switch off one webhook in the list, or switch off **Receive webhooks** to stop them all.

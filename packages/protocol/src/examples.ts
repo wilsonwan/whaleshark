@@ -1913,7 +1913,11 @@ const webhookExamples = {
   "webhooks.list": { params: [{}], result: [{ webhooks: [hook] }] },
   "webhooks.create": { params: [hookPlan], result: [{ webhook: hook, secret: "first-example" }] },
   "webhooks.update": {
-    params: [{ ...hookKey, ifUpdatedAt: 100, enabled: false }],
+    params: [
+      { ...hookKey, ifUpdatedAt: 100, enabled: false },
+      { ...hookKey, ifUpdatedAt: 100, coalesce: { path: "issue.id", seconds: 120 } },
+      { ...hookKey, ifUpdatedAt: 100, coalesce: null },
+    ],
     result: [{ webhook: { ...hook, enabled: false, updatedAt: 101 } }],
   },
   "webhooks.delete": { params: [hookKey], result: [{}] },
@@ -1943,7 +1947,37 @@ const webhookExamples = {
               outcome,
             }),
           ),
+          { ...received, id: "wg5EFnr-836G3mGtYtOeSQ", outcome: "waiting", dueAt: 120110 },
+          {
+            ...received,
+            id: "sg5EFnr-836G3mGtYtOeSQ",
+            outcome: "superseded",
+            replacedBy: "wg5EFnr-836G3mGtYtOeSQ",
+          },
         ],
+      },
+    ],
+  },
+  "webhooks.delivery": {
+    params: [{ ...hookKey, delivery: received.id }],
+    result: [
+      {
+        delivery: started,
+        headers: { "x-github-event": "issues", "x-github-delivery": "issue-1" },
+        body: "{}",
+        prompt: "Review the update.",
+      },
+    ],
+  },
+  "webhooks.preview": {
+    params: [{ ...hookKey, event: "issues", body: '{"issue":{"id":42}}' }],
+    result: [
+      { matches: true, reason: null, group: "42", prompt: "Review the update." },
+      {
+        matches: false,
+        reason: "Condition did not match: action is opened",
+        group: null,
+        prompt: null,
       },
     ],
   },

@@ -101,6 +101,7 @@ describe("compatibility", () => {
       "guest-notices",
       "guest-loans",
       "webhooks",
+      "webhook-deliveries",
       "guests-outside",
       "change-notices",
       "conversation-search",

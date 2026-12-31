@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.protocol
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
@@ -80,6 +81,67 @@ class WebhooksTest {
                     .method
                     .result(raw.with("deliveries", JsonArray(listOf(bad))))
             }
+        }
+    }
+
+    @Test
+    fun groupingIsOptionalAndClearingIsExplicit() {
+        assertEquals("webhook-deliveries", Webhooks.DELIVERIES)
+        val old = listOf(Webhooks.FEATURE)
+        val current = old + Webhooks.DELIVERIES
+        assertEquals(old, featuresInUse(current, old))
+        assertEquals(old, featuresInUse(old, current))
+        assertEquals(current, featuresInUse(current, current))
+        val plan = hook.plan.copy(coalesce = WebhookGroup("issue.id"))
+        val grouped = hook.copy(plan = plan)
+        val list = methods.obj("webhooks.list").objects("result").single()
+        val item = list.objects("webhooks").single()
+        val group = Webhooks.create(plan).params.getValue("coalesce")
+        fun read(value: JsonElement) =
+            Webhooks.list()
+                .method
+                .result(list.with("webhooks", JsonArray(listOf(item.with("coalesce", value)))))
+                .single()
+        assertEquals(grouped, read(group))
+        assertEquals(hook, read(JsonNull))
+        check(Webhooks.update(hook, plan), 1)
+        check(Webhooks.update(grouped, hook.plan), 2)
+        assertFalse("coalesce" in Webhooks.create(hook.plan).params)
+        assertFalse("coalesce" in Webhooks.update(grouped, plan.copy(name = "Changed")).params)
+        for (seconds in listOf(10, 3600)) Webhooks.create(
+            plan.copy(coalesce = WebhookGroup("id", seconds))
+        )
+        for (bad in
+            listOf(
+                WebhookGroup("a..b"),
+                WebhookGroup("id", 9),
+                WebhookGroup("id", 3601),
+            )) assertThrows(IllegalArgumentException::class.java) {
+            Webhooks.create(plan.copy(coalesce = bad))
+        }
+    }
+
+    @Test
+    fun readsDetailsAndChecksSampleSizesInBytes() {
+        val rows = check(Webhooks.deliveries(hook.id)).single()
+        assertTrue(rows.first { it.outcome == DeliveryOutcome.WAITING }.dueAt != null)
+        assertTrue(rows.last().replacedBy != null)
+        val call = Webhooks.delivery(hook.id, rows.first().id)
+        val detail = check(call).single()
+        assertEquals("issues", detail.headers?.get("x-github-event"))
+        assertEquals("{}", detail.body)
+        assertEquals("Review the update.", detail.prompt)
+        val raw = methods.obj("webhooks.delivery").objects("result").single()
+        assertThrows(JsonReadException::class.java) {
+            call.method.result(raw.with("headers", raw.obj("headers").with("cookie", "private")))
+        }
+        val (yes, no) = check(Webhooks.preview(hook.id, "issues", """{"issue":{"id":42}}"""))
+        assertEquals("42", yes.group)
+        assertTrue(yes.matches)
+        assertFalse(no.matches)
+        assertTrue(no.reason != null)
+        assertThrows(IllegalArgumentException::class.java) {
+            Webhooks.preview(hook.id, null, "é".repeat(131073))
         }
     }
 
