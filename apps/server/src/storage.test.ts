@@ -19,7 +19,8 @@ import { readMigration } from "./backup.ts";
 import { applicationId } from "./database.ts";
 import { latestVersion, migrations, type Migration } from "./migrations.ts";
 import { ExitError } from "./exit.ts";
-import { openStorage } from "./storage.ts";
+import { withPrivateFiles } from "./private-files.ts";
+import { damagedDatabaseFailure, openStorage } from "./storage.ts";
 import { releaseFile, testSetups } from "./test-setups.ts";
 import {
   killStartedServers,
@@ -582,10 +583,11 @@ describe("database files", () => {
 });
 
 describe("Windows storage", () => {
+  const identity = { kind: "windows", sid: "S-1-5-21-1001" } as const;
   const open = (list = migrations) =>
     openStorage({
       dataDir,
-      identity: { kind: "windows", sid: "S-1-5-21-1001" },
+      identity,
       migrations: list,
       stopRequested: () => false,
     });
@@ -617,6 +619,23 @@ describe("Windows storage", () => {
     } finally {
       upgraded.db.close();
     }
+  });
+  test("damage reported after storage opens still names the migration backup outside its folder scope", async () => {
+    makeDatabase(1);
+    const list = migrations.slice(0, 2);
+    (await open(list)).db.close();
+    const [backup] = readdirSync(backups);
+    expect(backup).toMatch(backupName);
+    (await open(list)).db.close();
+
+    const other = join(root, "other");
+    mkdirSync(other);
+    const corrupt = Object.assign(new Error("corrupt"), { code: "ERR_SQLITE_ERROR", errcode: 11 });
+    const failure = withPrivateFiles({ path: other, identity }, () =>
+      damagedDatabaseFailure(corrupt),
+    );
+    expect(failure?.exitCode).toBe(7);
+    expect(failure?.message).toContain(`The newest backup is ${join(backups, backup!)}.`);
   });
   test.each(["", "-wal", "-shm"])(
     "refuses a link at server.db%s before opening SQLite",

@@ -1,5 +1,5 @@
 import type { DataDir } from "./data-dir.ts";
-import { withPrivateFiles } from "./private-files.ts";
+import { bindPrivateFiles, withPrivateFiles } from "./private-files.ts";
 import { renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -54,7 +54,7 @@ export interface Storage {
   stopped: boolean;
 }
 
-let current: { path: string; backupsFolder: string } | undefined;
+let current: { path: string; backupNote: () => string } | undefined;
 
 /**
  * Opens the database and brings it to the version of the last migration. It checks the files,
@@ -127,7 +127,7 @@ async function openVerified(options: StorageOptions, uid: number | undefined): P
       ? `Opened the new database ${path}, at version 0`
       : `Opened the database ${path}, at version ${info.version}`,
   );
-  current = { path, backupsFolder };
+  current = { path, backupNote: bindPrivateFiles(backupNote) };
 
   try {
     useWriteAheadLog(db, path);
@@ -231,7 +231,7 @@ export function damagedDatabaseFailure(error: unknown): ExitError | undefined {
   if (!isDamageError(error)) return undefined;
   const stack = error instanceof Error ? (error.stack ?? error.message) : String(error);
   const where = current
-    ? `The database ${current.path} is damaged. ${describeNewestBackup(current.backupsFolder)}`
+    ? `The database ${current.path} is damaged. ${current.backupNote()}`
     : "The database is damaged.";
   return new ExitError(exitCode.damaged, `${where}\n${stack}`);
 }
