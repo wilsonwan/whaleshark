@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { serverList, useDiscovery, useOpenAddress } from "../browser";
 import { ready, useConnection, useShowBeside, useSource, type Session } from "../sessions";
 import { useToolsPaneBeside } from "../shell";
-import { startTerminal, useCanCreate, useFolderCommands } from "../terminals";
+import { startTerminal, useCanCreate, useSessionFolderCommands } from "../terminals";
 import { Menu, MenuItem } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
 import { SectionHeading } from "../ui/SectionHeading";
@@ -26,7 +26,7 @@ export function useServices(session: Session, enabled: boolean, close: () => voi
       ? serverList(source, session.id, discovery.connection)
       : undefined;
   const ports = useSyncExternalStore(list?.subscribe ?? idle, list?.snapshot ?? empty)?.ports;
-  const commands = useFolderCommands(session);
+  const commands = useSessionFolderCommands(session);
   const canCreate = useCanCreate();
   const beside = useToolsPaneBeside();
   const showBeside = useShowBeside(session);

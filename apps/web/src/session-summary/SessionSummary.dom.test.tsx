@@ -790,6 +790,25 @@ function folderCommand() {
   return { name: "Run shop", line: "make shop" };
 }
 
+test("folder commands follow the project and keep their place while a parent worktree is missing", async () => {
+  const parent = (state: "ready" | "missing") =>
+    session("s2", { worktree: { branch: "shop", state } });
+  const { source, user } = start({ parent: "s2" }, [userItem(1)], [parent("ready")]);
+  await openSession("s1");
+  expect(order("row")).not.toContain("commands");
+  const command = { name: "Check shop", line: "make check" };
+  act(() => source.put({ projects: [{ ...project("p1"), commands: [command] }] }));
+  grip("Folder commands").focus();
+  await user.keyboard(" {ArrowUp} ");
+  expect(order("row").slice(0, 4)).toEqual(["computer", "folder", "commands", "files"]);
+  act(() => source.put({ sessions: [parent("missing")] }));
+  expect(order("row")).not.toContain("commands");
+  act(() => source.put({ sessions: [parent("ready")] }));
+  expect(order("row").slice(0, 4)).toEqual(["computer", "folder", "commands", "files"]);
+  await user.click(within(card()!).getByRole("button", { name: "Folder commands" }));
+  expect(await screen.findByRole("menuitem", { name: /Check shop/ })).toBeTruthy();
+});
+
 test.each([1400, 600])(
   "a folder command from a project thread starts in the open bottom pane at %i px",
   async (width) => {

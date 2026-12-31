@@ -384,7 +384,7 @@ export function folderCommandsOf(
   return session ? commandItems(session, savedFolderCommands(source, state, session)) : [];
 }
 
-export function useFolderCommands(session: Session) {
+export function useSessionFolderCommands(session: Session) {
   const source = useSource();
   const commands = useFromSource((state) => savedFolderCommands(source, state, session));
   return commandItems(session, commands);

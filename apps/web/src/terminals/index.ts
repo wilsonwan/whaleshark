@@ -2,7 +2,7 @@ export {
   TerminalPane,
   TerminalCommands,
   folderCommandsOf,
-  useFolderCommands,
+  useSessionFolderCommands,
 } from "./TerminalPane";
 export { chooseTerminalSource } from "./choose";
 export {
