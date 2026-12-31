@@ -240,14 +240,10 @@ class McpTest {
                 "https://",
                 "https://example.com/" + "a".repeat(2048),
             )) assertFalse(address, validMcpAddress(address))
-        for (command in listOf("npx", "/usr/bin/tool", "a tool")) assertTrue(
-            command,
-            validMcpCommand(command),
-        )
-        for (command in listOf("", "bin/tool", "./tool", ".", "..", "a\nb")) assertFalse(
-            command,
-            validMcpCommand(command),
-        )
+        val commands = listOf("npx", "/usr/bin/tool", "a tool", "C:\\tool", "d:/tool")
+        for (command in commands) assertTrue(command, validMcpCommand(command))
+        val invalid = listOf("", "bin/tool", "./tool", ".", "..", "a\nb", "\\\\server\\share\\tool")
+        for (command in invalid) assertFalse(command, validMcpCommand(command))
         assertTrue(validPlainValue(""))
         assertTrue(validPlainValue("a\tb"))
         assertFalse(validPlainValue("a\nb"))
@@ -256,6 +252,46 @@ class McpTest {
         assertTrue(validMcpClientId("é".repeat(512)))
         assertFalse(validMcpClientId("é".repeat(513)))
         assertFalse(validHeaderName("X Key"))
+    }
+
+    @Test
+    fun onlyLocalDrivesCanUseTheLongPrefixInNewCommands() {
+        for (command in listOf("C:\\..\\..", "\\\\?\\C:\\.hidden\\tool", "\\\\?\\d:/tool")) {
+            assertTrue(command, validMcpCommand(command))
+        }
+        for (command in
+            listOf(
+                "\\\\?\\C:\\..\\UNC\\server\\share",
+                "\\\\?\\C:/code/.",
+                "\\\\?/C:\\code",
+                "\\\\.\\UNC\\server\\share\\x.exe",
+                "\\\\?\\GLOBALROOT\\Device\\Mup\\server\\share\\x.exe",
+                "\\\\server\\\\share\\x.exe",
+                "\\\\s/h/x",
+                "\\\\server",
+            )) {
+            assertFalse(command, validMcpCommand(command))
+            val program = McpTransport.Program(command)
+            val next = McpDefinition("notes", false, program)
+            val error = assertThrows(IllegalArgumentException::class.java) { addMcpServer(next) }
+            assertEquals("Windows network paths are not supported", error.message)
+            assertThrows(IllegalArgumentException::class.java) {
+                updateMcpServer("a", transport = program)
+            }
+            assertThrows(IllegalArgumentException::class.java) { HubMcp.add(next, null, "phone") }
+        }
+    }
+
+    @Test
+    fun aStoredCommandCanStillBeComparedWhenEditingOrMoving() {
+        val command = "\\\\server\\share\\tool"
+        val saved = McpDefinition("notes", true, McpTransport.Program(command))
+        val fixed = McpTransport.Program("tool")
+        val update = updateMcpServer("a", transport = fixed, original = saved)
+        val move = HubMcp.move("a", "b", saved)
+        for (params in listOf(update.params, move.params)) {
+            assertEquals(command, params.obj("ifUnchanged").obj("transport").str("command"))
+        }
     }
 
     @Test

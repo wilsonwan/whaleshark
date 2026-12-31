@@ -4,7 +4,7 @@ import { terminalIdSchema } from "./terminals.ts";
 import { entityIdSchema, worktreeBranchSchema, worktreeStateSchema } from "./directory.ts";
 import { gitCommitIdSchema, gitOperations } from "./git.ts";
 import { boundedText, safeCount } from "./messages.ts";
-import { maxPathLength, realPathSchema } from "./paths.ts";
+import { localPathSchema, maxPathLength, realPathSchema } from "./paths.ts";
 
 export const maxBaseNameBytes = 255;
 export const maxLocalBases = 200;
@@ -176,14 +176,13 @@ export const projectsSetWorktreeSettingsParamsSchema = z
 
 export const projectsSetWorktreeSettingsResultSchema = z.object({});
 
-export const worktreeFolderSchema = bytesBetween(1, maxPathLength)
-  .refine((path) => path.startsWith("/"), "expected an absolute path")
-  .refine((path) => !controlCharacter.test(path), "expected no control character");
+const settingFolder = bytesBetween(1, maxPathLength).refine(
+  (path) => !controlCharacter.test(path),
+  "expected no control character",
+);
 
-/** The folder for new projects: an absolute path, or one below `~/` in the server's home folder. */
-export const projectsFolderSchema = bytesBetween(1, maxPathLength)
-  .refine((path) => /^(?:\/|~\/[^/])/.test(path), "expected an absolute path or one below ~/")
-  .refine((path) => !controlCharacter.test(path), "expected no control character");
+export const worktreeFolderSchema = localPathSchema(settingFolder);
+export const projectsFolderSchema = localPathSchema(settingFolder, "child");
 
 export const branchPrefixSchema = z
   .string()

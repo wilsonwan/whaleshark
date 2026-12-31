@@ -104,3 +104,20 @@ test("a 256 KiB file packed with short entries fits a single reply", async () =>
   expect("servers" in file && file.servers.length).toBe(10000);
   expect(encodeMessage({ type: "reply", id: 1, result }).length).toBeLessThan(4 * 1024 * 1024);
 });
+
+test("repository previews use the host's command paths and the stored Windows spelling", async () => {
+  const h = harness();
+  const put = (command: string) =>
+    h.write(".mcp.json", JSON.stringify({ mcpServers: { notes: { command } } }));
+  put("C:/Tools/notes.exe");
+  expect(await repoFiles(h.files, "p", [], "win32")).toMatchObject({
+    files: [{ servers: [{ transport: { command: "C:\\Tools\\notes.exe" } }] }],
+  });
+  expect(await repoFiles(h.files, "p", [], "linux")).toMatchObject({
+    files: [{ reason: expect.any(String) }],
+  });
+  put("\\\\server\\share\\notes.exe");
+  expect(await repoFiles(h.files, "p", [], "win32")).toMatchObject({
+    files: [{ reason: expect.any(String) }],
+  });
+});

@@ -256,6 +256,7 @@ export type Handlers = {
 };
 
 export interface ServerParts {
+  platform?: NodeJS.Platform;
   directory: Directory;
   db: DatabaseSync;
   /** The data folder, by its real path. */
@@ -361,6 +362,7 @@ export function createProjectHandlers(
     defaultTrust: options.defaultTrust,
   });
   const folders = new Folders({
+    platform: parts.platform,
     home: parts.home,
     dataDir: parts.dataDir,
     projectAt: (path) => projects.at(path)?.id,
@@ -454,6 +456,7 @@ function serverHandlers(
   );
   const saved = new SavedSettings(parts.db, () => sessionClock.now());
   const settings = new Settings({
+    platform: parts.platform,
     saved,
     titleKeySet: () => titleApi.state().keySet,
     removeTitleKey: () => titleApi.removeKey(),

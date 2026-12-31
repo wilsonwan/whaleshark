@@ -909,3 +909,46 @@ test("a client writing the same price does not invalidate a pending decision", a
   answer.resolve(apply());
   expect(await pending).toEqual({ updated: ["priceOverrides", "worktreeSweep"] });
 });
+
+test.each(["linux", "darwin", "win32"] as const)(
+  "folder settings match the %s host",
+  (platform) => {
+    const db = memoryDatabase();
+    const open = () =>
+      new Settings({
+        platform,
+        db,
+        directory: new Directory(),
+        saved: new SavedSettings(db, Date.now),
+        containsToken: () => false,
+        log: () => {},
+      });
+    try {
+      const settings = open();
+      settings.load();
+      const windows = platform === "win32";
+      const wrong = windows ? ["//s/share", "/\\s\\share", "/tmp"] : ["D:\\Worktrees", "d:/Code"];
+      const local = windows ? "D:\\Worktrees" : "/srv/worktrees";
+      const before = stored(db);
+      for (const path of wrong) {
+        for (const change of [{ worktreeFolder: path }, { projectsFolder: path }])
+          expect(() => settings.update("person", change)).toThrow(
+            windows ? /Windows drive/ : /POSIX/,
+          );
+      }
+      expect(stored(db)).toEqual(before);
+      settings.update("person", { worktreeFolder: local, projectsFolder: "~\\Code" });
+      const again = open();
+      again.load();
+      expect(again.values).toMatchObject({ worktreeFolder: local, projectsFolder: "~\\Code" });
+      db.prepare(
+        "UPDATE settings SET value=? WHERE name IN ('worktreeFolder','projectsFolder')",
+      ).run(JSON.stringify(wrong[0]));
+      const moved = open();
+      moved.load();
+      expect(moved.values).toMatchObject({ worktreeFolder: null, projectsFolder: null });
+    } finally {
+      db.close();
+    }
+  },
+);

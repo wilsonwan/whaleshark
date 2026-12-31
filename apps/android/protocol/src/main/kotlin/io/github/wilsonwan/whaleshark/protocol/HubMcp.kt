@@ -172,6 +172,7 @@ object HubMcp {
         call("hub.mcpMove") {
             put("server", known(server))
             put("to", to?.let(::known))
-            if (original != null) putJsonObject("ifUnchanged") { definition(original) }
+            if (original != null)
+                putJsonObject("ifUnchanged") { definition(original, stored = true) }
         }
 }

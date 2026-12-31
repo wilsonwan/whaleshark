@@ -1117,7 +1117,11 @@ const mcpExamples = {
     result: [{ html: "<p>Blue</p>", input: {}, result: { content: [] } }],
   },
   "mcp.add": {
-    params: [notes, docs],
+    params: [
+      notes,
+      docs,
+      { ...notes, transport: { ...mcpCommand, command: "C:/Tools/notes.exe" } },
+    ],
     result: [
       { server: savedNotes },
       {
@@ -2892,6 +2896,9 @@ const foldersList = {
     { path: "~/code", hidden: false },
     { path: "/home/ada/code/../code/", hidden: true },
     { path: "/" },
+    { path: "C:\\Users\\Ada\\Code" },
+    { path: "d:/Code" },
+    { path: "~\\Code" },
   ],
   result: [
     {
@@ -2942,7 +2949,13 @@ const foldersList = {
 };
 
 const projectsAdd = {
-  params: [{ path: "~/code/api" }, { path: "/srv/build/web" }, { path: "~" }, { path: "/" }],
+  params: [
+    { path: "~/code/api" },
+    { path: "/srv/build/web" },
+    { path: "~" },
+    { path: "/" },
+    { path: "C:\\Code\\api" },
+  ],
   result: [
     { project: { id: apiId, name: "api", path: "/home/ada/code/api" } },
     { project: { id: webId, name: "/", path: "/" } },
@@ -2976,7 +2989,11 @@ const foldersRepositories = {
 };
 
 const projectsCreate = {
-  params: [{ name: "My first app" }, { name: "api", parent: "/home/ada/code" }],
+  params: [
+    { name: "My first app" },
+    { name: "api", parent: "/home/ada/code" },
+    { name: "api", parent: "~\\Code" },
+  ],
   result: [
     {
       project: {
@@ -3000,7 +3017,11 @@ const projectsCreate = {
 };
 
 const projectsFreeName = {
-  params: [{ name: "My first app" }, { name: "api", parent: "/home/ada/code" }],
+  params: [
+    { name: "My first app" },
+    { name: "api", parent: "/home/ada/code" },
+    { name: "api", parent: "d:/Code" },
+  ],
   result: [{ name: "My first app" }, { name: "api-2" }],
 };
 
@@ -3225,9 +3246,10 @@ const cloneStates = [
       },
     ],
   },
+  { clones: [{ ...runningClone, parent: "C:\\Code" }] },
 ];
 const projectsClone = {
-  params: [cloneSource, { url: cloneSource.url }],
+  params: [cloneSource, { url: cloneSource.url }, { ...cloneSource, parent: "C:\\Code" }],
   result: [{ clone: cloneId }],
 };
 const clonesSubscribe = { params: [{}], result: cloneStates };
@@ -3849,8 +3871,11 @@ const settingsUpdate = {
     { defaultProjectTrust: "untrusted" },
     { defaultPermissionMode: "ask", defaultProjectTrust: "trusted" },
     { worktreeFolder: "/home/ada/worktrees", branchPrefix: "ada/" },
+    { worktreeFolder: "D:\\Worktrees" },
     { worktreeFolder: null },
     { projectsFolder: "~/code" },
+    { projectsFolder: "c:/Code" },
+    { projectsFolder: "~\\Code" },
     { projectsFolder: null },
     {
       newSessionAgent: {
@@ -5788,7 +5813,12 @@ const projectRefusals = [
   refusal(
     300,
     "invalid_params",
-    "Invalid params for folders.list at params.path: expected an absolute path, ~, or a path that starts with ~/",
+    "Invalid params for folders.list at params.path: expected an absolute path, ~, or a path that starts with ~/ or ~\\",
+  ),
+  refusal(
+    317,
+    "invalid_params",
+    "Invalid params for folders.list at params.path: Windows network paths are not supported",
   ),
   refusal(301, "not_found", "The folder /home/ada/code/gone does not exist"),
   refusal(302, "not_a_folder", "/home/ada/code/notes.txt is not a folder"),

@@ -1,4 +1,9 @@
-import { mcpDefinitionSchema, type McpDefinition, type McpServer } from "@whaleshark/protocol";
+import {
+  mcpInputSchema,
+  networkPathError,
+  type McpDefinition,
+  type McpServer,
+} from "@whaleshark/protocol";
 import { definition, fits, save } from "./definition";
 
 export interface Field {
@@ -78,7 +83,7 @@ export function check(d: Draft, old?: McpServer) {
       ? "Use at most 32 plain headers and 16 secret headers."
       : "Use at most 64 plain variables and 32 secret variables.";
   const pairs = Object.keys(errors).length ? {} : Object.fromEntries(plain);
-  const result = mcpDefinitionSchema.safeParse({
+  const result = mcpInputSchema.safeParse({
     name: d.name,
     enabled: d.enabled,
     transport: http
@@ -100,7 +105,7 @@ export function check(d: Draft, old?: McpServer) {
         },
   });
   if (!result.success) {
-    for (const { path } of result.error.issues) {
+    for (const { path, message } of result.error.issues) {
       if (path[0] === "name")
         errors.name =
           "Use 1 to 32 lower-case letters, digits, underscores or hyphens, starting with a letter. whaleshark is reserved.";
@@ -111,6 +116,7 @@ export function check(d: Draft, old?: McpServer) {
         errors.clientId = "Use up to 1,024 UTF-8 bytes without controls.";
       else if (path[1] === "env" || path[1] === "headers")
         errors.fields = "Check field names and values.";
+      else if (message === networkPathError) errors.address = message;
       else
         errors.address = http
           ? "Use HTTPS or loopback HTTP without user information, up to 2,048 characters before and after normalisation."

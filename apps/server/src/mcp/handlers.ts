@@ -14,6 +14,7 @@ export async function repoFiles(
   reader: Pick<Files, "read">,
   project: string,
   adapters: readonly AgentAdapter[],
+  platform?: NodeJS.Platform,
 ): Promise<Result<"mcp.repoFiles">> {
   const names = new Set([
     ".mcp.json",
@@ -27,7 +28,7 @@ export async function repoFiles(
       const page = await reader.read({ target: { project }, path: file, offset: 0 }, 256 * 1024);
       if (page.content.kind !== "text" || Buffer.byteLength(page.content.text) !== page.size)
         throw new Error("Incomplete MCP text.");
-      files.push({ file, servers: parseConfiguration(page.content.text).map(preview) });
+      files.push({ file, servers: parseConfiguration(page.content.text, platform).map(preview) });
     } catch (error) {
       if (error instanceof MethodError && error.code === errorCode.notFound) continue;
       if (error instanceof MethodError && error.code === errorCode.outsideFolder) throw error;
@@ -53,7 +54,7 @@ export function createMcpHandlers(
     list.oauth.stop();
     stopPrune();
   });
-  const imports = new Imports(parts.home, adapters, () => clock.now());
+  const imports = new Imports(parts.home, adapters, () => clock.now(), parts.platform);
   function checkProject(id: string) {
     if (!projects.get(id)) throw new MethodError(errorCode.notFound, "No folder has this id.");
   }
@@ -84,7 +85,7 @@ export function createMcpHandlers(
     "mcp.importServers": ({ found }) => imports.import(found, list),
     "mcp.repoFiles": ({ project }) => {
       checkProject(project);
-      return repoFiles(files, project, adapters);
+      return repoFiles(files, project, adapters, parts.platform);
     },
   };
   return { apps, list, handlers, refresh: () => list.refresh() };
