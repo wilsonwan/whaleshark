@@ -2,7 +2,7 @@ import { chooseDesktopHere, useSessionDesktop } from "../devices";
 import { useSavedSetting } from "../saved-settings";
 import { PathText, plainText, useSessionFolderStatus } from "../git";
 import { canHaveSideChat, openSideChat } from "../side-chat";
-import { goneWorktree } from "../worktrees/gone";
+import { goneWorktree } from "../worktrees";
 import { Arrange } from "./Arrange";
 import { knownLayout, useSummaryMenu } from "./Choices";
 import { useServices } from "./Services";

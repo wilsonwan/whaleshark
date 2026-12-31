@@ -43,7 +43,7 @@ export function Arrange({
   const sections = knownLayout(layout)
     .map((section) => ({
       ...section,
-      rows: section.rows.filter((row) => row.shown && content[row.id]),
+      rows: section.rows.filter((row) => row.shown && Boolean(content[row.id])),
     }))
     .filter((section) => section.rows.length);
   const ids = (section?: SummarySection): string[] =>

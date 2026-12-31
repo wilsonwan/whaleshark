@@ -261,7 +261,7 @@ function completeOrder<T extends { id: string }>(entries: T[], defaults: T[]) {
 const summaryLayout = {
   kind: "summary-layout" as const,
   initial: initialLayout,
-  read(value: unknown): SummaryLayout | undefined {
+  read: (value: unknown): SummaryLayout | undefined => {
     const result = layoutSchema.safeParse(value);
     if (!result.success) return undefined;
     const sections = completeOrder(result.data, initialLayout).map(({ id, rows }) => ({

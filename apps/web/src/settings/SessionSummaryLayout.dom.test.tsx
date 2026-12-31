@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { readSavedSetting, resetSavedSettings, writeSavedSetting } from "../saved-settings";
-import { closeSettings, openSettings } from "../shell/overlays";
+import { closeSettings, openSettings } from "../shell";
 import { createMockSource, renderApp } from "../test/app";
 import { openSession } from "../test/git";
 import { project, session } from "../test/sessions";

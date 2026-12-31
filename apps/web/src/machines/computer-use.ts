@@ -49,7 +49,7 @@ function monitor(source: SessionSource, connection: ConnectionStatus) {
   }
   return {
     snapshot: () => reading,
-    subscribe(listener: () => void) {
+    subscribe: (listener: () => void) => {
       listeners.add(listener);
       if (listeners.size === 1) {
         document.addEventListener("visibilitychange", visibility);

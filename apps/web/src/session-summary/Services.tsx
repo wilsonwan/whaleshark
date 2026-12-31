@@ -1,7 +1,6 @@
 import { ChevronDown, Server, Terminal } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useDiscovery, useOpenAddress } from "../browser";
-import { serverList } from "../browser/server-list";
+import { serverList, useDiscovery, useOpenAddress } from "../browser";
 import { ready, useConnection, useShowBeside, useSource, type Session } from "../sessions";
 import { useToolsPaneBeside } from "../shell";
 import { startTerminal, useCanCreate, useFolderCommands } from "../terminals";

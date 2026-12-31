@@ -1,4 +1,4 @@
-import { SummaryChoices } from "../session-summary/Choices";
+import { SummaryChoices } from "../session-summary";
 import { ChangeSettings } from "./ChangeSettings";
 import { ColourThemes } from "./ColourThemes";
 import { savedSettings } from "@whaleshark/protocol";
