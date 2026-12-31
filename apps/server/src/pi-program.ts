@@ -5,7 +5,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type { AgentCheck, AdapterOpenOptions, CheckOptions } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
-import { findProgram, pathFolders } from "./agent-program.ts";
+import { findAgentProgram } from "./agent-program.ts";
+import type { Programs } from "./program.ts";
 import {
   compareVersions,
   formatVersion,
@@ -24,13 +25,8 @@ function home(env: AgentEnvironment) {
   return env.HOME && isAbsolute(env.HOME) ? env.HOME : homedir();
 }
 
-export function installedPi(env: AgentEnvironment): PiProgram | undefined {
-  const command = findProgram("pi", [
-    ...pathFolders(env.PATH),
-    join(home(env), ".local/bin"),
-    join(home(env), ".pi/agent/bin"),
-  ]);
-  return command ? { command, args: [] } : undefined;
+export function installedPi(env: AgentEnvironment, system?: Programs): PiProgram | undefined {
+  return findAgentProgram("pi", env, system);
 }
 
 export function piFolder(env: AgentEnvironment): string {
@@ -130,6 +126,7 @@ export async function piVersion(
   env: AgentEnvironment,
   clock: SessionClock,
   signal?: AbortSignal,
+  system?: Programs,
 ): Promise<Available | Exclude<AgentCheck, { state: "ready" }>> {
   const again = signal ? "check again" : "send the message again";
   if (!program)
@@ -140,6 +137,7 @@ export async function piVersion(
     };
   const found = await readProgramVersion({
     ...program,
+    system,
     env,
     cwd: home(env),
     clock,
@@ -189,17 +187,18 @@ export async function refreshPiModels(
 
 export async function checkPi(
   program: PiProgram | undefined,
-  { env, signal }: CheckOptions,
+  { env, signal, system }: CheckOptions,
   clock: SessionClock,
 ): Promise<AgentCheck> {
   const start = clock.now();
-  const checked = await piVersion(program, env, clock, signal);
+  const checked = await piVersion(program, env, clock, signal, system);
   if (checked.state !== "ready") return checked;
   const { version, program: pi } = checked;
   const provider = setting(env, "defaultProvider");
   if (!provider || provider.startsWith("-") || !/^[a-zA-Z0-9_.-]{1,64}$/.test(provider))
     return { state: "ready", version, signInUnknown: true };
   const result = await readExitCode({
+    system,
     command: pi.command,
     args: [...pi.args, "auth", "check", "--provider", provider],
     cwd: home(env),

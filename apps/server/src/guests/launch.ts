@@ -195,11 +195,7 @@ export interface UnitOptions {
 
 /** Why nothing can be started as a service of the user, or undefined. */
 export function managerProblem({ serviceManager, env }: UnitOptions): string | undefined {
-  if (
-    !serviceManager ||
-    env[hostModeVariable] === "detached" ||
-    !findProgram("systemd-run", env.PATH)
-  )
+  if (!serviceManager || env[hostModeVariable] === "detached" || !findProgram("systemd-run", env))
     return "Guest links need systemd, which keeps the page for guests away from everything else on this computer.";
   if (!env.XDG_RUNTIME_DIR && !env.DBUS_SESSION_BUS_ADDRESS)
     return "Guest links need systemd to run for your user. Sign in to this computer once, or run loginctl enable-linger.";
@@ -219,7 +215,7 @@ export interface Unit {
 
 /** Starts a program as a transient service of the user's service manager, without any variable. */
 export function startUnit(env: NodeJS.ProcessEnv, plan: Unit): Omit<Started, "lock"> {
-  const systemdRun = findProgram("systemd-run", env.PATH) ?? "";
+  const systemdRun = findProgram("systemd-run", env) ?? "";
   const unit = `${plan.name}-${randomBytes(6).toString("hex")}`;
   const args = [
     "--user",
@@ -230,7 +226,7 @@ export function startUnit(env: NodeJS.ProcessEnv, plan: Unit): Omit<Started, "lo
     `--unit=${unit}`,
     `--working-directory=${plan.folder}`,
     ...plan.properties.flatMap((property) => ["-p", property]),
-    findProgram("env", env.PATH) ?? "",
+    findProgram("env", env) ?? "",
     "-i",
     ...plan.command,
   ];
@@ -286,7 +282,7 @@ export function unitLauncher(options: UnitOptions): Launcher {
     problem() {
       const problem = managerProblem(options);
       if (problem) return problem;
-      if (!findProgram("prlimit", env.PATH) || !findProgram("env", env.PATH))
+      if (!findProgram("prlimit", env) || !findProgram("env", env))
         return "Guest links need the program prlimit, which keeps the page for guests away from everything else on this computer. Install the package util-linux.";
       return undefined;
     },
@@ -302,7 +298,7 @@ export function unitLauncher(options: UnitOptions): Launcher {
           command: [node, ...nodeArgs(node, folder.program)],
           cleanUp: () => rmSync(folder.path, { recursive: true, force: true }),
         }),
-        lock: (pid) => lockProcess(findProgram("prlimit", env.PATH) ?? "", pid),
+        lock: (pid) => lockProcess(findProgram("prlimit", env) ?? "", pid),
       };
     },
   };

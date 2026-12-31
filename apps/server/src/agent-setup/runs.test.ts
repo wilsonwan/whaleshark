@@ -1,3 +1,6 @@
+import { environmentReader } from "../agent-environment.ts";
+import { installedOpenCode, openCodeAdapter } from "../opencode.ts";
+import { Programs, programs } from "../program.ts";
 import { piAdapter } from "../pi.ts";
 import { Sessions } from "../sessions.ts";
 import type { SessionRecord } from "../session-store.ts";
@@ -365,6 +368,68 @@ test.each([
     const [agent] = reply!.result!.agents as { state: string; signInUnknown?: true }[];
     expect([agent!.state, agent!.signInUnknown]).toEqual(["ready", signInUnknown]);
   });
+});
+
+test("the first check after installation and a later fresh check see changed Windows folders", async () => {
+  const registryPath = join(home, "registry");
+  program('printf "D:/New Tools" > "$HOME/registry"');
+  const files = new Map([
+    ["D:\\New Tools\\opencode.EXE", "2.6.0"],
+    ["E:\\Updated\\opencode.EXE", "2.7.0"],
+  ]);
+  const system = new Programs(true, {
+    isFile: (name) => files.has(name),
+    checkExecute: vi.fn(),
+    readLauncher: vi.fn(),
+  });
+  const start = system.start.bind(system);
+  const probes = vi.spyOn(system, "start").mockImplementation((name, args, env) => {
+    const resolved = start(name, args, env);
+    return {
+      ...resolved,
+      command: "/bin/echo",
+      args: [files.get(resolved.command)!, ...resolved.args],
+    };
+  });
+  const read = vi.fn(async (): Promise<[null, { kind: string; value: string } | null]> => [
+    null,
+    existsSync(registryPath) ? { kind: "String", value: readFileSync(registryPath, "utf8") } : null,
+  ]);
+  const adapter = openCodeAdapter({ locate: installedOpenCode, clock });
+  const environment = environmentReader({
+    system,
+    env: { HOME: home, Path: "D:\\old" },
+    registry: read,
+  });
+  const peer = connect(
+    setupHandlers({
+      home,
+      dataDir: join(home, "data"),
+      sessionClock: clock,
+      environment,
+      environmentSystem: system,
+      adapters: [{ ...adapter, id: "a", setup: { install: setupAdapter.setup!.install } }],
+    }),
+  );
+  const list = async () => (await request(peer, "agents.list", {})).agents;
+  expect(await list()).toMatchObject([{ state: "missing", version: null }]);
+  const bash = vi.spyOn(programs, "find").mockReturnValueOnce(join(home, "bash"));
+  try {
+    const run = await begin(peer, install);
+    expect(await done(peer, run)).toMatchObject({ state: "succeeded", check: "ready" });
+  } finally {
+    bash.mockRestore();
+  }
+  expect(await list()).toMatchObject([{ state: "ready", version: "2.6.0" }]);
+  expect(probes).toHaveBeenCalledExactlyOnceWith("D:\\New Tools\\opencode.EXE", ["--version"], {
+    HOME: home,
+    PATH: "D:/New Tools;D:\\old",
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+  writeFileSync(registryPath, "E:/Updated");
+  clock.advance(10_000);
+  expect(await list()).toMatchObject([{ state: "ready", version: "2.7.0" }]);
+  expect(read).toHaveBeenCalledTimes(3);
 });
 
 test("a nonzero update exit keeps the download error unless the installed version changes", async () => {

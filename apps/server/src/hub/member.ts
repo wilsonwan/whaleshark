@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
@@ -31,6 +30,7 @@ import { hubChanged } from "../record/hub.ts";
 import type { SessionClock } from "../timeline.ts";
 import {
   deliver as deliverOverSsh,
+  generateKey,
   keyFile,
   knownHosts,
   knownHostsFile,
@@ -437,15 +437,15 @@ export class Member {
     this.#cancel();
     rmSync(this.#folder, { recursive: true, force: true });
     mkdirSync(this.#folder, { mode: 0o700 });
-    const args = ["-q", "-t", "ed25519", "-N", "", "-C", "whaleshark-hub", "-f", keyFile];
-    await new Promise<void>((resolve, reject) => {
-      execFile("ssh-keygen", args, { cwd: this.#folder, timeout: minute }, (error) => {
-        if (!error) resolve();
-        else if (isSystemError(error) && error.code === "ENOENT")
-          reject(new MethodError(errorCode.failed, linkProblem("no-program", []).message));
-        else reject(new MethodError(errorCode.failed, "This computer could not make a key."));
-      });
-    });
+    try {
+      await generateKey(this.#folder, "whaleshark-hub");
+    } catch (error) {
+      const missing = isSystemError(error) && error.code === "ENOENT";
+      throw new MethodError(
+        errorCode.failed,
+        missing ? linkProblem("no-program", []).message : "This computer could not make a key.",
+      );
+    }
     if (hub !== this.#hub) {
       rmSync(this.#folder, { recursive: true, force: true });
       throw new MethodError(errorCode.superseded, "Another hub was chosen.");

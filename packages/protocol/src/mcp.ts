@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { hostPathKind } from "./host-paths.ts";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
+import { networkPathError } from "./paths.ts";
 
 export const mcpAppsFeature = "mcp-apps";
 export const appUri = z
@@ -35,9 +37,18 @@ const envName = envNameSchema;
 const headerName = z.string().regex(/^[!#$%&'*+.^_`|~A-Za-z0-9-]{1,128}$/);
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 export const mcpIdSchema = id;
-const command = text(1024).refine(
-  (value) => value.startsWith("/") || (!value.includes("/") && value !== "." && value !== ".."),
-);
+function commandSchema(source: "input" | "stored") {
+  return text(1024).superRefine((value, context) => {
+    const kind = hostPathKind(value);
+    if (kind === "drive" || kind === "posix") return;
+    if (source === "input" && value.startsWith("\\\\")) {
+      context.addIssue({ code: "custom", message: networkPathError });
+      return;
+    }
+    if (value.includes("/") || value === "." || value === "..")
+      context.addIssue({ code: "custom", message: "expected a command name or an absolute path" });
+  });
+}
 const url = text(2048).transform((value, context) => {
   const parsed = URL.parse(value);
   if (
@@ -74,7 +85,7 @@ function distinct(values: string[]) {
 
 const program = z.object({
   kind: z.literal("command"),
-  command,
+  command: commandSchema("stored"),
   args: z.array(text(4096)).max(64),
   env: fields(envName, 64),
   startWithSession: z.boolean().optional(),
@@ -125,19 +136,24 @@ const http = z.object({
   clientId: mcpClientIdSchema.optional(),
 });
 
-const transport = z
-  .discriminatedUnion("kind", [
-    program.extend({ secretEnv: z.array(envName).max(32) }),
-    http.extend({ secretHeaders: z.array(headerName).max(16) }),
-  ])
-  .refine((t) =>
-    t.kind === "command"
-      ? distinct([...Object.keys(t.env), ...t.secretEnv])
-      : distinct([...Object.keys(t.headers), ...t.secretHeaders].map((key) => key.toLowerCase())),
-  );
+function definitionSchema(command: z.ZodString) {
+  const transport = z
+    .discriminatedUnion("kind", [
+      program.extend({ command, secretEnv: z.array(envName).max(32) }),
+      http.extend({ secretHeaders: z.array(headerName).max(16) }),
+    ])
+    .refine((t) =>
+      t.kind === "command"
+        ? distinct([...Object.keys(t.env), ...t.secretEnv])
+        : distinct([...Object.keys(t.headers), ...t.secretHeaders].map((key) => key.toLowerCase())),
+    );
 
-export const mcpDefinitionSchema = z.object({ name, enabled: z.boolean(), transport });
+  return z.object({ name, enabled: z.boolean(), transport });
+}
+
+export const mcpDefinitionSchema = definitionSchema(program.shape.command);
 export type McpDefinition = z.output<typeof mcpDefinitionSchema>;
+export const mcpInputSchema = definitionSchema(commandSchema("input"));
 
 const listed = z.discriminatedUnion("kind", [
   program.extend({ secretEnv: z.array(z.object({ name: envName, set: z.boolean() })).max(32) }),
@@ -178,9 +194,9 @@ const repoFile = z.union([
 const empty = z.object({});
 const saved = z.object({ server });
 export const mcpMethods = {
-  "mcp.add": { params: mcpDefinitionSchema, result: saved },
+  "mcp.add": { params: mcpInputSchema, result: saved },
   "mcp.update": {
-    params: mcpDefinitionSchema
+    params: mcpInputSchema
       .partial()
       .extend({ id, ifUnchanged: mcpDefinitionSchema.partial().optional() })
       .refine((p) => p.name !== undefined || p.enabled !== undefined || p.transport !== undefined),

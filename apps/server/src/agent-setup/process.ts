@@ -1,4 +1,5 @@
-import { spawn } from "node-pty";
+import { programs } from "../program.ts";
+import { startPty } from "../terminals/pty.ts";
 import { PtyInput } from "../terminals/pty-input.ts";
 import type { SessionClock } from "../timeline.ts";
 import { SetupGroup } from "./group.ts";
@@ -28,8 +29,11 @@ export class SetupProcess {
   #closed = false;
   #onEnd: Options["onEnd"];
 
-  constructor({ command, args, env, cwd, clock, limitMs, onText, onEnd }: Options) {
-    const pty = spawn(command, [...args], { name: env.TERM, cols: 100, rows: 30, env, cwd });
+  constructor(
+    { command, args, env, cwd, clock, limitMs, onText, onEnd }: Options,
+    system = programs,
+  ) {
+    const pty = startPty(command, args, { name: env.TERM, cols: 100, rows: 30, env, cwd }, system);
     this.#clock = clock;
     this.#onEnd = onEnd;
     this.#group = new SetupGroup(pty.pid);

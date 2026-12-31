@@ -3,13 +3,16 @@ import { realpathSync } from "node:fs";
 import { constants } from "node:os";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import headless from "@xterm/headless";
-import { spawn, type IPty } from "node-pty";
+import type { IPty } from "node-pty";
 import { maxTerminalFrameBytes, maxTerminalSnapshotBytes } from "@whaleshark/protocol";
 import { killGraceMs, killProcessGroup } from "../agent-process.ts";
 import type { SessionClock } from "../timeline.ts";
 import { foregroundProgram } from "./foreground.ts";
 import { maxReadLines, type HostTerminal, type ReadResult } from "./host-protocol.ts";
+import { programs } from "../program.ts";
+import { startPty } from "./pty.ts";
 import { PtyInput } from "./pty-input.ts";
+import { terminalShell } from "./shell.ts";
 import { terminalTitle } from "./title.ts";
 
 export const scrollbackLines = maxReadLines;
@@ -53,10 +56,11 @@ export class HostedTerminal {
   #foregroundTimer: unknown;
   #closed = false;
 
-  constructor(options: HostedTerminalOptions) {
+  constructor(options: HostedTerminalOptions, system = programs) {
     this.#options = options;
     this.record = options.record;
-    const { cols, rows } = this.record;
+    const { cols, rows, command } = this.record;
+    const { executable, args } = terminalShell(system, options.env, options.shell, command?.line);
     this.#screen = new headless.Terminal({
       cols,
       rows,
@@ -71,14 +75,15 @@ export class HostedTerminal {
       this.record.title = title;
       options.onChanged(this);
     });
-    const pty = spawn(options.shell, this.record.command ? ["-c", this.record.command.line] : [], {
+    const settings = {
       name: "xterm-256color",
       cols,
       rows,
       cwd: this.record.folder,
       env: options.env,
       encoding: null,
-    });
+    };
+    const pty = startPty(executable, args, settings, system);
     this.#pty = pty;
     // node-pty exposes no descriptor to write to, nor what waits in its own queue.
     this.#input = new PtyInput((pty as unknown as { _fd: number })._fd, options.clock);
@@ -86,7 +91,7 @@ export class HostedTerminal {
     pty.onExit(({ exitCode, signal }) => this.#exited(exitCode, signal ?? 0));
     if (process.platform === "linux" && this.record.target.session && !this.record.command) {
       bestEffort(() => {
-        this.record.shellExecutable = realpathSync(options.shell);
+        this.record.shellExecutable = realpathSync(executable);
       });
       this.#followForeground(pty);
     }

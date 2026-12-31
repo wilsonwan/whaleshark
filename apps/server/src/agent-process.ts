@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { basename } from "node:path";
@@ -8,6 +8,7 @@ import { agentVariable, programsOf, signalPrograms } from "./agent-programs.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import { handoverOpening } from "./handover.ts";
 import { isSystemError, osReason } from "./exit.ts";
+import { programs } from "./program.ts";
 import { LineSplitter } from "./line-splitter.ts";
 import { genAi } from "./record/genai.ts";
 import { known, record, type Span } from "./record/index.ts";
@@ -45,7 +46,6 @@ export function killProcessGroup(pid: number): void {
 }
 
 export interface AgentProcessOptions {
-  /** The program, run without a shell. */
   command: string;
   args: readonly string[];
   env: AgentEnvironment;
@@ -76,10 +76,9 @@ export function checkFolder(folder: string): void {
 }
 
 /**
- * Starts an agent's process the way the server runs every agent: without a shell, in the
- * session's folder, in a process group of its own, with the environment it is given and pipes for
- * its input and output. What it writes to stderr goes to the raw log. It rejects with a message
- * for people when the process cannot be started.
+ * Starts an agent in the session's folder with the supplied environment and pipes for
+ * its input and output. On Unix it has its own process group. Standard error goes to the raw log.
+ * It rejects with a message for people when the process cannot be started.
  */
 export async function startAgentProcess(options: AgentProcessOptions): Promise<AgentProcess> {
   checkFolder(options.folder);
@@ -90,14 +89,26 @@ export async function startAgentProcess(options: AgentProcessOptions): Promise<A
 
 /**
  * Starts the process without waiting, and without checking the folder, which `checkFolder`
- * does. A process that cannot be started only rejects `started`: `onExit` is not called.
+ * does. An invalid Windows command throws before spawn. A spawn failure rejects `started`
+ * without calling `onExit`.
  */
-export function spawnAgentProcess(options: AgentProcessOptions): AgentProcess {
+export function spawnAgentProcess(
+  options: AgentProcessOptions,
+  system = programs,
+  startChild: (
+    command: string,
+    args: readonly string[],
+    options: SpawnOptions,
+  ) => ChildProcess = spawn,
+): AgentProcess {
   const mark = randomUUID();
-  const child = spawn(options.command, options.args, {
+  const env = system.environment(options.env, { [agentVariable]: mark });
+  const start = system.start(options.command, options.args, env);
+  const child = startChild(start.command, start.args, {
     cwd: options.folder,
     detached: true,
-    env: { ...options.env, [agentVariable]: mark },
+    env,
+    ...start.options,
     shell: false,
     stdio: options.extraPipe ? ["pipe", "pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe"],
   });

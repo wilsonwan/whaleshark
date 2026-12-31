@@ -11,12 +11,12 @@ import io.github.wilsonwan.whaleshark.protocol.McpOffer
 import io.github.wilsonwan.whaleshark.protocol.McpSecret
 import io.github.wilsonwan.whaleshark.protocol.McpServer
 import io.github.wilsonwan.whaleshark.protocol.McpTransport
+import io.github.wilsonwan.whaleshark.protocol.mcpCommandProblem
 import io.github.wilsonwan.whaleshark.protocol.validEnvName
 import io.github.wilsonwan.whaleshark.protocol.validHeaderName
 import io.github.wilsonwan.whaleshark.protocol.validMcpAddress
 import io.github.wilsonwan.whaleshark.protocol.validMcpArgument
 import io.github.wilsonwan.whaleshark.protocol.validMcpClientId
-import io.github.wilsonwan.whaleshark.protocol.validMcpCommand
 import io.github.wilsonwan.whaleshark.protocol.validMcpName
 import io.github.wilsonwan.whaleshark.protocol.validPlainValue
 import io.github.wilsonwan.whaleshark.protocol.validSecretValue
@@ -103,8 +103,7 @@ data class McpDraft(
                 "Use 1 to 32 lower-case letters, digits, - or _, starting with a letter. The name whaleshark is taken."
         else if (name.trim() in others) inputs[McpInput.NAME] = "Another server has this name."
         if (program) {
-            if (!validMcpCommand(command.trim()))
-                inputs[McpInput.COMMAND] = "Use a program's name, or its full path from /."
+            mcpCommandProblem(command.trim())?.let { inputs[McpInput.COMMAND] = it }
             if (argumentLines().size > MAX_MCP_ARGUMENTS)
                 inputs[McpInput.ARGUMENTS] = "Use at most $MAX_MCP_ARGUMENTS arguments."
             else if (!argumentLines().all(::validMcpArgument))

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { delimiter, isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import {
   maxFrameLength,
   type HubDeviceList,
@@ -8,6 +8,9 @@ import {
   type HubNotice,
   type ParsedParams,
 } from "@whaleshark/protocol";
+import { execProgram } from "../program-exec.ts";
+import { programs, type Programs } from "../program.ts";
+import { sshEnvironment } from "../ssh-tools.ts";
 import { isSystemError } from "../exit.ts";
 import { lineCommand } from "./line-command.ts";
 import {
@@ -81,7 +84,19 @@ function sshArguments(
   ].flat();
 }
 
+export function generateKey(folder: string, comment: string, system = programs) {
+  const args = ["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", keyFile];
+  return new Promise<void>((resolve, reject) => {
+    const start = system.start("ssh-keygen", args);
+    execProgram(start, { cwd: folder, timeout: 60_000 }, (error) => {
+      if (error) reject(error);
+      else resolve();
+    });
+  });
+}
+
 interface StartOptions {
+  system?: Programs;
   signal?: AbortSignal;
   timeout?: number;
   /** How often `ssh` asks a quiet hub whether it is there. The third silence in a row ends it. */
@@ -95,13 +110,21 @@ export function startSsh(
   user: string,
   address: Address,
   command: string,
-  { signal, timeout, aliveSeconds = 10, connectSeconds = patientSeconds }: StartOptions = {},
+  {
+    signal,
+    timeout,
+    aliveSeconds = 10,
+    connectSeconds = patientSeconds,
+    system = programs,
+  }: StartOptions = {},
 ): ChildProcessWithoutNullStreams {
-  const { env } = process;
-  const path = (env.PATH ?? "").split(delimiter).filter(isAbsolute).join(delimiter);
-  return spawn("ssh", sshArguments(user, address, command, aliveSeconds, connectSeconds), {
+  const env = sshEnvironment(process.env, system);
+  const args = sshArguments(user, address, command, aliveSeconds, connectSeconds);
+  const start = system.start("ssh", args, env);
+  return spawn(start.command, start.args, {
     cwd: folder,
-    env: { ...env, PATH: path, LC_ALL: "C" },
+    env,
+    ...start.options,
     stdio: ["pipe", "pipe", "pipe"],
     signal,
     killSignal: "SIGKILL",
@@ -131,7 +154,15 @@ type AskOptions = StartOptions & { start?: typeof startSsh };
 function ask(question: Question, talk: Talk, options: AskOptions, command?: string): void {
   const { way, address, word } = question;
   const { start = startSsh, ...more } = options;
-  const child = start(way.folder, way.user, address, command ?? word, more);
+  let child;
+  try {
+    child = start(way.folder, way.user, address, command ?? word, more);
+  } catch (error) {
+    if (!(more.system ?? programs).windows) throw error;
+    const missing = isSystemError(error) && error.code === "ENOENT";
+    queueMicrotask(() => talk.ended(missing ? "no-program" : "failed", null));
+    return;
+  }
   const errors = new SshErrors();
   let isMissing = false;
   let startsAgain = false;
@@ -208,7 +239,7 @@ export function openLineToHub(
   { opened, ended }: LineEvents,
   options: AskOptions & { signal: AbortSignal },
 ): void {
-  let noise: Buffer | undefined;
+  let noise: Buffer | undefined = Buffer.alloc(0);
   const started = (child: ChildProcessWithoutNullStreams) => {
     noise = Buffer.alloc(0);
     const read = (chunk: Buffer) => {

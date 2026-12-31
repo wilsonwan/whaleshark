@@ -19,7 +19,7 @@ import {
 import { onlyToolsConfig, onlyToolsProblem } from "./codex-only-tools.ts";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
 import type {
   AdapterAttachment,
   AdapterEvent,
@@ -32,7 +32,8 @@ import type {
 } from "./adapter.ts";
 import { letsThrough, prepareCopy, OnlyToolsError } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
-import { findProgram, pathFolders } from "./agent-program.ts";
+import { findAgentProgram } from "./agent-program.ts";
+import type { Programs } from "./program.ts";
 import {
   checkFolder,
   startAgentProcess,
@@ -89,7 +90,7 @@ export interface CodexProgram {
 
 export interface CodexOptions {
   /** Called before every start and every check. */
-  locate: (env: AgentEnvironment) => CodexProgram | undefined;
+  locate: (env: AgentEnvironment, system?: Programs) => CodexProgram | undefined;
   clock?: SessionClock;
 }
 
@@ -142,12 +143,8 @@ const unconfirmed = "Codex did not confirm the change of permissions.";
 
 const maxTurnIdLength = 256;
 
-export function installedCodex(env: AgentEnvironment): CodexProgram | undefined {
-  const command = findProgram("codex", [
-    ...pathFolders(env.PATH),
-    join(homeFolder(env), ".local", "bin"),
-  ]);
-  return command === undefined ? undefined : { command, args: [] };
+export function installedCodex(env: AgentEnvironment, system?: Programs): CodexProgram | undefined {
+  return findAgentProgram("codex", env, system);
 }
 
 function homeFolder(env: AgentEnvironment): string {
@@ -237,12 +234,12 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
         );
       return session;
     },
-    async check({ env, signal }) {
-      const program = options.locate(env);
+    async check({ env, signal, system }) {
+      const program = options.locate(env, system);
       if (program === undefined) {
         return { state: "missing", version: null, message: missingMessage };
       }
-      const run = { command: program.command, env, cwd: homeFolder(env), clock, signal };
+      const run = { system, command: program.command, env, cwd: homeFolder(env), clock, signal };
       const deadline = clock.now() + checkTimeoutMs;
       const version = await readProgramVersion({
         ...run,

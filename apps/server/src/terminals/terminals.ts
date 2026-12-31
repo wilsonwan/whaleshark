@@ -19,6 +19,7 @@ import {
 } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "../agent-environment.ts";
 import { killGraceMs, killProcessGroup } from "../agent-process.ts";
+import { programs, type Programs } from "../program.ts";
 import { programsOf, signalPrograms, type Program } from "../agent-programs.ts";
 import type { Transfers } from "../connection.ts";
 import { quote } from "../log.ts";
@@ -50,6 +51,7 @@ import { runsProgram } from "./foreground.ts";
 import type { TerminalJobs } from "./jobs.ts";
 import type { HostLaunch } from "./launch.ts";
 import { newestLines } from "./newest-lines.ts";
+import { preferredShell } from "./shell.ts";
 import { OutputWaits, type WaitCondition, type WaitOutcome } from "./output-waits.ts";
 
 /** How long a new host has to answer on its socket. */
@@ -70,6 +72,7 @@ export type EventSender = <N extends EventName>(name: N, data: EventData<N>) => 
 export const unsupportedJobs = "This terminal host does not support jobs.";
 
 export interface TerminalsOptions {
+  system?: Programs;
   launched?: (terminal: HostTerminal, pid: number, mark: string) => void;
   checkCreate?: (session: string, job: boolean, command?: FolderCommand) => void;
   isSetup?: (terminal: string) => boolean;
@@ -562,7 +565,7 @@ export class Terminals {
         name: command?.name ?? `Terminal ${n}`,
         command,
         folder,
-        shell: this.#options.shell(),
+        shell: preferredShell(this.#options.system ?? programs, this.#options.shell, command?.line),
         env,
         startedBy,
         cols: size.cols,
@@ -833,13 +836,24 @@ export class Terminals {
 
   #launch(launch: HostLaunch): Promise<{ pid: number | undefined; exited: boolean }> {
     return new Promise((resolve, reject) => {
-      const child = spawn(launch.command, launch.args, {
+      const failed = () => reject(unavailable("The terminal host could not be started."));
+      let start;
+      try {
+        start =
+          launch.kind === "unit"
+            ? { ...launch, options: {} }
+            : (this.#options.system ?? programs).start(launch.command, launch.args);
+      } catch {
+        return failed();
+      }
+      const child = spawn(start.command, start.args, {
         detached: launch.kind === "detached",
+        ...start.options,
         stdio: "ignore",
         cwd: "/",
       });
       const started = { pid: child.pid, exited: false };
-      child.once("error", () => reject(unavailable("The terminal host could not be started.")));
+      child.once("error", failed);
       child.once("exit", (code) => {
         started.exited = launch.kind === "detached" || code !== 0;
         if (launch.kind === "unit") {

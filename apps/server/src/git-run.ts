@@ -10,6 +10,8 @@ import {
   readProgramVersion,
   type Version,
 } from "./agent-versions.ts";
+import { isSystemError, osReason } from "./exit.ts";
+import { programs, type Programs } from "./program.ts";
 import { MethodError } from "./method-error.ts";
 import { known, record, type Span } from "./record/index.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -185,6 +187,7 @@ export interface GitOutput {
 export type RunGit = (command: GitCommand) => Promise<GitOutput>;
 
 export interface GitRunnerOptions {
+  system?: Programs;
   processes?: AgentProcessRecorder;
   environment: () => Promise<AgentEnvironment>;
   clock: SessionClock;
@@ -266,6 +269,7 @@ class GitRunner {
           signal,
           ended,
           writesRepository(command.args) ? this.#options.processes : undefined,
+          this.#options.system,
         );
         span.set({ "process.exit.code": output.code ?? undefined });
         return output;
@@ -333,6 +337,7 @@ class GitRunner {
     try {
       const version = await readProgramVersion({
         command: "git",
+        system: this.#options.system,
         args: gitOptions,
         env,
         cwd: "/",
@@ -446,16 +451,26 @@ function runGit(
   signal: AbortSignal,
   ended: () => unknown,
   processes = command.clone?.processes,
+  system = programs,
 ): Promise<GitOutput> {
   return new Promise<GitOutput>((resolve, reject) => {
-    const child = spawn("git", [...gitOptions, ...command.args], {
+    const environment = command.localOnly
+      ? { ...env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" }
+      : command.clone
+        ? { ...env, GIT_ALLOW_PROTOCOL: "https:ssh" }
+        : env;
+    let start;
+    try {
+      start = system.start("git", [...gitOptions, ...command.args], environment);
+    } catch (error) {
+      const missing = isSystemError(error) && error.code === "ENOENT";
+      return reject(unavailable(missing ? missingGitMessage : osReason(error)));
+    }
+    const child = spawn(start.command, start.args, {
       cwd: command.cwd,
-      env: command.localOnly
-        ? { ...env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" }
-        : command.clone
-          ? { ...env, GIT_ALLOW_PROTOCOL: "https:ssh" }
-          : env,
+      env: environment,
       detached: true,
+      ...start.options,
       shell: false,
       stdio: ["pipe", "pipe", "pipe"],
     });

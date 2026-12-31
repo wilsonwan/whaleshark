@@ -12,15 +12,19 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   AgentEnvironments,
+  environmentReader,
   inheritedAgentVariables,
   readLoginShellEnvironment,
   serverEnvironmentReader,
   userShell,
   type AgentEnvironment,
+  type RegistryReader,
 } from "./agent-environment.ts";
 import { phoneVariable } from "./attach.ts";
 import { agentVariable } from "./agent-programs.ts";
 import { terminalLaunchVariable, terminalVariable } from "./terminals/host-protocol.ts";
+import { Programs } from "./program.ts";
+import { agentEnvironment } from "./variables.ts";
 import { TestClock } from "./test-sessions.ts";
 
 let folder: string;
@@ -300,4 +304,182 @@ describe("AgentEnvironments", () => {
     await environments.get();
     expect(calls()).toBe(3);
   });
+});
+
+describe("Windows environment", () => {
+  const system = new Programs(true, {
+    isFile: vi.fn(),
+    checkExecute: vi.fn(),
+    readLauncher: vi.fn(),
+  });
+  const machine = {
+    kind: "ExpandString",
+    value: '%sYStEmROot%\\bin;"D:\\Program Files\\tools";C:/Last',
+  };
+  const user = { kind: "String", value: "%Profile%\\Tools;d:/program files/tools/;C:\\users" };
+  const source = {
+    SyStemRoot: "C:\\Windows",
+    PROFILE: "E:\\My Home",
+    Path: "D:\\old",
+    PATH: "D:\\older",
+    path: ';"c:/windows/BIN/";.;;C:local;\\root;relative;C:\\%missing%;\\\\host\\share;//share/folder;D:\\own;c:\\LAST',
+    Kept: "yes",
+    Gone: undefined,
+    ...Object.fromEntries(
+      [
+        ...inheritedAgentVariables,
+        agentVariable,
+        phoneVariable,
+        terminalVariable,
+        terminalLaunchVariable,
+      ].map((name) => [name.toLowerCase(), "private"]),
+    ),
+  };
+
+  function setup(registry: RegistryReader, env: NodeJS.ProcessEnv = source, programs?: string) {
+    const clock = new TestClock();
+    const log = vi.fn();
+    const environments = new AgentEnvironments({
+      system,
+      read: environmentReader({ system, env, registry }),
+      fallback: () => env,
+      programs,
+      clock,
+      log,
+    });
+    return { environments, clock, log };
+  }
+
+  test("machine, user and inherited folders keep their first spelling and the server folder goes last once", async () => {
+    const before = { ...source };
+    const { environments, log } = setup(async () => [machine, user], source, "c:\\last");
+    const env = await environments.get();
+    expect(env).toEqual({
+      SyStemRoot: source.SyStemRoot,
+      PROFILE: source.PROFILE,
+      Kept: "yes",
+      PATH: "C:\\Windows\\bin;D:\\Program Files\\tools;E:\\My Home\\Tools;C:\\users;D:\\own;C:/Last",
+    });
+    expect(source).toEqual(before);
+    expect(log).not.toHaveBeenCalled();
+    const agent = () => ({ env: { Path: "F:\\agent" }, secrets: [] });
+    const project = { env: { path: "G:\\project" }, secrets: [] };
+    const { PATH: _, ...other } = env;
+    expect(agentEnvironment(env, "a", agent, undefined, system).env).toEqual({
+      ...other,
+      ...agent().env,
+    });
+    expect(agentEnvironment(env, "a", agent, project, system).env).toEqual({
+      ...other,
+      ...project.env,
+    });
+  });
+
+  test("missing and non-string values contribute nothing, even without an inherited path", async () => {
+    const { environments, log } = setup(
+      async () => [null, { kind: "MultiString", value: ["D:\\ignore"] }],
+      {},
+      "C:\\server",
+    );
+    expect(await environments.get()).toEqual({ PATH: "C:\\server" });
+    expect(log).not.toHaveBeenCalled();
+    const empty = setup(async () => [null, null], { Path: ";.;relative" });
+    expect(await empty.environments.get()).toEqual({ PATH: "" });
+  });
+
+  test.each(["machine", "user"])(
+    "an unreadable %s key leaves the other path and filtered fallback usable",
+    async (key) => {
+      const kept = { kind: "String", value: "D:\\tools" };
+      const { environments, log } = setup(
+        async () => (key === "machine" ? [false, kept] : [kept, false]),
+        {
+          Path: "E:\\own;.;\\\\host\\share",
+          notify_socket: "private",
+          test_Token: "private",
+          whaleshark_data: "private",
+          ClaudeCode: "private",
+        },
+      );
+      expect(await environments.get()).toEqual({ PATH: "D:\\tools;E:\\own" });
+      expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(key + " Path"));
+    },
+  );
+
+  test("a failed process never logs its output, shares fallback and retries after a minute", async () => {
+    const registry = vi
+      .fn<() => Promise<[null, typeof user]>>()
+      .mockRejectedValueOnce(new Error("private output including " + source.PROFILE))
+      .mockResolvedValue([null, user]);
+    const { environments, clock, log } = setup(registry);
+    expect((await environments.get()).PATH).toBe("c:/windows/BIN/;D:\\own;c:\\LAST");
+    clock.advance(59_999);
+    expect((await environments.get("check")).PATH).toBe("c:/windows/BIN/;D:\\own;c:\\LAST");
+    expect(registry).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledExactlyOnceWith(
+      "Cannot read the machine and user Path from the Windows registry. Using the remaining folders.",
+    );
+    clock.advance(1);
+    expect((await environments.get()).PATH).toContain("E:\\My Home\\Tools");
+    expect(registry).toHaveBeenCalledTimes(2);
+  });
+
+  test("installation discards an in-flight snapshot and a previous failure before the next lookup", async () => {
+    const registry = vi
+      .fn<RegistryReader>()
+      .mockResolvedValueOnce([null, null])
+      .mockRejectedValueOnce(new Error("unavailable"))
+      .mockResolvedValue([null, { kind: "String", value: "D:\\new" }]);
+    const { environments } = setup(registry, { Path: "D:\\old" });
+    const old = environments.get();
+    await environments.afterInstall();
+    expect(await old).toEqual({ PATH: "D:\\old" });
+    expect(await environments.get()).toEqual({ PATH: "D:\\old" });
+    expect(registry).toHaveBeenCalledTimes(2);
+    await environments.afterInstall();
+    expect(await environments.get()).toEqual({ PATH: "D:\\new;D:\\old" });
+  });
+
+  test("concurrent checks share each read, while ordinary lookups reuse it", async () => {
+    let value = "D:\\first";
+    const registry = vi.fn(async (): Promise<[null, typeof user]> => [null, { ...user, value }]);
+    const { environments, clock } = setup(registry, {});
+    const read = () => environments.get("check");
+    expect(await Promise.all([read(), read(), environments.get()])).toEqual(
+      Array(3).fill({ PATH: value }),
+    );
+    value = "E:\\later";
+    expect(await environments.get()).toEqual({ PATH: "D:\\first" });
+    expect(await Promise.all([read(), read()])).toEqual(Array(2).fill({ PATH: value }));
+    expect(registry).toHaveBeenCalledTimes(2);
+    value = "G:\\tool";
+    clock.advance(60_000);
+    expect(await environments.get()).toEqual({ PATH: value });
+    expect(registry).toHaveBeenCalledTimes(3);
+  });
+});
+
+test("the Linux and macOS production reader keeps the login shell result across fresh checks and installs", async () => {
+  const system = new Programs(false, {
+    isFile: vi.fn(),
+    checkExecute: vi.fn(),
+    readLauncher: vi.fn(),
+  });
+  const clock = new TestClock();
+  const env = { ...baseEnv, SHELL: shell(`export FIRST=yes\n${runShell}`) };
+  const registry = vi.fn();
+  const read = vi.fn(environmentReader({ system, env, home: () => folder, clock, registry }));
+  const environments = new AgentEnvironments({
+    system,
+    read,
+    clock,
+    fallback: () => ({}),
+    log: vi.fn(),
+  });
+  expect((await environments.get()).FIRST).toBe("yes");
+  clock.advance(600_000);
+  await environments.afterInstall();
+  expect((await environments.get("check")).FIRST).toBe("yes");
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(registry).not.toHaveBeenCalled();
 });

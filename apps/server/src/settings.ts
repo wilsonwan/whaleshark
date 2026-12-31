@@ -43,6 +43,7 @@ import {
   worktreeFolderSchema,
 } from "@whaleshark/protocol";
 import { previewJson } from "./given-secrets.ts";
+import { hostPathError, nativePlatform } from "./host-paths.ts";
 import { MethodError } from "./method-error.ts";
 import type { AgentAdapter } from "./adapter.ts";
 import { withChangedSettings } from "./changed-entries.ts";
@@ -283,6 +284,7 @@ function preview(changes: unknown) {
 }
 
 export interface SettingsOptions {
+  platform?: NodeJS.Platform | undefined;
   /** The settings that follow the person, which this server shares with their other computers. */
   saved: SavedSettings;
   adapters?: readonly Pick<AgentAdapter, "id" | "title">[];
@@ -298,6 +300,7 @@ export interface SettingsOptions {
 
 export class Settings {
   #options: SettingsOptions;
+  #platform: NodeJS.Platform;
   #changes = new Map<string, number[]>();
   #pending = new Map<string, { names: Name[]; stale: AbortController }>();
   #values: SettingsValues = { ...defaultSettings };
@@ -305,6 +308,7 @@ export class Settings {
 
   constructor(options: SettingsOptions) {
     this.#options = options;
+    this.#platform = options.platform ?? nativePlatform;
   }
 
   get values(): SettingsValues {
@@ -334,7 +338,12 @@ export class Settings {
       } else if (value === undefined && name === "discoverSessionPorts") {
         values[name] = false;
         log("The stored discoverSessionPorts value is invalid, so discovery is off");
-      } else if (value === undefined) {
+      } else if (
+        value === undefined ||
+        ((name === "projectsFolder" || name === "worktreeFolder") &&
+          typeof value === "string" &&
+          hostPathError(value, this.#platform))
+      ) {
         log(
           `The stored setting ${name} holds a value this server does not know, so it uses the default`,
         );
@@ -469,6 +478,11 @@ export class Settings {
     if (caller !== "person") caller.check();
     const parsed = settingsUpdateParamsSchema.safeParse(params);
     if (!parsed.success) throw new SettingsError(errorCode.invalidParams, "Invalid settings");
+    for (const path of [parsed.data.worktreeFolder, parsed.data.projectsFolder]) {
+      if (!path) continue;
+      const error = hostPathError(path, this.#platform);
+      if (error) throw new SettingsError(errorCode.invalidParams, error);
+    }
     const writer = parsed.data.titleWriter;
     if (writer && writer !== "api") {
       const adapter = this.#options.adapters?.find(({ id }) => id === writer.agent);

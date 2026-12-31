@@ -90,6 +90,16 @@ class McpDraftTest {
     }
 
     @Test
+    fun networkCommandsAreRefusedInTheForm() {
+        val draft = McpDraft(name = "notes", program = true, command = "\\\\s\\share\\tool")
+        assertEquals(
+            "Windows network paths are not supported",
+            draft.problems().inputs[McpInput.COMMAND],
+        )
+        assertTrue(draft.copy(command = "D:/Tools/notes.exe").problems().none)
+    }
+
+    @Test
     fun problemsNameTheirInput() {
         fun wrong(draft: McpDraft) = draft.problems().inputs.keys
         assertEquals(setOf(McpInput.NAME, McpInput.ADDRESS), wrong(McpDraft()))

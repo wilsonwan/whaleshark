@@ -1,7 +1,7 @@
 import { conversationHeld } from "./failure-words.ts";
 import { cliProgram } from "./cli-processes.ts";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
 import {
   PROTOCOL_VERSION,
   RequestError,
@@ -51,7 +51,8 @@ import {
   type AgentProcess,
   type ProcessExit,
 } from "./agent-process.ts";
-import { findProgram, pathFolders } from "./agent-program.ts";
+import { findAgentProgram } from "./agent-program.ts";
+import type { Programs } from "./program.ts";
 import {
   compareVersions,
   formatVersion,
@@ -71,7 +72,7 @@ export interface AcpProgram {
 
 export interface AcpOptions {
   /** Called each time a process is about to start and each time the agent is checked. */
-  locate?: (env: AgentEnvironment) => AcpProgram | undefined;
+  locate?: (env: AgentEnvironment, system?: Programs) => AcpProgram | undefined;
   clock?: SessionClock;
   versions?: Readonly<Record<string, Version>>;
 }
@@ -100,13 +101,12 @@ const resourceNotFound = -32002;
 const homeOf = (env: AgentEnvironment): string =>
   env.HOME !== undefined && isAbsolute(env.HOME) ? env.HOME : homedir();
 
-export function locateProgram(hooks: AcpHooks, env: AgentEnvironment): AcpProgram | undefined {
-  const command = findProgram(hooks.program.file, [
-    ...pathFolders(env.PATH),
-    join(homeOf(env), ".local", "bin"),
-    ...(hooks.program.folders ?? []),
-  ]);
-  return command === undefined ? undefined : { command, args: [] };
+export function locateProgram(
+  hooks: AcpHooks,
+  env: AgentEnvironment,
+  system?: Programs,
+): AcpProgram | undefined {
+  return findAgentProgram(hooks.program.file, env, system, hooks.program.folders);
 }
 
 function needsOpeningProof(hooks: AcpHooks) {
@@ -135,7 +135,9 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
     throw new Error(`The minimum versions have no entry ${hooks.minimumVersion}`);
   }
   const minimum = (versions as Readonly<Record<string, Version>>)[hooks.minimumVersion] as Version;
-  const locate = options.locate ?? ((env: AgentEnvironment) => locateProgram(hooks, env));
+  const locate =
+    options.locate ??
+    ((env: AgentEnvironment, system?: Programs) => locateProgram(hooks, env, system));
   const { name } = hooks;
   const heard: Heard = { audio: false };
   const learn = (result: unknown) => {
@@ -299,12 +301,12 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
         new AcpSession(options, program, hooks, clock, heard);
       return hooks.opening ? launchSession(open, create) : create(open);
     },
-    async check({ env, clean, signal }) {
-      const program = locate(env);
+    async check({ env, clean, signal, system }) {
+      const program = locate(env, system);
       if (program === undefined) {
         return { state: "missing", version: null, message: acpTexts.missing(name) };
       }
-      const run = { command: program.command, env, cwd: homeOf(env), clock, signal };
+      const run = { system, command: program.command, env, cwd: homeOf(env), clock, signal };
       const version = await readVersion({ ...run, args: program.args });
       if (version === undefined) {
         return { state: "unknown", version: null, message: acpTexts.unknownVersion(name) };

@@ -4,7 +4,8 @@ import type { McpDefinition } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "../agent-environment.ts";
 import { describeExit, killGraceMs, killProcessGroup } from "../agent-process.ts";
 import type { AgentProcessRecorder } from "../agent-records.ts";
-import { findProgram, pathFolders } from "../agent-program.ts";
+import { programs } from "../program.ts";
+import { isSystemError } from "../exit.ts";
 
 export type Command = Extract<McpDefinition["transport"], { kind: "command" }>;
 
@@ -12,11 +13,14 @@ export function commandEnvironment(
   env: AgentEnvironment,
   command: Command,
   secrets: AgentEnvironment,
+  system = programs,
 ) {
-  const inherited = Object.entries(env).filter(([key]) =>
-    /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_.*|TZ|TMPDIR)$/.test(key),
+  const inherited = Object.entries(env).filter(
+    ([key]) =>
+      /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_.*|TZ|TMPDIR)$/.test(key) ||
+      (system.windows && /^(PATH|PATHEXT|SystemRoot|ComSpec)$/i.test(key)),
   );
-  return { ...Object.fromEntries(inherited), ...command.env, ...secrets };
+  return system.environment(Object.fromEntries(inherited), command.env, secrets);
 }
 
 interface Start {
@@ -39,18 +43,27 @@ function signal(pid: number, kind: NodeJS.Signals | 0) {
   }
 }
 
-export function startCommand(options: Start) {
+export function startCommand(options: Start, system = programs) {
   const { command, env, folder, processes, log, server, session, ended } = options;
-  const program = command.command.startsWith("/")
-    ? command.command
-    : findProgram(command.command, pathFolders(env.PATH));
+  const program =
+    system.windows || command.command.startsWith("/")
+      ? command.command
+      : system.find(command.command, env, "agent");
   if (!program) return;
-  const child = spawn(program, command.args, {
+  let start;
+  try {
+    start = system.start(program, command.args, env);
+  } catch (error) {
+    if (isSystemError(error) && error.code === "ENOENT") return;
+    throw error;
+  }
+  const child = spawn(start.command, start.args, {
     cwd: folder,
     env,
     stdio: "pipe",
     shell: false,
     detached: true,
+    ...start.options,
   });
   const pid = child.pid;
   const label = "MCP server " + server + " for session " + session;

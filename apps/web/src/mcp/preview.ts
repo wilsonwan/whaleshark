@@ -2,7 +2,7 @@ import {
   maxFrameLength,
   type McpDefinition,
   methods,
-  mcpDefinitionSchema,
+  mcpInputSchema,
   type McpServer,
   type Result,
 } from "@whaleshark/protocol";
@@ -23,7 +23,7 @@ export function publicDefinition(entry: Preview, copy: boolean) {
       t.headers = {};
     }
   }
-  const checked = mcpDefinitionSchema.safeParse(value);
+  const checked = mcpInputSchema.safeParse(value);
   if (checked.success && fits(checked.data)) return checked.data;
 }
 

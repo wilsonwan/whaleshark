@@ -41,6 +41,7 @@ import { keepVariables, leavesOutVariables } from "./older-phones.ts";
 import { freemem, homedir, totalmem, userInfo } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
+import { programs, type Programs } from "./program.ts";
 import { piEnvironment, piFolder } from "./pi-program.ts";
 import { setupEnvironment } from "./agent-setup/commands.ts";
 import { AgentSetups } from "./agent-setup/runs.ts";
@@ -256,6 +257,7 @@ export type Handlers = {
 };
 
 export interface ServerParts {
+  platform?: NodeJS.Platform;
   directory: Directory;
   db: DatabaseSync;
   /** The data folder, by its real path. */
@@ -311,6 +313,7 @@ export interface HandlerOptions {
   idleCloseMs: number;
   checkCacheMs: number;
   environment: EnvironmentReader;
+  environmentSystem?: Programs;
   /** Where GitHub's tool comes from. Without it the server uses only a `gh` that is there. */
   gitHubTool?: Pick<GitHubToolOptions, "release" | "source">;
   dictation: DictationHandlerOptions;
@@ -361,6 +364,7 @@ export function createProjectHandlers(
     defaultTrust: options.defaultTrust,
   });
   const folders = new Folders({
+    platform: parts.platform,
     home: parts.home,
     dataDir: parts.dataDir,
     projectAt: (path) => projects.at(path)?.id,
@@ -454,6 +458,7 @@ function serverHandlers(
   );
   const saved = new SavedSettings(parts.db, () => sessionClock.now());
   const settings = new Settings({
+    platform: parts.platform,
     saved,
     titleKeySet: () => titleApi.state().keySet,
     removeTitleKey: () => titleApi.removeKey(),
@@ -582,7 +587,9 @@ function serverHandlers(
       log: parts.log,
     });
   if (gitHubTool) parts.onStop(async () => gitHubTool.shutdown());
+  const system = options.environmentSystem ?? programs;
   const environments = new AgentEnvironments({
+    system,
     programs: gitHubTool?.folder,
     read: options.environment,
     fallback: () => process.env,
@@ -595,12 +602,10 @@ function serverHandlers(
     for (const row of settings.values.agentPreferences?.[agent]?.env ?? []) {
       if ("value" in row) saved[row.name] = row.value;
     }
-    const filtered = setupEnvironment(
-      { ...inherited, ...saved },
-      saved.HOME ?? inherited.HOME ?? parts.home,
-    );
+    const merged = system.environment(inherited, saved);
+    const filtered = setupEnvironment(merged, system.variable(merged, "HOME") ?? parts.home);
     const lookup = agent === "pi" ? piEnvironment(filtered) : filtered;
-    const env = { ...lookup, HOME: saved.HOME ?? parts.home };
+    const env = system.environment(lookup, { HOME: system.variable(saved, "HOME") ?? parts.home });
     return {
       lookup,
       env: agent === "pi" ? { ...env, PI_CODING_AGENT_DIR: piFolder(lookup) } : env,
@@ -610,7 +615,8 @@ function serverHandlers(
     signInEnvironment,
     adapters: options.adapters,
     modes,
-    environment: () => environments.get(),
+    environment: (reason) => environments.get(reason),
+    system,
     variables: readVariables,
     cacheMs: options.checkCacheMs,
     clock: sessionClock,

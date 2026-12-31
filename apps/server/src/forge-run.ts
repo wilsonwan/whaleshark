@@ -3,7 +3,7 @@ import { isUtf8 } from "node:buffer";
 import { spawn } from "node:child_process";
 import type { AgentEnvironment, EnvironmentReader } from "./agent-environment.ts";
 import { killProcessGroup } from "./agent-process.ts";
-import { findProgram, pathFolders } from "./agent-program.ts";
+import { programs, type Programs } from "./program.ts";
 import { compareVersions, formatVersion, parseVersion, type Version } from "./agent-versions.ts";
 import { ForgeSlots } from "./forge-slots.ts";
 import {
@@ -153,6 +153,7 @@ type Operation =
   | "statuses";
 
 export interface GhOptions {
+  system?: Programs;
   environment: EnvironmentReader;
   clock: SessionClock;
   /** Used when the environment has no `gh` of its own. */
@@ -280,12 +281,14 @@ interface Program {
 
 export class GhRunner {
   #options: GhOptions;
+  readonly #system: Programs;
   #version = new MinuteCache<string | MethodError>();
   #slots = new ForgeSlots();
   #limit?: RateLimit;
 
   constructor(options: GhOptions) {
     this.#options = options;
+    this.#system = options.system ?? programs;
   }
 
   restoreRateLimit(until: number) {
@@ -353,7 +356,10 @@ export class GhRunner {
       const program = await this.program(request);
       const { stdout } = await this.withinDeadline(
         request,
-        (signal) => this.#logged("gitProtocol", () => execute(program, gitProtocolArgs, signal)),
+        (signal) =>
+          this.#logged("gitProtocol", () =>
+            execute(this.#system, program, gitProtocolArgs, signal),
+          ),
         "local",
       );
       return {
@@ -412,6 +418,7 @@ export class GhRunner {
             let sent = false;
             try {
               const output = await execute(
+                this.#system,
                 { command, env },
                 args,
                 signal,
@@ -480,7 +487,9 @@ export class GhRunner {
   async #program(env: AgentEnvironment, signal: AbortSignal, folders: string[]) {
     const { clock, tool } = this.#options;
     const result = await this.#version.get(clock, signal, async (shared) => {
-      const command = findProgram("gh", [...pathFolders(env.PATH), ...(tool ? [tool.folder] : [])]);
+      const search = this.#system.folders(env);
+      if (tool) search.push(tool.folder);
+      const command = this.#system.find("gh", env, "agent", search);
       if (!command)
         return tool?.available
           ? new GitHubToolNeeded()
@@ -491,7 +500,7 @@ export class GhRunner {
         return await this.#logged("version", async () => {
           const output = await this.withinDeadline(
             probe,
-            (signal) => execute({ command, env }, ["--version"], signal),
+            (signal) => execute(this.#system, { command, env }, ["--version"], signal),
             "local",
           );
           checkVersion(output, folders);
@@ -548,6 +557,7 @@ function checkVersion(output: Output, folders: string[]) {
 }
 
 function execute(
+  system: Programs,
   program: Program,
   args: string[],
   signal: AbortSignal,
@@ -556,8 +566,20 @@ function execute(
   stream?: LogResponse,
 ): Promise<Output> {
   return new Promise((resolve, reject) => {
-    const child = spawn(program.command, args, { cwd: "/", env: program.env, detached: true });
-    child.once("error", () => reject(new MethodError(errorCode.forgeUnavailable, doesNotStart)));
+    const failed = () => reject(new MethodError(errorCode.forgeUnavailable, doesNotStart));
+    let start;
+    try {
+      start = system.start(program.command, args, program.env);
+    } catch {
+      return failed();
+    }
+    const child = spawn(start.command, start.args, {
+      cwd: "/",
+      env: program.env,
+      detached: true,
+      ...start.options,
+    });
+    child.once("error", failed);
     if (child.pid === undefined) return;
     onSpawn?.();
     const pid = child.pid;

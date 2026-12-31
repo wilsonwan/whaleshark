@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, networkInterfaces } from "node:os";
@@ -15,6 +14,7 @@ import {
 import { keptWays, leadsElsewhere, sameWay, wayKey } from "../../../../packages/ways/src/ways.ts";
 import { isSystemError, osReason } from "../exit.ts";
 import {
+  generateKey,
   keyFile,
   knownHosts,
   knownHostsFile,
@@ -57,7 +57,6 @@ type Chosen = Result<"computerLinks.choose">;
 
 type Address = WayToHub["addresses"][number];
 
-const keyMs = 60_000;
 /** How long a person's app waits for one answer about room. It asks again. */
 export const personMs = 8000;
 /** The app starts the session itself. Until then it counts as an agent on the chosen computer. */
@@ -395,17 +394,15 @@ export class ComputerLinks {
     this.#stopLine(computer);
     rmSync(folder, { recursive: true, force: true });
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const args = ["-q", "-t", "ed25519", "-N", "", "-C", "whaleshark-link", "-f", keyFile];
-    await new Promise<void>((resolve, reject) => {
-      execFile("ssh-keygen", args, { cwd: folder, timeout: keyMs }, (error) => {
-        if (!error) return resolve();
-        const isMissing = isSystemError(error) && error.code === "ENOENT";
-        const message = isMissing
-          ? peerProblem("no-program", "")!
-          : "This computer could not make a key.";
-        reject(new MethodError(errorCode.failed, message));
-      });
-    });
+    try {
+      await generateKey(folder, "whaleshark-link");
+    } catch (error) {
+      const missing = isSystemError(error) && error.code === "ENOENT";
+      throw new MethodError(
+        errorCode.failed,
+        missing ? peerProblem("no-program", "")! : "This computer could not make a key.",
+      );
+    }
     try {
       this.#checkUses(hub, computer);
     } catch (error) {

@@ -29,7 +29,7 @@ if (command === "attach") {
 } else {
   const [
     { checkCacheMs },
-    { loginShellReader },
+    { environmentReader },
     { agents },
     { runCli },
     { systemHostName },
@@ -73,7 +73,7 @@ if (command === "attach") {
         checkCacheMs,
         adapters: agents,
         movePacking: (options) => new SessionMovePacking(options),
-        environment: loginShellReader,
+        environment: environmentReader(),
         gitHubTool: { release: gitHubToolFor(process.platform, process.arch) },
         dictation: { list: modelList, program: () => ({ backend: "real" }) },
         serviceManager: true,

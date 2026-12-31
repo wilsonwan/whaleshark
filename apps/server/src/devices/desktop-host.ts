@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { DeviceList } from "@whaleshark/protocol";
-import { findProgram, pathFolders } from "../agent-program.ts";
+import { findOnPath, findProgram, pathFolders } from "../agent-program.ts";
 import { agentVariable, programsOf, signalPrograms } from "../agent-programs.ts";
 import { linuxSystems, readLinuxRelease } from "../linux-systems.ts";
 import { keepClipboard } from "./desktop-clipboard.ts";
@@ -145,7 +145,7 @@ export async function launchDesktop(dataDir: string, ended: () => void): Promise
       child.once("error", gone);
       child.once("exit", gone);
     };
-    const x = findProgram("Xtigervnc", pathFolders(env.PATH)) ?? "Xvnc";
+    const x = findOnPath("Xtigervnc", env) ?? "Xvnc";
     run("dbus-daemon", ["--session", "--nofork", "--address=unix:path=" + bus]);
     run(x, [
       display,
@@ -182,8 +182,7 @@ export async function launchDesktop(dataDir: string, ended: () => void): Promise
             if (controls || closing) return;
             controls = true;
             // Some distributions delegate AT-SPI registry activation to a systemd user session.
-            const registry = findProgram("at-spi2-registryd", [
-              ...pathFolders(env.PATH),
+            const registry = findOnPath("at-spi2-registryd", env, [
               "/usr/libexec",
               "/usr/lib",
               "/usr/lib/at-spi2-core",

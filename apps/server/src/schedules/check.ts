@@ -205,7 +205,7 @@ export function runCheck({
         scoped?: { own: ScriptScope; leave: (problem: string) => void },
       ) {
         if (isAbsolute(command)) accessSync(command, constants.X_OK);
-        const [launcher, ...flags] = launcherShell(process.env.PATH);
+        const [launcher, ...flags] = launcherShell(process.env);
         const mark = randomUUID();
         const child = spawn(
           launcher,

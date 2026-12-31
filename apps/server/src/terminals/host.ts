@@ -1,6 +1,6 @@
 import { bestEffort } from "../best-effort.ts";
 import { randomBytes } from "node:crypto";
-import { accessSync, chmodSync, constants, lstatSync, statSync, unlinkSync } from "node:fs";
+import { chmodSync, lstatSync, unlinkSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -12,7 +12,8 @@ import {
 } from "@whaleshark/protocol";
 import { isSystemError } from "../exit.ts";
 import { systemSessionClock, type SessionClock } from "../timeline.ts";
-import { findProgram } from "./launch.ts";
+import { MethodError } from "../method-error.ts";
+import { programs, type Programs } from "../program.ts";
 import { hostLogger } from "./host-log.ts";
 import { HostedTerminal, scrollbackLines } from "./hosted-terminal.ts";
 import {
@@ -37,6 +38,7 @@ import {
 export const idleExitMs = 60_000;
 
 export interface HostOptions {
+  system?: Programs;
   dataDir: string;
   log: (line: string) => void;
   exit: (code: number) => void;
@@ -49,15 +51,6 @@ interface Peer {
   reader: HostReader;
   ready: boolean;
   lastJob?: { id: number; terminal: string };
-}
-
-class RequestError extends Error {
-  readonly code: string;
-
-  constructor(code: string, message: string) {
-    super(message);
-    this.code = code;
-  }
 }
 
 /**
@@ -229,7 +222,7 @@ export class TerminalHost {
         case "input": {
           const terminal = this.#running(request.terminal);
           if (!terminal.input(Buffer.from(request.data))) {
-            throw new RequestError(
+            throw new MethodError(
               errorCode.terminalBusy,
               "The terminal already holds 1 MiB of input it has not taken, so it took none of this.",
             );
@@ -271,7 +264,7 @@ export class TerminalHost {
         }
       }
     } catch (error) {
-      if (error instanceof RequestError)
+      if (error instanceof MethodError)
         return reply({ error: { code: error.code, message: error.message } });
       throw error;
     }
@@ -284,25 +277,21 @@ export class TerminalHost {
         record.target.session === request.target.session,
     );
     if (this.#terminals.size >= maxTerminals) {
-      throw new RequestError(
+      throw new MethodError(
         errorCode.tooManyTerminals,
         `This connection already has ${maxTerminals} terminals, its most.`,
       );
     }
     if (request.job && sameTarget.filter(({ record }) => record.job).length >= maxJobsPerSession)
-      throw new RequestError(
+      throw new MethodError(
         errorCode.tooManyTerminals,
         `A session can have at most ${maxJobsPerSession} open job terminals.`,
       );
     if (sameTarget.length >= maxTerminalsPerTarget) {
-      throw new RequestError(
+      throw new MethodError(
         errorCode.tooManyTerminals,
         `This ${request.target.project === undefined ? "session" : "folder"} already has ${maxTerminalsPerTarget} terminals, its most.`,
       );
-    }
-    const shell = resolveShell(request.shell, request.env.PATH);
-    if (shell === undefined) {
-      throw new RequestError(errorCode.internal, "The shell could not be started.");
     }
     const number = this.#nextNumber++;
     const id = `${this.#token}-${number}`;
@@ -325,24 +314,28 @@ export class TerminalHost {
       agentInputAt: null,
       createdAt: this.#clock.now(),
     };
+    const system = this.#options.system ?? programs;
     let terminal: HostedTerminal;
     try {
-      terminal = new HostedTerminal({
-        record,
-        shell,
-        env: {
-          ...request.env,
-          TERM: "xterm-256color",
-          COLORTERM: "truecolor",
-          [terminalVariable]: id,
-          [terminalLaunchVariable]: launchMark,
+      terminal = new HostedTerminal(
+        {
+          record,
+          shell: request.shell,
+          env: system.environment(request.env, {
+            TERM: "xterm-256color",
+            COLORTERM: "truecolor",
+            [terminalVariable]: id,
+            [terminalLaunchVariable]: launchMark,
+          }),
+          clock: this.#clock,
+          onOutput: () => this.#scheduleFlush(),
+          onChanged: (changed) => this.#changed(changed),
         },
-        clock: this.#clock,
-        onOutput: () => this.#scheduleFlush(),
-        onChanged: (changed) => this.#changed(changed),
-      });
-    } catch {
-      throw new RequestError(errorCode.internal, "The shell could not be started.");
+        system,
+      );
+    } catch (error) {
+      if (error instanceof MethodError) throw error;
+      throw new MethodError(errorCode.internal, "The shell could not be started.");
     }
     if (terminal.pid !== undefined) record.shellPid = terminal.pid;
     this.#terminals.set(id, terminal);
@@ -356,14 +349,14 @@ export class TerminalHost {
 
   #get(id: string): HostedTerminal {
     const terminal = this.#terminals.get(id);
-    if (terminal === undefined) throw new RequestError(notFound().code, notFound().message);
+    if (terminal === undefined) throw new MethodError(notFound().code, notFound().message);
     return terminal;
   }
 
   #running(id: string): HostedTerminal {
     const terminal = this.#get(id);
     if (terminal.record.state !== "running") {
-      throw new RequestError(errorCode.terminalExited, "The terminal's shell has exited.");
+      throw new MethodError(errorCode.terminalExited, "The terminal's shell has exited.");
     }
     return terminal;
   }
@@ -430,16 +423,6 @@ export class TerminalHost {
     if (peer === undefined || peer.socket.destroyed) return;
     this.#flush();
     peer.socket.write(encodeHostMessage(message));
-  }
-}
-
-function resolveShell(shell: string, path: string | undefined): string | undefined {
-  if (!shell.includes("/")) return findProgram(shell, path);
-  try {
-    accessSync(shell, constants.X_OK);
-    return statSync(shell).isFile() ? shell : undefined;
-  } catch {
-    return undefined;
   }
 }
 

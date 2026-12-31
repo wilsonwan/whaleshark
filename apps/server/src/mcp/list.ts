@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
+  hostPathKind,
   hubMcpPrefix,
   maxMcpServerBytes,
   maxMcpServers,
@@ -14,6 +15,7 @@ import {
   type ParsedParams,
 } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
+import { hostPathError, nativePlatform } from "../host-paths.ts";
 import { MethodError } from "../method-error.ts";
 import type { ServerParts } from "../methods.ts";
 import { inTransaction } from "../session-store.ts";
@@ -24,6 +26,16 @@ import { credentials, oauth, sameClient, Secrets } from "./secrets.ts";
 
 type Stored = McpDefinition & { id: string; createdAt: number; updatedAt: number };
 type Transport = McpDefinition["transport"];
+
+export function hostTransport(transport: Transport, platform: NodeJS.Platform): Transport {
+  if (transport.kind !== "command") return transport;
+  const { command } = transport;
+  if (hostPathKind(command) === undefined && !command.startsWith("\\\\")) return transport;
+  const error = hostPathError(command, platform);
+  if (error) throw new MethodError(errorCode.invalidParams, error);
+  if (platform === "win32") return { ...transport, command: command.replaceAll("/", "\\") };
+  return transport;
+}
 
 function sameTransport(a: Transport, b: Transport) {
   if (a.kind !== "command" || b.kind !== "command") return isDeepStrictEqual(a, b);
@@ -75,6 +87,7 @@ export function newServer(definition: McpDefinition): Stored {
 export class McpList {
   readonly oauth: OAuth;
   #db: DatabaseSync;
+  #platform: NodeJS.Platform;
   #directory: Directory;
   #secrets: Secrets;
   #servers = new Map<string, Stored>();
@@ -141,12 +154,14 @@ export class McpList {
       directory,
       dataDir,
       uid,
+      platform = nativePlatform,
       log,
     }: Pick<ServerParts, "db" | "directory" | "dataDir" | "uid"> &
-      Partial<Pick<ServerParts, "log">>,
+      Partial<Pick<ServerParts, "log" | "platform">>,
     clock: SessionClock = systemSessionClock,
   ) {
     this.#db = db;
+    this.#platform = platform;
     this.#directory = directory;
     this.#secrets = new Secrets(dataDir, uid, log);
     this.oauth = new OAuth(
@@ -244,7 +259,10 @@ export class McpList {
     this.#checkName(definition.name);
     if (this.#servers.size >= maxMcpServers)
       throw new MethodError(errorCode.limitReached, "This connection already has 50 MCP servers.");
-    const server = newServer(definition);
+    const server = newServer({
+      ...definition,
+      transport: hostTransport(definition.transport, this.#platform),
+    });
     const { id, name, enabled, transport, createdAt, updatedAt } = server;
     try {
       if (values) {
@@ -277,6 +295,7 @@ export class McpList {
   }
 
   update({ ifUnchanged, ...params }: ParsedParams<"mcp.update">) {
+    if (params.transport) params.transport = hostTransport(params.transport, this.#platform);
     if (params.transport?.kind === "command" && params.transport.startWithSession === undefined) {
       const saved = this.#get(params.id).transport;
       params.transport = keepStartup(params.transport, saved);

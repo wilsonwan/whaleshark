@@ -5,7 +5,10 @@ import { parseConfiguration, type OwnMcpServers } from "./configuration.ts";
 
 const maxBytes = 4 * 1024 * 1024;
 
-export async function ownMcpServers(home: string): Promise<OwnMcpServers> {
+export async function ownMcpServers(
+  home: string,
+  platform?: NodeJS.Platform,
+): Promise<OwnMcpServers> {
   const file = ".claude.json";
   try {
     const handle = await open(
@@ -27,7 +30,7 @@ export async function ownMcpServers(home: string): Promise<OwnMcpServers> {
       if (length !== stat.size || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs)
         return { file, reason: "The file changed while it was read." };
       const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      return { file, servers: parseConfiguration(text) };
+      return { file, servers: parseConfiguration(text, platform) };
     } finally {
       await handle.close();
     }

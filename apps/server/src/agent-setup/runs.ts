@@ -14,7 +14,8 @@ import {
 import type { AgentAdapter } from "../adapter.ts";
 import type { AgentChecks, CheckedAgent, SignInEnvironment } from "../agent-checks.ts";
 import type { AgentEnvironments } from "../agent-environment.ts";
-import { findProgram, pathFolders } from "../agent-program.ts";
+import { programs } from "../program.ts";
+import { findOnPath, findProgram } from "../agent-program.ts";
 import type { Transfers } from "../connection.ts";
 import { MethodError } from "../method-error.ts";
 import { providerName } from "../provider-names.ts";
@@ -38,7 +39,7 @@ interface Options {
   sessions: Pick<Sessions, "adapter" | "hasRunningTurn" | "reopenAgents">;
   checks: Pick<AgentChecks, "get" | "forget" | "saw">;
   signInEnvironment: SignInEnvironment;
-  environments: Pick<AgentEnvironments, "get">;
+  environments: Pick<AgentEnvironments, "get" | "afterInstall">;
   log: (line: string) => void;
   home: string;
   dataDir: string;
@@ -310,8 +311,10 @@ export class AgentSetups {
     try {
       const command =
         run.action === "install"
-          ? findProgram("bash", pathFolders(env.PATH))
-          : findProgram(basename(program.command), [dirname(program.command)]) && program.command;
+          ? findOnPath("bash", env)
+          : programs.windows
+            ? findOnPath(program.command, env)
+            : findProgram(basename(program.command), [dirname(program.command)]) && program.command;
       if (!command) throw new Error("No executable");
       if (run.action === "install")
         active.install = new InstallProcess({ ...options, id: run.id, command });
@@ -388,6 +391,7 @@ export class AgentSetups {
     active.install = active.process = undefined;
     output?.end();
     await active.steps?.end(exitCode !== 0 && !outcome && !active.muted);
+    if (install) await this.#options.environments.afterInstall();
     const signedIn = !install && exitCode === 0 && !outcome;
     const check = await this.#checkAgain(adapter, install && !outcome && !refusal, signedIn);
     this.#options.models.forget(adapter.id);

@@ -4,7 +4,7 @@ import { readOpenCodeLimits } from "./opencode-limits.ts";
 import { openCodeSkills } from "./skills/folders.ts";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
 import { plainText } from "./clean-text.ts";
 import { commandFor } from "./agent-commands.ts";
 import { openCodeCommands, openCodeInput } from "./opencode-input.ts";
@@ -42,7 +42,8 @@ import type {
 } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { checkFolder, type ProcessExit } from "./agent-process.ts";
-import { findProgram, pathFolders } from "./agent-program.ts";
+import { findAgentProgram } from "./agent-program.ts";
+import type { Programs } from "./program.ts";
 import {
   compareVersions,
   formatVersion,
@@ -66,18 +67,15 @@ function home(env: AgentEnvironment): string {
   return env.HOME && isAbsolute(env.HOME) ? env.HOME : homedir();
 }
 
-export function installedOpenCode(env: AgentEnvironment): OpenCodeProgram | undefined {
-  const folder = home(env);
-  const command = findProgram("opencode", [
-    ...pathFolders(env.PATH),
-    join(folder, ".local", "bin"),
-    join(folder, ".opencode", "bin"),
-  ]);
-  return command ? { command, args: [] } : undefined;
+export function installedOpenCode(
+  env: AgentEnvironment,
+  system?: Programs,
+): OpenCodeProgram | undefined {
+  return findAgentProgram("opencode", env, system);
 }
 
 interface Options {
-  locate: (env: AgentEnvironment) => OpenCodeProgram | undefined;
+  locate: (env: AgentEnvironment, system?: Programs) => OpenCodeProgram | undefined;
   clock?: SessionClock;
   omit?: (keyof AdapterCapabilities)[];
 }
@@ -165,15 +163,22 @@ export function openCodeAdapter({
       if (!program) throw new Error("OpenCode is not installed on this connection.");
       return listOpenCodeModels(program, options, clock);
     },
-    async check({ env, signal }) {
-      const program = locate(env);
+    async check({ env, signal, system }) {
+      const program = locate(env, system);
       if (!program)
         return {
           state: "missing",
           version: null,
           message: "OpenCode is not installed on this connection. Install it, then check again.",
         };
-      const found = await readProgramVersion({ ...program, cwd: home(env), env, signal, clock });
+      const found = await readProgramVersion({
+        ...program,
+        system,
+        cwd: home(env),
+        env,
+        signal,
+        clock,
+      });
       if (!found)
         return {
           state: "unknown",

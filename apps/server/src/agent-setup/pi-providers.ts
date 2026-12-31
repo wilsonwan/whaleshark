@@ -1,13 +1,13 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { z } from "zod";
 import { errorCode, setupProviderList, type ParsedParams } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "../agent-environment.ts";
 import { modelsFile, readFile } from "./pi-models-file.ts";
 import { MethodError } from "../method-error.ts";
+import { execProgram } from "../program-exec.ts";
+import { programs } from "../program.ts";
 import { fields } from "../pi-rpc.ts";
 import { piFolder, type PiProgram } from "../pi-program.ts";
 
@@ -27,7 +27,6 @@ export default function register(pi) {
     process.exit(0);
   });
 }`;
-const execute = promisify(execFile);
 
 type Request = ParsedParams<"agents.setupProviders">;
 function refusal(message: string) {
@@ -105,6 +104,7 @@ export async function piProviders(
   program: PiProgram,
   env: AgentEnvironment,
   dataDir: string,
+  system = programs,
 ) {
   const folder = piFolder(env);
   const path = join(folder, "models.json");
@@ -116,16 +116,21 @@ export async function piProviders(
     maxBuffer: 256 * 1024,
     killSignal: "SIGKILL" as const,
   };
+  function execute(args: string[]) {
+    const start = system.start(program.command, [...program.args, ...args], env);
+    return new Promise<string>((resolve, reject) => {
+      execProgram(start, options, (error, stdout) => {
+        if (error) reject(error);
+        else resolve(stdout);
+      });
+    });
+  }
   const file = modelsFile(path);
   const temp = mkdtempSync(join(dataDir, "pi-list-"));
   try {
     const script = join(temp, "providers.js");
     writeFileSync(script, extension);
-    const { stdout } = await execute(
-      program.command,
-      [...program.args, "--mode", "rpc", "--no-session", "--extension", script],
-      options,
-    );
+    const stdout = await execute(["--mode", "rpc", "--no-session", "--extension", script]);
     const rows = setupProviderList.parse(JSON.parse(stdout));
     file.unchanged();
     const { providers } = file;
@@ -206,7 +211,7 @@ export async function piProviders(
       const { id } = params;
       if (!ours(id))
         throw refusal("Only unchanged providers added through Whaleshark can be removed.");
-      await execute(program.command, [...program.args, "auth", "logout", id], options);
+      await execute(["auth", "logout", id]);
       const stamp = file.replace(file.remove(id, created));
       delete owned[key(id)];
       entries.delete(key(id));
