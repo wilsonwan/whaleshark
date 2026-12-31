@@ -55,7 +55,7 @@ class CountingClock extends TestClock {
   }
 }
 
-test.each(["refused", "ordinary"] as const)(
+test.each(["refused", "overlong", "ordinary"] as const)(
   "a %s Windows start failure reaches the turn safely",
   async (kind) => {
     const system = new Programs(true, {
@@ -69,13 +69,19 @@ test.each(["refused", "ordinary"] as const)(
     const program = locateProgram(acpTest, { Path: "C:\\Tools", PATHEXT: ".cmd" }, system);
     expect(program).toEqual({ command: "C:\\Tools\\acp-test-agent.cmd", args: [] });
     const run = await openWith(
-      { ...acpTest, readVersion: async () => acpVersions.acptest, args: ["private-value%"] },
+      {
+        ...acpTest,
+        readVersion: async () => acpVersions.acptest,
+        args: [kind === "overlong" ? "private-value".repeat(650) : "private-value%"],
+      },
       { program, system },
     );
     expect(await failure(run, "default")).toBe(
       kind === "refused"
         ? "Cannot pass a line break, NUL, double quote, % or ! to a Windows batch file."
-        : acpTexts.didNotStart(acpTest.name),
+        : kind === "overlong"
+          ? "The command line is too long for a Windows batch file."
+          : acpTexts.didNotStart(acpTest.name),
     );
     expect(JSON.stringify([run.events, run.logs, run.raw])).not.toContain("private-value");
     expect(sent(run, "initialize")).toEqual([]);

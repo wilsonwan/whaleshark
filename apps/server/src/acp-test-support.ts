@@ -119,7 +119,9 @@ export async function openWith(
       logs.push(line);
       options.onLog?.(line);
     },
-    env: { PATH: process.env.PATH ?? "", HOME: home },
+    env: options.system?.windows
+      ? { SystemRoot: "C:\\Windows" }
+      : { PATH: process.env.PATH ?? "", HOME: home },
     processes: { add: () => {}, remove: () => {} },
   });
   sessions.push(session);

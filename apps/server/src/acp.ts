@@ -850,6 +850,8 @@ class AcpSession implements AdapterSession {
     try {
       await this.#agent?.started;
     } catch (error) {
+      if (this.#system.windows)
+        throw this.#startFailure(error instanceof Error ? error.cause : error);
       throw new AcpFailure(
         error instanceof Error
           ? this.#open.clean.cut(error.message, maxErrorLength)
@@ -1016,10 +1018,14 @@ class AcpSession implements AdapterSession {
         this.#system,
       );
     } catch (error) {
-      const reason = error instanceof ProgramRefusal ? this.#agentText(error.message) : undefined;
-      throw new AcpFailure(reason ?? acpTexts.didNotStart(this.#hooks.name));
+      throw this.#startFailure(error);
     }
     return link;
+  }
+
+  #startFailure(error: unknown) {
+    const reason = error instanceof ProgramRefusal ? this.#agentText(error.message) : undefined;
+    return new AcpFailure(reason ?? acpTexts.didNotStart(this.#hooks.name));
   }
 
   async #initialize(): Promise<void> {
