@@ -1,11 +1,16 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
-import { worktreeShare, type WorktreeEntry, type WorktreeFiles } from "./windows-worktree-files.ts";
+import {
+  worktreeAccessMask,
+  worktreeShare,
+  type WorktreeEntry,
+  type WorktreeFiles,
+} from "./windows-worktree-files.ts";
 
 export function testWorktreeFiles() {
   const removed: string[] = [];
   const opened: string[] = [];
-  const handles = new Map<WorktreeEntry, { path: string; share: number }>();
+  const handles = new Map<WorktreeEntry, { path: string; share: number; mask: number }>();
   const hooks = {
     probe: (_path: string) => {},
     listing: (_path: string) => {},
@@ -14,7 +19,8 @@ export function testWorktreeFiles() {
   };
   const open: WorktreeFiles["open"] = (path, access) => {
     if (access === "create") mkdirSync(path);
-    if (access === "remove" || access === "checkout") hooks.probe(path);
+    const mask = worktreeAccessMask(access);
+    if (mask & 0x10000) hooks.probe(path);
     opened.push(path);
     const info = lstatSync(path, { bigint: true });
     const identity = String(info.ino);
@@ -56,8 +62,8 @@ export function testWorktreeFiles() {
         verify();
         const destination = handles.get(parent)!;
         for (const [entry, handle] of handles) {
-          if (entry.identity === parent.identity && !(handle.share & 2))
-            throw Object.assign(new Error("Destination does not share writes"), { code: "EBUSY" });
+          if (entry.identity === parent.identity && (!(handle.share & 2) || handle.mask & 0x10000))
+            throw Object.assign(new Error("Incompatible destination handle"), { code: "EBUSY" });
         }
         const target = join(destination.path, name);
         renameSync(path, target);
@@ -75,7 +81,7 @@ export function testWorktreeFiles() {
         handles.delete(result);
       },
     };
-    handles.set(result, { path, share: worktreeShare[access] });
+    handles.set(result, { path, share: worktreeShare[access], mask });
     return result;
   };
   return { open, removed, opened, hooks, handles };

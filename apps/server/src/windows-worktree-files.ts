@@ -1,8 +1,15 @@
 import { hostPathKind } from "@whaleshark/protocol";
 
-// FileRenameInformation opens the target directory for write access. Recovery directories
-// and the checkout root (for restoring .git) must share writes but need not share deletes.
-export const worktreeShare = { inspect: 7, read: 7, remove: 1, create: 3, checkout: 3 } as const;
+// FileRenameInformation opens its target directory for writing without sharing DELETE.
+// Handles on that directory must share writes and must not hold DELETE during the move.
+export const worktreeShare = {
+  inspect: 7,
+  read: 7,
+  remove: 1,
+  create: 3,
+  checkout: 3,
+  restore: 3,
+} as const;
 type Access = keyof typeof worktreeShare;
 
 export interface WorktreeEntry {
@@ -70,6 +77,17 @@ function component(name: string) {
   return name;
 }
 
+// SYNCHRONIZE | FILE_READ_ATTRIBUTES, DELETE for probes and directory creation rights for recovery.
+export function worktreeAccessMask(access: Access) {
+  const remove = access === "remove" || access === "checkout";
+  return (
+    0x100080 |
+    (remove ? 0x10000 : 0) |
+    (access === "inspect" ? 0 : 1) |
+    (access === "create" ? 6 : 0)
+  );
+}
+
 // 64-bit NT structures. OBJECT_ATTRIBUTES points to a UNICODE_STRING and its UTF-16 bytes.
 // Keeping them in one buffer passed to NtCreateFile keeps all three alive during the call.
 function openHandle(parent: bigint, name: string, access: Access) {
@@ -86,14 +104,13 @@ function openHandle(parent: bigint, name: string, access: Access) {
   attributes.writeBigUInt64LE(address + 64n, 56);
   bytes.copy(attributes, 64);
   const handle = Buffer.alloc(8);
-  const remove = access === "remove" || access === "checkout";
   const create = access === "create";
-  // SYNCHRONIZE | FILE_READ_ATTRIBUTES, DELETE for probes, FILE_OPEN_REPARSE_POINT
-  // and FILE_SYNCHRONOUS_IO_NONALERT. FILE_CREATE never replaces an existing entry.
+  // FILE_OPEN_REPARSE_POINT and FILE_SYNCHRONOUS_IO_NONALERT.
+  // FILE_CREATE never replaces an existing entry.
   checked(
     nt.NtCreateFile(
       handle,
-      0x100080 | (remove ? 0x10000 : 0) | (access === "inspect" ? 0 : 1) | (create ? 6 : 0),
+      worktreeAccessMask(access),
       attributes,
       Buffer.alloc(16),
       null,

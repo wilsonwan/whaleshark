@@ -354,10 +354,18 @@ export class WindowsRemoval {
       entry.close();
     } catch (error) {
       if (root) {
+        entry.close();
+        let checkout: WorktreeEntry | undefined;
         try {
-          children.at(-1)!.entry.move(entry, ".git");
-        } catch {
-          throw blocked(this.#folder, true);
+          checkout = this.#system.files.open(this.#folder, "restore");
+          if (checkout.kind !== "directory" || checkout.identity !== entry.identity)
+            throw blocked(this.#folder);
+          const link = children.at(-1)!;
+          link.entry.move(checkout, link.name);
+        } catch (failure) {
+          throw blocked(this.#folder, retryable(failure));
+        } finally {
+          checkout?.close();
         }
       }
       throw error;

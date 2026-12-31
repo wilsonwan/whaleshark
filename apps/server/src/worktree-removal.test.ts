@@ -100,6 +100,20 @@ test("an open removal probe blocks a rename into the same directory through anot
   }
 });
 
+test("a checkout handle sharing writes still blocks renames while it holds DELETE", () => {
+  const { files, folder, dir } = scene();
+  const checkout = files.open(folder, "checkout");
+  write(dir, "incoming", "safe");
+  const source = files.open(join(dir, "incoming"), "remove");
+  try {
+    expect(() => source.move(checkout, "new")).toThrow(expect.objectContaining({ code: "EBUSY" }));
+    expect(files.removed).toEqual([]);
+  } finally {
+    source.close();
+    checkout.close();
+  }
+});
+
 test("a held checkout root restores the original Git link before retry", async () => {
   const { files, folder, link, record, remove, clock } = scene();
   const original = readFileSync(link, "utf8");
@@ -215,6 +229,28 @@ test("a new file as the root is being removed leaves the link and record in plac
   await expect(remove()).rejects.toThrow(/Could not finish/);
   expect(existsSync(link) && existsSync(record)).toBe(true);
   expect(readFileSync(join(folder, "new"), "utf8")).toBe("safe");
+});
+
+test("a replacement checkout cannot receive the Git link during restoration", async () => {
+  const { dir, files, folder, link, record, remove } = scene();
+  const original = readFileSync(link, "utf8");
+  const open = files.open.bind(files);
+  files.hooks.remove = (path) => {
+    if (path !== folder) return;
+    vi.spyOn(files, "open").mockImplementationOnce((name, access) => {
+      renameSync(folder, join(dir, "old"));
+      write(folder, "replacement", "safe");
+      return open(name, access);
+    });
+    throw new Error("Cannot remove checkout");
+  };
+  await expect(remove()).rejects.toThrow(/Could not finish/);
+  expect(readFileSync(join(folder, "replacement"), "utf8")).toBe("safe");
+  expect(existsSync(link)).toBe(false);
+  expect(readFileSync(join(record, "gitdir"), "utf8")).toBe(link + "\n");
+  const recovery = readdirSync(dir).find((name) => name.startsWith("whaleshark-recovery-"))!;
+  expect(readFileSync(join(dir, recovery, "git-link"), "utf8")).toBe(original);
+  expect(files.handles.size).toBe(0);
 });
 
 test("a directory exchanged for a junction after enumeration cannot redirect a child open", async () => {
