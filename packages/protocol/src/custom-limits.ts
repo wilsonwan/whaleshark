@@ -20,7 +20,11 @@ function distinct(rows: { id: string }[]) {
 const account = z.object({
   id,
   label,
-  windows: z.array(windowSchema).min(1).max(maxLimitWindows).refine(distinct, "Duplicate window id"),
+  windows: z
+    .array(windowSchema)
+    .min(1)
+    .max(maxLimitWindows)
+    .refine(distinct, "Duplicate window id"),
 });
 const accounts = z.array(account).max(16).refine(distinct, "Duplicate account id");
 export const customLimitsSchema = z.object({ accounts: accounts.min(1) });

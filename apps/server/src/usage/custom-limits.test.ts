@@ -109,7 +109,9 @@ test("a failed edit keeps both accounts, outages keep their time and retries cle
   expect(first.source?.accounts).toEqual(answer.accounts);
   expect(get).toHaveBeenCalledTimes(1);
   get.mockResolvedValueOnce(Response.json([]));
-  await expect(limits.set({ address, name: "Wrong" })).rejects.toThrow(/object containing accounts/);
+  await expect(limits.set({ address, name: "Wrong" })).rejects.toThrow(
+    /object containing accounts/,
+  );
   expect(await limits.read()).toEqual(first);
   get.mockResolvedValueOnce(new Response("private", { status: 503 }));
   const [a, b] = await Promise.all([limits.read(true), limits.read(true)]);
@@ -152,10 +154,13 @@ test("rejects the whole answer with a safe field name and limits the response by
     [{ accounts: [{ ...account, windows: [] }] }, /windows/],
     [{ accounts: [{ ...account, label: "  " }] }, /label/],
     [{ accounts: [{ ...account, id: "bad\n" }] }, /id/],
-    ...[100.1, -1, 3.45, "private", null].map((percentUsed) => [
-      { accounts: [{ ...account, windows: [{ ...window, percentUsed }] }] },
-      /percentUsed/,
-    ] as const),
+    ...[100.1, -1, 3.45, "private", null].map(
+      (percentUsed) =>
+        [
+          { accounts: [{ ...account, windows: [{ ...window, percentUsed }] }] },
+          /percentUsed/,
+        ] as const,
+    ),
   ] as const) {
     vi.stubGlobal("fetch", async () => Response.json(data));
     await expect(limits.set({ address })).rejects.toThrow(reason);
@@ -184,7 +189,10 @@ test("the key survives a restart and a failed edit but never follows a change of
     }),
   );
   await limits.set({ address: address + "/other" });
-  expect(get).toHaveBeenLastCalledWith(address + "/other", expect.objectContaining({ headers: {} }));
+  expect(get).toHaveBeenLastCalledWith(
+    address + "/other",
+    expect.objectContaining({ headers: {} }),
+  );
   expect(new CustomLimits(path).state().keySet).toBe(false);
   await limits.set({ address, key: "replacement" });
   await limits.set({ address, key: null });

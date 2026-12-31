@@ -135,7 +135,10 @@ test("custom limits need support and show the server's validation error", async 
   fake.reply({ outcome: "error", code: "failed", message });
   expect(await save).toEqual(failed(message, "failed"));
   const read = source.customLimits({ refresh: true });
-  expect(fake.requests[0]).toMatchObject({ method: "usage.customLimits", params: { refresh: true } });
+  expect(fake.requests[0]).toMatchObject({
+    method: "usage.customLimits",
+    params: { refresh: true },
+  });
   fake.reply(result({ source: null }));
   expect(await read).toEqual(ok({ source: null }));
   source.close();

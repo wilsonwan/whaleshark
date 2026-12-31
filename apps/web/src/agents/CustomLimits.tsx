@@ -88,7 +88,7 @@ function Source({ target: { source, name } }: { target: SettingsTarget }) {
   function open(next: boolean) {
     if (locked.current) return;
     setAddress(saved?.address ?? "");
-    setLabel(saved?.name === URL.parse(saved?.address ?? "")?.host ? "" : saved?.name ?? "");
+    setLabel(saved?.name === URL.parse(saved?.address ?? "")?.host ? "" : (saved?.name ?? ""));
     setKey("");
     setClear(false);
     fail("");

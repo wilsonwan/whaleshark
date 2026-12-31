@@ -86,7 +86,9 @@ async function check({ address, key, name }: Configuration): Promise<CustomReadi
   } catch (error) {
     if (error instanceof MethodError) throw error;
     throw problem(
-      signal.aborted ? "The address did not answer within 10 seconds." : "Cannot reach the address.",
+      signal.aborted
+        ? "The address did not answer within 10 seconds."
+        : "Cannot reach the address.",
     );
   }
 }
@@ -207,7 +209,7 @@ export class CustomLimits {
         });
     }
     await this.#pending;
-    return { source: this.#saved?.enabled ? this.#reading ?? null : null };
+    return { source: this.#saved?.enabled ? (this.#reading ?? null) : null };
   }
 }
 

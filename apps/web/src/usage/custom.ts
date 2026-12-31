@@ -63,7 +63,11 @@ export function useCustomReadings(machines: Machine[], enabled: boolean, refresh
           : prior && sameComputer(prior.machine, machine)
             ? prior.reading
             : null;
-        saved.set(source, { machine, reading, error: result.ok ? undefined : result.failure.message });
+        saved.set(source, {
+          machine,
+          reading,
+          error: result.ok ? undefined : result.failure.message,
+        });
         update();
         timer = setTimeout(() => void read(false), delay(reading));
       }
