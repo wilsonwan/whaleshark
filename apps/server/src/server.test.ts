@@ -418,7 +418,7 @@ describe("Windows transport", () => {
       onClose(closed);
       return { pool: { accept, stop: vi.fn() }, finish };
     });
-    const rename = system.files.rename;
+    const rename = system.files.rename.bind(system.files);
     system.files.rename = (from, to) => {
       expect(listeners.size).toBe(2);
       expect(from.startsWith(path + ".")).toBe(true);
@@ -497,11 +497,11 @@ describe("Windows transport", () => {
     async (step) => {
       const { system, listeners, records } = standIn();
       system.files.write(path, "keep me");
-      const bind = system.listen;
+      const listen = system.listen.bind(system);
       if (step === "bind")
         system.listen = (name, accept) => {
           if (name.includes("server-")) throw new Error(name);
-          return bind(name, accept);
+          return listen(name, accept);
         };
       const close = vi.fn();
       const result = serve(folder, system, async (_path, onClose) => {

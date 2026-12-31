@@ -222,7 +222,7 @@ test.each(["retry", "busy", "changed"])(
     vi.useFakeTimers();
     const { system, records, listeners } = standIn();
     const old = system.files.write(path, JSON.stringify(record));
-    const rename = system.files.rename;
+    const rename = system.files.rename.bind(system.files);
     const replacement = JSON.stringify({ ...record, token: "b".repeat(64) });
     let attempts = 0;
     system.files.rename = (from, to) => {
