@@ -207,6 +207,74 @@ function computers() {
   };
 }
 
+export const summarySections = {
+  workspace: ["computer", "folder", "files", "commands"],
+  repository: ["branch", "git", "repository", "changes"],
+  services: ["servers"],
+  automation: ["automations"],
+  related: ["origin", "sideChat"],
+  agent: ["plan"],
+  usage: ["limits", "context"],
+  activity: ["resources"],
+} as const;
+
+export type SummarySection = keyof typeof summarySections;
+export type SummaryRow = (typeof summarySections)[SummarySection][number];
+
+const summaryId = z.string().min(1).max(maxNameLength);
+const layoutSchema = z
+  .array(
+    z.object({
+      id: summaryId,
+      rows: z.array(z.object({ id: summaryId, shown: z.boolean() })).max(maxNames),
+    }),
+  )
+  .max(maxNames);
+export type SummaryLayout = z.output<typeof layoutSchema>;
+
+const hiddenRows = new Set<SummaryRow>(["git", "plan", "limits", "context", "resources"]);
+const initialLayout: SummaryLayout = Object.entries(summarySections).map(([id, rows]) => ({
+  id,
+  rows: rows.map((row) => ({ id: row, shown: !hiddenRows.has(row) })),
+}));
+
+function completeOrder<T extends { id: string }>(entries: T[], defaults: T[]) {
+  const ordered = entries.filter(
+    (item, at) => entries.findIndex((other) => item.id === other.id) === at,
+  );
+  for (const [index, item] of defaults.entries()) {
+    if (ordered.some((other) => other.id === item.id)) continue;
+    const previous = defaults[index - 1];
+    const next = defaults
+      .slice(index + 1)
+      .find((after) => ordered.some((other) => other.id === after.id));
+    const at = previous
+      ? ordered.findIndex((other) => other.id === previous.id) + 1
+      : next
+        ? ordered.findIndex((other) => other.id === next.id)
+        : ordered.length;
+    ordered.splice(at, 0, item);
+  }
+  return ordered;
+}
+
+const summaryLayout = {
+  kind: "summary-layout" as const,
+  initial: initialLayout,
+  read(value: unknown): SummaryLayout | undefined {
+    const result = layoutSchema.safeParse(value);
+    if (!result.success) return undefined;
+    const sections = completeOrder(result.data, initialLayout).map(({ id, rows }) => ({
+      id,
+      rows: completeOrder(rows, initialLayout.find((section) => section.id === id)?.rows ?? []),
+    }));
+    return sections.length <= maxNames &&
+      sections.every((section) => section.rows.length <= maxNames)
+      ? sections
+      : undefined;
+  },
+};
+
 const onDevice = <Values>(values: Values) => ({
   belongs: "device" as const,
   perComputer: false as const,
@@ -316,6 +384,7 @@ export const savedSettings = {
   "composer.showSkillsInSlash": onDevice(yesNo(true)),
   /** Whether the summary of a session shows beside its conversation, where there is room. */
   "session.summary": everywhere(yesNo(true)),
+  "session.summaryLayout": onDevice(summaryLayout),
 
   "forge.pullRequests": everywhere(
     oneOf(["needs-review", "mine", "assigned", "everything"], "everything"),

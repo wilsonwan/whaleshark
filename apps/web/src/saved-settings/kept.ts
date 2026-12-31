@@ -14,9 +14,19 @@ import {
 const prefix = "whaleshark.setting.";
 // Earlier versions send unknown names under the settings prefix to every connected server.
 const shortcutsKey = "whaleshark.keyboard.shortcuts";
-const storageKey = (name: string) => (name === "keyboard.shortcuts" ? shortcutsKey : prefix + name);
+const layoutKey = "whaleshark.session.summaryLayout";
+const storageKey = (name: string) =>
+  name === "keyboard.shortcuts"
+    ? shortcutsKey
+    : name === "session.summaryLayout"
+      ? layoutKey
+      : prefix + name;
 const settingName = (key: string) =>
-  key === shortcutsKey ? "keyboard.shortcuts" : key.slice(prefix.length);
+  key === shortcutsKey
+    ? "keyboard.shortcuts"
+    : key === layoutKey
+      ? "session.summaryLayout"
+      : key.slice(prefix.length);
 const deviceKey = "whaleshark.device";
 
 const hex = (bytes: number) =>
@@ -154,7 +164,8 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
         const stored = storage();
         for (let index = 0; index < stored.length; index++) {
           const key = stored.key(index);
-          if (key === shortcutsKey || key?.startsWith(prefix)) names.add(settingName(key));
+          if (key === shortcutsKey || key === layoutKey || key?.startsWith(prefix))
+            names.add(settingName(key));
         }
       } catch {
         return [...names];
@@ -218,7 +229,7 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
       if (key === null) {
         unsaved.clear();
         for (const listener of listeners) listener("");
-      } else if (key === shortcutsKey || key.startsWith(prefix)) {
+      } else if (key === shortcutsKey || key === layoutKey || key.startsWith(prefix)) {
         if (newestCopy(key) === "mine") return;
         unsaved.delete(key);
         announce(settingName(key));

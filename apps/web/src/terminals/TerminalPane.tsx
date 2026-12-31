@@ -13,6 +13,7 @@ import {
   commandPagesFeature,
   folderCommandsFeature,
   type FolderCommand,
+  type SavedCommand,
   type Terminal,
 } from "@whaleshark/protocol";
 import { machineOf } from "../composer/drafts";
@@ -26,6 +27,7 @@ import {
   hasFeature,
   openedSession,
   splitId,
+  useFromSource,
   useSource,
   useConnection,
   useSourceState,
@@ -352,27 +354,40 @@ export function TerminalPane({
   );
 }
 
+function savedFolderCommands(
+  source: SessionSource,
+  state: SourceState | undefined,
+  session: Session,
+) {
+  if (session.archivedAt !== null || goneWorktree(session, state?.sessions)) return;
+  const machine = source.forMachine?.(session.machine) ?? source;
+  const connection = machine.getConnection();
+  if (!ready(connection) || !hasFeature(connection, folderCommandsFeature)) return;
+  return state?.projects.find((p) => p.id === session.project && p.machine === session.machine)
+    ?.commands;
+}
+
+function commandItems(session: Session, commands: readonly SavedCommand[] = []) {
+  return commands.map((command) => ({
+    machine: session.machine,
+    id: "terminal.saved." + JSON.stringify([session.machine, session.project, command.name]),
+    command,
+  }));
+}
+
 export function folderCommandsOf(
   source: SessionSource,
   state: SourceState | undefined,
   view: View,
 ) {
   const session = view.kind === "session" && state?.sessions.find((s) => s.id === view.id);
-  if (!session || session.archivedAt !== null || goneWorktree(session, state?.sessions)) return [];
-  const machine = source.forMachine?.(session.machine) ?? source;
-  if (
-    !ready(machine.getConnection()) ||
-    !hasFeature(machine.getConnection(), folderCommandsFeature)
-  )
-    return [];
-  const commands =
-    state?.projects.find((p) => p.id === session.project && p.machine === session.machine)
-      ?.commands ?? [];
-  return commands.map((command) => ({
-    machine: session.machine,
-    id: "terminal.saved." + JSON.stringify([session.machine, session.project, command.name]),
-    command,
-  }));
+  return session ? commandItems(session, savedFolderCommands(source, state, session)) : [];
+}
+
+export function useFolderCommands(session: Session) {
+  const source = useSource();
+  const commands = useFromSource((state) => savedFolderCommands(source, state, session));
+  return commandItems(session, commands);
 }
 
 export function TerminalCommands({

@@ -21,7 +21,9 @@ export function placeFor(width: number, room = cardRoom) {
 
 function usePlace(room: number) {
   const page = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<ReturnType<typeof placeFor>>("beside");
+  const [place, setPlace] = useState<ReturnType<typeof placeFor>>(
+    typeof ResizeObserver === "undefined" ? "beside" : "over",
+  );
   useLayoutEffect(() => {
     const element = page.current;
     if (!element || typeof ResizeObserver === "undefined") return;

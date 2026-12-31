@@ -1,3 +1,4 @@
+import { showSummaryRows } from "../test/summary";
 import { Draft, draftFor, savedPlaces } from "../composer";
 import { writeSavedSetting } from "../saved-settings";
 import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
@@ -568,6 +569,7 @@ test("a retry that costs more shows the warning alongside the conversation", asy
 });
 
 test("a plan keeps the usual Ask action when this agent has no side chat", async () => {
+  showSummaryRows("plan");
   const { source } = await start({ capable: false });
   await act(async () =>
     source.put({ sessions: [session("a", { plan: [{ state: "doing", text: "Find the port" }] })] }),

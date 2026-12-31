@@ -31,6 +31,11 @@ export const settingsItems: readonly SettingsItem[] = [
   { page: "general", name: "Code font", terms: "monospace" },
   { page: "general", name: "Zoom", terms: "UI scale size compact comfortable" },
   { page: "general", name: "Message size", terms: "message text px" },
+  {
+    page: "general",
+    name: "Session summary",
+    terms: "look card contents arrange order details branch usage context to-do",
+  },
   { page: "general", name: "Code size", terms: "text px" },
   {
     page: "general",

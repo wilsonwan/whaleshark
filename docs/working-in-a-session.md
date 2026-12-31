@@ -457,10 +457,19 @@ that waits there. You can only move or remove it.
 
 ## See where a session stands
 
-On the desktop, the session summary beside the conversation shows the agent's to-do list, the computer
-and the branch, the changes, the subagents, the pull requests and issues, how full the context is and
-what is left of your limit. Press a line to open what it names. **Session summary** at the top shows
-or hides it. In a small window the same button opens it over the page.
+On the desktop and in a browser, **Session summary** at the top shows or hides the card beside the
+conversation. In a small window it opens the same card over the page. Press a line to open what it
+names, such as the files, changes or linked pull requests.
+
+Right-click the card or go to **Settings → General → Look → Session summary** to choose the details
+you want. You can add the to-do list, usage limits, context usage and computer readings. Checked items
+appear when the session has something to show. If you hide everything, press **Choose contents**.
+Right-click a computer name or folder path to copy it.
+
+Drag a handle on the left to move a row within its section or move the whole section. With the
+keyboard, **Tab** to a handle, press **Space** to pick it up, use **Up** or **Down** to move it and
+press **Space** again to drop it. **Escape** cancels. Your layout applies to all sessions on this
+device. **Restore defaults** in either menu restores both the original order and the checked items.
 
 The to-do list changes only when an update succeeds. Switching agents clears the list.
 

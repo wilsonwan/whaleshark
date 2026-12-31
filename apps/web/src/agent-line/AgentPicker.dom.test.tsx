@@ -1,3 +1,4 @@
+import { showSummaryRows } from "../test/summary";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { commandById } from "../commands";
@@ -72,6 +73,7 @@ describe("the model and thinking pickers of a session", () => {
   });
 
   test("are absent for an agent that offers no models, which is not asked for any, and so is the context meter when it offers no context figure", async () => {
+    showSummaryRows("context");
     const { user, source } = startApp({
       sessions: [
         session("a", { state: "done", model: "large", context: { used: 40, limit: 100 } }),
@@ -391,6 +393,7 @@ function start(
   fields: Partial<Parameters<typeof session>[1]> = {},
   capabilities: Partial<typeof allCapabilities> = {},
 ) {
+  if (fields.context) showSummaryRows("context");
   return startApp({
     sessions: [session("a", { state: "done", ...fields })],
     agents: [agentWith("sample-ready", { ...allCapabilities, ...capabilities })],
@@ -728,6 +731,7 @@ describe("switching agent", () => {
   });
 
   test("changes only through the directory and follows the new capabilities, modes, models and context", async () => {
+    showSummaryRows("context");
     const { user, source } = startApp({
       sessions: [row({ model: "large", thinkingLevel: "high", context: { used: 50, limit: 100 } })],
       agents: [first, second],
