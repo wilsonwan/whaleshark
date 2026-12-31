@@ -13,6 +13,7 @@ import type {
   PermissionMode,
 } from "@whaleshark/protocol";
 import type { CliConversation } from "./cli-conversations.ts";
+import type { Programs } from "./program.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { AgentSkills } from "./skills/folders.ts";
 import type { OwnMcpServers } from "./mcp/configuration.ts";
@@ -67,7 +68,10 @@ export interface AgentAdapter {
           dataDir: string,
         ): Promise<Result<"agents.setupProviders">>;
       };
-      program(env: AgentEnvironment): { command: string; args: readonly string[] } | undefined;
+      program(
+        env: AgentEnvironment,
+        system?: Programs,
+      ): { command: string; args: readonly string[] } | undefined;
       args: readonly string[];
     };
   };
@@ -180,6 +184,7 @@ export interface GitTextOptions extends TitleOptions {
 type GitTextOperation = (options: GitTextOptions) => Promise<string>;
 
 export interface CheckOptions {
+  system?: Programs;
   env: AgentEnvironment;
   /** Shortens every text of the agent that the result, an error or a log line holds. */
   clean: TextCleaner;

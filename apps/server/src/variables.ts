@@ -45,9 +45,10 @@ export function agentEnvironment(
   agent: string,
   variables: AgentVariablesReader | undefined,
   project?: AgentVariableValues,
+  system = programs,
 ): AgentRunEnvironment {
   const values = variables?.(agent);
-  return withSecrets(programs.environment(inherited, values?.env ?? {}, project?.env ?? {}), [
+  return withSecrets(system.environment(inherited, values?.env ?? {}, project?.env ?? {}), [
     ...(values?.secrets ?? []),
     ...(project?.secrets ?? []),
   ]);

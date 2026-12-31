@@ -1,6 +1,7 @@
 import { maxAgentTextLength, maxAgents, type Agent } from "@whaleshark/protocol";
 import type { AgentAdapter, AgentCheck } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
+import type { Programs } from "./program.ts";
 import type { AgentModes } from "./agent-modes.ts";
 import { setupOffer } from "./agent-setup/commands.ts";
 import { agentEnvironment, MissingSecretError, type AgentVariablesReader } from "./variables.ts";
@@ -29,7 +30,8 @@ export interface AgentChecksOptions {
   adapters: readonly AgentAdapter[];
   modes: AgentModes;
   /** Never rejects. */
-  environment: () => Promise<AgentEnvironment>;
+  environment: (reason?: "check") => Promise<AgentEnvironment>;
+  system?: Programs;
   variables?: AgentVariablesReader;
   signInEnvironment?: SignInEnvironment;
   cacheMs: number;
@@ -154,7 +156,7 @@ export class AgentChecks {
   }
 
   async #run(adapter: AgentAdapter): Promise<CheckedAgent> {
-    const { clock, environment, variables, log } = this.#options;
+    const { clock, environment, variables, log, system } = this.#options;
     const controller = new AbortController();
     this.#running.add(controller);
     let scrub = (text: string) => text;
@@ -172,11 +174,17 @@ export class AgentChecks {
     });
     let program: CheckedAgent["program"];
     const checked = (async () => {
-      const run = agentEnvironment(await environment(), adapter.id, variables);
+      const run = agentEnvironment(
+        await environment("check"),
+        adapter.id,
+        variables,
+        undefined,
+        system,
+      );
       scrub = run.scrub;
       controller.signal.throwIfAborted();
-      program = adapter.setup?.signIn?.program(run.env);
-      return adapter.check({ env: run.env, clean: run.clean, signal: controller.signal });
+      program = adapter.setup?.signIn?.program(run.env, system);
+      return adapter.check({ system, env: run.env, clean: run.clean, signal: controller.signal });
     })();
     try {
       const check = await Promise.race([checked, timedOut]);
