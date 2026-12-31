@@ -7,8 +7,12 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.StartResult
 import java.util.UUID
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 /** The preferred mode, or else the nearest stricter one. Null when the agent offers neither. */
@@ -106,6 +110,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     override var draft: Draft
         get() = machine.drafts[key]
         set(value) {
+            if (draft !== value) stopWaiting()
             machine.drafts[key] = value
         }
 
@@ -141,6 +146,31 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         private set
 
     var pending by mutableStateOf<StartChoices?>(null)
+        private set
+
+    var named by mutableStateOf(false)
+        private set
+
+    fun nameComputer(value: Boolean) {
+        stopWaiting()
+        named = value
+        retryAt = null
+        fetchFailed = false
+    }
+
+    fun mayShare(sent: StartChoices) = sent.canShare() && (proposal == null || proposedFrom == null)
+
+    private var selection: Job? = null
+    var choosing by mutableStateOf<String?>(null)
+        private set
+
+    fun stopWaiting() {
+        selection?.cancel()
+    }
+
+    private var retryAt: Pair<StartChoices, StartComputer>? = null
+
+    var startingOn by mutableStateOf<MachineSessions?>(null)
         private set
 
     var destination by mutableStateOf<String?>(null)
@@ -186,6 +216,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 machine.drafts[key].chips.isNotEmpty()
         )
             return false
+        nameComputer(false)
         val draft = Draft(text)
         machine.drafts[key] = draft
         if (machine.drafts[key] !== draft) return false
@@ -231,12 +262,16 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     }
 
     fun open(filter: String?, compact: Boolean = false) {
-        if (draft.empty) clearOrigin()
+        if (draft.empty) {
+            clearOrigin()
+            nameComputer(false)
+        }
         input.dismiss()
         input.invalidatePicker()
         visit++
         opened = true
         destination = null
+        startingOn = null
         val kept = proposal == null && !draft.empty && projectId != null && visit > 1
         if (pending == null && !kept) {
             val list = directory.projectList(filter, forNewSession = true)
@@ -403,7 +438,8 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         observePlaces()
     }
 
-    fun close() {
+    fun close(starting: Boolean = false) {
+        if (!starting) stopWaiting()
         conversation?.left()
         modelSheet.close()
         input.leave()
@@ -457,6 +493,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         previous: ModelChoice,
         choice: ModelChoice,
     ) {
+        stopWaiting()
         if (
             pending != null ||
                 agent != modelAgent ||
@@ -550,6 +587,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     }
 
     fun chooseProject(id: String) {
+        stopWaiting()
         made = null
         if (pending == null && availableProject(id)) {
             machine.drafts.settle(key)
@@ -568,6 +606,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
      * not read yet.
      */
     fun chooseModelOf(agent: String, model: String?) {
+        stopWaiting()
         if (
             pending != null || agents.cached.none { it.id == agent && it.state == AgentState.READY }
         )
@@ -585,6 +624,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     }
 
     fun chooseMode(agent: Agent, mode: PermissionMode) {
+        stopWaiting()
         if (
             pending == null &&
                 agent == readyAgent(agents.cached) &&
@@ -598,7 +638,10 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         }
     }
 
-    fun edit(text: String) = input.edit(text)
+    fun edit(text: String) {
+        stopWaiting()
+        input.edit(text)
+    }
 
     private fun wantedMode(snapshot: DirectorySnapshot): String {
         val settings = settings(snapshot)
@@ -639,8 +682,37 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         )
     }
 
+    private suspend fun chooseComputer(
+        pool: AutomaticStart,
+        agent: String,
+        eligible: () -> Boolean,
+    ): SessionResult<StartComputer> = coroutineScope {
+        selection = coroutineContext.job
+        choosing = "Choosing a computer…"
+        val watchers =
+            pool.candidates.map { candidate ->
+                launch {
+                    candidate.machine.link.state.first { it !== candidate.connection }
+                    failure = STALE_COMPUTER
+                    stopWaiting()
+                }
+            }
+        try {
+            pool.choose(agent, eligible) { place ->
+                choosing = "All computers are busy. Your place in line is $place."
+            }
+        } finally {
+            watchers.forEach { it.cancel() }
+        }
+    }
+
     /** False when it did not start. */
-    fun start(connection: Connected, sent: StartChoices): Boolean {
+    fun start(
+        connection: Connected,
+        sent: StartChoices,
+        automatic: AutomaticStart? = null,
+        withoutFetch: Boolean = false,
+    ): Boolean {
         val project = sent.project?.id ?: return false
         val agent = sent.agent ?: return false
         fun eligible(): Boolean {
@@ -672,6 +744,28 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 !eligible()
         )
             return false
+        val retry =
+            retryAt
+                ?.takeIf { (previous, _) ->
+                    val remote = previous.base as? Base.Remote
+                    withoutFetch &&
+                        remote != null &&
+                        remote.copy(fetch = false) == sent.base &&
+                        previous.project?.id == project &&
+                        previous.epoch == sent.epoch &&
+                        previous.draft === sent.draft &&
+                        previous.agent?.id == agent.id &&
+                        previous.mode == sent.mode &&
+                        previous.choice == sent.choice
+                }
+                ?.second
+        val pool = automatic?.takeIf { retry == null && !named && mayShare(sent) }
+        if (pool != null && !pool.matches(machine, project)) {
+            failure = STALE_COMPUTER
+            return false
+        }
+        retryAt = null
+        startingOn = null
         input.invalidatePicker()
         val origin = visit
         input.focus(false)
@@ -680,17 +774,43 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         failure = null
         fetchFailed = false
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val start = machine.drafts.Start(key)
+            val source = machine.drafts.Start(key)
+            var remote: Drafts.Start? = null
             val message = UUID.randomUUID().toString()
             try {
+                val target =
+                    if (pool == null) retry
+                    else {
+                        val result = chooseComputer(pool, agent.id, ::eligible)
+                        ensureActive()
+                        when (result) {
+                            is SessionResult.Failure -> {
+                                failure = result.message
+                                return@launch
+                            }
+                            is SessionResult.Success -> result.value
+                        }
+                    }
+                selection = null
+                choosing = null
+                if (target != null && (!target.current() || !eligible())) {
+                    failure = STALE_COMPUTER
+                    return@launch
+                }
+                val there = target?.machine ?: machine
+                val on = target?.connection ?: connection
+                val local = target?.project ?: project
+                startingOn = there
+                if (there !== machine) remote = there.drafts.Start(DraftKey(there.machineId, null))
+                val start = remote ?: source
                 val result =
-                    machine.actions.start(
-                        project = project,
+                    there.actions.start(
+                        project = local,
                         agent = agent.id,
                         text = sent.draft.message,
                         attachments = sent.draft.attachments,
                         mode = sent.mode,
-                        connection = connection,
+                        connection = on,
                         model = sent.choice.model,
                         thinkingLevel = sent.choice.level,
                         fast = sent.choice.fast,
@@ -700,31 +820,41 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                         key = message,
                         onCreated = start::created,
                         projectCurrent = {
-                            project == NO_FOLDER ||
-                                it == project && availableProject(project) && matches(directory)
+                            if (target != null) it == local && target.current()
+                            else
+                                project == NO_FOLDER ||
+                                    it == project && availableProject(project) && matches(directory)
                         },
-                        eligible = ::eligible,
+                        eligible = { eligible() && target?.current() != false },
                     )
                 when (result) {
                     is StartResult.Refused -> {
                         failure = result.failure.displayMessage()
                         fetchFailed = result.failure.code == ErrorCodes.FETCH_FAILED
-                        machine.connection?.let(agents::refresh)
+                        if (fetchFailed && target != null) retryAt = sent to target
+                        there.connection?.let(there.agents::refresh)
                     }
                     is StartResult.Uncertain ->
                         failure =
-                            "The session may have been created. Check the session list before starting again."
+                            if (there === machine)
+                                "The session may have been created. Check the session list before starting again."
+                            else
+                                "The session may have been created on ${there.name.oneLine()}. Check its session list before starting again."
                     is StartResult.Started -> {
                         made = null
                         draftModels.clear()
                         pickedModel = false
                         pickedMode = false
-                        machine.used(connection, agent.id, sent.choice)
-                        finish(result, connection, sent.draft, origin, message)
+                        named = false
+                        there.used(on, agent.id, sent.choice)
+                        finish(result, there, on, sent.draft, origin, message)
                     }
                 }
             } finally {
-                start.close()
+                selection = null
+                choosing = null
+                remote?.close()
+                source.close()
                 pending = null
                 machine.models.observe()
             }
@@ -734,17 +864,18 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
 
     private suspend fun finish(
         result: StartResult.Started,
+        there: MachineSessions,
         connection: Connected,
         draft: Draft,
         origin: Int,
         key: String,
     ) {
         val session = EntityKey("session", result.id)
-        val link = machine.link
+        val link = there.link
         combine(link.directory.snapshot, link.state, ::Pair).first { (snapshot, state) ->
             session in snapshot.entities || state is Connected && state !== connection
         }
-        val snapshot = directory
+        val snapshot = link.directory.snapshot.value
         if (session !in snapshot.entities) {
             failure = "The new session is missing from the session list."
             return
@@ -754,7 +885,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         if (error?.replyLost == true) {
             val row = snapshot.entities.getValue(session).data as EntityData.Session
             machine.drafts[this.key] = Draft()
-            machine.unsent.add(
+            there.unsent.add(
                 result.id,
                 draft.saved(),
                 delivery = null,
@@ -764,7 +895,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 sentWithKey = MESSAGE_KEYS in connection.features,
             )
         } else if (error != null) {
-            val composer = machine.composerFor(result.id, checkNotNull(snapshot.cursor).epoch)
+            val composer = there.composerFor(result.id, checkNotNull(snapshot.cursor).epoch)
             val message =
                 if (draft.attachments.isNotEmpty()) error.sendFailure(draft) else error.message
             error.markLost(draft)

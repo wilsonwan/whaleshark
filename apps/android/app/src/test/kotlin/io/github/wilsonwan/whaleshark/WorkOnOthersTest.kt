@@ -4,6 +4,7 @@ import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.hub.JoinProblem
 import io.github.wilsonwan.whaleshark.hub.LinkedPicture
 import io.github.wilsonwan.whaleshark.hub.SwitchAt
+import io.github.wilsonwan.whaleshark.protocol.AgentsAtOnce
 import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
 import io.github.wilsonwan.whaleshark.protocol.ComputerLinkState
@@ -16,6 +17,7 @@ import io.github.wilsonwan.whaleshark.protocol.NamedComputer
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_HISTORY
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_SETTINGS
+import io.github.wilsonwan.whaleshark.protocol.ShareTurn
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -68,8 +70,11 @@ class WorkOnOthersTest : ComputersFixture() {
             }
     }
 
+    private var sharing: JsonObject? = null
+
     private fun linkState(id: String, linked: Boolean = false) = buildJsonObject {
         put("hub", KILN)
+        if (id == LAMP) sharing?.forEach { (key, value) -> put(key, value) }
         for (switch in listOf("uses", "takes")) put(switch, switch in on[id].orEmpty())
         putJsonArray("out") {}
         putJsonArray("to") {
@@ -749,6 +754,100 @@ class WorkOnOthersTest : ComputersFixture() {
 
     private fun FakeMachine.switches() =
         calls.filter { it.method == "computerLinks.switch" }.map { it.params.toString() }
+
+    private fun settings(shares: Boolean, turn: String = "normal", chosen: Int? = null) =
+        buildJsonObject {
+            put("shares", shares)
+            put("turn", turn)
+            putJsonObject("atOnce") {
+                put("bySize", 3)
+                if (chosen != null) put("chosen", chosen)
+            }
+        }
+
+    @Test
+    fun sharingFollowsTheServerAndNeverConfirmsOrChangesADirection() = runTest {
+        on[LAMP] = mutableSetOf("uses")
+        on[KILN] = mutableSetOf("takes")
+        sharing = settings(false)
+        val fakes = open(old = "Attic")
+        val lamp = fakes.getValue("Lamp")
+        tag("links-most-$KILN").assertDoesNotExist()
+        tag("links-shares-$ATTIC").assertDoesNotExist()
+        tag("links-most-$LAMP").assertDoesNotExist()
+        tag("links-turn-$LAMP").assertDoesNotExist()
+        val hold = lamp.hold("computerLinks.switch")
+        row("links-shares-$LAMP").assertIsOff().performClick()
+        settle()
+        row("links-uses-$LAMP").assertIsNotEnabled()
+        row("links-shares-$LAMP").assertIsNotEnabled()
+        hold.complete(Unit)
+        sharing = settings(true)
+        hears(fakes, "Lamp")
+        row("links-shares-$LAMP").assertIsOn()
+        row("links-limit-$LAMP").assertTextEquals("3")
+        tag("links-reset-$LAMP").assertDoesNotExist()
+        row("links-limit-$LAMP-more").performClick()
+        settle()
+        sharing = settings(true, chosen = 4)
+        hears(fakes, "Lamp")
+        row("links-reset-$LAMP").performClick()
+        settle()
+        row("links-turn-$LAMP").performClick()
+        press("links-turn-$LAMP-never")
+        sharing = settings(true, "never")
+        hears(fakes, "Lamp")
+        tag("links-limit-$LAMP").assertDoesNotExist()
+        on[LAMP] = mutableSetOf("takes")
+        hears(fakes, "Lamp")
+        tag("links-shares-$LAMP").assertDoesNotExist()
+        lamp.failNext("computerLinks.switch", "invalid", "Keep the current cap.")
+        row("links-most-$LAMP").performClick()
+        press("links-most-$LAMP-ask")
+        row("links-problem-$LAMP-0").assertTextContains("Keep the current cap.")
+        row("links-most-$LAMP").assertTextContains("Inherit")
+        sharing = settings(false, chosen = 100).changed { put("most", "accept-edits") }
+        hears(fakes, "Lamp")
+        row("links-limit-$LAMP-more").assertIsNotEnabled()
+        row("links-most-$LAMP").assertTextContains("Accept edits").performClick()
+        press("links-most-$LAMP-inherit")
+        row("links-confirm-$LAMP").assertExists()
+        assertTrue(fakes.getValue("Kiln").switches().isEmpty())
+        assertEquals(
+            listOf(
+                """{"hub":"$KILN","shares":true}""",
+                """{"hub":"$KILN","atOnce":4}""",
+                """{"hub":"$KILN","atOnce":null}""",
+                """{"hub":"$KILN","turn":"never"}""",
+                """{"hub":"$KILN","most":"ask"}""",
+                """{"hub":"$KILN","most":null}""",
+            ),
+            lamp.switches(),
+        )
+        lamp.drop()
+        settle()
+        tag("links-most-$LAMP").assertDoesNotExist()
+    }
+
+    @Test
+    fun sharingNeedsAllThreeFieldsAndTheChosenHub() {
+        val full =
+            state(takes = true)
+                .copy(
+                    shares = false,
+                    turn = ShareTurn.NORMAL,
+                    atOnce = AgentsAtOnce(8),
+                )
+        fun shown(state: ComputerLinkState) = lamp(LinkedPicture(mapOf(LAMP to state))).sharing
+        assertEquals(full, shown(full))
+        for (hidden in
+            listOf(
+                full.copy(hub = ATTIC),
+                full.copy(shares = null),
+                full.copy(turn = null),
+                full.copy(atOnce = null),
+            )) assertNull(shown(hidden))
+    }
 
     @Test
     fun bothSwitchesAreOffAtFirstAndAPressSwitchesOneOn() = runTest {

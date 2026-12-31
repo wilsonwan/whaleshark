@@ -7,6 +7,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.protocol.ComputerLinks
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -20,6 +21,111 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 class StartComposerTest : ComputersFixture() {
+    private suspend fun TestScope.sharedFolder(): Map<String, FakeMachine> {
+        val fakes =
+            computers(
+                "office" to (SharingExample.office + FakeMachine.session("s")),
+                "studio" to SharingExample.studio,
+            ) {
+                features += ComputerLinks.FEATURE
+                answers("computerLinks.subscribe") { SharingExample.links }
+                answers(SharingExample.CHOOSE) { SharingExample.chosen }
+            }
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            app.hub.linked.picture.value.states.size == 2
+        }
+        press("new-session")
+        tag("message").performTextReplacement("On either copy")
+        tag("choose-connection").assertContentDescriptionEquals("Connection: Automatic")
+        return fakes
+    }
+
+    @Test
+    fun choosingThisComputerExplicitlyBypassesAutomaticForThisDraft() = runTest {
+        val fakes = sharedFolder()
+        press("choose-connection")
+        tag("connection-automatic").assertIsSelected()
+        tag("connection-office").assertIsNotSelected()
+        press("connection-office")
+        tag("choose-connection").assertContentDescriptionEquals("Connection: office")
+        press("choose-connection")
+        tag("connection-office").assertIsSelected()
+        press("connection-automatic")
+        tag("choose-connection").assertContentDescriptionEquals("Connection: Automatic")
+        press("choose-connection")
+        press("connection-office")
+        press("start")
+        awaitTag("conversation")
+        assertTrue(fakes.values.all { it.params(SharingExample.CHOOSE).isEmpty() })
+        assertEquals(
+            JsonPrimitive("p"),
+            fakes.getValue("office").params("sessions.start").single()["project"],
+        )
+    }
+
+    @Test
+    fun namingAnotherComputerUsesItsCopyWithoutAsking() = runTest {
+        val fakes = sharedFolder()
+        press("choose-connection")
+        press("connection-studio")
+        assertDraft("studio", "Renamed", "On either copy")
+        press("start")
+        awaitTag("conversation")
+        assertTrue(fakes.values.all { it.params(SharingExample.CHOOSE).isEmpty() })
+        assertEquals(
+            JsonPrimitive("copy"),
+            fakes.getValue("studio").params("sessions.start").single()["project"],
+        )
+    }
+
+    @Test
+    fun automaticSurvivesRotationAndOpensOnlyTheChosenConversation() = runTest {
+        val fakes = sharedFolder()
+        val office = fakes.getValue("office")
+        val studio = fakes.getValue("studio")
+        val choose = office.hold(SharingExample.CHOOSE)
+        val start = studio.hold("sessions.start")
+        press("start")
+        tag("stop-waiting").assertExists()
+        compose.activityRule.scenario.recreate()
+        loaded("stop-waiting")
+        choose.complete(Unit)
+        settle()
+        tag("stop-waiting").assertDoesNotExist()
+        compose.activityRule.scenario.recreate()
+        loaded("starting-pane")
+        start.complete(Unit)
+        settle()
+        awaitTag("conversation")
+        assertEquals(1, office.params(SharingExample.CHOOSE).size)
+        assertTrue(office.params("sessions.start").isEmpty())
+        assertTrue(office.timelineCalls().isEmpty())
+        assertEquals(JsonPrimitive("copy"), studio.params("sessions.start").single()["project"])
+        assertEquals(
+            JsonPrimitive("On either copy"),
+            studio.params("sessions.send").single()["text"],
+        )
+        assertEquals(1, studio.timelineCalls().size)
+    }
+
+    @Test
+    fun backAndStopWaitingBothRestoreTheEditableMessage() = runTest {
+        val fakes = sharedFolder()
+        for (back in listOf(true, false)) {
+            val choose = fakes.getValue("office").hold(SharingExample.CHOOSE)
+            press("start")
+            tag("stop-waiting").assertExists()
+            if (back) systemBack() else tap("stop-waiting")
+            settle()
+            choose.complete(Unit)
+            settle()
+            tag("message").assertIsEnabled().assertTextContains("On either copy")
+            tag("start").assertIsEnabled()
+            assertTrue(fakes.values.all { it.params("sessions.start").isEmpty() })
+        }
+    }
+
     @Test
     fun physicalReturnCanStartASessionOnlyWithASendableMessage() = runTest {
         val fake = openList()
