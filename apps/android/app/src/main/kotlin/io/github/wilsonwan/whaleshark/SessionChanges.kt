@@ -9,11 +9,11 @@ import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.BranchCommit
 import io.github.wilsonwan.whaleshark.protocol.BranchCommits
-import io.github.wilsonwan.whaleshark.protocol.ForgeDiff
 import io.github.wilsonwan.whaleshark.protocol.CommitDetails
+import io.github.wilsonwan.whaleshark.protocol.ForgeDiff
 import io.github.wilsonwan.whaleshark.protocol.GIT_BRANCH_REVIEW
-import io.github.wilsonwan.whaleshark.protocol.GitComparison
 import io.github.wilsonwan.whaleshark.protocol.GIT_COMMITS
+import io.github.wilsonwan.whaleshark.protocol.GitComparison
 import io.github.wilsonwan.whaleshark.protocol.GitEntry
 import io.github.wilsonwan.whaleshark.protocol.GitEntryKind
 import io.github.wilsonwan.whaleshark.protocol.GitSide
@@ -340,7 +340,12 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         do {
             val old = current?.commits.orEmpty()
             val result =
-                machine.actions.commits(connection, session, old.size, comparison.takeIf { offersReview })
+                machine.actions.commits(
+                    connection,
+                    session,
+                    old.size,
+                    comparison.takeIf { offersReview },
+                )
             currentCoroutineContext().ensureActive()
             if (source !== connection) return
             val next =
@@ -556,12 +561,22 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
                     else -> entry.sides
                 }
             for (side in requested) {
-                val old = entry.oldPath.takeIf {
-                    side == GitSide.STAGED && entry.staged == "renamed" ||
-                        side == GitSide.BASE || side == GitSide.COMMIT
-                }
+                val old =
+                    entry.oldPath.takeIf {
+                        side == GitSide.STAGED && entry.staged == "renamed" ||
+                            side == GitSide.BASE ||
+                            side == GitSide.COMMIT
+                    }
                 val result =
-                    machine.actions.gitDiff(connection, session, entry.path, side, old, commit, base)
+                    machine.actions.gitDiff(
+                        connection,
+                        session,
+                        entry.path,
+                        side,
+                        old,
+                        commit,
+                        base,
+                    )
                 when (result) {
                     is SessionResult.Failure -> failed = result.displayMessage()
                     is SessionResult.Success -> sides += side to result.value

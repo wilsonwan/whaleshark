@@ -24,9 +24,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -120,15 +120,23 @@ internal fun ChangesPage(
             reviewMenu(changes, list, done) +
                 comparisonMenu(changes) +
                 if (history) emptyList() else gitMenu(machine, changes),
-        actions = buildList {
-            if (changes.entries.isNotEmpty())
-                add(HeaderAction("jump-to-file") { shape ->
-                    RoundAction(LineIcons.file, "Jump to file", "jump-to-file", shape = shape) {
-                        jumping = true
-                    }
-                })
-            if (links != null) add(links)
-        },
+        actions =
+            buildList {
+                if (changes.entries.isNotEmpty())
+                    add(
+                        HeaderAction("jump-to-file") { shape ->
+                            RoundAction(
+                                LineIcons.file,
+                                "Jump to file",
+                                "jump-to-file",
+                                shape = shape,
+                            ) {
+                                jumping = true
+                            }
+                        }
+                    )
+                if (links != null) add(links)
+            },
         detail = {
             val total = changes.total
             if (total?.said() != null) ChangedLines(total)
@@ -160,8 +168,7 @@ internal fun ChangesPage(
                 }
         )
             CommentField(comments, draft)
-        if (history && selected == null && changes.offersReview)
-            ReviewBase(machine, changes)
+        if (history && selected == null && changes.offersReview) ReviewBase(machine, changes)
         if (history) CommitList(changes, commits, list) else ChangesList(machine, changes, list)
     }
 }
@@ -211,7 +218,9 @@ private fun ColumnScope.CommitList(
                         selected != null -> Caption(fileLabel(selected.subject).text)
                         changes.unborn -> Caption("No commits yet. Showing uncommitted changes.")
                         changes.resolved == "HEAD" ->
-                            Caption("Showing open changes against HEAD. Choose a base branch to compare.")
+                            Caption(
+                                "Showing open changes against HEAD. Choose a base branch to compare."
+                            )
                         changes.commitFiles != null ->
                             Caption("Includes committed changes, open edits and new files.")
                     }
@@ -222,16 +231,17 @@ private fun ColumnScope.CommitList(
             else if (changes.commitFiles != null && changes.moreFiles)
                 item { Caption("More changes are not listed here.") }
         } else if (page != null) {
-            if (page.scope != null) item {
-                val label =
-                    when {
-                        page.scope == "branch" -> "Commits outside ${page.base}"
-                        page.base == null && page.commits.isNotEmpty() ->
-                            "Recent HEAD history · Choose a base branch to compare."
-                        else -> "Recent HEAD history"
-                    }
-                Caption(label, Modifier.padding(horizontal = reviewSide))
-            }
+            if (page.scope != null)
+                item {
+                    val label =
+                        when {
+                            page.scope == "branch" -> "Commits outside ${page.base}"
+                            page.base == null && page.commits.isNotEmpty() ->
+                                "Recent HEAD history · Choose a base branch to compare."
+                            else -> "Recent HEAD history"
+                        }
+                    Caption(label, Modifier.padding(horizontal = reviewSide))
+                }
             items(page.commits) { commit ->
                 Column(
                     Modifier.fillMaxWidth()

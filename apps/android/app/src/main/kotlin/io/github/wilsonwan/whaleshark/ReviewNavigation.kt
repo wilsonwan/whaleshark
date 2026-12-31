@@ -84,7 +84,9 @@ internal fun ReviewBase(machine: MachineSessions, changes: SessionChanges) {
                         fileLabel(branch.label).text,
                         "review-${branch.label}",
                         choice.name == branch.name && choice.remote == branch.remote,
-                        enabled = validBranchName(branch.name) && branch.remote?.let(::validBranchName) != false,
+                        enabled =
+                            validBranchName(branch.name) &&
+                                branch.remote?.let(::validBranchName) != false,
                         detail = "In another worktree".takeIf { branch.inUse },
                     ) {
                         choose(GitComparison(branch.name, branch.remote))

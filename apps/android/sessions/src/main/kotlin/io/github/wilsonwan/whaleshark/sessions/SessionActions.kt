@@ -533,7 +533,10 @@ class SessionActions(
         details: Boolean = false,
     ) =
         withContext(dispatcher) {
-            client.call(gitBranchChanges(session, commit, comparison, details), writeOn = connection)
+            client.call(
+                gitBranchChanges(session, commit, comparison, details),
+                writeOn = connection,
+            )
         }
 
     suspend fun gitDiff(

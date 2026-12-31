@@ -267,7 +267,9 @@ class SessionChangesTest : ShellFixture() {
         fake.features += "git-branch-review"
         fake.files.commits = { params ->
             val first = params.getValue("offset").jsonPrimitive.int == 0
-            val page = if (first) commitPage(true, "b" to "Latest") else commitPage(false, "a" to "Previous")
+            val page =
+                if (first) commitPage(true, "b" to "Latest")
+                else commitPage(false, "a" to "Previous")
             buildJsonObject {
                 for ((key, value) in page) put(key, value)
                 put("base", "stable")
@@ -275,7 +277,8 @@ class SessionChangesTest : ShellFixture() {
             }
         }
         val paths = (1..10).map { "docs/part-$it" }
-        for (path in paths) fake.files.diffs["base:$path"] = fake.files.diff(path, listOf("Body $path"))
+        for (path in paths) fake.files.diffs["base:$path"] =
+            fake.files.diff(path, listOf("Body $path"))
         fake.answers("git.branches") {
             buildJsonObject {
                 putJsonArray("branches") {
@@ -295,18 +298,24 @@ class SessionChangesTest : ShellFixture() {
         fake.answers("git.baseFiles") { params ->
             val commit = params["commit"]
             buildJsonObject {
-                put("base", commit ?: JsonPrimitive(if (params["comparison"] is JsonObject) "stable" else "main"))
-                if (commit != null) putJsonObject("details") {
-                    put("message", "Previous\n\nA second paragraph")
-                    put("author", "Ada")
-                    put("authoredAt", 1700000000000L)
-                }
+                put(
+                    "base",
+                    commit
+                        ?: JsonPrimitive(
+                            if (params["comparison"] is JsonObject) "stable" else "main"
+                        ),
+                )
+                if (commit != null)
+                    putJsonObject("details") {
+                        put("message", "Previous\n\nA second paragraph")
+                        put("author", "Ada")
+                        put("authoredAt", 1700000000000L)
+                    }
                 putJsonArray("files") {
-                    for (path in if (commit != null) listOf("docs/note") else paths)
-                        addJsonObject {
-                            put("path", path)
-                            put("change", "modified")
-                        }
+                    for (path in if (commit != null) listOf("docs/note") else paths) addJsonObject {
+                        put("path", path)
+                        put("change", "modified")
+                    }
                 }
                 put("more", false)
             }

@@ -595,7 +595,11 @@ class SessionExamplesTest {
         fun comparison(fields: JsonObject = p) =
             fields["comparison"]?.let {
                 if (it == JsonPrimitive("auto")) GitComparison()
-                else GitComparison(it.jsonObject.str("name"), it.jsonObject["remote"]?.jsonPrimitive?.contentOrNull)
+                else
+                    GitComparison(
+                        it.jsonObject.str("name"),
+                        it.jsonObject["remote"]?.jsonPrimitive?.contentOrNull,
+                    )
             }
         fun size() = TerminalSize(p.num("cols").toInt(), p.num("rows").toInt())
         fun target() =

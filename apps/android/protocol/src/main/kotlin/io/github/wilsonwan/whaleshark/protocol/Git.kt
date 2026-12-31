@@ -36,10 +36,11 @@ data class GitComparison(val name: String? = null, val remote: String? = null) {
 internal fun JsonObjectBuilder.putComparison(value: GitComparison?) {
     if (value == null) return
     if (value.name == null) put("comparison", "auto")
-    else putJsonObject("comparison") {
-        put("name", value.name)
-        put("remote", value.remote)
-    }
+    else
+        putJsonObject("comparison") {
+            put("name", value.name)
+            put("remote", value.remote)
+        }
 }
 
 data class BranchCommits(
@@ -160,12 +161,20 @@ internal fun readBranchChanges(f: Fields) =
         f.list("files", max = 500) {
             val change = it.word("change", "added", "modified", "deleted", "renamed")
             it.presentIf("oldPath", change == "renamed")
-            BranchFile(it.gitPath("path"), change, it.optional("oldPath") { _, _ -> it.gitPath("oldPath") })
+            BranchFile(
+                it.gitPath("path"),
+                change,
+                it.optional("oldPath") { _, _ -> it.gitPath("oldPath") },
+            )
         },
         f.boolean("more"),
         f.optional("details") { _, _ ->
             val details = f.fields("details")
-            CommitDetails(details.string("message"), details.string("author"), details.count("authoredAt"))
+            CommitDetails(
+                details.string("message"),
+                details.string("author"),
+                details.count("authoredAt"),
+            )
         },
     )
 

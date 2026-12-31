@@ -155,7 +155,8 @@ private fun FileHeading(
     val spoken = buildString {
         append("${name.text}, ${what ?: "Changed"}")
         if (folder.isNotEmpty()) append(", in ${fileLabel(folder).text}")
-        if (changes.history && entry.oldPath != null) append(", from ${fileLabel(entry.oldPath.orEmpty()).text}")
+        if (changes.history && entry.oldPath != null)
+            append(", from ${fileLabel(entry.oldPath.orEmpty()).text}")
         count?.said()?.let { append(", $it") }
     }
     Row(
