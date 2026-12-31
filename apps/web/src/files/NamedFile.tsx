@@ -11,7 +11,7 @@ import {
 import { PathText } from "../git";
 import type { FileLinkProps } from "../markdown";
 import { readSavedSetting } from "../saved-settings";
-import { folderOwner, MediaFile, useFromSource } from "../sessions";
+import { useFileActions, folderOwner, MediaFile, useFromSource } from "../sessions";
 import { useToolsPaneBeside } from "../shell";
 import { currentFiles, openFile, openFolder, SessionFolder, useFiles } from "./context";
 import { FileDialog } from "./FileDialog";
@@ -27,6 +27,7 @@ function folderPath(name: string, folder: string | null) {
 }
 
 function FileButton({
+  session,
   path,
   isFolder,
   line,
@@ -35,6 +36,7 @@ function FileButton({
   open,
   children,
 }: {
+  session: string;
   path: string;
   isFolder: boolean;
   line?: number;
@@ -44,6 +46,9 @@ function FileButton({
   open: (opener: HTMLButtonElement) => void;
   children: ReactNode;
 }) {
+  const actions = useFileActions(
+    isFolder ? undefined : { source: { session, path }, name: path.split("/").at(-1)! },
+  );
   const Icon = isFolder
     ? Folder
     : /\.(png|jpe?g|webp|gif|svg|ico|avif|bmp)$/i.test(path)
@@ -54,22 +59,26 @@ function FileButton({
   const showLine =
     words !== undefined && line !== undefined && !new RegExp(`(?:#L|:)${line}(?!\\d)`).test(words);
   return (
-    <button
-      type="button"
-      title={`Open ${line === undefined ? path : `${path}:${line}`}`}
-      onClick={(event) => open(event.currentTarget)}
-      className="inline cursor-pointer text-left text-accent underline decoration-accent/40 underline-offset-2 select-text wrap-anywhere hover:decoration-accent"
-    >
-      <Icon aria-hidden className="mr-1 inline-block size-[1em] align-[-0.15em]" />
-      {children}
-      {showLine && `:${line}`}
-      {parent && (
-        <span className="text-muted">
-          {" "}
-          · <PathText text={parent} />
-        </span>
-      )}
-    </button>
+    <>
+      <button
+        {...actions.events}
+        type="button"
+        title={`Open ${line === undefined ? path : `${path}:${line}`}`}
+        onClick={(event) => open(event.currentTarget)}
+        className="inline cursor-pointer text-left text-accent underline decoration-accent/40 underline-offset-2 select-text wrap-anywhere hover:decoration-accent"
+      >
+        <Icon aria-hidden className="mr-1 inline-block size-[1em] align-[-0.15em]" />
+        {children}
+        {showLine && `:${line}`}
+        {parent && (
+          <span className="text-muted">
+            {" "}
+            · <PathText text={parent} />
+          </span>
+        )}
+      </button>
+      {actions.controls}
+    </>
   );
 }
 
@@ -127,6 +136,7 @@ export function NamedFile({
     <>
       {path ? (
         <FileButton
+          session={reply.session}
           path={path}
           isFolder={folder !== undefined}
           line={file.line}

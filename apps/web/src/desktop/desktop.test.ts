@@ -38,6 +38,13 @@ describe("the desktop interface", () => {
     expect(readDesktop({})).toEqual({});
   });
 
+  test("keeps file actions independent of an incomplete sign-in bridge", () => {
+    const fileAction = vi.fn();
+    const mcpSignIn = { start: vi.fn(), cancel: vi.fn(), onProgress: vi.fn() };
+    expect(readDesktop({ fileAction, mcpSignIn })).toEqual({ fileAction, mcpSignIn });
+    expect(readDesktop({ fileAction, mcpSignIn: { start: vi.fn() } })).toEqual({ fileAction });
+  });
+
   test.each(["minimise", "toggleMaximise", "close", "isMaximised", "onMaximisedChange"])(
     "has no window part when %s is not a function",
     (name) => {

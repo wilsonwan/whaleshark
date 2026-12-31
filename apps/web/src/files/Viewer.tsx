@@ -1,5 +1,5 @@
 import { mediaTypeFor } from "@whaleshark/protocol";
-import { MediaFile, useConnection } from "../sessions";
+import { MediaFile, useConnection, useFileActions } from "../sessions";
 import { Clock } from "lucide-react";
 import { Copy } from "lucide-react";
 import {
@@ -220,6 +220,11 @@ export function Viewer({
   Picture: ComponentType<FilePictureProps>;
   inDialog?: boolean;
 }) {
+  const actions = useFileActions({
+    source: { session, path: file.path },
+    name: file.path.split("/").at(-1)!,
+    version: file.version,
+  });
   const [copyFailed, setCopyFailed] = useState(false);
   const [isEndInSight, setEndInSight] = useState(false);
   const { control, shown } = useFileView(file, store, !inDialog);
@@ -293,9 +298,11 @@ export function Viewer({
   return (
     <section
       aria-label={plainText(file.path)}
+      onContextMenu={actions.events.onContextMenu}
       data-file-viewer={inDialog ? undefined : ""}
       tabIndex={0}
       onKeyDown={(event) => {
+        actions.events.onKeyDown?.(event);
         const to = isLines && !event.defaultPrevented && endKey(event);
         if (!to) return;
         event.preventDefault();
@@ -339,6 +346,8 @@ export function Viewer({
           onClick={() => void copy()}
         />
         {!pdf && contents.button}
+        {actions.button}
+        {actions.controls}
       </div>
       <div role="status" className="px-2">
         {file.loading && file.rest !== "loading" ? (

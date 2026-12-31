@@ -620,6 +620,30 @@ and you’ll need it again when you reopen the file. **Save** gives you the orig
 protected if it needed a password. You can save even if the file won’t open. If it changed while
 you were reading, choose **Reload** to open the new copy.
 
+## Save, copy or open a file elsewhere
+
+On desktop and web, right-click a file link, a sent attachment, a picture or a player, or focus
+it and press Shift+F10. You can also use **File actions** beside the controls and at the top of
+a file in **Files**. Escape closes the menu.
+
+- **Save as…** saves the whole original file, even if the preview is missing or shows only the
+  beginning. It also works on files and recordings in earlier messages. In a browser the download
+  follows your browser settings.
+- On desktop, **Copy file** lets you paste the file into a folder or attach it to an email.
+  **Copy contents** copies text and **Copy picture** copies pixels. Use **Copy file** to keep
+  the original format and animation. On Linux, **Copy file** needs Python 3 and GTK 3 with
+  X11 or XWayland.
+- **Copy path** starts at the session folder. **Copy full path** includes the folder on the
+  computer holding the file, including a worktree when the session uses one. A sent attachment
+  has **Copy filename**. For a picture or recording on the web, **Copy web address** copies
+  its link without downloading it.
+- For a local file the desktop can reach, **Show in folder** reveals the original. **Open in
+  editor** asks you to choose an editor application. Changes you save there affect the session’s
+  file. A picture from the session folder also has **Open in Files**.
+
+For a file on another computer, check the computer name before starting. **Stop** cancels
+the transfer. Editing a saved or pasted copy changes only that copy.
+
 ## Commit, push and open a pull request
 
 If the folder has no remote, press **Put on GitHub** and choose an owner and a name. The repository is private unless you choose **Public**, which lets everyone read all the files and their history.

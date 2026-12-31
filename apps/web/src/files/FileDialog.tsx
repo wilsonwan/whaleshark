@@ -11,7 +11,7 @@ import { PathText, plainText, splitPath } from "../git";
 import { Button } from "../ui/Button";
 import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
 import { ScrollRootContext } from "../ui/keep-in-place";
-import { currentFiles, openFile, SessionFolder, viewerTarget } from "./context";
+import { MoveToFiles, currentFiles, openFile, SessionFolder, viewerTarget } from "./context";
 import { FilesStore, Transfers } from "./store";
 import { type FilePictureProps, Viewer } from "./Viewer";
 
@@ -95,13 +95,15 @@ export function FileDialog({
           )}
         </div>
         <ScrollRootContext value={null}>
-          <Viewer
-            store={reader}
-            file={reader.file!}
-            session={reader.session}
-            Picture={Picture}
-            inDialog
-          />
+          <MoveToFiles value={transfer}>
+            <Viewer
+              store={reader}
+              file={reader.file!}
+              session={reader.session}
+              Picture={Picture}
+              inDialog
+            />
+          </MoveToFiles>
         </ScrollRootContext>
       </div>
     </DialogFrame>

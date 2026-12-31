@@ -35,14 +35,14 @@ export function SentFiles({ item, files }: { item: string; files: readonly Attac
               key={picture.id}
               picture={picture}
               label={picture.name}
-              otherwise={<AttachmentChips chips={uploaded([sent[index]!])} />}
+              otherwise={<AttachmentChips sent chips={uploaded([sent[index]!])} />}
               classes={pictures.length === 1 ? alone : tile}
               open={() => setOpen(index)}
             />
           ))}
         </div>
       )}
-      <AttachmentChips chips={uploaded(others)} />
+      <AttachmentChips sent chips={uploaded(others)} />
       {open !== null && (
         <PictureViewer pictures={pictures} start={open} close={() => setOpen(null)} />
       )}

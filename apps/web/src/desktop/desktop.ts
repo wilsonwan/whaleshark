@@ -1,5 +1,5 @@
 import { callable } from "./callable";
-import { readSignIn, type Bridge } from "../mcp/source";
+import type { Bridge } from "../mcp/source";
 import { readReleaseNotes, type DesktopReleaseNotes } from "../help/desktop";
 import { readUpdate, type DesktopUpdate } from "../update/desktop";
 import { readBrowser, type DesktopBrowser } from "../browser/desktop";
@@ -33,6 +33,7 @@ const platforms = ["linux", "windows", "macos"] as const;
 export type DesktopPlatform = (typeof platforms)[number];
 
 export interface Desktop {
+  fileAction?: (...args: unknown[]) => unknown;
   media?: (...args: unknown[]) => unknown;
   mcpSignIn?: Bridge;
   update?: DesktopUpdate;
@@ -124,6 +125,16 @@ function readWindow(value: unknown): DesktopWindow | undefined {
   };
 }
 
+function readSignIn(value: unknown) {
+  const api = value as Partial<Bridge> | undefined;
+  if (
+    typeof api?.start === "function" &&
+    typeof api.cancel === "function" &&
+    typeof api.onProgress === "function"
+  )
+    return api as Bridge;
+}
+
 function readInstance(value: unknown): Desktop["instance"] {
   const instance = record(value);
   if (instance?.kind === "default") return { kind: "default" };
@@ -198,6 +209,7 @@ export function readDesktop(source: unknown): Desktop {
   const releaseNotes = part(readReleaseNotes, "releaseNotes");
   return {
     ...(mcpSignIn && { mcpSignIn }),
+    ...(callable(desktop?.fileAction) && { fileAction: desktop.fileAction }),
     ...(callable(desktop?.media) && { media: desktop.media }),
     ...(platform && { platform }),
     ...(path && {

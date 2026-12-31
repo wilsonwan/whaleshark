@@ -83,6 +83,31 @@ contextBridge.executeInMainWorld({
 });
 
 contextBridge.exposeInMainWorld("whaleshark", {
+  fileAction: async (
+    action: unknown,
+    id: unknown,
+    input: unknown,
+    machine: unknown,
+    connection: unknown,
+    progress: unknown,
+  ): Promise<unknown> => {
+    const report = (_event: unknown, key: unknown, done: unknown, total: unknown) => {
+      if (key === id && isListener(progress)) progress({ done, total });
+    };
+    if (isListener(progress)) ipcRenderer.on(serverChannels.fileProgress, report);
+    try {
+      return await ipcRenderer.invoke(
+        serverChannels.fileAction,
+        action,
+        id,
+        input,
+        machine,
+        connection,
+      );
+    } finally {
+      ipcRenderer.off(serverChannels.fileProgress, report);
+    }
+  },
   media: (...args: unknown[]) => ipcRenderer.invoke(serverChannels.media, ...args),
   ...(startup?.update && {
     update: {

@@ -1,3 +1,4 @@
+import { startupDesktop } from "../desktop";
 import { clipboardItems } from "../test/clipboard";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { Attachment } from "@whaleshark/protocol";
@@ -325,4 +326,135 @@ test("without picture clipboard support, Save picture downloads the original fil
   await user.click(save);
   expect(saved[0]).toMatchObject({ name: "map.png", blob: { type: "image/png", size: 3 } });
   expect(await saved[0]!.blob.text()).toBe("map");
+});
+
+test("an earlier ZIP chip saves its original bytes by ID and offers its filename", async () => {
+  const source = createAgentSource({
+    features: ["media"],
+    sessions: [session("a")],
+    timelines: {
+      a: [
+        userItem(1, "Read", { attachments: [{ ...file("archive", "file"), name: "lake.zip" }] }),
+        agentItem(2, "Done"),
+        userItem(3, "Next"),
+      ],
+    },
+  });
+  const read = vi.fn<SessionSource["readMedia"]>(async () =>
+    ok({ size: 3, version: "v", bytes: new Uint8Array([0, 255, 1]) }),
+  );
+  const { user } = renderApp({ source: Object.assign(source, { readMedia: read }) });
+  await openSession();
+  const chip = await screen.findByRole("group", { name: /lake.zip/ });
+  let download = "";
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    download = this.download;
+  });
+  const blob = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:zip");
+  fireEvent.contextMenu(chip);
+  expect(screen.queryByText("Copy path")).toBeNull();
+  await user.click(await screen.findByText("Copy filename"));
+  expect(await navigator.clipboard.readText()).toBe("lake.zip");
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.contextMenu(chip);
+  await user.click(await screen.findByText("Save as…"));
+  await screen.findByText("Download started for lake.zip");
+  expect(read.mock.calls[0]![0]).toEqual({ attachment: "archive" });
+  expect(download).toBe("lake.zip");
+  expect(new Uint8Array(await (blob.mock.calls[0]![0] as Blob).arrayBuffer())).toEqual(
+    new Uint8Array([0, 255, 1]),
+  );
+});
+
+test("a web image address copies without requesting the picture", async () => {
+  const address = "https://example.org/lake.png?size=2";
+  const { reply, user, readPicture } = await answer("![Lake](" + address + ")", async () =>
+    ok(url("x")),
+  );
+  const fetch = vi.spyOn(globalThis, "fetch");
+  const link = within(reply).getByRole("link", { name: "Lake" });
+  fireEvent.contextMenu(link);
+  await user.click(await screen.findByRole("menuitem", { name: "Copy web address" }));
+  expect(await navigator.clipboard.readText()).toBe(address);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(readPicture).not.toHaveBeenCalled();
+});
+
+test("copy file uses the original GIF attachment while copy picture writes pixels", async () => {
+  const source = createAgentSource({
+    features: ["media"],
+    sessions: [session("a")],
+    timelines: {
+      a: [
+        userItem(1, "Look", {
+          attachments: [{ ...file("animation"), name: "lake.gif", mediaType: "image/gif" }],
+        }),
+      ],
+    },
+  });
+  const { user } = renderApp({
+    source: Object.assign(source, { readPicture: async () => ok(url("pixels")) }),
+  });
+  const fileAction = vi.fn(async () => "done");
+  const previous = startupDesktop.fileAction;
+  startupDesktop.fileAction = fileAction;
+  onTestFinished(() => {
+    startupDesktop.fileAction = previous;
+  });
+  const { write } = clipboardItems();
+  await openSession();
+  const picture = await screen.findByRole("button", { name: "Open picture, lake.gif" });
+  await user.click(screen.getByRole("button", { name: "Copy picture" }));
+  expect(write).toHaveBeenCalledOnce();
+  fireEvent.contextMenu(picture);
+  await user.click(await screen.findByText("Copy file"));
+  await screen.findByText("Copied lake.gif");
+  expect(fileAction).toHaveBeenCalledWith(
+    "copy",
+    expect.any(String),
+    { name: "lake.gif", source: { attachment: "animation" } },
+    "local",
+    1,
+    expect.any(Function),
+  );
+  expect(write).toHaveBeenCalledOnce();
+});
+
+test("the actions button on an earlier recording saves the sent WAV", async () => {
+  const recording: Attachment = {
+    id: "old-voice",
+    name: "note.wav",
+    mediaType: "audio/wav",
+    kind: "audio",
+    durationMs: 500,
+    size: 64,
+  };
+  const source = createAgentSource({
+    features: ["media", "audio-attachments"],
+    sessions: [session("a")],
+    timelines: {
+      a: [userItem(1, "My note", { attachments: [recording] }), agentItem(2, "Heard it.")],
+    },
+  });
+  const { user } = renderApp({ source });
+  const previous = startupDesktop.fileAction;
+  const save = vi.fn(async () => "done");
+  startupDesktop.fileAction = save;
+  onTestFinished(() => {
+    startupDesktop.fileAction = previous;
+  });
+  await openSession();
+  await user.click(await screen.findByRole("button", { name: "File actions" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Save as…" }));
+  await screen.findByText("Saved note.wav");
+  expect(save).toHaveBeenCalledWith(
+    "save",
+    expect.any(String),
+    { source: { attachment: "old-voice" }, name: "note.wav" },
+    "local",
+    1,
+    expect.any(Function),
+  );
 });

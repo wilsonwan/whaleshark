@@ -1,4 +1,6 @@
 export const serverChannels = {
+  fileAction: "server:file-action",
+  fileProgress: "server:file-progress",
   media: "server:media",
   install: "server:install",
   /** Invoke: the page reads the current connection state. */

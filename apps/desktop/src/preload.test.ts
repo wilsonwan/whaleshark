@@ -565,3 +565,26 @@ test("the desktop gives the path of a dropped folder", async () => {
   const path = exposed.droppedPath as unknown as (file: File) => Promise<string>;
   expect(await path(new File([], "/code/Meadow"))).toBe("/code/Meadow");
 });
+
+test("file progress reaches only the initiating operation and stops with its answer", async () => {
+  const report = vi.fn();
+  const fileAction = exposed.fileAction as unknown as (...args: unknown[]) => Promise<unknown>;
+  const info = { name: "lake.gif", source: { attachment: "image" } };
+  const result = fileAction("copy", "one", info, "local", 4, report);
+  const forward = ipcRenderer.on.mock.calls.find(
+    ([channel]) => channel === serverChannels.fileProgress,
+  )![1] as (...args: unknown[]) => void;
+  forward({}, "other", 4, 12);
+  forward({}, "one", 6, 12);
+  expect(report.mock.calls).toEqual([[{ done: 6, total: 12 }]]);
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    serverChannels.fileAction,
+    "copy",
+    "one",
+    info,
+    "local",
+    4,
+  );
+  expect(await result).toBe("answer");
+  expect(ipcRenderer.off).toHaveBeenCalledWith(serverChannels.fileProgress, forward);
+});

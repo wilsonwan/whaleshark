@@ -6,6 +6,7 @@ export { Shown, useFileView } from "./Shown";
 export { FilesView } from "./FilesView";
 export {
   FilesProvider,
+  MoveToFiles,
   SessionFolder,
   useFiles,
   openFile,
