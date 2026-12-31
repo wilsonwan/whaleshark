@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test, vi, onTestFinished } from "vite-plus/test";
-import type { AgentAdapter, TitleOptions } from "../adapter.ts";
+import type { AgentAdapter, DictationWriterOptions, TitleOptions } from "../adapter.ts";
 import { claudeCodeAdapter } from "../claude-code.ts";
 import { fakeAdapterWith } from "../fake-agent.ts";
 import type { Call } from "../methods.ts";
@@ -784,7 +784,9 @@ test.each(["running", "waiting"])(
 test("one final correction across a pause with no list, five recordings", async () => {
   const first = "Keep this. Order four blue folders";
   const second = "no, I mean six blue folders";
-  const cleanUp = vi.fn(async (_options: TitleOptions) => "Keep this. Order six blue folders.");
+  const cleanUp = vi.fn(
+    async (_options: DictationWriterOptions) => "Keep this. Order six blue folders.",
+  );
   const made = world(
     { ...testAdapter().adapter, cleanUp },
     Array.from({ length: 5 }, () => [first, second]).flat(),
@@ -814,7 +816,7 @@ test("one final correction across a pause with no list, five recordings", async 
     expect(r.revisions()).toEqual([]);
     expect(cleanUp.mock.calls[i]?.[0]).toMatchObject({
       text: first + " " + second,
-      instructions: expect.stringContaining("Keep sentences."),
+      cleanUpInstructions: expect.stringContaining("Keep sentences."),
     });
   }
   expect(client.events("dictation.cleaning")).toHaveLength(5);
@@ -824,16 +826,16 @@ test.each(["skip", "timeout", "failure", "protected", "custom"])(
   "final clean-up keeps originals and ignores late results on %s",
   async (action) => {
     const gate = heldAnswer();
-    const made = world({ ...testAdapter().adapter, cleanUp: () => gate.promise }, [
-      "Do not send four try again six",
-    ]);
+    const cleanUp = vi.fn(() => gate.promise);
+    const made = world({ ...testAdapter().adapter, cleanUp }, ["Do not send four try again six"]);
     made.configure();
     const client = made.connect(["dictation-corrections"]);
     client.call("dictation.configure", { correctionPhrase: "try again" });
     const r = begin(client, undefined, "test", { finalCleanUp: true });
     r.send(speech(500));
     r.finish();
-    await until(() => expect(client.events("dictation.cleaning")).toHaveLength(1));
+    await until(() => expect(cleanUp).toHaveBeenCalledTimes(1));
+    expect(client.events("dictation.cleaning")).toHaveLength(1);
     const params = { dictation: r.id };
     expect(
       made.connect(["dictation-corrections"]).call("dictation.skipCleanUp", params).error,

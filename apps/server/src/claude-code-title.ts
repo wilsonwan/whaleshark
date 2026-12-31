@@ -2,7 +2,7 @@ import { UserMessages } from "./claude-code-input.ts";
 import { claudeCodeModels } from "./claude-code-models.ts";
 import { titleModelChoice } from "./title-model.ts";
 import { query, type EffortLevel } from "@anthropic-ai/claude-agent-sdk";
-import type { GitTextOptions, TitleOptions } from "./adapter.ts";
+import type { DictationWriterOptions, GitTextOptions, TitleOptions } from "./adapter.ts";
 import type { ClaudeCodeProgram } from "./claude-code.ts";
 import { isolatedClaudeProcess } from "./claude-code-process.ts";
 import { shortTextPrompt, titlePrompt, withAdded } from "./session-title.ts";
@@ -82,10 +82,10 @@ export function claudeCodeBranchName(
 
 export function claudeCodeCleanUp(
   program: ClaudeCodeProgram,
-  request: TitleOptions,
+  request: DictationWriterOptions,
   clock?: SessionClock,
 ) {
-  return shortText(program, request, request.instructions ?? cleanUpInstructions, clock);
+  return shortText(program, request, request.cleanUpInstructions ?? cleanUpInstructions, clock);
 }
 
 export function claudeCodePullRequest(

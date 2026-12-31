@@ -45,7 +45,8 @@ function operationOf(
     }
     case "cleanUp": {
       const write = adapter.cleanUp?.bind(adapter);
-      return write && ((options) => write(instructions ? { ...options, instructions } : options));
+      if (!write || !instructions) return write;
+      return (options) => write({ ...options, cleanUpInstructions: instructions });
     }
     case "branchName": {
       const write = adapter.branchName?.bind(adapter);
