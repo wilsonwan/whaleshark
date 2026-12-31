@@ -636,6 +636,11 @@ class UsageScreenTest : ShellFixture() {
         var result = allowance()
         val fake = usage {
             features += CUSTOM_LIMITS
+            val now = System.currentTimeMillis()
+            val window = usage.window("five", "5h", 18_000_000, 40.0, 1_800_000, from = now)
+            usage.limits = buildJsonObject {
+                putJsonArray("agents") { add(usage.agentLimits("claudecode", "max", window)) }
+            }
             answers("usage.customLimits") { result }
         }
         val held = fake.hold("usage.customLimits")
