@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.material3.OutlinedSecureTextField
@@ -13,6 +14,7 @@ import androidx.compose.ui.semantics.editableText
 import androidx.compose.ui.semantics.password
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 
 internal fun passwordDots(length: Int) = "•".repeat(length)
@@ -31,6 +33,7 @@ internal fun PasswordField(
     visible: Boolean = false,
     isError: Boolean = false,
     inputTransformation: InputTransformation? = null,
+    onDone: KeyboardActionHandler? = null,
 ) =
     OutlinedSecureTextField(
         state = state,
@@ -46,5 +49,10 @@ internal fun PasswordField(
         textObfuscationMode =
             if (visible) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
         keyboardOptions =
-            KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+            KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                autoCorrectEnabled = false,
+                imeAction = if (onDone == null) ImeAction.Unspecified else ImeAction.Done,
+            ),
+        onKeyboardAction = onDone,
     )

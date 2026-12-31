@@ -251,11 +251,15 @@ class FilesScreenTest : ShellFixture() {
         tag("pdf-save").assertIsEnabled()
         val password = tag("pdf-password")
         assertTrue(password.fetchSemanticsNode().config.contains(SemanticsProperties.Password))
-        password.performTextInput("wrong-secret")
+        val wrong = "wrong-secret"
+        password.performTextInput(wrong)
+        val field = password.fetchSemanticsNode().config
+        assertEquals("•".repeat(wrong.length), field[SemanticsProperties.EditableText].text)
         password.performImeAction()
         repeat(3) { settle() }
         compose.onNodeWithText("Incorrect password. Try again.").assertExists()
         password.assertIsFocused()
+        assertEquals("", password.fetchSemanticsNode().config[SemanticsProperties.InputText].text)
         password.performTextInput("right-secret")
         tap("pdf-unlock")
         repeat(3) { settle() }

@@ -911,15 +911,17 @@ describe("on several computers", () => {
 
   test("the folder menu waits for an automatic reset before accepting another icon", async () => {
     const { user, office, laptop } = await open(customIcons, customIcons, { icon: "" });
-    const actions = screen.getByRole("button", { name: "Actions for atlas" });
+    const actions = screen.getByRole<HTMLButtonElement>("button", { name: "Actions for atlas" });
     await user.click(actions);
     await user.click(await screen.findByRole("menuitem", { name: "Use automatic icon" }));
-    await user.click(actions);
-    expect(screen.queryByRole("menuitem", { name: "Change icon…" })).toBeNull();
     for (const computer of [office, laptop]) {
+      expect(actions.disabled).toBe(true);
+      await user.click(actions);
+      expect(screen.queryByRole("menuitem", { name: "Change icon…" })).toBeNull();
       expect(asked(computer, "projects.setChoices")).toHaveLength(1);
       await act(async () => computer.replyTo("projects.setChoices", result({})));
     }
+    await waitFor(() => expect(actions.disabled).toBe(false));
     await user.click(actions);
     expect(await screen.findByRole("menuitem", { name: "Change icon…" })).toBeTruthy();
   });

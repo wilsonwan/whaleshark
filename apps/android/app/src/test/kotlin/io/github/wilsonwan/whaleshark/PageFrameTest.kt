@@ -229,6 +229,20 @@ class PageFrameTest {
     }
 
     @Test
+    fun thePdfReaderCanOpenEveryBundledCharacterMapByItsExactName() {
+        val assets = activity.assets
+        val maps = assets.list("pdf").orEmpty().filter { it.endsWith(".bcmap") }
+        assertTrue(maps.isNotEmpty())
+        for (name in maps) {
+            val expected = assets.open("pdf/$name").use { it.readBytes() }
+            val actual = checkNotNull(assets.openPdfAsset(name)).use { it.readBytes() }
+            assertArrayEquals(name, expected, actual)
+        }
+        assertNull(assets.openPdfAsset("other.bcmap"))
+        assertNull(assets.openPdfAsset("../guides.json"))
+    }
+
+    @Test
     fun thePdfReaderLoadsOnlyItsBundledPageAndModulesAndAllowsPinchZoom() {
         PageCalls.finishes = false
         val reader = PdfReading { _, _, _ -> error("No document yet") }

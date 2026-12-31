@@ -4,12 +4,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,8 +15,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.MEDIA
@@ -266,18 +261,11 @@ private fun PdfPassword(retry: Boolean, submit: (String) -> Unit) {
     ) {
         Text("This PDF needs a password. It stays on this phone.")
         if (retry) Text("Incorrect password. Try again.")
-        OutlinedSecureTextField(
+        PasswordField(
             state,
+            "Password",
             Modifier.focusRequester(focus).testTag("pdf-password"),
-            label = { Text("Password") },
-            textObfuscationMode = TextObfuscationMode.Hidden,
-            keyboardOptions =
-                KeyboardOptions(
-                    keyboardType = KeyboardType.Password,
-                    imeAction = ImeAction.Done,
-                    autoCorrectEnabled = false,
-                ),
-            onKeyboardAction = { unlock() },
+            onDone = { unlock() },
         )
         Action("Unlock", "pdf-unlock", onClick = ::unlock)
     }
