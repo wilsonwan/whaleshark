@@ -5,6 +5,7 @@ import { serialize } from "node:v8";
 import { describeExit } from "../agent-process.ts";
 import { osReason } from "../exit.ts";
 import { quote } from "../log.ts";
+import { programs, type Programs } from "../program.ts";
 import { programBeside } from "../paths.ts";
 import { systemSessionClock, type SessionClock } from "../timeline.ts";
 import {
@@ -49,6 +50,7 @@ const samplesPerMs = 16;
 export type EngineProgram = { backend: "real" } | { backend: "fake"; script: FakeScript };
 
 export interface ChildEngineOptions {
+  system?: Programs;
   /** Called each time a child is started, so that the program can differ from one start to the next. */
   program: () => EngineProgram;
   clock?: SessionClock;
@@ -229,6 +231,7 @@ export class ChildEngine implements SpeechEngine {
     const program = this.#options.program();
     const args = program.backend === "real" ? ["real"] : ["fake", JSON.stringify(program.script)];
     const child = fork(engineProgramPath, args, {
+      ...((this.#options.system ?? programs).windows && { windowsHide: true }),
       serialization: "advanced",
       stdio: ["ignore", "pipe", "pipe", "ipc"],
       execArgv: [],

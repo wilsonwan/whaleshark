@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { killGraceMs, killProcessGroup } from "./agent-process.ts";
+import { programs } from "./program.ts";
 import { limitsExchange, type LimitsExchange } from "./limits-exchange.ts";
 
 const maxStdout = 256 * 1024;
@@ -30,16 +31,20 @@ export async function limitsCommand(
   environment: (folder: string) => NodeJS.ProcessEnv,
   stderrEncoding: "utf-8" | "bytes",
   exchange?: LimitsExchange,
+  system = programs,
 ) {
   signal.throwIfAborted();
   const folder = await mkdtemp(join(tmpdir(), prefix));
   try {
     signal.throwIfAborted();
-    const child = spawn(command, args, {
+    const env = environment(folder);
+    const start = system.start(command, args, env);
+    const child = spawn(start.command, start.args, {
       cwd: folder,
       detached: true,
       stdio: [exchange ? "pipe" : "ignore", "pipe", "pipe"],
-      env: environment(folder),
+      env,
+      ...start.options,
     });
     const chunks: Buffer[] = [];
     let stdout = 0;

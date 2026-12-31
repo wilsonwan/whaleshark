@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import type { AgentEnvironment } from "./agent-environment.ts";
+import { programs, type Programs } from "./program.ts";
 import { killProcessGroup } from "./agent-process.ts";
 import type { SessionClock } from "./timeline.ts";
 
@@ -42,6 +43,7 @@ export function formatVersion(version: Version): string {
 }
 
 export interface ProgramRunOptions {
+  system?: Programs;
   command: string;
   args: readonly string[];
   env: AgentEnvironment;
@@ -59,7 +61,7 @@ export interface ProgramOutput {
 }
 
 /**
- * Runs the program without a shell and gives its exit code and stdout. It gives undefined when
+ * Runs the program and gives its exit code and stdout. It gives undefined when
  * the program cannot be started, or does not finish in time or before the signal is aborted, in
  * which case its process group gets `SIGKILL`. It never rejects.
  */
@@ -115,10 +117,12 @@ function run(
     }
     signal?.addEventListener("abort", end, { once: true });
     try {
-      child = spawn(options.command, options.args, {
+      const start = (options.system ?? programs).start(options.command, options.args, options.env);
+      child = spawn(start.command, start.args, {
         cwd: options.cwd,
         env: options.env,
         detached: true,
+        ...start.options,
         shell: false,
         stdio: [
           "ignore",

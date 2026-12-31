@@ -1,6 +1,7 @@
 import { fork, type ChildProcess } from "node:child_process";
 import type { EngineState } from "@whaleshark/protocol";
 import { messageText } from "../dictation/message-text.ts";
+import { programs, type Programs } from "../program.ts";
 import { programBeside } from "../paths.ts";
 import type { FakeVoiceScript } from "./fake-voice.ts";
 import type { VoicePaths } from "./voice-backend.ts";
@@ -26,6 +27,7 @@ type Reply =
   | { id: number; ok: false; message: string };
 
 export interface VoiceEngineOptions {
+  system?: Programs;
   program: () => VoiceProgram;
   log: (line: string) => void;
   onState: (state: EngineState) => void;
@@ -150,6 +152,7 @@ export class VoiceEngine {
     const args = program.backend === "real" ? ["real"] : ["fake", JSON.stringify(program.script)];
     this.#options.onState({ state: "starting" });
     const child = fork(voiceProgramPath, args, {
+      ...((this.#options.system ?? programs).windows && { windowsHide: true }),
       serialization: "advanced",
       stdio: ["ignore", "ignore", "pipe", "ipc"],
       execArgv: [],
