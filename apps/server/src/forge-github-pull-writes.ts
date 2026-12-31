@@ -1,3 +1,4 @@
+import { setTimeout as wait } from "node:timers/promises";
 import {
   previewStack,
   executeStack,
@@ -493,10 +494,15 @@ export abstract class GitHubPullWrites extends GitHubWrites {
     );
   }
 
-  #stack(repo: ForgeRepository, request: ForgeWriteRequest): StackRemote {
+  #stack(repo: ForgeRepository, initial: ForgeWriteRequest): StackRemote {
+    let request = initial;
     return {
       repo,
-      login: request.login,
+      login: initial.login,
+      beginStep: () => {
+        request = this.runner.stackStep(initial);
+      },
+      wait: () => wait(1000, undefined, { signal: request.signal }),
       read: (number, cursor) =>
         this.runner.api(request, "stackPath", "graphql", (json) => json, {
           query: stackQuery,

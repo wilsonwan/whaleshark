@@ -1222,6 +1222,7 @@ test("stack calls are negotiated and a lost write reply is uncertain", async () 
   );
   expect(source.stackMerge).toBe(true);
   const preview = source.previewStackMerge(pull);
+  expect(fake.requests.at(-1)?.options?.timeoutMs).toBe(45_000);
   const plan = methods["forge.previewStackMerge"].result.parse({
     method: "merge",
     layers: [
@@ -1232,6 +1233,7 @@ test("stack calls are negotiated and a lost write reply is uncertain", async () 
   fake.replyTo("forge.previewStackMerge", result(plan));
   expect(await preview).toEqual(ok(plan));
   const pending = source.mergeStack({ ...pull, ...plan });
+  expect(fake.requests.at(-1)?.options?.timeoutMs).toBe(600_000);
   expect(fake.requests.at(-1)?.params).toEqual({ ...pull, ...plan, target });
   fake.replyTo("forge.mergeStack", { outcome: "failure", reason: "connection_lost" });
   expect(await pending).toMatchObject({ failure: { code: "uncertain" } });

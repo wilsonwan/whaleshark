@@ -333,6 +333,7 @@ const counts = z.object({ subIssues: issueSummary.shape.subIssues.unwrap() });
 const accepted = z.object({ run: forgeRunSummarySchema });
 
 const headCommit = pullRequestSchema.shape.headCommit;
+export const stackMergeTimeoutMs = 600_000;
 const stackAction = z.enum(["merge", "retarget"]);
 export const stackLayer = pullRequestSchema
   .pick({

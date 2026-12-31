@@ -41,6 +41,8 @@ type Plan = Result<"forge.previewStackMerge">;
 export interface StackRemote {
   repo: ForgeRepository;
   login: string;
+  beginStep: () => void;
+  wait: () => Promise<void>;
   read: (number: number, cursor: string | null) => Promise<unknown>;
   destination: (branch: string) => Promise<unknown>;
   merge: (layer: StackLayer, base: string) => Promise<void>;
@@ -225,10 +227,61 @@ function actionable(current: Node) {
   if (commit.oid !== current.headRefOid) stop("The head commit changed.");
   if (commit.statusCheckRollup !== null && record(commit.statusCheckRollup).state !== "SUCCESS")
     stop("Checks are failing or still running.");
+  if (current.mergeStateStatus === "UNKNOWN") return false;
   if (current.mergeStateStatus !== "CLEAN" && current.mergeStateStatus !== "HAS_HOOKS")
     stop(
       "GitHub has not cleared this pull request to merge. Check branch rules, reviews and checks.",
     );
+  return true;
+}
+
+async function checkedLayer(
+  remote: StackRemote,
+  n: number,
+  layers: StackLayer[],
+  at: number,
+  action: StackStep["action"],
+) {
+  const row = layers[at]!;
+  const base = layers[0]!.base;
+  for (let polls = 0; ; polls++) {
+    const state = await snapshot(remote, row.number);
+    if (at === 0) {
+      const live = await plan(remote, {
+        ...state,
+        selected:
+          state.all.find((row) => row.number === n) ??
+          stop("The selected pull request is no longer open."),
+      });
+      if (
+        live.layers.length !== layers.length ||
+        !live.layers.every((entry, i) => same(entry, layers[i]!))
+      )
+        stop("The stack changed. Open a new preview.");
+    }
+    const actual = layer(state.current, row.action);
+    if (
+      (state.main !== base && !!state.parent(base)) ||
+      !same({ ...row, base: actual.base }, actual) ||
+      (actual.base !== base && (action === "merge" || actual.base !== row.base))
+    )
+      stop("The pull request head, base or title changed. Refresh the stack.");
+    const next = state.child(actual);
+    const expected = layers[at + 1];
+    if (
+      row.action === "merge" &&
+      (expected ? !next || !same(layer(next, expected.action), expected) : !!next)
+    )
+      stop("The next pull request changed. Refresh the stack.");
+    if (state.current.isInMergeQueue !== false || state.current.autoMergeRequest !== null)
+      stop("The pull request is queued, set to merge automatically or its status is unknown.");
+    if (action !== "merge" || actionable(state.current)) return actual;
+    if (polls === 5)
+      stop(
+        "GitHub is still calculating whether this pull request can merge. Refresh before trying again.",
+      );
+    await remote.wait();
+  }
 }
 
 export async function executeStack(remote: StackRemote, n: number, confirmed: Plan) {
@@ -240,43 +293,14 @@ export async function executeStack(remote: StackRemote, n: number, confirmed: Pl
     if (row.action === "merge")
       steps.push({ number: row.number, action: "merge", status: "skipped" });
   }
-  for (const [index, step] of steps.entries()) {
+  for (const step of steps) {
     let verifying = false;
     try {
       const at = layers.findIndex((row) => row.number === step.number);
       const row = layers[at]!;
-      const state = await snapshot(remote, row.number);
-      if (index === 0) {
-        const live = await plan(remote, {
-          ...state,
-          selected:
-            state.all.find((row) => row.number === n) ??
-            stop("The selected pull request is no longer open."),
-        });
-        if (
-          live.layers.length !== layers.length ||
-          !live.layers.every((entry, i) => same(entry, layers[i]!))
-        )
-          stop("The stack changed. Open a new preview.");
-      }
-      const actual = layer(state.current, row.action);
-      if (
-        (state.main !== base && !!state.parent(base)) ||
-        !same({ ...row, base: actual.base }, actual) ||
-        (actual.base !== base && (step.action === "merge" || actual.base !== row.base))
-      )
-        stop("The pull request head, base or title changed. Refresh the stack.");
-      const next = state.child(actual);
-      const expected = layers[at + 1];
-      if (
-        row.action === "merge" &&
-        (expected ? !next || !same(layer(next, expected.action), expected) : !!next)
-      )
-        stop("The next pull request changed. Refresh the stack.");
-      if (state.current.isInMergeQueue !== false || state.current.autoMergeRequest !== null)
-        stop("The pull request is queued, set to merge automatically or its status is unknown.");
+      remote.beginStep();
+      const actual = await checkedLayer(remote, n, layers, at, step.action);
       if (step.action === "merge") {
-        actionable(state.current);
         await remote.merge(row, base);
       } else if (actual.base !== base) {
         await remote.retarget(row, base);

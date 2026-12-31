@@ -3,6 +3,7 @@ import {
   forgeCheckRunFeature,
   forgeRevertFeature,
   forgeStackMergeFeature,
+  stackMergeTimeoutMs,
   forgeSinceLookFeature,
   methods,
   errorCode,
@@ -30,9 +31,11 @@ export function createForgeServerSource(
     )
       return failed("Update the server to merge a stack.", errorCode.unsupported);
     const timeoutMs =
-      method === "forge.log" || method === "forge.logEnd" || method === "forge.logSearch"
-        ? 135000
-        : 45000;
+      method === "forge.mergeStack"
+        ? stackMergeTimeoutMs
+        : method === "forge.log" || method === "forge.logEnd" || method === "forge.logSearch"
+          ? 135000
+          : 45000;
     if (writing && !methods[method].params.safeParse(params).success)
       return failed("The request is invalid.", errorCode.invalidParams);
     const reply = await server.request(method, params, { timeoutMs });

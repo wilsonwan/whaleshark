@@ -1,5 +1,6 @@
 import { vi, expect, test } from "vite-plus/test";
 import { GitHub } from "./forge-github.ts";
+import { repo } from "./forge-read-test-support.ts";
 import { TestClock } from "./test-sessions.ts";
 import { executeStack, previewStack, type StackRemote } from "./forge-github-stack-merge.ts";
 import { GhRunner, UncertainChange } from "./forge-run.ts";
@@ -33,6 +34,8 @@ function example() {
   const remote: StackRemote = {
     repo: { owner: "demo", name: "app", host: "github.com" },
     login: "river",
+    beginStep: vi.fn(),
+    wait: vi.fn(() => Promise.resolve()),
     async destination(branch) {
       return {
         data: {
@@ -294,4 +297,112 @@ test("a lost merge response leaves the next base alone until a fresh read", asyn
   expect(steps.slice(1).every((step) => step.status === "skipped")).toBe(true);
   expect(writes).toEqual(["merge 1"]);
   expect(b.baseRefName).toBe("a");
+});
+
+test("unknown mergeability at the start and after changing the base only repeats reads", async () => {
+  const { remote, a, b, writes, preview } = example();
+  const plan = await preview();
+  a.mergeStateStatus = b.mergeStateStatus = "UNKNOWN";
+  const waiting: string[][] = [];
+  remote.wait = async () => {
+    waiting.push([...writes]);
+    (writes.length ? b : a).mergeStateStatus = "CLEAN";
+  };
+  const { steps } = await executeStack(remote, 2, plan);
+  expect(steps.map((step) => step.status)).toEqual(["done", "done", "done", "done"]);
+  expect(waiting).toEqual([[], ["merge 1 main", "base 2 main"]]);
+  expect(writes).toEqual(["merge 1 main", "base 2 main", "merge 2 main", "base 3 main"]);
+});
+
+test("a push while mergeability is unknown invalidates the confirmation", async () => {
+  const { remote, a, writes, preview } = example();
+  a.mergeStateStatus = "UNKNOWN";
+  remote.wait = async () => {
+    a.mergeStateStatus = "CLEAN";
+    a.headRefOid = "f".repeat(40);
+  };
+  const { steps } = await executeStack(remote, 2, await preview());
+  expect(steps[0]?.message).toContain("stack changed");
+  expect(writes).toEqual([]);
+});
+
+test("persistent unknown mergeability stops after a bounded wait with no mutation", async () => {
+  const { remote, a, writes, preview } = example();
+  a.mergeStateStatus = "UNKNOWN";
+  const { steps } = await executeStack(remote, 2, await preview());
+  expect(remote.wait).toHaveBeenCalledTimes(5);
+  expect(steps[0]).toMatchObject({
+    status: "failed",
+    message: expect.stringContaining("still calculating"),
+  });
+  expect(writes).toEqual([]);
+});
+
+test("nine merges and a final base change get separate deadlines across 54 calls", async () => {
+  const { remote, rows, writes } = example();
+  for (let i = 4; i <= 10; i++) rows.push(pull(i, rows.at(-1)!.headRefName, "branch" + i));
+  const plan = await previewStack(remote, 9);
+  const clock = new TestClock();
+  const options = { clock, log: vi.fn(), environment: async () => ({}) };
+  const forge = new GitHub(options);
+  const deadlines = new GhRunner(options);
+  const request = {
+    login: remote.login,
+    startedAt: clock.now(),
+    signal: new AbortController().signal,
+  };
+  clock.advance(2000);
+  const starts = new Map<number, number>();
+  const runner = vi
+    .spyOn(GhRunner.prototype, "api")
+    .mockImplementation(async (step, operation, _endpoint, parse) => {
+      return deadlines.withinDeadline(step, async () => {
+        starts.set(step.startedAt, (starts.get(step.startedAt) ?? 0) + 1);
+        clock.advance(700);
+        const first = rows[0]!;
+        if (operation === "stackPath") return parse(await remote.read(first.number, null));
+        if (operation === "pullTarget") {
+          const issueOrPullRequest = {
+            ...first,
+            __typename: "PullRequest",
+            id: "PR_" + first.number,
+          };
+          return parse(repo({ nameWithOwner: "demo/app", issueOrPullRequest }).json);
+        }
+        const row = plan.layers[first.number - 1]!;
+        if (operation === "merge") {
+          await remote.merge(row, "main");
+          return parse({ merged: true, sha: first.headRefOid });
+        }
+        if (operation === "retarget") {
+          await remote.retarget(row, "main");
+          return parse({
+            number: first.number,
+            state: "open",
+            base: { ref: "main", repo: { full_name: "demo/app" } },
+            head: { ref: first.headRefName, sha: first.headRefOid },
+          });
+        }
+        throw new Error("Unexpected operation");
+      });
+    });
+  try {
+    const { steps } = await forge.mergeStack(remote.repo, 9, plan, request);
+    expect(steps.filter((step) => step.status !== "done")).toEqual([]);
+    expect([...starts.values()]).toEqual(Array<number>(18).fill(3));
+    expect(writes).toHaveLength(18);
+    expect(rows.map((row) => [row.number, row.baseRefName])).toEqual([[10, "main"]]);
+  } finally {
+    runner.mockRestore();
+  }
+});
+
+test("a new step needs its full deadline and time to return the report", () => {
+  const clock = new TestClock();
+  const runner = new GhRunner({ clock, log: vi.fn(), environment: async () => ({}) });
+  const request = { login: "river", startedAt: clock.now(), signal: new AbortController().signal };
+  clock.advance(555_000);
+  expect(runner.stackStep(request)).toEqual({ ...request, startedAt: clock.now() });
+  clock.advance(1);
+  expect(() => runner.stackStep(request)).toThrow("time to start another step");
 });

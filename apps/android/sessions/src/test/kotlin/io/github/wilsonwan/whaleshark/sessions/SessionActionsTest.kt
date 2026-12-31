@@ -12,8 +12,11 @@ import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
 import io.github.wilsonwan.whaleshark.protocol.Delivery
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
+import io.github.wilsonwan.whaleshark.protocol.ForgeDestination
+import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Phones
+import io.github.wilsonwan.whaleshark.protocol.PullWrites
 import io.github.wilsonwan.whaleshark.protocol.Question
 import io.github.wilsonwan.whaleshark.protocol.QuestionAnswer
 import io.github.wilsonwan.whaleshark.protocol.QuestionOption
@@ -21,6 +24,7 @@ import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.protocol.matches
+import io.github.wilsonwan.whaleshark.protocol.mergeStack
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -625,6 +629,26 @@ class SessionActionsTest {
             testActions(machine).start("p", "fake", "hello", mode = null) as StartResult.Started
         assertNull(result.sendFailure)
         assertFalse("mode" in machine.calls("sessions.start").single())
+    }
+
+    @Test
+    fun stackWriteWaitsForTheReportBeyondTheOrdinaryWriteTimeout() = runTest {
+        val machine = fake()
+        val source = machine.state.value as MachineState.Connected
+        val actions = testActions(machine)
+        val destination = ForgeDestination("p", ForgeRepository("github", "o", "r"), "me")
+        val plan = PullWrites.previewStackMerge.result(machine.forge.example("previewStackMerge"))
+        val call = destination.mergeStack(plan.selected, plan)
+        val report = machine.forge.example("mergeStack")
+        machine.answers(call.method.name) { report }
+        val gate = machine.stall(call.method.name)
+        val result = async { actions.write(source) { forgeWrite(call) } }
+        settle()
+        testScheduler.advanceTimeBy(590_000)
+        assertFalse(result.isCompleted)
+        gate.complete(Unit)
+        assertEquals(SessionResult.Success(call.method.result(report)), result.await())
+        assertEquals(1, machine.calls(call.method.name).size)
     }
 
     @Test
