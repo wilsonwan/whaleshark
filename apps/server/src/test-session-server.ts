@@ -1,4 +1,5 @@
 import { payloadBytes, missedPing, replyProgress, startCountingPayload } from "./test-load.ts";
+import { ChildProcess } from "node:child_process";
 import { statSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -467,8 +468,9 @@ export async function waitForUpdate<T>(
 }
 
 function retainedBytes(server: ServerProcess): Promise<number> {
-  if (!("send" in server.child)) throw new Error("Measuring memory needs an IPC channel");
-  const child = server.child;
+  if (!(server.child instanceof ChildProcess))
+    throw new Error("Measuring memory needs an IPC channel");
+  const child: ChildProcess = server.child;
   return new Promise((resolve, reject) => {
     function disconnect() {
       child.off("message", measured);

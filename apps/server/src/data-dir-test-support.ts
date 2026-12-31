@@ -19,7 +19,7 @@ export async function refused(path: string, system: DataDirSystem, reason: RegEx
   await expect(result).rejects.toMatchObject({
     name: "ExitError",
     exitCode: exitCode.unusable,
-    message: expect.stringContaining(path),
   });
+  await expect(result).rejects.toThrow(path);
   await expect(result).rejects.toThrow(reason);
 }

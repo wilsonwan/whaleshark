@@ -44,7 +44,7 @@ import { serverArgs, socketPathFor } from "./paths.ts";
 import { acquireLock } from "./lock.ts";
 import { prepareDataDir } from "./data-dir.ts";
 import { programs, type Programs } from "./program.ts";
-import { startTree } from "./program-tree.ts";
+import { startTree, type ProgramTree } from "./program-tree.ts";
 import { WindowsChild } from "./windows-child.ts";
 import { endProcessesWith, trackProcess } from "./test-processes.ts";
 import { noteServer } from "./test-record.ts";
@@ -189,7 +189,7 @@ export function removeIsolatedEnvironment(): void {
   }
 }
 
-type TestChild = ChildProcess | (WindowsChild & Pick<ChildProcess, "kill">);
+type TestChild = ProgramTree["child"] & Pick<ChildProcess, "kill">;
 
 export interface ServerProcess {
   child: TestChild;
