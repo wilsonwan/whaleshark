@@ -114,7 +114,7 @@ export class ScriptScope {
       "MemorySwapMax=0",
       "-p",
       "RuntimeMaxSec=90",
-      ...launcherShell(starter.env.PATH),
+      ...launcherShell(starter.env),
       "-c",
       reporterScript(added, env.INVOCATION_ID !== undefined),
       shell,
@@ -193,8 +193,8 @@ export class ScriptScope {
  * Bash is preferred because Debian's `sh` drops the variables whose names it cannot use, such as
  * exported functions. `-p` keeps bash from reading `BASH_ENV`, which is for the script.
  */
-export function launcherShell(path: string | undefined): [string, ...string[]] {
-  const bash = findProgram("bash", path);
+export function launcherShell(env: NodeJS.ProcessEnv): [string, ...string[]] {
+  const bash = findProgram("bash", env);
   return bash === undefined ? ["/bin/sh"] : [bash, "--norc", "-p"];
 }
 

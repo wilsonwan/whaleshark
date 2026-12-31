@@ -3,7 +3,7 @@ import { isUtf8 } from "node:buffer";
 import { spawn } from "node:child_process";
 import type { AgentEnvironment, EnvironmentReader } from "./agent-environment.ts";
 import { killProcessGroup } from "./agent-process.ts";
-import { findProgram, pathFolders } from "./agent-program.ts";
+import { findOnPath } from "./agent-program.ts";
 import { compareVersions, formatVersion, parseVersion, type Version } from "./agent-versions.ts";
 import { ForgeSlots } from "./forge-slots.ts";
 import {
@@ -480,7 +480,7 @@ export class GhRunner {
   async #program(env: AgentEnvironment, signal: AbortSignal, folders: string[]) {
     const { clock, tool } = this.#options;
     const result = await this.#version.get(clock, signal, async (shared) => {
-      const command = findProgram("gh", [...pathFolders(env.PATH), ...(tool ? [tool.folder] : [])]);
+      const command = findOnPath("gh", env, tool ? [tool.folder] : []);
       if (!command)
         return tool?.available
           ? new GitHubToolNeeded()

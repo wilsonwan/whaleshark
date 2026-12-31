@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type { AgentCheck, AdapterOpenOptions, CheckOptions } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
-import { findProgram, pathFolders } from "./agent-program.ts";
+import { findOnPath } from "./agent-program.ts";
 import {
   compareVersions,
   formatVersion,
@@ -25,8 +25,7 @@ function home(env: AgentEnvironment) {
 }
 
 export function installedPi(env: AgentEnvironment): PiProgram | undefined {
-  const command = findProgram("pi", [
-    ...pathFolders(env.PATH),
+  const command = findOnPath("pi", env, [
     join(home(env), ".local/bin"),
     join(home(env), ".pi/agent/bin"),
   ]);

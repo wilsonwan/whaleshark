@@ -32,7 +32,7 @@ import type {
 } from "./adapter.ts";
 import { letsThrough, prepareCopy, OnlyToolsError } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
-import { findProgram, pathFolders } from "./agent-program.ts";
+import { findOnPath } from "./agent-program.ts";
 import {
   checkFolder,
   startAgentProcess,
@@ -143,10 +143,7 @@ const unconfirmed = "Codex did not confirm the change of permissions.";
 const maxTurnIdLength = 256;
 
 export function installedCodex(env: AgentEnvironment): CodexProgram | undefined {
-  const command = findProgram("codex", [
-    ...pathFolders(env.PATH),
-    join(homeFolder(env), ".local", "bin"),
-  ]);
+  const command = findOnPath("codex", env, [join(homeFolder(env), ".local", "bin")]);
   return command === undefined ? undefined : { command, args: [] };
 }
 

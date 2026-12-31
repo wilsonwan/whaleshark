@@ -42,7 +42,7 @@ import type {
 } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { checkFolder, type ProcessExit } from "./agent-process.ts";
-import { findProgram, pathFolders } from "./agent-program.ts";
+import { findOnPath } from "./agent-program.ts";
 import {
   compareVersions,
   formatVersion,
@@ -68,8 +68,7 @@ function home(env: AgentEnvironment): string {
 
 export function installedOpenCode(env: AgentEnvironment): OpenCodeProgram | undefined {
   const folder = home(env);
-  const command = findProgram("opencode", [
-    ...pathFolders(env.PATH),
+  const command = findOnPath("opencode", env, [
     join(folder, ".local", "bin"),
     join(folder, ".opencode", "bin"),
   ]);

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { delimiter } from "node:path";
 import { homedir, userInfo } from "node:os";
 import { describeExit, killProcessGroup } from "./agent-process.ts";
+import { programs as systemPrograms } from "./program.ts";
 import { phoneVariable } from "./attach.ts";
 import { agentVariable } from "./agent-programs.ts";
 import { terminalLaunchVariable, terminalVariable } from "./terminals/host-protocol.ts";
@@ -206,9 +207,9 @@ export class AgentEnvironments {
   async get(): Promise<AgentEnvironment> {
     const environment = await this.#current();
     const { programs } = this.#options;
-    const { PATH } = environment;
+    const PATH = systemPrograms.variable(environment, "PATH");
     if (!programs || !PATH || PATH.split(delimiter).includes(programs)) return environment;
-    return { ...environment, PATH: PATH + delimiter + programs };
+    return systemPrograms.environment(environment, { PATH: PATH + delimiter + programs });
   }
 
   #current(): Promise<AgentEnvironment> {

@@ -1,6 +1,5 @@
-import { accessSync, constants } from "node:fs";
 import { createHash } from "node:crypto";
-import { delimiter, join } from "node:path";
+import { programs } from "../program.ts";
 import { programBeside } from "../paths.ts";
 
 export const hostEntryPath = programBeside(import.meta.url, "host-main");
@@ -41,7 +40,9 @@ export function unitStarter(context: ServiceManagerContext): string | undefined 
   if (!context.serviceManager || env[hostModeVariable] === "detached" || !env.INVOCATION_ID) {
     return undefined;
   }
-  return (context.findProgram ?? findProgram)("systemd-run", env.PATH);
+  return context.findProgram
+    ? context.findProgram("systemd-run", programs.variable(env, "PATH"))
+    : findProgram("systemd-run", env);
 }
 
 /** The host runs as a transient user unit when `unitStarter` allows it. Otherwise it is detached. */
@@ -59,16 +60,7 @@ export function hostLaunch(context: LaunchContext): HostLaunch {
   };
 }
 
-export function findProgram(name: string, path: string | undefined): string | undefined {
-  for (const folder of (path ?? "").split(delimiter)) {
-    if (folder === "") continue;
-    const candidate = join(folder, name);
-    try {
-      accessSync(candidate, constants.X_OK);
-      return candidate;
-    } catch {
-      continue;
-    }
-  }
-  return undefined;
+export function findProgram(name: string, path: NodeJS.ProcessEnv | string | undefined) {
+  const env = typeof path === "object" ? path : { PATH: path, PATHEXT: process.env.PATHEXT };
+  return programs.find(name, env, "terminal");
 }

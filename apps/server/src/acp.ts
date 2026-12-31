@@ -51,7 +51,7 @@ import {
   type AgentProcess,
   type ProcessExit,
 } from "./agent-process.ts";
-import { findProgram, pathFolders } from "./agent-program.ts";
+import { findOnPath } from "./agent-program.ts";
 import {
   compareVersions,
   formatVersion,
@@ -101,8 +101,7 @@ const homeOf = (env: AgentEnvironment): string =>
   env.HOME !== undefined && isAbsolute(env.HOME) ? env.HOME : homedir();
 
 export function locateProgram(hooks: AcpHooks, env: AgentEnvironment): AcpProgram | undefined {
-  const command = findProgram(hooks.program.file, [
-    ...pathFolders(env.PATH),
+  const command = findOnPath(hooks.program.file, env, [
     join(homeOf(env), ".local", "bin"),
     ...(hooks.program.folders ?? []),
   ]);
