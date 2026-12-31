@@ -1,3 +1,4 @@
+import { folderMode, fileMode } from "../private-files.ts";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, networkInterfaces } from "node:os";
@@ -91,7 +92,7 @@ export interface ComputerLinksOptions {
   };
   id: string;
   dataDir: string;
-  uid: number;
+  uid: number | undefined;
   clock: SessionClock;
   log: (line: string) => void;
   hub: HubForLinks;
@@ -137,7 +138,9 @@ export class ComputerLinks {
     this.#instance = instanceOf(dataDir);
     this.#keys =
       account?.builtInSsh?.keys ??
-      (account && new AuthorizedKeys({ home: account.home, uid, instance: this.#instance }));
+      (account && uid !== undefined
+        ? new AuthorizedKeys({ home: account.home, uid, instance: this.#instance })
+        : undefined);
     if (account?.builtInSsh) account.builtInSsh.link = (id, key) => this.#allows(id, key);
     this.#hubWay = new HubWay({
       clock,
@@ -216,6 +219,11 @@ export class ComputerLinks {
 
   start(): void {
     this.#options.work.observe((previous, current) => this.#visitors.changed(previous, current));
+    if (this.#options.uid === undefined) {
+      const { takes, hub } = this.#store.kept;
+      void this.#taker.open(takes && hub !== null && hub === this.#options.hub.id);
+      return;
+    }
     this.#matchLines();
     this.hubChanged();
     for (const to of this.#store.kept.to) this.#connect(to);
@@ -398,7 +406,7 @@ export class ComputerLinks {
     const folder = this.#folderOf(computer);
     this.#stopLine(computer);
     rmSync(folder, { recursive: true, force: true });
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    mkdirSync(folder, { recursive: true, mode: folderMode(folder) });
     try {
       await generateKey(folder, "whaleshark-link");
     } catch (error) {
@@ -431,7 +439,7 @@ export class ComputerLinks {
     const to: To = { ...known, name, way: { user, addresses, hostKeys } };
     this.#replaceTo(to);
     writeFileSync(join(this.#folderOf(computer), knownHostsFile), knownHosts({ hostKeys }), {
-      mode: 0o600,
+      mode: fileMode(join(this.#folderOf(computer), knownHostsFile)),
     });
     this.#connect(to);
     this.#changed();

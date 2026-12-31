@@ -222,27 +222,30 @@ function batchWord(word: string) {
   return '"' + word + word.slice(end) + '"';
 }
 
-export const programs = new Programs(
-  process.platform === "win32",
-  {
-    isFile(path) {
-      try {
-        return statSync(path).isFile();
-      } catch {
-        return false;
-      }
+export function programsFor(platform: NodeJS.Platform) {
+  return new Programs(
+    platform === "win32",
+    {
+      isFile(path) {
+        try {
+          return statSync(path).isFile();
+        } catch {
+          return false;
+        }
+      },
+      checkExecute: (path) => accessSync(path, constants.X_OK),
+      readLauncher(path) {
+        try {
+          return statSync(path).size <= 64 * 1024 ? readFileSync(path, "utf8") : undefined;
+        } catch {
+          return undefined;
+        }
+      },
     },
-    checkExecute: (path) => accessSync(path, constants.X_OK),
-    readLauncher(path) {
-      try {
-        return statSync(path).size <= 64 * 1024 ? readFileSync(path, "utf8") : undefined;
-      } catch {
-        return undefined;
-      }
-    },
-  },
-  process.platform === "darwin" ? { members: macGroupPrograms } : undefined,
-);
+    platform === "darwin" ? { members: macGroupPrograms } : undefined,
+  );
+}
+export const programs = programsFor(process.platform);
 
 type Launcher =
   | { kind: "exe"; target: string; nodePath?: string }

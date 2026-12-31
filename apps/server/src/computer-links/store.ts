@@ -1,4 +1,5 @@
-import { closeSync, constants, fsyncSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { fileMode, readPrivateText } from "../private-files.ts";
+import { closeSync, fsyncSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   computerLinksMethods,
@@ -100,10 +101,7 @@ export class LinkStore {
 
   #read(log: (line: string) => void): Kept {
     try {
-      const text = readFileSync(this.#path, {
-        encoding: "utf8",
-        flag: constants.O_RDONLY | constants.O_NOFOLLOW,
-      });
+      const text = readPrivateText(this.#path);
       return keptSchema.parse(JSON.parse(text));
     } catch (error) {
       if (!isSystemError(error) || error.code !== "ENOENT")
@@ -114,6 +112,8 @@ export class LinkStore {
 
   #write(): void {
     const partial = `${this.#path}.partial`;
+    fileMode(this.#path);
+    fileMode(partial);
     rmSync(partial, { force: true });
     const fd = createPartial(partial);
     try {

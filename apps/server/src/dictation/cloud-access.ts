@@ -1,4 +1,12 @@
 import {
+  fileMode,
+  windowsFiles,
+  requireDescriptors,
+  privateFile,
+  privateFolder,
+  tightenFile,
+} from "../private-files.ts";
+import {
   cloudKeySchema,
   errorCode,
   type CloudProvider,
@@ -8,7 +16,6 @@ import { randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
-  fchmodSync,
   fstatSync,
   lstatSync,
   openSync,
@@ -34,6 +41,7 @@ const consents = z.array(
 );
 
 function inFolder<T>(path: string, create: boolean, use: (folder: string, stats: Stats) => T): T {
+  requireDescriptors();
   if (create) makePrivateFolder(path);
   const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try {
@@ -50,12 +58,7 @@ type KeySlot = Service | (typeof ownSlots)[number];
 type Purpose = "dictation" | "reading aloud" | "title API" | "record receiver";
 
 function checkPrivateFile(stats: Stats, purpose: Purpose): void {
-  if (
-    !stats.isFile() ||
-    stats.nlink !== 1 ||
-    stats.uid !== process.getuid?.() ||
-    (stats.mode & 0o7777) !== 0o600
-  ) {
+  if (!privateFile(stats, process.getuid?.())) {
     throw new Error(`A private ${purpose} file must belong to this user and have mode 0600`);
   }
 }
@@ -78,10 +81,10 @@ function writePrivate(path: string, content: string, purpose: Purpose): void {
   const existing = lstatSync(path, { throwIfNoEntry: false });
   if (existing) checkPrivateFile(existing, purpose);
   const next = `${path}.${randomUUID()}`;
-  const fd = openSync(next, "wx", 0o600);
+  const fd = openSync(next, "wx", fileMode(next));
   try {
     try {
-      fchmodSync(fd, 0o600);
+      tightenFile(fd);
       writeFileSync(fd, content);
     } finally {
       closeSync(fd);
@@ -108,7 +111,7 @@ export class CloudAccess {
   #keyFile<T>(provider: KeySlot, create: boolean, use: (path: string) => T): T {
     return inFolder(this.#folder, create, (folder) =>
       inFolder(join(folder, "keys"), create, (keys, stats) => {
-        if (stats.uid !== process.getuid?.() || (stats.mode & 0o7777) !== 0o700) {
+        if (!privateFolder(stats, process.getuid?.())) {
           throw new Error(
             `The ${this.#purpose} keys folder must belong to this user and have mode 0700`,
           );
@@ -119,6 +122,7 @@ export class CloudAccess {
   }
 
   readKey(provider: KeySlot): string | undefined {
+    if (windowsFiles()) return;
     try {
       const key = this.#keyFile(provider, false, (path) => readPrivate(path, 4096, this.#purpose));
       if (!cloudKeySchema.safeParse(key).success) throw new Error("Invalid key file");

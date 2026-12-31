@@ -20,7 +20,7 @@ export class ForgeLogs {
   #active = new Set<Promise<unknown>>();
   #next = 0;
 
-  constructor(forges: Forges, clock: SessionClock, dataDir: string, uid: number) {
+  constructor(forges: Forges, clock: SessionClock, dataDir: string, uid: number | undefined) {
     this.#forges = forges;
     this.#clock = clock;
     this.#cache = new LogCache(dataDir, uid);

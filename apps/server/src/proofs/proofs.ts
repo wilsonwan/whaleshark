@@ -1,3 +1,4 @@
+import { folderMode, fileMode } from "../private-files.ts";
 import { randomUUID } from "node:crypto";
 import {
   copyFileSync,
@@ -22,7 +23,7 @@ import {
   type ProofShows,
 } from "@whaleshark/protocol";
 import { isSystemError, osReason } from "../exit.ts";
-import { preparePrivateFolder, syncFile } from "../backup.ts";
+import { preparePrivateFolder, syncFile, syncDirectory } from "../backup.ts";
 import { isScreenshotId, type Screenshots } from "../devices/screenshots.ts";
 import type { GivenSecrets } from "../given-secrets.ts";
 import { readProofPicture, type ImagePage, type ImageStart } from "../images.ts";
@@ -65,7 +66,7 @@ const sizeOf = (file: Buffer | string) =>
 
 export interface ProofsOptions {
   dataDir: string;
-  uid: number;
+  uid: number | undefined;
   readPicture(session: string, path: string, signal: AbortSignal): Promise<Buffer>;
   /** Throws a `MethodError` when the session has no such page. */
   findPage(session: string, page: string): Page;
@@ -335,7 +336,7 @@ export class Proofs {
     preparePrivateFolder(this.#folder, uid, "proofs folder");
     preparePrivateFolder(this.#sessionFolder(proof.session), uid, "proofs folder of a session");
     const folder = this.#folderOf(proof);
-    mkdirSync(folder, { mode: 0o700 });
+    mkdirSync(folder, { mode: folderMode(folder) });
     for (const [name, file] of given) {
       const path = join(folder, name);
       if (typeof file === "string") {
@@ -349,13 +350,13 @@ export class Proofs {
           }
         }
         copyFileSync(file, path, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL);
-      } else writeFileSync(path, file, { mode: 0o600, flag: "wx" });
+      } else writeFileSync(path, file, { mode: fileMode(path), flag: "wx" });
       syncFile(path);
     }
-    syncFile(folder);
-    syncFile(this.#sessionFolder(proof.session));
-    syncFile(this.#folder);
-    syncFile(this.#options.dataDir);
+    syncDirectory(folder);
+    syncDirectory(this.#sessionFolder(proof.session));
+    syncDirectory(this.#folder);
+    syncDirectory(this.#options.dataDir);
   }
 
   /** The proofs that have files, the oldest first. */

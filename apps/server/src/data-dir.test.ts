@@ -100,6 +100,16 @@ describe("win32", () => {
     expect(host.windows.create).not.toHaveBeenCalled();
   });
 
+  test("a second grant to the same account also fails read-back", async () => {
+    const host = system("win32");
+    host.windows.read
+      .mockResolvedValueOnce(missing)
+      .mockResolvedValueOnce(JSON.stringify({ ...folder, rules: [grant, grant] }));
+    await refused(path, host, /only this account/);
+    expect(host.windows.create).toHaveBeenCalledExactlyOnceWith(path);
+    expect(host.windows.realpath).not.toHaveBeenCalled();
+  });
+
   test("a failed check cannot trigger creation", async () => {
     const host = system("win32");
     host.windows.read.mockRejectedValue(new Error("timeout"));

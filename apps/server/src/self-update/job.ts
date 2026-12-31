@@ -1,3 +1,4 @@
+import { fileMode } from "../private-files.ts";
 import {
   lstatSync,
   readFileSync,
@@ -49,7 +50,7 @@ export function updatePending(context: ServiceContext): boolean {
 function replace(path: string, content: string): void {
   const partial = `${path}.${process.pid}.tmp`;
   try {
-    writeFileSync(partial, content, { mode: 0o600 });
+    writeFileSync(partial, content, { mode: fileMode(partial) });
     renameSync(partial, path);
   } catch (error) {
     rmSync(partial, { force: true });

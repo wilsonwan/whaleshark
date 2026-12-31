@@ -192,6 +192,10 @@ export class Terminals {
     this.#options = options;
     this.#waits = new OutputWaits(options.clock);
     this.#socketPath = join(options.dataDir, terminalsSocketName);
+    if ((options.system ?? programs).windows) {
+      this.#host = { kind: "unavailable", reason: "The terminal host is unavailable on Windows." };
+      return;
+    }
     if (Buffer.byteLength(this.#socketPath) > maxSocketPathBytes) {
       this.#host = {
         kind: "unavailable",

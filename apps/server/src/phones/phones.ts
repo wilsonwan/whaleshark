@@ -81,7 +81,7 @@ export interface PhonesOptions {
   builtInSsh?: BuiltInSsh;
   /** The folder that holds the `.ssh` of the account the server runs as. */
   home: string;
-  uid: number;
+  uid: number | undefined;
   dataDir: string;
   program: () => PhoneProgram;
   clock: SessionClock;
@@ -113,14 +113,16 @@ export class Phones {
     this.#ssh = options.ssh ?? systemSsh;
     this.#user = options.user ?? userInfo().username;
     this.#instance = instanceOf(options.dataDir);
-    this.#keys =
-      options.builtInSsh?.keys ??
-      new AuthorizedKeys({
+    if (options.builtInSsh) this.#keys = options.builtInSsh.keys;
+    else {
+      if (options.uid === undefined) throw new Error("Account SSH needs a user ID.");
+      this.#keys = new AuthorizedKeys({
         home: options.home,
         uid: options.uid,
         instance: this.#instance,
         step: options.keysStep,
       });
+    }
     this.#notes = new PhoneNotes(options.dataDir, options.log);
   }
 
@@ -651,7 +653,7 @@ export class Phones {
       const close = async () => {
         await Promise.all(Array.from(ids, (id) => this.#cutConnections(id, problem)));
       };
-      if (this.#options.builtInSsh) await close();
+      if (this.#options.builtInSsh || this.#options.uid === undefined) await close();
       else await endSshSessions(ids, this.#options.uid, close);
     } catch (error) {
       failed = true;

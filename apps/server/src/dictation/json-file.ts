@@ -1,4 +1,5 @@
-import { chmodSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { fileMode, tightenFile, writePrivateText } from "../private-files.ts";
+import { readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { isSystemError, osReason } from "../exit.ts";
 import { makePrivateFolder } from "./private-folder.ts";
@@ -13,6 +14,7 @@ export const maxJsonFileBytes = 1024 * 1024;
 export function readJsonFile(path: string): unknown {
   let text: string;
   try {
+    fileMode(path);
     const size = statSync(path).size;
     if (size > maxJsonFileBytes) throw new Error(`it is larger than ${maxJsonFileBytes} bytes`);
     text = readFileSync(path, "utf8");
@@ -35,10 +37,12 @@ export function readJsonFile(path: string): unknown {
  */
 export function writeJsonFile(path: string, value: unknown): void {
   makePrivateFolder(dirname(path));
+  fileMode(path);
   const next = `${path}.new`;
+  fileMode(next);
   try {
-    writeFileSync(next, JSON.stringify(value), { mode: 0o600 });
-    chmodSync(next, 0o600);
+    writePrivateText(next, JSON.stringify(value));
+    tightenFile(next);
     renameSync(next, path);
   } catch (error) {
     rmSync(next, { force: true });

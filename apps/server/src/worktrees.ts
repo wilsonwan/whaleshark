@@ -1,3 +1,4 @@
+import { folderMode } from "./private-files.ts";
 import { branchNaming, type BranchNamingSettings } from "./branch-naming.ts";
 import type { CleanupWindow } from "./cleanup-window.ts";
 import { baseRemote, remoteHead, remoteNames } from "./git-remote.ts";
@@ -1112,8 +1113,8 @@ export class Worktrees {
     commit: string,
   ): Promise<PlannedWorktree> {
     try {
-      await mkdir(place.base, { recursive: true, mode: 0o700 });
-      await mkdir(place.folder, { recursive: true, mode: 0o700 });
+      await mkdir(place.base, { recursive: true, mode: folderMode(place.base) });
+      await mkdir(place.folder, { recursive: true, mode: folderMode(place.folder) });
     } catch (error) {
       if (!isSystemError(error)) throw error;
       throw new MethodError(

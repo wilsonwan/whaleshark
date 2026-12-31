@@ -1,3 +1,4 @@
+import { fileMode } from "./private-files.ts";
 import { constants, lstatSync, unlinkSync } from "node:fs";
 import {
   lstat,
@@ -140,7 +141,7 @@ async function contents(
     const target = await readlink(file, { encoding: "buffer" });
     if (target.length !== stat.size) throw changed();
     if (output) {
-      const out = await open(output, "wx", 0o600);
+      const out = await open(output, "wx", fileMode(output));
       try {
         await out.writeFile(target);
       } finally {
@@ -166,7 +167,7 @@ async function contents(
       before.size !== BigInt(stat.size)
     )
       throw changed();
-    const out = output ? await open(output, "wx", 0o600) : undefined;
+    const out = output ? await open(output, "wx", fileMode(output)) : undefined;
     try {
       const oid = await stream(input, out, stat.size, check, algorithm);
       if ((await input.stat({ bigint: true })).ctimeNs !== before.ctimeNs) throw changed();
@@ -365,7 +366,7 @@ export class MoveFiles {
             await symlink(target, temporary);
             prepared = await fileIdentity(temporary);
           } else {
-            const output = await open(temporary, "wx", 0o600);
+            const output = await open(temporary, "wx", fileMode(temporary));
             prepared = await fileIdentity(temporary);
             try {
               const input = await open(from, flags);

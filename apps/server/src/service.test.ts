@@ -6,8 +6,15 @@ import { listenWindows } from "../../../packages/local-server/src/local-server.t
 import { standIn } from "../../../packages/local-server/src/test-system.ts";
 import { checkServer } from "./check.ts";
 import { setUpFakeService, uid, type FakeService } from "./bundle/test-bundle.ts";
-import { install, status, uninstall, unitPath, type ServiceContext } from "./service.ts";
-import { listenFakeServer, temporaryFolder } from "./test-support.ts";
+import {
+  serverStatus,
+  install,
+  status,
+  uninstall,
+  unitPath,
+  type ServiceContext,
+} from "./service.ts";
+import { fakeServer, listenFakeServer, temporaryFolder } from "./test-support.ts";
 import { unitText } from "./unit.ts";
 
 let root: string;
@@ -334,3 +341,47 @@ describe("status", () => {
     expect(takeCalls()).toEqual(["systemctl --user show --property=Version"]);
   });
 });
+
+test.each(["answers", "incompatible", "invalid", "stale", "closed", "wrong token"])(
+  "Windows server status with %s",
+  async (kind) => {
+    const { system, records } = standIn();
+    const folder = "D:\\private";
+    const path = folder + "\\server.pipe.json";
+    const listener = await listenWindows(
+      folder,
+      system,
+      kind === "closed"
+        ? (socket) => socket.destroy()
+        : fakeServer(kind === "incompatible" ? 2 : 1, "9.9.9", () => ({})),
+    );
+    try {
+      const saved = system.files.read(path);
+      if (kind === "stale") listener.close();
+      if (kind === "invalid") saved.text = "{}";
+      if (kind === "wrong token") {
+        const copy = JSON.parse(saved.text);
+        copy.token = "0".repeat(64);
+        saved.text = JSON.stringify(copy);
+      }
+      records.set(path, saved);
+      expect(await serverStatus(folder, (line) => out.push(line), system)).toBe(
+        kind === "answers" ? 0 : 1,
+      );
+      const lines =
+        kind === "answers"
+          ? ["Server answers: yes", "Server version: 9.9.9", "Server protocol: 1"]
+          : kind === "incompatible"
+            ? [
+                "Server answers: no, the server is incompatible",
+                "Server version: 9.9.9",
+                "Server protocol: 2, and this command speaks protocol 1",
+              ]
+            : ["Server answers: no"];
+      expect(out).toEqual(["Discovery file: " + path, ...lines]);
+      expect(system.files.read(path)).toEqual(saved);
+    } finally {
+      listener.close();
+    }
+  },
+);

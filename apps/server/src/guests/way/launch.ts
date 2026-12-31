@@ -1,3 +1,4 @@
+import { folderMode } from "../../private-files.ts";
 import { mkdirSync } from "node:fs";
 import {
   managerProblem,
@@ -48,7 +49,7 @@ export function wayLauncher(options: UnitOptions): WayLauncher {
   return {
     problem: () => managerProblem(options),
     start(program, folder) {
-      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      mkdirSync(folder, { recursive: true, mode: folderMode(folder) });
       return startUnit(options.env, {
         name: "whaleshark-guest-way",
         folder,

@@ -4,7 +4,6 @@ import {
   constants,
   fstatSync,
   lstatSync,
-  openSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -12,6 +11,7 @@ import {
   type Stats,
 } from "node:fs";
 import { join } from "node:path";
+import { fileMode, openPrivateSync, windowsFiles } from "../private-files.ts";
 import { phonePublicKeySchema } from "@whaleshark/protocol";
 import ssh2, { type ParsedKey } from "ssh2";
 import { z } from "zod";
@@ -31,7 +31,7 @@ export interface PrivateFiles {
 }
 
 function check(stats: Stats) {
-  const uid = process.getuid?.();
+  const uid = windowsFiles() ? undefined : process.getuid?.();
   if (
     !stats.isFile() ||
     stats.nlink !== 1 ||
@@ -46,7 +46,7 @@ export const privateFiles: PrivateFiles = {
     const before = lstatSync(path, { throwIfNoEntry: false });
     if (!before) return;
     check(before);
-    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const fd = openPrivateSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
       const held = fstatSync(fd);
       check(held);
@@ -58,12 +58,13 @@ export const privateFiles: PrivateFiles = {
     }
   },
   create(path, text) {
-    writeFileSync(path, text, { flag: "wx", mode: 0o600, flush: true });
+    writeFileSync(path, text, { flag: "wx", mode: fileMode(path), flush: true });
   },
   replace(path, text) {
     const partial = path + "." + randomUUID();
     this.create(partial, text);
     try {
+      fileMode(path);
       renameSync(partial, path);
     } finally {
       rmSync(partial, { force: true });

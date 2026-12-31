@@ -1,3 +1,4 @@
+import { folderMode } from "../private-files.ts";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
@@ -69,7 +70,7 @@ export function placeProgram(files: ReadonlyMap<string, string>): ProgramFolder 
   const path = mkdtempSync(join(tmpdir(), "whaleshark-guest-"));
   const program = join(path, "program");
   const empty = join(path, "empty");
-  mkdirSync(program, { mode: 0o700 });
+  mkdirSync(program, { mode: folderMode(program) });
   mkdirSync(empty, { mode: 0o500 });
   for (const [name, text] of files) writeFileSync(join(program, name), text, { mode: 0o400 });
   return { path, program, empty };

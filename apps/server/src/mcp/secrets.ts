@@ -1,10 +1,18 @@
+import {
+  fileMode,
+  windowsFiles,
+  requireDescriptors,
+  hasDescriptors,
+  privateFile,
+  privateFolder,
+  tightenFile,
+  tightenFolder,
+} from "../private-files.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  chmodSync,
   closeSync,
   constants,
   readSync,
-  fchmodSync,
   fsyncSync,
   fstatSync,
   lstatSync,
@@ -14,7 +22,6 @@ import {
   renameSync,
   rmSync,
   writeFileSync,
-  type Stats,
 } from "node:fs";
 import { join } from "node:path";
 import {
@@ -79,9 +86,7 @@ function unsafe(): never {
   throw new MethodError(errorCode.invalidParams, mcpPlace.refusal);
 }
 
-export function privateFile(stat: Stats, uid: number) {
-  return stat.isFile() && stat.uid === uid && (stat.mode & 0o7777) === 0o600 && stat.nlink === 1;
-}
+export { privateFile };
 
 export function shortCredential(value: string) {
   let count = 0;
@@ -103,13 +108,13 @@ const mcpPlace: SecretsPlace = {
 
 export class Secrets {
   #dataDir: string;
-  #uid: number;
+  #uid: number | undefined;
   #log: (line: string) => void;
   #place: SecretsPlace;
 
   constructor(
     dataDir: string,
-    uid: number,
+    uid: number | undefined,
     log: (line: string) => void = () => {},
     place: SecretsPlace = mcpPlace,
   ) {
@@ -124,6 +129,7 @@ export class Secrets {
   }
 
   #folder(id: string | undefined, create: boolean, root = this.#place.root) {
+    if (this.#uid === undefined || windowsFiles()) this.#unsafe();
     let path = this.#dataDir;
     for (const part of [...root, id]) {
       if (part === undefined) break;
@@ -131,8 +137,7 @@ export class Secrets {
       if (create) makePrivateFolder(path);
       const stat = lstatSync(path, { throwIfNoEntry: false });
       if (!stat) return;
-      if (!stat.isDirectory() || stat.uid !== this.#uid || (stat.mode & 0o7777) !== 0o700)
-        this.#unsafe();
+      if (!privateFolder(stat, this.#uid)) this.#unsafe();
     }
     return path;
   }
@@ -143,15 +148,17 @@ export class Secrets {
   }
 
   #read(id: string, kind: string, name: string) {
+    if (this.#uid === undefined || windowsFiles()) return;
     const opened: number[] = [];
     try {
+      requireDescriptors();
       let folder = this.#dataDir;
       const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
       for (const part of [...this.#place.root, id]) {
         const fd = openSync(join(folder, part), flags | constants.O_DIRECTORY);
         opened.push(fd);
         const stat = fstatSync(fd);
-        if (stat.uid !== this.#uid || (stat.mode & 0o7777) !== 0o700) return;
+        if (!privateFolder(stat, this.#uid)) return;
         folder = "/proc/self/fd/" + fd;
       }
       const path = join(folder, kind + "-" + name);
@@ -227,10 +234,10 @@ export class Secrets {
     const old = lstatSync(path, { throwIfNoEntry: false });
     if (old && !privateFile(old, this.#uid)) this.#unsafe();
     const temp = join(folder, randomUUID());
-    const fd = openSync(temp, "wx", 0o600);
+    const fd = openSync(temp, "wx", fileMode(temp));
     try {
       try {
-        fchmodSync(fd, 0o600);
+        tightenFile(fd);
         if (!privateFile(fstatSync(fd), this.#uid)) this.#unsafe();
         writeFileSync(fd, value);
         fsyncSync(fd);
@@ -436,6 +443,7 @@ export class Secrets {
   }
 
   prune(servers: ReadonlyMap<string, { transport: Transport }>) {
+    if (!hasDescriptors()) return;
     try {
       const root = this.#folder(undefined, false);
       if (!root) return;
@@ -453,6 +461,7 @@ export class Secrets {
     transport?: Transport,
     { previous, expired }: { previous?: Transport; expired?: string } = {},
   ) {
+    if (!hasDescriptors()) return;
     try {
       if (!transport) return this.remove(id);
       const folder = this.#folder(id, false);
@@ -496,10 +505,10 @@ export class Secrets {
     const path = mkdtempSync(join(root, id + "-"));
     const secrets = join(path, "secrets");
     try {
-      chmodSync(path, 0o700);
+      tightenFolder(path);
       const file = join(path, "server.json");
-      writeFileSync(file, settings, { flag: "wx", mode: 0o600, flush: true });
-      chmodSync(file, 0o600);
+      writeFileSync(file, settings, { flag: "wx", mode: fileMode(file), flush: true });
+      tightenFile(file);
       if (folder) renameSync(folder, secrets);
     } catch {
       rmSync(path, { recursive: true });
@@ -521,6 +530,7 @@ export class Secrets {
     it leaves out. Only folders whose names `owner` accepts are touched.
   */
   retain(kept: ReadonlyMap<string, ReadonlySet<string>>, owner: (name: string) => boolean) {
+    if (!hasDescriptors()) return;
     try {
       const root = this.#folder(undefined, false);
       if (!root) return;

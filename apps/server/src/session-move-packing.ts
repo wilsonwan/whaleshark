@@ -1,3 +1,4 @@
+import { folderMode } from "./private-files.ts";
 import { programs } from "./program.ts";
 import { localFolder } from "./host-paths.ts";
 import { randomUUID } from "node:crypto";
@@ -206,7 +207,7 @@ export class SessionMovePacking implements MovePacking {
     };
     try {
       this.#prepare();
-      await mkdir(dir, { mode: 0o700 });
+      await mkdir(dir, { mode: folderMode(dir) });
       const writer = new Writer(path, signal);
       try {
         const { root, records } = found;
@@ -319,7 +320,7 @@ export class SessionMovePacking implements MovePacking {
         "space",
       );
     const { dir, transfer, journal } = pending;
-    await mkdir(dir, { mode: 0o700 });
+    await mkdir(dir, { mode: folderMode(dir) });
     const path = join(dir, "stream");
     await spool(path, move.bytes, stream, signal);
     const reader = new Reader(path);

@@ -1,3 +1,4 @@
+import { folderMode } from "../private-files.ts";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import type { Duplex } from "node:stream";
 import { join } from "node:path";
@@ -430,7 +431,7 @@ class Customer {
       if (leaving) await this.#programs.get(leaving);
       const env = commandEnvironment(await shared.environment(), command, secrets);
       if (link.closed) return;
-      mkdirSync(shared.folder, { recursive: true, mode: 0o700 });
+      mkdirSync(shared.folder, { recursive: true, mode: folderMode(shared.folder) });
       folder = mkdtempSync(join(shared.folder, "run-"));
       child = startCommand({
         command,

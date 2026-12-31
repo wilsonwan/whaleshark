@@ -1,3 +1,4 @@
+import { fileMode } from "../private-files.ts";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
@@ -38,7 +39,7 @@ export interface StoredBuild {
 
 export interface BuildsOptions {
   dataDir: string;
-  uid: number;
+  uid: number | undefined;
   readBuild: Files["readBuild"];
   /** The most bytes of all builds. */
   buildBytes?: number;
@@ -246,7 +247,7 @@ export class Builds {
     const { uid } = this.#options;
     preparePrivateFolder(this.#folder, uid, "builds folder");
     preparePrivateFolder(this.#folderOf(build.session), uid, "builds folder of a session");
-    const file = await open(this.#fileOf(build), "wx+", 0o600);
+    const file = await open(this.#fileOf(build), "wx+", fileMode(this.#fileOf(build)));
     try {
       if ((await write(file, pieces)) !== size)
         throw new MethodError(errorCode.invalidParams, "The file changed while it was read.");

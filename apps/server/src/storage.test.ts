@@ -580,3 +580,73 @@ describe("database files", () => {
     expect(statSync(dbPath).isDirectory()).toBe(true);
   });
 });
+
+describe("Windows storage", () => {
+  const open = (list = migrations) =>
+    openStorage({
+      dataDir,
+      identity: { kind: "windows", sid: "S-1-5-21-1001" },
+      migrations: list,
+      stopRequested: () => false,
+    });
+  test("creates a WAL database, reopens with sidecars and backs up before upgrading", async () => {
+    mkdirSync(dataDir);
+    const first = await open(migrations.slice(0, 1));
+    try {
+      expect(first.db.prepare("PRAGMA journal_mode").get()?.journal_mode).toBe("wal");
+      expect(existsSync(dbPath + "-wal")).toBe(true);
+      expect(existsSync(dbPath + "-shm")).toBe(true);
+      const other = await open(migrations.slice(0, 1));
+      other.db.close();
+    } finally {
+      first.db.close();
+    }
+    chmodSync(dbPath, 0o666);
+    const upgraded = await open();
+    try {
+      expect(statSync(dbPath).mode & 0o777).toBe(0o666);
+      expect(upgraded.db.prepare("PRAGMA user_version").get()?.user_version).toBe(
+        latestVersion(migrations),
+      );
+      const migration = readMigration(dataDir)!;
+      expect(migration).toMatchObject({ from: 1, to: latestVersion(migrations) });
+      withDatabase(join(backups, migration.backup), (copy) => {
+        expect(copy.prepare("PRAGMA integrity_check").get()?.integrity_check).toBe("ok");
+        expect(copy.prepare("PRAGMA user_version").get()?.user_version).toBe(1);
+      });
+    } finally {
+      upgraded.db.close();
+    }
+  });
+  test.each(["", "-wal", "-shm"])(
+    "refuses a link at server.db%s before opening SQLite",
+    async (suffix) => {
+      mkdirSync(dataDir);
+      const target = join(root, "outside");
+      writeFileSync(target, "unchanged");
+      symlinkSync(target, dbPath + suffix);
+      await expect(open()).rejects.toMatchObject({ exitCode: 4 });
+      expect(readFileSync(target, "utf8")).toBe("unchanged");
+      expect(lstatSync(dbPath + suffix).isSymbolicLink()).toBe(true);
+    },
+  );
+  test("leaves an earlier schema and an unsafe migration record untouched", async () => {
+    mkdirSync(dataDir);
+    (await open(migrations.slice(0, 1))).db.close();
+    const target = join(root, "outside");
+    writeFileSync(target, "unchanged");
+    const partial = join(dataDir, "last-migration.json.partial");
+    symlinkSync(target, partial);
+    await expect(open()).rejects.toMatchObject({ exitCode: 4 });
+    expect(readFileSync(target, "utf8")).toBe("unchanged");
+    expect(lstatSync(partial).isSymbolicLink()).toBe(true);
+    expect(versionOf(dbPath)).toBe(1);
+  });
+  test("refuses an orphan log without making a replacement database", async () => {
+    mkdirSync(dataDir);
+    writeFileSync(dbPath + "-wal", "keep");
+    await expect(open()).rejects.toMatchObject({ exitCode: 7 });
+    expect(existsSync(dbPath)).toBe(false);
+    expect(readFileSync(dbPath + "-wal", "utf8")).toBe("keep");
+  });
+});

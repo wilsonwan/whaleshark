@@ -12,6 +12,9 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { Server as HttpServer } from "node:http";
+import { production } from "./production.ts";
+import { checkServer } from "./check.ts";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { encodeFrame } from "@whaleshark/protocol";
@@ -21,7 +24,7 @@ import * as lock from "./lock.ts";
 import * as logging from "./log.ts";
 import { maxSocketPathBytes } from "./paths.ts";
 import { record } from "./record/index.ts";
-import { start, serve } from "./server.ts";
+import { start, serve, signalsFor, aboutThisServer } from "./server.ts";
 import {
   connectLocalServer,
   endpointPath,
@@ -145,72 +148,62 @@ describe("a running server", () => {
 });
 
 describe("data folder", () => {
-  test.each([
-    { verified: false, reason: /belongs to another account/, steps: ["data_folder"] },
-    {
-      verified: true,
-      reason: /native Windows server cannot yet verify private storage/,
-      steps: ["data_folder", "lock"],
-    },
-  ])(
-    "Windows startup stops at the right step (verified=$verified)",
-    async ({ verified, reason, steps }) => {
-      const path = "C:\\" + "long folder\\".repeat(12) + "data";
-      expect(Buffer.byteLength(path)).toBeGreaterThan(maxSocketPathBytes);
-      const sid = "S-1-5-21-11-22-33-1001";
-      const windows = {
-        read: vi.fn(async (_path: string) =>
-          JSON.stringify({
-            kind: "folder",
-            sid,
-            owner: verified ? sid : "S-1-5-21-11-22-33-1002",
-            protected: true,
-            rules: [{ sid, allow: true, fullControl: true, flags: 3 }],
-          }),
-        ),
-        create: vi.fn(),
-        realpath: () => path,
-      };
-      const getuid = vi.fn();
-      const setup = {
-        migrations: [],
-        handlers: vi.fn(),
-        hostName: { read: vi.fn(), checkIntervalMs: 1000 },
-      };
-      onTestFinished(() => {
-        vi.restoreAllMocks();
-      });
-      const nativeUid = process.getuid && vi.spyOn(process, "getuid");
-      const time = vi.spyOn(record, "time");
-      const useFolder = vi.spyOn(record, "useFolder");
-      const acquire = vi.spyOn(lock, "acquireLock");
-      const open = vi.spyOn(storage, "openStorage");
-      const listen = vi.spyOn(socket, "listen");
-      const { system, listeners, records } = standIn();
-      const result = start(
-        path,
-        setup,
-        () => undefined,
-        { platform: "win32", getuid, windows },
-        system,
-      );
-      await expect(result).rejects.toMatchObject({
-        name: "ExitError",
-        exitCode: exitCode.unusable,
-        message: expect.stringMatching(reason),
-      });
-      expect(time.mock.calls.map(([, attrs]) => attrs["whaleshark.step"])).toEqual(steps);
-      expect(windows.read).toHaveBeenCalledExactlyOnceWith(path);
-      expect(getuid).not.toHaveBeenCalled();
-      if (nativeUid) expect(nativeUid).not.toHaveBeenCalled();
-      expect(acquire).toHaveBeenCalledTimes(verified ? 1 : 0);
-      expect(listeners.size).toBe(0);
-      expect(records.size).toBe(0);
-      expect(useFolder).not.toHaveBeenCalled();
-      expect(open).not.toHaveBeenCalled();
-      expect(listen).not.toHaveBeenCalled();
-    },
-  );
+  test("Windows startup refuses an unsafe folder before the lock or storage", async () => {
+    const path = "C:\\" + "long folder\\".repeat(12) + "data";
+    expect(Buffer.byteLength(path)).toBeGreaterThan(maxSocketPathBytes);
+    const sid = "S-1-5-21-11-22-33-1001";
+    const windows = {
+      read: vi.fn(async (_path: string) =>
+        JSON.stringify({
+          kind: "folder",
+          sid,
+          owner: "S-1-5-21-11-22-33-1002",
+          protected: true,
+          rules: [{ sid, allow: true, fullControl: true, flags: 3 }],
+        }),
+      ),
+      create: vi.fn(),
+      realpath: () => path,
+    };
+    const getuid = vi.fn();
+    const setup = {
+      migrations: [],
+      handlers: vi.fn(),
+      hostName: { read: vi.fn(), checkIntervalMs: 1000 },
+    };
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    const nativeUid = process.getuid && vi.spyOn(process, "getuid");
+    const time = vi.spyOn(record, "time");
+    const useFolder = vi.spyOn(record, "useFolder");
+    const acquire = vi.spyOn(lock, "acquireLock");
+    const open = vi.spyOn(storage, "openStorage");
+    const listen = vi.spyOn(socket, "listen");
+    const { system, listeners, records } = standIn();
+    const result = start(
+      path,
+      setup,
+      () => undefined,
+      { platform: "win32", getuid, windows },
+      system,
+    );
+    await expect(result).rejects.toMatchObject({
+      name: "ExitError",
+      exitCode: exitCode.unusable,
+      message: expect.stringMatching(/belongs to another account/),
+    });
+    expect(time.mock.calls.map(([, attrs]) => attrs["whaleshark.step"])).toEqual(["data_folder"]);
+    expect(windows.read).toHaveBeenCalledExactlyOnceWith(path);
+    expect(getuid).not.toHaveBeenCalled();
+    if (nativeUid) expect(nativeUid).not.toHaveBeenCalled();
+    expect(acquire).not.toHaveBeenCalled();
+    expect(listeners.size).toBe(0);
+    expect(records.size).toBe(0);
+    expect(useFolder).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(listen).not.toHaveBeenCalled();
+  });
 
   test("a list of unfinished clones that cannot be read is logged, left alone and does not stop the server", async () => {
     const dataDir = join(root, "locked-clones");
@@ -521,4 +514,140 @@ describe("Windows transport", () => {
       expect(system.files.read(path).text).toBe("keep me");
     },
   );
+});
+
+test.each(["linux", "darwin", "win32"] as const)("signals and recorded OS on %s", (platform) => {
+  expect(signalsFor(platform)).toEqual(
+    platform === "win32" ? ["SIGINT"] : ["SIGTERM", "SIGINT", "SIGHUP"],
+  );
+  expect(aboutThisServer(platform)["os.type"]).toBe(platform === "win32" ? "windows" : platform);
+});
+
+test("Windows runs the production handlers, answers ping and restarts after Ctrl+C", async () => {
+  const path = "C:\\" + "long folder\\".repeat(12) + "data";
+  const disk = join(root, "windows");
+  mkdirSync(disk);
+  const sid = "S-1-5-21-11-22-33-1001";
+  const read = vi.fn(async () =>
+    JSON.stringify({
+      kind: "folder",
+      sid,
+      owner: sid,
+      protected: true,
+      rules: [{ sid, allow: true, fullControl: true, flags: 3 }],
+    }),
+  );
+  const host = {
+    platform: "win32" as const,
+    getuid: vi.fn(),
+    windows: { read, create: vi.fn(), realpath: () => path },
+    diskPath: () => disk,
+  };
+  const { system, listeners, records } = standIn();
+  const handlers = vi.fn(production.handlers);
+  const setup = { ...production, handlers };
+  const unix = vi.spyOn(socket, "clearStaleSocket");
+  const bindUnix = vi.spyOn(socket, "listen");
+  const open = vi.spyOn(storage, "openStorage");
+  const http = vi.spyOn(HttpServer.prototype, "listen").mockImplementation(function (
+    this: HttpServer,
+    ...args: unknown[]
+  ) {
+    const ready = args.at(-1);
+    if (typeof ready === "function") ready();
+    return this;
+  });
+  vi.spyOn(HttpServer.prototype, "address").mockReturnValue({
+    address: "127.0.0.1",
+    port: 12345,
+    family: "IPv4",
+  });
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const sentinels = [
+    "clones.json",
+    "agents/789",
+    "usage-cache.db",
+    "hub-withdrawals/stale",
+    "record-receiver/receiver.json",
+    "session-moves/stale",
+    "cache/forge-logs/current",
+    "pages/stale",
+    "cache/forge-logs/old",
+    "terminals.sock",
+    "computer-links.json",
+    "mcp/secrets/12345678-1234-1234-1234-123456789012/env-key",
+    "hub/key",
+  ];
+  for (const name of sentinels) {
+    mkdirSync(join(disk, name, ".."), { recursive: true });
+    writeFileSync(join(disk, name), "keep");
+  }
+  mkdirSync(join(disk, "server.db"));
+  await expect(start(path, setup, () => undefined, host, system)).rejects.toMatchObject({
+    exitCode: 4,
+  });
+  expect(listeners.size).toBe(0);
+  expect(records.size).toBe(0);
+  rmSync(join(disk, "server.db"), { recursive: true });
+  const stopped = vi.fn();
+  await start(path, setup, () => "SIGINT", host, system, stopped);
+  expect(stopped).toHaveBeenCalledWith(0);
+  expect(listeners.size).toBe(0);
+  expect(handlers).not.toHaveBeenCalled();
+  const closeTools = vi.spyOn(HttpServer.prototype, "close");
+  const failed = vi.fn((_parts: Parameters<typeof production.handlers>[0]): never => {
+    throw new Error("could not load sessions");
+  });
+  await expect(
+    start(path, { ...production, handlers: failed }, () => undefined, host, system),
+  ).rejects.toThrow("could not load sessions");
+  expect(failed.mock.calls[0]![0].db.isOpen).toBe(false);
+  expect(closeTools).toHaveBeenCalledOnce();
+  expect(listeners.size).toBe(0);
+  expect(records.size).toBe(0);
+  open.mockClear();
+  for (let i = 0; i < 2; i++) {
+    let done!: (code: number) => void;
+    const ended = new Promise<number>((resolve) => {
+      done = resolve;
+    });
+    const running = await start(path, setup, () => undefined, host, system, done);
+    try {
+      expect(handlers.mock.calls[i]![0].identity).toEqual({ kind: "windows", sid });
+      expect(handlers.mock.calls[i]![0].uid).toBeUndefined();
+      const ssh = handlers.mock.calls[i]![0].builtInSsh;
+      expect(ssh?.attach).toBeTypeOf("function");
+      expect(ssh?.member).toBeTypeOf("function");
+      expect(ssh?.link).toBeTypeOf("function");
+      expect(handlers.mock.results[i]!.value).toMatchObject({
+        phoneConnected: expect.any(Function),
+      });
+      expect(http).toHaveBeenCalledWith(
+        { host: "127.0.0.1", port: 0, exclusive: true },
+        expect.any(Function),
+      );
+      expect((await checkServer(path, 2000, system)).kind).toBe("answers");
+      await expect(start(path, setup, () => undefined, host, system)).rejects.toMatchObject({
+        exitCode: 3,
+      });
+      expect(open).toHaveBeenCalledTimes(i + 1);
+      expect(unix).not.toHaveBeenCalled();
+      expect(bindUnix).not.toHaveBeenCalled();
+      expect(statSync(join(disk, "pending-stops")).size).toBeGreaterThan(0);
+      expect(statSync(join(disk, "pending-receipts")).size).toBeGreaterThan(0);
+    } finally {
+      running.stop("SIGINT");
+      expect(await ended).toBe(0);
+    }
+    expect(handlers.mock.calls[i]![0].db.isOpen).toBe(false);
+    expect(existsSync(join(disk, "record", "open.json"))).toBe(true);
+    expect(listeners.size).toBe(0);
+    expect(records.size).toBe(0);
+    expect((await checkServer(path, 2000, system)).kind).toBe("no_answer");
+    for (const name of sentinels) expect(readFileSync(join(disk, name), "utf8")).toBe("keep");
+  }
+  expect(read).toHaveBeenCalledTimes(7);
+  expect(host.getuid).not.toHaveBeenCalled();
 });

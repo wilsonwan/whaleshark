@@ -1,3 +1,4 @@
+import { folderMode, fileMode } from "../../private-files.ts";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -404,8 +405,10 @@ export class Outside {
           },
         },
         () => {
-          mkdirSync(places.proof, { recursive: true, mode: 0o700 });
-          writeFileSync(join(places.proof, "secret"), "", { mode: 0o600 });
+          mkdirSync(places.proof, { recursive: true, mode: folderMode(places.proof) });
+          writeFileSync(join(places.proof, "secret"), "", {
+            mode: fileMode(join(places.proof, "secret")),
+          });
           return launcher.start(program, places.own);
         },
       );

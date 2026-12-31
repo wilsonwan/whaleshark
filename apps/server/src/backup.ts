@@ -1,7 +1,16 @@
 import {
-  chmodSync,
+  fileMode,
+  writePrivateText,
+  folderMode,
+  openPrivateSync,
+  windowsFiles,
+  owned,
+  tightenFolder,
+  tightenFile,
+} from "./private-files.ts";
+import {
   closeSync,
-  fchmodSync,
+  constants,
   fsyncSync,
   lstatSync,
   mkdirSync,
@@ -11,7 +20,6 @@ import {
   renameSync,
   rmSync,
   unlinkSync,
-  writeFileSync,
   type Stats,
 } from "node:fs";
 import { join } from "node:path";
@@ -49,6 +57,7 @@ export interface FoundBackup {
 
 /** The backups in a folder: regular files whose names match the pattern exactly, newest first. */
 export function listBackups(folder: string): FoundBackup[] {
+  folderMode(folder);
   const found: FoundBackup[] = [];
   for (const name of readdirSync(folder)) {
     const match = backupPattern.exec(name);
@@ -79,10 +88,11 @@ export function recordMigration(dataDir: string, record: MigrationRecord): void 
   const path = join(dataDir, migrationRecordName);
   const partial = `${path}.partial`;
   try {
-    writeFileSync(partial, JSON.stringify(record), { mode: 0o600 });
+    fileMode(path);
+    writePrivateText(partial, JSON.stringify(record));
     syncFile(partial);
     renameSync(partial, path);
-    syncFile(dataDir);
+    syncDirectory(dataDir);
   } catch (error) {
     throw unusable(`Cannot write ${path}`, error);
   }
@@ -91,6 +101,7 @@ export function recordMigration(dataDir: string, record: MigrationRecord): void 
 export function forgetMigration(dataDir: string): void {
   const path = join(dataDir, migrationRecordName);
   try {
+    fileMode(path);
     rmSync(path, { force: true });
   } catch (error) {
     throw unusable(`Cannot remove ${path}`, error);
@@ -134,7 +145,7 @@ export function describeNewestBackup(folder: string): string {
  * one must be a directory owned by this user, not a symbolic link, and loses any permission for
  * the group or for others.
  */
-export function prepareBackupsFolder(folder: string, uid: number): void {
+export function prepareBackupsFolder(folder: string, uid: number | undefined): void {
   preparePrivateFolder(folder, uid, "backups folder");
 }
 
@@ -142,10 +153,10 @@ export function prepareBackupsFolder(folder: string, uid: number): void {
  * Makes sure a folder of the data folder that only this user may use is usable, by the rules of
  * the backups folder. `what` names it in messages, such as "backups folder".
  */
-export function preparePrivateFolder(folder: string, uid: number, what: string): void {
+export function preparePrivateFolder(folder: string, uid: number | undefined, what: string): void {
   let created = false;
   try {
-    mkdirSync(folder, { mode: 0o700 });
+    mkdirSync(folder, { mode: folderMode(folder) });
     created = true;
   } catch (error) {
     if (!isSystemError(error) || error.code !== "EEXIST") {
@@ -155,7 +166,7 @@ export function preparePrivateFolder(folder: string, uid: number, what: string):
   let stats: Stats;
   try {
     // The mode given to mkdir passes through the umask, so set it again on what was created.
-    if (created) chmodSync(folder, 0o700);
+    if (created) tightenFolder(folder);
     stats = lstatSync(folder);
   } catch (error) {
     throw unusable(`Cannot use the ${what} ${folder}`, error);
@@ -166,7 +177,7 @@ export function preparePrivateFolder(folder: string, uid: number, what: string):
       `The ${what} ${folder} is ${stats.isSymbolicLink() ? "a symbolic link" : "not a folder"}, so the server leaves it alone and does not start`,
     );
   }
-  if (stats.uid !== uid) {
+  if (!owned(stats, uid)) {
     throw new ExitError(
       exitCode.unusable,
       `The ${what} ${folder} belongs to user id ${stats.uid}, not to this user (${uid})`,
@@ -176,10 +187,11 @@ export function preparePrivateFolder(folder: string, uid: number, what: string):
     log(`Created the ${what} ${folder}`);
     return;
   }
+  if (windowsFiles()) return;
   const mode = stats.mode & 0o777;
   if ((mode & 0o077) === 0) return;
   try {
-    chmodSync(folder, 0o700);
+    tightenFolder(folder);
   } catch (error) {
     throw unusable(`Cannot set the mode of the ${what} ${folder}`, error);
   }
@@ -296,7 +308,7 @@ export async function writeBackup(options: BackupOptions): Promise<BackupResult>
       throw new ExitError(exitCode.unusable, `Cannot finish the backup: ${path} already exists`);
     }
     renameSync(partial, path);
-    syncFile(folder);
+    syncDirectory(folder);
   } catch (error) {
     removeTemporary(partial);
     if (error instanceof Abandoned) {
@@ -327,13 +339,13 @@ async function freeName(folder: string, version: number): Promise<string> {
 function createEmpty(path: string): void {
   let fd: number;
   try {
-    fd = openSync(path, "wx", 0o600);
+    fd = openSync(path, "wx", fileMode(path));
   } catch (error) {
     throw unusable(`Cannot write the backup ${path}`, error);
   }
   try {
     // The mode given to open passes through the umask, so set it again.
-    fchmodSync(fd, 0o600);
+    tightenFile(fd);
   } catch (error) {
     closeSync(fd);
     removeTemporary(path);
@@ -376,8 +388,12 @@ function quickCheckPasses(db: DatabaseSync): boolean {
   }
 }
 
+export function syncDirectory(path: string) {
+  if (!windowsFiles()) syncFile(path);
+}
+
 export function syncFile(path: string): void {
-  const fd = openSync(path, "r");
+  const fd = windowsFiles() ? openPrivateSync(path, constants.O_RDWR) : openSync(path, "r");
   try {
     fsyncSync(fd);
   } finally {

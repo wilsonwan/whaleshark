@@ -1,3 +1,4 @@
+import { windowsFiles } from "../private-files.ts";
 import { Worker } from "node:worker_threads";
 import { errorCode, type Params, type Result } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
@@ -48,12 +49,12 @@ export class ConversationSearch {
   #waiting = new Map<number, Waiting>();
   #lastId = 0;
   #failedAt = -Infinity;
-  #first: NodeJS.Timeout;
+  #first?: NodeJS.Timeout;
   #closed = false;
 
   constructor(options: SearchOptions) {
     this.#options = options;
-    this.#first = setTimeout(() => this.#started(), firstReadMs).unref();
+    if (!windowsFiles()) this.#first = setTimeout(() => this.#started(), firstReadMs).unref();
   }
 
   async find(params: Params<"sessions.search">): Promise<Result<"sessions.search">> {
@@ -97,7 +98,7 @@ export class ConversationSearch {
   }
 
   #started(): Worker | undefined {
-    if (this.#closed) return undefined;
+    if (this.#closed || windowsFiles()) return undefined;
     const { clock, dataDir, log } = this.#options;
     if (this.#thread || clock.now() - this.#failedAt < startAgainMs) return this.#thread;
     const thread = new Worker(searchProgramPath, {

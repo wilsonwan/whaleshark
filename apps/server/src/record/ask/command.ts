@@ -1,3 +1,4 @@
+import { fileMode } from "../../private-files.ts";
 import { lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { exitCode, isSystemError, osReason } from "../../exit.ts";
@@ -179,8 +180,9 @@ function recordingOf({ file, dataDir }: Asked): Recording | { error: string } {
         readShared(readFileSync(file, "utf8")) ?? { error: "This file is not an exported record." }
       );
     }
+    const uid = process.getuid?.();
     return (
-      readRecording(resolveDataDir(dataDir), process.getuid?.() ?? -1) ?? {
+      (uid === undefined ? undefined : readRecording(resolveDataDir(dataDir), uid)) ?? {
         error:
           "There is no record here. It is turned off in the settings, or no server has run with this data folder.",
       }
@@ -267,7 +269,7 @@ export function answer(args: readonly string[], now: number = Date.now()): Answe
   const text = shareText(recording, range);
   if (asked.out === undefined) return { code: 0, out: text.trimEnd() };
   try {
-    writeFileSync(asked.out, text, { flag: "wx", mode: 0o600 });
+    writeFileSync(asked.out, text, { flag: "wx", mode: fileMode(asked.out) });
   } catch (error) {
     return failed(exitCode.unusable, `Cannot write the file: ${osReason(error)}`);
   }

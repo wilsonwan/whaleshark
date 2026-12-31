@@ -1,3 +1,4 @@
+import { folderMode, fileMode, owned } from "../private-files.ts";
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -213,7 +214,7 @@ function prepareProgramFolder(program: string, uid: number): void {
   try {
     mkdirSync(dirname(program), { recursive: true });
     try {
-      mkdirSync(program, { mode: 0o700 });
+      mkdirSync(program, { mode: folderMode(program) });
     } catch (error) {
       if (!isSystemError(error) || error.code !== "EEXIST") throw error;
     }
@@ -239,7 +240,7 @@ export function programFolderProblem(program: string, uid: number): string | und
     ? "it is a symbolic link"
     : !stats.isDirectory()
       ? "it is not a folder"
-      : stats.uid !== uid
+      : !owned(stats, uid)
         ? "it is not owned by you"
         : (stats.mode & 0o022) !== 0
           ? "it can be written by others"
@@ -367,7 +368,11 @@ function randomHex(): string {
 function markRestart(marker: string): void {
   try {
     closeSync(
-      openSync(marker, constants.O_CREAT | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600),
+      openSync(
+        marker,
+        constants.O_CREAT | constants.O_WRONLY | constants.O_NOFOLLOW,
+        fileMode(marker),
+      ),
     );
   } catch (error) {
     throw new ExitError(exitCode.unusable, `Cannot write ${marker}: ${osReason(error)}`);

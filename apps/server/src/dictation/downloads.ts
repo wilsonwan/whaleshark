@@ -1,5 +1,6 @@
+import { openPrivate, windowsFiles, tightenHandle } from "../private-files.ts";
 import { constants, lstatSync, renameSync, rmSync } from "node:fs";
-import { open, statfs, type FileHandle } from "node:fs/promises";
+import { statfs, type FileHandle } from "node:fs/promises";
 import { dirname } from "node:path";
 import { isSystemError, osReason } from "../exit.ts";
 import { systemSessionClock, type SessionClock } from "../timeline.ts";
@@ -50,7 +51,6 @@ export async function openPartFile(path: string, append: boolean): Promise<PartW
   const flags =
     constants.O_WRONLY |
     constants.O_CREAT |
-    constants.O_NOFOLLOW |
     constants.O_NONBLOCK |
     (append ? constants.O_APPEND : constants.O_TRUNC);
   let handle = await openRegular(path, flags);
@@ -61,7 +61,7 @@ export async function openPartFile(path: string, append: boolean): Promise<PartW
   if (handle === undefined) throw new Error(`${path} cannot be opened as a regular file`);
   const opened = handle;
   try {
-    await opened.chmod(0o600);
+    await tightenHandle(opened);
   } catch (error) {
     await opened.close();
     throw error;
@@ -74,9 +74,10 @@ const notRegularCodes = new Set(["ELOOP", "EISDIR", "ENXIO"]);
 
 async function openRegular(path: string, flags: number): Promise<FileHandle | undefined> {
   try {
-    return await open(path, flags, 0o600);
+    return await openPrivate(path, flags);
   } catch (error) {
-    if (isSystemError(error) && notRegularCodes.has(error.code)) return undefined;
+    if (!windowsFiles() && isSystemError(error) && notRegularCodes.has(error.code))
+      return undefined;
     throw error;
   }
 }

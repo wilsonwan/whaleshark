@@ -1,3 +1,4 @@
+import { windowsFiles, owned } from "../private-files.ts";
 import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
@@ -13,7 +14,7 @@ import { AgentRows, RowBlock, type CacheChange, type SavedFile } from "./native-
 
 export interface CacheLocation {
   dataDir: string;
-  uid: number;
+  uid: number | undefined;
 }
 
 export const usageCacheName = "usage-cache.db";
@@ -88,12 +89,12 @@ function checked(row: Record<string, SQLOutputValue> | undefined) {
   return row.data;
 }
 
-function removeCacheFile(path: string, uid: number) {
+function removeCacheFile(path: string, uid: number | undefined) {
   const info = lstatSync(path, { throwIfNoEntry: false });
-  if (info?.isFile() && info.uid === uid) rmSync(path);
+  if (info?.isFile() && !windowsFiles() && owned(info, uid)) rmSync(path);
 }
 
-function present(path: string, uid: number) {
+function present(path: string, uid: number | undefined) {
   const files = databaseFiles(path);
   if (!lstatSync(path, { throwIfNoEntry: false })) {
     for (const sidecar of [files.wal, files.shm]) removeCacheFile(sidecar, uid);
@@ -143,7 +144,7 @@ function connect(path: string) {
 
 export class NativeCache {
   #path: string;
-  #uid: number;
+  #uid: number | undefined;
   #db?: DatabaseSync;
   #allowed: (agent: string) => boolean;
 
@@ -163,6 +164,7 @@ export class NativeCache {
   }
 
   #open(create: boolean) {
+    if (windowsFiles()) return;
     if (this.#db) return this.#db;
     try {
       if (!present(this.#path, this.#uid)) {

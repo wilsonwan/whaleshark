@@ -1,3 +1,4 @@
+import { fileMode } from "../private-files.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ export const isScreenshotId = (text: string) => idPattern.test(text);
 
 export interface ScreenshotsOptions {
   dataDir: string;
-  uid: number;
+  uid: number | undefined;
   clock: SessionClock;
   log: (line: string) => void;
   fail: (error: unknown) => void;
@@ -56,8 +57,9 @@ export class Screenshots {
     try {
       preparePrivateFolder(this.#folder, uid, "screenshots folder");
       preparePrivateFolder(this.#folderOf(session), uid, "screenshots folder of a session");
-      writeFileSync(join(this.#folderOf(session), `${clock.now()}.${id}`), picture, {
-        mode: 0o600,
+      const path = join(this.#folderOf(session), `${clock.now()}.${id}`);
+      writeFileSync(path, picture, {
+        mode: fileMode(path),
         flag: "wx",
       });
       this.#prune();

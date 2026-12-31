@@ -15,6 +15,7 @@ import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { protocolMajor } from "@whaleshark/protocol";
 import { describeProgram } from "./bundle/unit-program.ts";
+import { endpointPath, localSystem } from "../../../packages/local-server/src/local-server.ts";
 import { checkServer } from "./check.ts";
 import { holdsDevice, wayPlaces } from "./guests/way/places.ts";
 import { entryPath, socketPathFor } from "./paths.ts";
@@ -332,24 +333,38 @@ export async function status(
     context.out(`Running: ${unknown}`);
     context.out(`Starts with this computer: ${unknown}`);
   }
-  const socketPath = socketPathFor(dataDir);
-  const check = await checkServer(dataDir, answerMs);
-  context.out(`Socket: ${socketPath}`);
+  return serverStatus(
+    dataDir,
+    (line) => context.out(line),
+    localSystem(process.platform),
+    answerMs,
+  );
+}
+
+export async function serverStatus(
+  dataDir: string,
+  out: (line: string) => void,
+  system = localSystem(process.platform),
+  answerMs = 2000,
+) {
+  const check = await checkServer(dataDir, answerMs, system);
+  if (system.platform === "win32") out("Discovery file: " + endpointPath(dataDir, system.platform));
+  else out("Socket: " + socketPathFor(dataDir));
   switch (check.kind) {
     case "answers":
-      context.out("Server answers: yes");
-      context.out(`Server version: ${check.hello.app.version}`);
-      context.out(`Server protocol: ${check.hello.protocol}`);
+      out("Server answers: yes");
+      out(`Server version: ${check.hello.app.version}`);
+      out(`Server protocol: ${check.hello.protocol}`);
       return 0;
     case "incompatible":
-      context.out("Server answers: no, the server is incompatible");
-      context.out(`Server version: ${check.hello.app.version}`);
-      context.out(
+      out("Server answers: no, the server is incompatible");
+      out(`Server version: ${check.hello.app.version}`);
+      out(
         `Server protocol: ${check.hello.protocol}, and this command speaks protocol ${protocolMajor}`,
       );
       return 1;
     case "no_answer":
-      context.out("Server answers: no");
+      out("Server answers: no");
       return 1;
   }
 }

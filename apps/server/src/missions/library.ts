@@ -1,6 +1,6 @@
+import { openPrivate, windowsFiles } from "../private-files.ts";
 import { createHash } from "node:crypto";
 import { closeSync, constants, fchmodSync, lstatSync, readdirSync, writeSync } from "node:fs";
-import { open } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -17,7 +17,7 @@ import {
 import type { Attachments, WriteBytes } from "../attachments/attachments.ts";
 import { kindOf } from "../attachments/kinds.ts";
 import { fileNameOf } from "../attachments/names.ts";
-import { preparePrivateFolder, syncFile } from "../backup.ts";
+import { preparePrivateFolder, syncDirectory } from "../backup.ts";
 import { bestEffort } from "../best-effort.ts";
 import { isSystemError, osReason } from "../exit.ts";
 import { wholeCharactersEnd } from "../files-read.ts";
@@ -55,7 +55,7 @@ export const announceMs = 500;
 
 export interface LibraryOptions {
   dataDir: string;
-  uid: number;
+  uid: number | undefined;
   attachments: Pick<
     Attachments,
     "stored" | "readPart" | "hold" | "release" | "takeOver" | "removeFiles"
@@ -251,9 +251,9 @@ export class Library {
   }
 
   async readRow(mission: string, row: LibraryRow, offset: number, length: number): Promise<Buffer> {
-    const file = await open(
+    const file = await openPrivate(
       this.pathOf(mission, row),
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      constants.O_RDONLY | constants.O_NONBLOCK,
     ).catch(() => {
       throw notStored();
     });
@@ -428,14 +428,14 @@ export class Library {
       fd = undefined;
       written(() => {
         try {
-          fchmodSync(target, 0o400);
+          if (!windowsFiles()) fchmodSync(target, 0o400);
         } catch (error) {
           closeSync(target);
           throw error;
         }
         finishPartial(target, size, part, this.pathOf(mission, row), join(folder, id));
-        syncFile(this.#root);
-        syncFile(dataDir);
+        syncDirectory(this.#root);
+        syncDirectory(dataDir);
       });
       this.#change(
         mission,

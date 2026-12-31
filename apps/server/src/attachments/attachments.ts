@@ -1,3 +1,4 @@
+import { openPrivate } from "../private-files.ts";
 import { bestEffort } from "../best-effort.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -12,7 +13,6 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
-import { open } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -92,7 +92,7 @@ export interface AttachmentsOptions {
   db: DatabaseSync;
   /** The data folder, by its real path. */
   dataDir: string;
-  uid: number;
+  uid: number | undefined;
   log: (line: string) => void;
   clock: SessionClock;
   /** Takes a database error met outside a method, as in a scheduled prune. */
@@ -566,7 +566,7 @@ export class Attachments implements SessionAttachments {
       );
     if (!attachment || (image && attachment.kind !== "image")) throw missing();
     const path = join(this.#folder, attachment.id, attachment.file);
-    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => {
+    const file = await openPrivate(path, constants.O_RDONLY).catch(() => {
       throw missing();
     });
     try {

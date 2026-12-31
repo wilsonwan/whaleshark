@@ -1,4 +1,5 @@
-import { chmodSync, lstatSync, unlinkSync, type Stats } from "node:fs";
+import { tightenFile } from "./private-files.ts";
+import { lstatSync, unlinkSync, type Stats } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import {
   connectLocalServer,
@@ -119,7 +120,7 @@ export async function listen(path: string, accept: (socket: Socket) => void): Pr
   });
   server.on("error", (error) => log(`Could not accept a connection: ${error.message}`));
   try {
-    chmodSync(path, 0o600);
+    tightenFile(path);
   } catch (error) {
     throw unusable(`Cannot set the mode of the socket ${path}`, error);
   }
