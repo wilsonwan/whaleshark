@@ -50,11 +50,6 @@ export function ShortcutRow({
   const places: (string | undefined)[] =
     isNew || !shortcuts.length ? [...shortcuts, undefined] : [...shortcuts];
   const shared = sharedKeys(command);
-  const takenFrom = question && [
-    ...question.holders.map((holder) => nameOf(holder.id)),
-    ...(question.control ? [question.control] : []),
-  ];
-
   function keyButton(keys: string | undefined, index: number) {
     const active = recording === index;
     const label =
@@ -152,31 +147,60 @@ export function ShortcutRow({
               <div className="flex flex-col gap-1.5 text-small">
                 {lines}
                 {question && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-appr-badge-fg">
-                      {takenFrom?.length
-                        ? `Move ${question.keys} from ${takenFrom.join(" and ")} to ${name}?`
-                        : `Use ${question.keys}?`}
-                    </span>
-                    <div className="ml-auto flex flex-wrap justify-end gap-2">
-                      <Button size="small" variant="quiet" onClick={acts.stop}>
-                        Cancel
-                      </Button>
-                      {question.canShare && (
-                        <Button size="small" onClick={() => acts.use("share")}>
-                          Use for both
-                        </Button>
-                      )}
-                      <Button size="small" onClick={() => acts.use("move")}>
-                        Use {question.keys}
-                      </Button>
-                    </div>
-                  </div>
+                  <KeyQuestion
+                    question={question}
+                    name={name}
+                    nameOf={nameOf}
+                    stop={acts.stop}
+                    use={acts.use}
+                  />
                 )}
               </div>
             )
           : undefined
       }
     />
+  );
+}
+
+export function KeyQuestion({
+  question,
+  name,
+  nameOf,
+  stop,
+  use,
+}: {
+  question: Taken & { keys: string };
+  name: string;
+  nameOf: (id: string) => string;
+  stop: RowActs["stop"];
+  use: RowActs["use"];
+}) {
+  const takenFrom = [
+    ...question.holders.map((holder) => nameOf(holder.id)),
+    ...(question.control ? [question.control] : []),
+  ];
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="text-appr-badge-fg">
+        {takenFrom.length
+          ? `Move ${question.keys} from ${takenFrom.join(" and ")} to ${name}?`
+          : `Use ${question.keys}?`}
+      </span>
+      <div className="ml-auto flex flex-wrap justify-end gap-2">
+        <Button type="button" size="small" variant="quiet" onClick={stop}>
+          Cancel
+        </Button>
+        {question.canShare && (
+          <Button type="button" size="small" onClick={() => use("share")}>
+            Use for both
+          </Button>
+        )}
+        <Button type="button" size="small" onClick={() => use("move")}>
+          Use {question.keys}
+        </Button>
+      </div>
+    </div>
   );
 }

@@ -6,11 +6,15 @@ export function useCommandShortcut(id: string) {
   return commandById(id).shortcut;
 }
 export { acceptsNative, browserKeys, recordedKeys, refusal, overlap, isPlace } from "./choices";
+export { folderCommandId } from "./folder-id";
+export { useFolderCommands } from "./folder-commands";
 export { shortcutGroups, type Shortcut } from "./groups";
 export {
+  differentKeys,
   freePlace,
   isKept,
   type KeyChoices,
+  type WithKeys,
   keysInPlace,
   sameKeys,
   withKeys,
@@ -22,6 +26,7 @@ export { registerSendNext } from "./send-next";
 export { giveThreadActs } from "./thread-acts";
 export {
   type AppCommand,
+  allCommands,
   commandById,
   commands,
   commandsWith,

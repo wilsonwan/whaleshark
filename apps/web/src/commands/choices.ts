@@ -1,3 +1,4 @@
+import { isFolderCommand } from "./folder-id";
 import { eventKey, parseShortcut, withoutShift, type KeyEventLike } from "./shortcuts";
 
 export const placeIds = Array.from({ length: 9 }, (_, index) => `session.place${index + 1}`);
@@ -30,7 +31,7 @@ const opensForge = ["forge.open", "forge.pullRequests", "forge.issues", "forge.r
 export const actsInForge = (id: string) => id.startsWith("forge.") && !opensForge.includes(id);
 
 export function acceptsFocus(id: string, terminal: boolean) {
-  return terminal ? inTerminal.includes(id) : !terminalOnly.includes(id);
+  return terminal ? inTerminal.includes(id) || isFolderCommand(id) : !terminalOnly.includes(id);
 }
 
 export const browserKeys = [

@@ -2,13 +2,10 @@ import { Plus } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type AppCommand,
-  commands,
+  allCommands,
   freePlace,
   isKept,
   type KeyChoices,
-  overlap,
-  recordedKeys,
-  refusal,
   sameKeys,
   shortcutGroups,
   withKeys,
@@ -16,6 +13,8 @@ import {
   withUsualKeys,
 } from "../commands";
 import { useSavedSetting } from "../saved-settings";
+import { useFromSource, useSource } from "../sessions";
+import { tooMany, useRecordShortcut } from "./use-record-shortcut";
 import { useOverlays } from "../shell";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
@@ -34,8 +33,6 @@ interface Edit {
   /** What is to be saved once it is said whose the keys are to be. */
   question?: Taken & { keys: string; next: KeyChoices };
 }
-
-const tooMany = "Too many shortcuts were changed. Reset one of them first.";
 
 export function ShortcutsPage() {
   const [choices, save] = useSavedSetting("keyboard.shortcuts");
@@ -64,14 +61,22 @@ export function ShortcutsPage() {
     const was = changed.current;
     changed.current = undefined;
     if (was && document.activeElement === document.body) {
-      const mark = `[${keyButtonMark}="${was.id}"]`;
-      const buttons = [...(page.current?.querySelectorAll<HTMLElement>(mark) ?? [])];
+      const buttons = [
+        ...(page.current?.querySelectorAll<HTMLElement>(`[${keyButtonMark}]`) ?? []),
+      ].filter((button) => button.getAttribute(keyButtonMark) === was.id);
       (buttons[was.at] ?? buttons.at(-1))?.focus();
     }
     if (added.current) recordingButton()?.scrollIntoView?.({ block: "center" });
     added.current = false;
   });
 
+  const source = useSource();
+  const commands = useFromSource(
+    () => allCommands(source),
+    (before, after) =>
+      before.length === after.length &&
+      before.every(({ id, title }, at) => id === after[at]?.id && title === after[at]?.title),
+  );
   const all = shortcutGroups(commands, "", "all");
   const rows = all.flatMap((group) => group.shortcuts);
   const nameOf = (id: string) => rows.find(({ command }) => command.id === id)?.name ?? id;
@@ -82,7 +87,7 @@ export function ShortcutsPage() {
           group.shortcuts.map(({ command }) => command.id),
         ),
       ),
-    [query],
+    [query, commands],
   );
   const groups = all
     .map((group) => ({
@@ -115,33 +120,25 @@ export function ShortcutsPage() {
     else keep(command.id, 0, next);
   }
 
-  useLayoutEffect(() => {
-    const command = commands.find(({ id }) => id === edit?.id);
-    if (!edit?.isRecording || !command) return;
-    const { id, at } = edit;
-    const { normalShortcut, shortcuts } = command;
-    const current = shortcuts[at];
-    const inUse = commands.flatMap((other) => (overlap(id, other.id) ? other.shortcuts : []));
-    if (normalShortcut) inUse.push(normalShortcut);
-    function record(event: KeyboardEvent) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (event.repeat || event.isComposing) return;
-      if (event.key === "Escape") return stop({ id, at });
-      const keys = recordedKeys(event, inUse);
-      if (!keys) return;
-      if (keys === "Backspace")
-        return current ? keep(id, at, withoutKeys(choices, command!, current)) : stop({ id, at });
-      if (current && sameKeys(current, keys)) return stop({ id, at });
-      const failure =
-        refusal(keys, event) ??
-        (shortcuts.some((own) => sameKeys(own, keys)) && `${nameOf(id)} has ${keys} already.`);
-      if (failure) setEdit({ id, at, isRecording: true, failure });
-      else offer(command!, at, keys, withKeys(choices, command!, keys, current));
-    }
-    window.addEventListener("keydown", record, true);
-    return () => window.removeEventListener("keydown", record, true);
-  });
+  const command = commands.find(({ id }) => id === edit?.id);
+  useRecordShortcut(
+    edit?.isRecording && command
+      ? {
+          command,
+          name: nameOf(command.id),
+          at: edit.at,
+          stop: () => stop(edit),
+          fail: (failure) => setEdit({ ...edit, failure }),
+          change(keys) {
+            const { id, at } = edit;
+            const current = command.shortcuts[at];
+            if (keys) offer(command, at, keys, withKeys(choices, command, keys, current));
+            else if (current) keep(id, at, withoutKeys(choices, command, current));
+            else stop(edit);
+          },
+        }
+      : undefined,
+  );
   function stop({ id, at }: Pick<Edit, "id" | "at">) {
     changed.current = { id, at };
     setEdit(undefined);

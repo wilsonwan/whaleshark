@@ -3,6 +3,7 @@ import { act, screen, waitFor, within, fireEvent } from "@testing-library/react"
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
 import { createMockSource, type MockSource } from "../sessions/mock";
+import { folderCommandId } from "../commands";
 import { failed } from "../sessions";
 import { openSettings } from "../shell/overlays";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
@@ -332,6 +333,117 @@ describe("Projects page", () => {
       drafts("Folders");
     });
 
+    test("folder shortcuts follow successful saves, renames and undo, keeping the other keys", async () => {
+      const { user, panel, press, save } = await openCommands();
+      const build = folderCommandId("local", "Build");
+      const check = folderCommandId("local", "Check");
+      const choices = () => readSavedSetting("keyboard.shortcuts");
+      await press("Add command");
+      await user.type(panel.getByLabelText("Name"), " Build ");
+      await user.type(panel.getByLabelText("Command"), "make");
+      await press("Shortcut");
+      await user.keyboard("{Escape}");
+      expect(panel.getByLabelText("Shortcut").textContent).toBe("None");
+      await press("Shortcut");
+      await user.click(panel.getByLabelText("Command"));
+      expect(panel.getByLabelText("Shortcut").textContent).toBe("None");
+      await press("Shortcut");
+      await user.keyboard("u");
+      expect(panel.getByRole("alert").textContent).toContain("writing");
+      await user.keyboard("{Control>}{Shift>}u{/Shift}{/Control}");
+      expect(choices()).toEqual({});
+      save.mockResolvedValueOnce(failed("Commands changed."));
+      await press("Save");
+      expect(choices()).toEqual({});
+      await press("Save");
+      expect(choices()).toEqual({ [build]: "Ctrl+Shift+U" });
+      expect(panel.getByText("U")).toBeTruthy();
+      act(() => writeSavedSetting("keyboard.shortcuts", { ...choices(), [build + "/2"]: "Alt+J" }));
+      await press("Edit Build");
+      await press("Shortcut");
+      await user.keyboard("{Backspace}");
+      await press("Cancel");
+      expect(choices()[build]).toBe("Ctrl+Shift+U");
+      await press("Edit Build");
+      await user.clear(panel.getByLabelText("Name"));
+      await user.type(panel.getByLabelText("Name"), "Check");
+      await press("Save");
+      expect(choices()).toEqual({ [check]: "Ctrl+Shift+U", [check + "/2"]: "Alt+J" });
+      await press("Edit Check");
+      await press("Shortcut");
+      await user.keyboard("{Backspace}");
+      await press("Save");
+      expect(choices()).toEqual({ [check + "/2"]: "Alt+J" });
+      await press("Remove Check");
+      expect(choices()).toEqual({});
+      await press("Undo");
+      expect(choices()).toEqual({ [check + "/2"]: "Alt+J" });
+      await press("Edit Check");
+      expect(panel.getByLabelText("Shortcut").textContent).toBe("AltJ");
+    });
+
+    test("a folder shortcut move waits for Save and cannot run the old command while recording", async () => {
+      const { user, panel, press, save } = await openCommands();
+      await press("Add command");
+      await user.type(panel.getByLabelText("Name"), "Build");
+      await user.type(panel.getByLabelText("Command"), "make");
+      await press("Shortcut");
+      await user.keyboard("{Control>}k{/Control}");
+      expect(
+        panel.getByText("Move Ctrl+K from Search sessions and commands to Build?"),
+      ).toBeTruthy();
+      expect(panel.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+      await press("Use Ctrl+K");
+      save.mockResolvedValueOnce(failed("Try again"));
+      await press("Save");
+      expect(readSavedSetting("keyboard.shortcuts")).toEqual({});
+      await press("Save");
+      expect(readSavedSetting("keyboard.shortcuts")).toEqual({
+        "palette.open": null,
+        [folderCommandId("local", "Build")]: "Ctrl+K",
+      });
+    });
+
+    test("renaming into a bound name previews its keys and leaves other folders alone", async () => {
+      const { source, user, panel, press } = await openCommands();
+      const build = { name: "Build", line: "make" };
+      const keys = {
+        [folderCommandId("local", "Build")]: "Alt+J",
+        [folderCommandId("local", "Check")]: "Alt+K",
+      };
+      act(() => {
+        writeSavedSetting("keyboard.shortcuts", keys);
+        source.put({
+          projects: [
+            { ...project("a", "Alpha"), commands: [build] },
+            { ...project("b"), commands: [build, { name: "Check", line: "check" }] },
+          ],
+        });
+      });
+      await press("Edit Build");
+      await user.clear(panel.getByLabelText("Name"));
+      await user.type(panel.getByLabelText("Name"), "Check");
+      expect(panel.getByText(/Check already uses Alt\+K/)).toBeTruthy();
+      await press("Save");
+      await press("Remove Check");
+      expect(readSavedSetting("keyboard.shortcuts")).toEqual(keys);
+    });
+
+    test("a full setting explains why a new shortcut cannot be saved", async () => {
+      const { user, panel, press } = await openCommands();
+      act(() =>
+        writeSavedSetting(
+          "keyboard.shortcuts",
+          Object.fromEntries(Array.from({ length: 64 }, (_, i) => ["saved." + i, "Alt+J"])),
+        ),
+      );
+      await press("Add command");
+      await press("Shortcut");
+      await user.keyboard("{Control>}{Shift>}u{/Shift}{/Control}");
+      expect(panel.getByRole("alert").textContent).toContain("Reset one");
+      expect(panel.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+    });
+
     test("a refused command save keeps the draft for retry with the updated list", async () => {
       const { source, user, panel, press, save } = await openCommands();
       await press("Add command");
@@ -384,11 +496,16 @@ describe("Projects page", () => {
         );
       change("Build", "make");
       await press("Edit Build");
+      const keys = { [folderCommandId("local", "Build")]: "Alt+J" };
+      act(() => writeSavedSetting("keyboard.shortcuts", keys));
+      await press("Shortcut");
+      await user.keyboard("{Backspace}");
       await user.type(panel.getByLabelText("Command"), " all");
       act(() => source.put({ projects: [project("a", "Alpha")] }));
       await press("Save");
       expect(save).not.toHaveBeenCalled();
       expect(panel.getByRole("alert").textContent).toBe("This command changed or was removed.");
+      expect(readSavedSetting("keyboard.shortcuts")).toEqual(keys);
       await user.type(panel.getByLabelText("Name"), " all");
       change("Build", "other build");
       await press("Save");

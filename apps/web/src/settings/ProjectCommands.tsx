@@ -11,6 +11,10 @@ import {
 } from "@whaleshark/protocol";
 import { useId, useState } from "react";
 import { hasFeature, useSource, type Project } from "../sessions";
+import { differentKeys, folderCommandId, type KeyChoices } from "../commands";
+import { useSavedSetting, readSavedSetting } from "../saved-settings";
+import { KeyCaps } from "../ui/KeyHint";
+import { changeName, FolderShortcut, shortcutEdit, type ShortcutEdit } from "./FolderShortcut";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Switch } from "../ui/Switch";
@@ -21,7 +25,14 @@ const notAPage = "The page takes a port or an address on this session’s comput
 const shortPage = (page = "") =>
   page.replace(/^http:\/\//, "").replace(/^((?:https:\/\/)?[^/?#]+)\/$/, "$1");
 
-interface Draft {
+interface Removal {
+  before: readonly SavedCommand[];
+  after: CommandChoice[];
+  choices: KeyChoices;
+  next: KeyChoices;
+}
+
+interface Draft extends ShortcutEdit {
   name: string;
   line: string;
   page: string;
@@ -50,6 +61,10 @@ export function ProjectCommands({
   const [busy, setBusy] = useState(false);
   const [failure, fail] = useState<string | null>(null);
   const locked = busy || offline;
+  const [choices, setChoices] = useSavedSetting("keyboard.shortcuts");
+  const [removal, undo] = useState<Removal>();
+  const shortcut = draft && shortcutEdit(choices, source.getState()?.projects, project, draft);
+  const blocked = shortcut?.full || !!shortcut?.question;
   const choiceOf = ({
     name,
     line,
@@ -63,7 +78,12 @@ export function ProjectCommands({
     ...(hasSetup && { setup }),
     ...(hasWait && { waitForSetup: setup && waitForSetup }),
   });
-  async function save(commands: CommandChoice[]) {
+  function remove(row: SavedCommand) {
+    const after = rows.filter((r) => r !== row);
+    const next = changeName(choices, source.getState()?.projects, project, row.name);
+    void save(after, next, { before: rows, after, choices, next });
+  }
+  async function save(commands: readonly CommandChoice[], next: KeyChoices, removed?: Removal) {
     if (locked) return;
     setBusy(true);
     const result = await source.setProjectChoices(project.id, {
@@ -73,8 +93,13 @@ export function ProjectCommands({
     setBusy(false);
     fail(result.ok ? null : result.failure.message);
     if (result.ok) {
+      if (next !== choices) {
+        if (readSavedSetting("keyboard.shortcuts") === choices) setChoices(next);
+        else fail("The commands were saved, but shortcuts changed. Check Keyboard shortcuts.");
+      }
+      undo(removed);
       edit(null);
-      onSaved?.();
+      if (!removed) onSaved?.();
     }
   }
   return (
@@ -85,6 +110,9 @@ export function ProjectCommands({
           <div className="flex min-w-0 flex-1 flex-col wrap-anywhere">
             <span className="flex flex-wrap items-center gap-1.5 text-ui">
               <Revealed text={row.name} />
+              {differentKeys(folderCommandId(project.machine, row.name), choices).map((keys) => (
+                <KeyCaps key={keys} keys={keys} />
+              ))}
               {hasSetup && row.setup && (
                 <span className="rounded bg-accent-soft px-1.5 text-small text-accent">Setup</span>
               )}
@@ -117,17 +145,33 @@ export function ProjectCommands({
             variant="quiet"
             aria-label={"Remove " + row.name}
             disabled={locked || !!draft}
-            onClick={() => void save(rows.filter((r) => r !== row))}
+            onClick={() => remove(row)}
           >
             Remove
           </Button>
         </div>
       ))}
-      {draft ? (
+      {removal &&
+        !draft &&
+        JSON.stringify(rows.map(choiceOf)) === JSON.stringify(removal.after.map(choiceOf)) &&
+        JSON.stringify(choices) === JSON.stringify(removal.next) && (
+          <div className="flex items-center gap-2 text-small" role="status">
+            Command removed.
+            <Button
+              size="small"
+              disabled={locked}
+              onClick={() => void save(removal.before, removal.choices)}
+            >
+              Undo
+            </Button>
+          </div>
+        )}
+      {draft && shortcut ? (
         <form
           className="flex flex-wrap items-center gap-2"
           onSubmit={(event) => {
             event.preventDefault();
+            if (blocked) return;
             const page = readCommandPage(draft.page);
             if (hasPages && draft.page.trim() && !page) return fail(notAPage);
             const command = {
@@ -153,7 +197,7 @@ export function ProjectCommands({
             else next[index] = command;
             if (!commandChoicesSchema.safeParse(next).success)
               return fail("Use a different name and one command line.");
-            void save(next);
+            void save(next, shortcut.next);
           }}
         >
           <Input
@@ -165,6 +209,11 @@ export function ProjectCommands({
             className="w-32"
             value={draft.name}
             onChange={(e) => edit({ ...draft, name: e.target.value })}
+          />
+          <FolderShortcut
+            edit={shortcut}
+            disabled={locked}
+            change={({ keys, answer }) => edit({ ...draft, keys, answer })}
           />
           <Input
             aria-label="Command"
@@ -243,11 +292,12 @@ export function ProjectCommands({
               )}
             </div>
           )}
-          <Button type="submit" disabled={locked}>
+          <Button type="submit" disabled={locked || blocked}>
             Save
           </Button>
           <Button
             type="button"
+            aria-label={shortcut.question ? "Cancel command edit" : undefined}
             variant="quiet"
             disabled={busy}
             onClick={() => {

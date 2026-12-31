@@ -1,7 +1,8 @@
 import {
   acceptsNative,
   browserKeys,
-  commands,
+  allCommands,
+  type WithKeys,
   commandsWith,
   keysInPlace,
   overlap,
@@ -15,8 +16,8 @@ const has = (command: AppCommand, keys: string) =>
   command.shortcuts.some((own) => sameKeys(own, keys));
 
 /** The other commands that have the keys and can meet the command, with a usual key that is off now. */
-function holders(command: AppCommand, keys: string, choices: KeyChoices) {
-  return commands.filter(
+function holders(command: WithKeys, keys: string, choices: KeyChoices) {
+  return allCommands().filter(
     (other) =>
       other.id !== command.id &&
       overlap(command.id, other.id) &&
@@ -25,7 +26,7 @@ function holders(command: AppCommand, keys: string, choices: KeyChoices) {
 }
 
 /** Send and go to next does without its usual key as soon as another command has it. */
-const givesWay = ({ id, normalShortcut }: AppCommand, keys: string, choices: KeyChoices) =>
+const givesWay = ({ id, normalShortcut }: WithKeys, keys: string, choices: KeyChoices) =>
   id === "session.sendNext" &&
   !!normalShortcut &&
   keysInPlace(id, choices, normalShortcut).every(
@@ -43,13 +44,13 @@ export interface Taken {
 
 /** Who has the keys that are new for the command in `next`, or undefined when they are free. */
 export function whoHas(
-  command: AppCommand,
+  command: WithKeys,
   keys: string,
   choices: KeyChoices,
   next: KeyChoices,
 ): Taken | undefined {
   const others = holders(command, keys, choices);
-  const isControlTaken = commands.some(
+  const isControlTaken = allCommands().some(
     (other) => has(other, keys) && acceptsNative(other.id, "browser"),
   );
   const control =

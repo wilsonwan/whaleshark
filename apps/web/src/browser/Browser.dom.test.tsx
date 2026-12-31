@@ -1,3 +1,4 @@
+import { folderCommandId } from "../commands";
 import { handledShortcut } from "../test/keys";
 import { useBackground } from "../background";
 import { maxMessageAttachments } from "@whaleshark/protocol";
@@ -897,6 +898,16 @@ test("sample sharing starts off, stays marked across tab switches until Space tu
   expect(screen.getByText("Sharing stopped.")).toBeTruthy();
   await user.click(button("Close browser"));
   expect(document.activeElement).toBe(address());
+});
+
+test("the browser registers a saved folder key before commands load and drops it when cleared", async () => {
+  const id = folderCommandId(target.machine, "Build");
+  writeSavedSetting("keyboard.shortcuts", { [id + "/2"]: "Ctrl+Shift+U" });
+  const { bindings } = await startView();
+  const matches = () => bindings().filter((k) => k.ctrl && k.shift && k.key === "u");
+  expect(matches()).toMatchObject([{ release: true }]);
+  act(() => writeSavedSetting("keyboard.shortcuts", {}));
+  expect(matches()).toHaveLength(0);
 });
 
 test("an open browser receives new shortcuts immediately", async () => {

@@ -1,5 +1,6 @@
+import { folderCommandId } from "../commands";
 import { useBrowserMark } from "../browser";
-import { writeSavedSetting } from "../saved-settings";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import {
   act,
   cleanup,
@@ -13,7 +14,7 @@ import { expect, test, vi, beforeEach, describe } from "vite-plus/test";
 import { showToolsTab } from "../shell";
 import { toolItem } from "../test/timeline";
 import { resetOverlays } from "../shell/overlays";
-import { toggleBottom } from "../layout/layout";
+import { getLayout, toggleBottom } from "../layout/layout";
 import { draftFor, getDraft, resetDrafts, setDraft } from "../composer/drafts";
 import { type ServerState } from "../desktop/server";
 import { cleanupTarget } from "../sessions/current";
@@ -207,8 +208,12 @@ test("without several connections there is nothing to choose", async () => {
 
 const raw = "s/1",
   key = forgeId + "/" + raw;
-async function desktopApp(features: string[] = [], commands?: { name: string; line: string }[]) {
-  const local = localSummary();
+async function desktopApp(
+  features: string[] = [],
+  commands?: { name: string; line: string }[],
+  both = false,
+) {
+  const local = localSummary(both ? connectedState(1, "1", features) : undefined);
   const remote = sshSummary(forgeId, "Forge", connectedState(1, "1", features, forgeId));
   const machines = fakeMachines([local, remote]);
   const a = fakeServer(local.state),
@@ -257,7 +262,11 @@ async function desktopApp(features: string[] = [], commands?: { name: string; li
             kind: "project",
             id: "p1",
             seq: 1,
-            data: { name: "Same", path: "/same", ...(fake === b && commands && { commands }) },
+            data: {
+              name: "Same",
+              path: "/same",
+              ...((both || fake === b) && commands && { commands }),
+            },
           },
           sessionEntity(raw, 1),
           ...settings,
@@ -901,9 +910,68 @@ test("a folder command only goes to the session on its own computer", async () =
   );
   expect(a.waiting()).not.toContain("terminals.create");
 });
-test("an older computer offers no folder commands", async () => {
-  const { user } = await desktopApp([], [{ name: "Build", line: "make" }]);
+test("the same command on two computers has separate shortcuts", async () => {
+  const command = { name: "Build", line: "make" };
+  const { user, a, b } = await desktopApp(["folder-commands"], [command], true);
+  act(() =>
+    writeSavedSetting("keyboard.shortcuts", {
+      [folderCommandId("local", command.name)]: "Alt+J",
+      [folderCommandId(forgeId, command.name)]: "Ctrl+Shift+U",
+    }),
+  );
+  await user.click(row("local/" + raw)!);
+  await user.keyboard("{Control>}{Shift>}u{/Shift}{/Control}");
+  expect(getLayout().state.bottom).toBe(false);
   await user.click(row(key)!);
+  await user.keyboard("{Alt>}j{/Alt}");
+  expect(getLayout().state.bottom).toBe(false);
+  expect(b.waiting()).not.toContain("terminals.create");
+  await user.keyboard("{Control>}{Shift>}u{/Shift}{/Control}");
+  await waitFor(() => expect(b.waiting()).toContain("terminals.list"));
+  await act(async () => {
+    for (const method of b.waiting())
+      if (method === "terminals.list") b.replyTo(method, result({ terminals: [] }));
+  });
+  await waitFor(() =>
+    expect(b.requests.find((r) => r.method === "terminals.create")?.params).toMatchObject({
+      target: { session: raw },
+      command,
+    }),
+  );
+  expect(a.waiting()).not.toContain("terminals.create");
+});
+
+test("disconnecting keeps the shortcut but prevents a command launch", async () => {
+  const { user, b, local, remote, machines } = await desktopApp(
+    ["folder-commands"],
+    [{ name: "Test", line: "make test" }],
+  );
+  const choices = { [folderCommandId(forgeId, "Test")]: "Ctrl+Shift+U" };
+  await user.click(row(key)!);
+  const lost = sshState(forgeId, { state: "unavailable", connectedBefore: true, message: "lost" });
+  act(() => {
+    writeSavedSetting("keyboard.shortcuts", choices);
+    b.setState(lost);
+    machines.set([local, { ...remote, state: lost }]);
+  });
+  await screen.findByText("Waiting for connection");
+  await user.keyboard("{Control>}{Shift>}u{/Shift}{/Control}");
+  expect(getLayout().state.bottom).toBe(false);
+  expect(b.waiting()).not.toContain("terminals.create");
+  expect(readSavedSetting("keyboard.shortcuts")).toEqual(choices);
+});
+
+test("an older computer offers no folder commands", async () => {
+  const { user, b } = await desktopApp([], [{ name: "Build", line: "make" }]);
+  act(() =>
+    writeSavedSetting("keyboard.shortcuts", {
+      [folderCommandId(forgeId, "Build")]: "Ctrl+Shift+U",
+    }),
+  );
+  await user.click(row(key)!);
+  await user.keyboard("{Control>}{Shift>}u{/Shift}{/Control}");
+  expect(getLayout().state.bottom).toBe(false);
+  expect(b.waiting()).not.toContain("terminals.create");
   expect(screen.queryByRole("button", { name: "Terminal commands" })).toBeNull();
   await search(user, ">Build");
   expect(screen.queryByRole("option", { name: "Build" })).toBeNull();

@@ -4,13 +4,8 @@ import {
   useServerDiscovery,
   useTitleInstructionsAvailable,
 } from "../settings";
-import {
-  useFolderCommands,
-  startTerminal,
-  canCreate,
-  useCanCreate,
-  terminalFocus,
-} from "../terminals";
+import { useFolderCommands } from "../commands";
+import { startTerminal, canCreate, useCanCreate, terminalFocus } from "../terminals";
 import { useOrderedFolders } from "../folder-pins";
 import { useSavedSetting } from "../saved-settings";
 import { downloadAction } from "../update/current";
@@ -512,14 +507,17 @@ export function CommandPalette() {
     (command) => palette && !command.unlisted && (command.available() || command.refusal?.()),
   );
   const folderCommands = useFolderCommands();
-  const saved: Command[] = (useCanCreate() ? folderCommands : []).map(({ id, command }) => ({
-    id,
-    title: command.name,
-    words: ["Terminal", command.line],
-    available: canCreate,
-    run: () => startTerminal(command),
-    focusAfter: terminalFocus,
-  }));
+  const saved: Command[] = (useCanCreate() ? folderCommands : []).map(
+    ({ id, command, shortcut }) => ({
+      id,
+      shortcut,
+      title: command.name,
+      words: ["Terminal", command.line],
+      available: canCreate,
+      run: () => startTerminal(command),
+      focusAfter: terminalFocus,
+    }),
+  );
   const every = [...saved, ...known, ...steps, ...filters];
   const several = useSeveralMachines();
   const view = currentView(useHistory());
