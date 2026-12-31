@@ -1482,6 +1482,8 @@ class SessionExamplesTest {
                 "forge.setDraft",
                 "forge.revertPullRequest",
                 "forge.updateBranch",
+                "forge.previewStackMerge",
+                "forge.mergeStack",
                 "forge.merge",
                 "forge.setAutoMerge",
                 "forge.setPullRequestState",
@@ -1731,6 +1733,7 @@ class SessionExamplesTest {
                     is Phones.SignedOut,
                     is PullReading,
                     is WatchResult,
+                    is StackPlan,
                     is ForgeChange,
                     is ForgeAccount,
                     is ForgePage,
@@ -2279,6 +2282,8 @@ class SessionExamplesTest {
                 "forge.setDraft",
                 "forge.revertPullRequest",
                 "forge.updateBranch",
+                "forge.previewStackMerge",
+                "forge.mergeStack",
                 "forge.merge",
                 "forge.setAutoMerge",
                 "forge.setPullRequestState",
@@ -2398,6 +2403,8 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
         "forge.setDraft",
         "forge.revertPullRequest",
         "forge.updateBranch",
+        "forge.previewStackMerge",
+        "forge.mergeStack",
         "forge.merge",
         "forge.setAutoMerge",
         "forge.setPullRequestState",
@@ -2454,6 +2461,8 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
                 "forge.revertPullRequest" ->
                     d.revertPullRequest(number(), p.str("title"), p.str("body"), p.flag("draft"))
                 "forge.updateBranch" -> d.updateBranch(number(), p.str("expectedHead"))
+                "forge.previewStackMerge" -> d.previewStackMerge(number())
+                "forge.mergeStack" -> d.mergeStack(number(), PullWrites.previewStackMerge.result(p))
                 "forge.merge" ->
                     d.merge(
                         number(),

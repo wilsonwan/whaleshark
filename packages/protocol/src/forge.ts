@@ -333,6 +333,43 @@ const counts = z.object({ subIssues: issueSummary.shape.subIssues.unwrap() });
 const accepted = z.object({ run: forgeRunSummarySchema });
 
 const headCommit = pullRequestSchema.shape.headCommit;
+const stackAction = z.enum(["merge", "retarget"]);
+export const stackLayer = pullRequestSchema
+  .pick({
+    number: true,
+    title: true,
+    head: true,
+    base: true,
+    headCommit: true,
+  })
+  .extend({ action: stackAction });
+const stackPlan = z.object({
+  method: z.literal("merge"),
+  layers: z
+    .array(stackLayer)
+    .min(2)
+    .max(10)
+    .refine(
+      (layers) =>
+        new Set(layers.map((layer) => layer.number)).size === layers.length &&
+        layers[1]?.action === "merge" &&
+        layers.every((layer, i) => i === 0 || layer.base === layers[i - 1]?.head) &&
+        layers.every((layer, index) => layer.action === "merge" || index === layers.length - 1),
+    ),
+});
+const stackStep = z
+  .object({
+    number,
+    action: stackAction,
+    status: z.enum(["done", "failed", "uncertain", "skipped"]),
+    message: boundedText(1000)
+      .refine((text) => !!text.trim() && noNul(text))
+      .optional(),
+  })
+  .refine((step) => step.status === "done" || step.status === "skipped" || !!step.message);
+export type StackLayer = z.output<typeof stackLayer>;
+export type StackStep = z.output<typeof stackStep>;
+
 const lineFields = {
   path: forgeFilePathSchema,
   side: thread.shape.side,
@@ -446,6 +483,16 @@ export const forgeMethods = {
   "forge.updateBranch": write(
     existing.extend({ expectedHead: headCommit }),
     z.object({ accepted: z.literal(true) }),
+  ),
+  "forge.previewStackMerge": write(existing, stackPlan),
+  "forge.mergeStack": write(
+    existing
+      .extend(stackPlan.shape)
+      .refine(
+        ({ number, layers }) =>
+          layers.findLast((layer) => layer.action === "merge")?.number === number,
+      ),
+    z.object({ steps: z.array(stackStep).min(1).max(19) }),
   ),
   "forge.merge": write(
     existing

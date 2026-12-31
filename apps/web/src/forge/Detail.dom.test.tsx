@@ -571,6 +571,86 @@ describe("item detail", () => {
     });
     expect(document.activeElement).toBe(items().at(-1));
   });
+  test.each([true, false])(
+    "stack preview, cancel, single submission and partial report (supported %s)",
+    async (supported) => {
+      const { forge } = setup();
+      forge.stackMerge = supported;
+      const data = value(await forge.pullRequest({ number: 100 }));
+      const plan: Reply<"previewStackMerge"> = {
+        method: "merge",
+        layers: [99, 100, 101].map((number, i) => ({
+          number,
+          title: "Layer " + number,
+          head: ["a", "b", "c"][i]!,
+          base: ["main", "a", "b"][i]!,
+          headCommit: "b".repeat(40),
+          action: i === 2 ? "retarget" : "merge",
+        })),
+      };
+      data.pullRequest.chain = plan.layers.map(({ number, title }) => ({
+        number,
+        title,
+        state: "open",
+      }));
+      const read = vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
+      const preview = vi.spyOn(forge, "previewStackMerge").mockResolvedValue(ok(plan));
+      const held = deferred<Outcome<Reply<"mergeStack">>>();
+      const send = vi.spyOn(forge, "mergeStack").mockReturnValue(held.promise);
+      await open();
+      const action = within(region()).queryByRole("button", { name: "Merge stack" });
+      if (!supported) {
+        expect(action).toBeNull();
+        return;
+      }
+      await click(action!);
+      const dialog = () => screen.getByRole("dialog", { name: "Merge stack" });
+      expect(dialog().textContent).toContain("Change base from b to main");
+      expect(dialog().textContent).toContain("b".repeat(40));
+      await click(within(dialog()).getByText("Cancel"));
+      expect(send).not.toHaveBeenCalled();
+      await click(action!);
+      await act(async () => {
+        fireEvent.keyDown(within(dialog()).getByText("Cancel"), { key: "Escape" });
+      });
+      expect(screen.queryByRole("dialog", { name: "Merge stack" })).toBeNull();
+      expect(document.activeElement).toBe(action);
+      expect(send).not.toHaveBeenCalled();
+      await click(action!);
+      expect(preview).toHaveBeenCalledTimes(3);
+      const confirm = within(dialog()).getByText("Merge 2 pull requests");
+      await act(async () => {
+        fireEvent.click(confirm);
+        fireEvent.click(confirm);
+      });
+      expect(send).toHaveBeenCalledExactlyOnceWith({
+        ...plan,
+        number: 100,
+        repository: data.repository,
+        login: "ada",
+      });
+      expect(screen.getByRole("dialog").textContent).toContain("Merging");
+      await act(async () =>
+        held.resolve(
+          ok({
+            steps: [
+              { number: 99, action: "merge", status: "done" },
+              { number: 100, action: "retarget", status: "done" },
+              { number: 100, action: "merge", status: "uncertain", message: "Reply lost." },
+              { number: 101, action: "retarget", status: "skipped" },
+            ],
+          }),
+        ),
+      );
+      const report = screen.getByRole("dialog", { name: "Stack merge report" });
+      for (const words of ["Change base · Completed", "Reply lost.", "Not attempted"])
+        expect(report.textContent).toContain(words);
+      await click(within(report).getByText("Refresh"));
+      expect(screen.getByRole("dialog", { name: "Stack merge report" })).toBe(report);
+      expect(read).toHaveBeenCalledWith({ number: 100, refresh: true });
+      expect(send).toHaveBeenCalledTimes(1);
+    },
+  );
   test.each(["merged", "draft"] as const)(
     "a chain opens another pull and only waits for an unmerged base (%s)",
     async (state) => {

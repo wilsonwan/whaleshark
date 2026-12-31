@@ -48,6 +48,7 @@ describe("compatibility", () => {
       "forge-confirmation",
       "forge-issue-version",
       "github-revert",
+      "github-stack-merge",
       "forge-check-run",
       "forge-since-look",
       "saved-settings",

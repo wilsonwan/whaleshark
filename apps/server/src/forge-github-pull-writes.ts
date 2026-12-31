@@ -1,4 +1,12 @@
 import {
+  previewStack,
+  executeStack,
+  stackQuery,
+  destinationQuery,
+  type StackRemote,
+} from "./forge-github-stack-merge.ts";
+import {
+  type Result,
   errorCode,
   pullRequestSchema,
   type ForgeReviewComment,
@@ -483,6 +491,66 @@ export abstract class GitHubPullWrites extends GitHubWrites {
       { expected_head_sha: expectedHead },
       this.mutation(repo, request, "PUT", 202, true),
     );
+  }
+
+  #stack(repo: ForgeRepository, request: ForgeWriteRequest): StackRemote {
+    return {
+      repo,
+      login: request.login,
+      read: (number, cursor) =>
+        this.runner.api(request, "stackPath", "graphql", (json) => json, {
+          query: stackQuery,
+          variables: { owner: repo.owner, name: repo.name, number, cursor },
+        }),
+      destination: (branch) =>
+        this.runner.api(request, "stackPath", "graphql", (json) => json, {
+          query: destinationQuery,
+          variables: { owner: repo.owner, name: repo.name, branch, ref: "refs/heads/" + branch },
+        }),
+      merge: async (layer, base) => {
+        await this.merge(
+          repo,
+          layer.number,
+          { method: "merge", expectedHead: layer.headCommit, expectedBase: base },
+          request,
+        );
+      },
+      retarget: (layer, base) =>
+        this.runner.api(
+          request,
+          "retarget",
+          pathOf(repo) + "/pulls/" + layer.number,
+          (json) => {
+            const changed = record(json);
+            const target = record(changed.base);
+            const head = record(changed.head);
+            if (
+              changed.number !== layer.number ||
+              changed.state !== "open" ||
+              target.ref !== base ||
+              head.ref !== layer.head ||
+              head.sha !== layer.headCommit ||
+              !sameRepository(repo, { nameWithOwner: record(target.repo).full_name })
+            )
+              invalid();
+          },
+          { base },
+          this.mutation(repo, request, "PATCH", 200),
+        ),
+    };
+  }
+
+  previewStackMerge(repo: ForgeRepository, n: number, request: ForgeWriteRequest) {
+    return previewStack(this.#stack(repo, request), n);
+  }
+
+  mergeStack(
+    repo: ForgeRepository,
+    n: number,
+    plan: Result<"forge.previewStackMerge">,
+    request: ForgeWriteRequest,
+  ) {
+    return executeStack(this.#stack(repo, request), n, plan);
   }
 
   async merge(

@@ -413,6 +413,8 @@ object SessionMethods {
                 PullWrites.revertPullRequest,
                 PullWrites.setDraft,
                 PullWrites.updateBranch,
+                PullWrites.previewStackMerge,
+                PullWrites.mergeStack,
                 PullWrites.merge,
                 PullWrites.setAutoMerge,
                 PullWrites.setPullRequestState,

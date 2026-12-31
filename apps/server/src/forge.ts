@@ -242,6 +242,17 @@ export interface Forge {
     expectedHead: string,
     request: ForgeWriteRequest,
   ): Promise<Result<"forge.updateBranch">>;
+  previewStackMerge(
+    repo: ForgeRepository,
+    n: number,
+    request: ForgeWriteRequest,
+  ): Promise<Result<"forge.previewStackMerge">>;
+  mergeStack(
+    repo: ForgeRepository,
+    n: number,
+    plan: Result<"forge.previewStackMerge">,
+    request: ForgeWriteRequest,
+  ): Promise<Result<"forge.mergeStack">>;
   merge(
     repository: ForgeRepository,
     number: number,

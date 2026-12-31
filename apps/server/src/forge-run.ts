@@ -111,7 +111,11 @@ const issueReplies = [
   "removeSubIssue",
 ] as const;
 
+export class UncertainChange extends MethodError {}
+
 const pullWrites = [
+  "stackPath",
+  "retarget",
   "requestReviews",
   "pullTarget",
   "threadTarget",
@@ -464,7 +468,7 @@ export class GhRunner {
               )
                 this.#options.onSignedOut?.(error);
               if (mutation && sent && error instanceof MethodError)
-                throw new MethodError(
+                throw new UncertainChange(
                   error.code,
                   (operation === "merge"
                     ? "The pull request may have merged. Load it again. "

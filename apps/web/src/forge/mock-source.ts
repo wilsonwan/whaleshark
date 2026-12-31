@@ -836,6 +836,8 @@ export function createMockForgeSource(
     }) as ForgeSource[K];
   }
   return {
+    previewStackMerge: async () => missing(),
+    mergeStack: async () => missing(),
     editPullRequest: checked("editPullRequest"),
     lineComment: checked("lineComment"),
     review: checked("review"),

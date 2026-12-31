@@ -118,6 +118,7 @@ internal val announcedFeatures =
         "forge-confirmation",
         "forge-issue-version",
         "github-revert",
+        "github-stack-merge",
         "new-folder",
         "first-commit",
         "review-requests",

@@ -1051,6 +1051,85 @@ class ForgeStore(
                 it in view.busy || it in view.errors
             }
 
+    private val stack = MutableStateFlow<StackDialog?>(null)
+    val stackDialog = stack.asStateFlow()
+
+    fun offersStack(pull: PullDetail) =
+        GITHUB_STACK_MERGE in connection?.features.orEmpty() && pull.hasPrerequisite()
+
+    fun dismissStack() {
+        val current = stack.value
+        if (current == StackDialog.Running) return
+        stack.value = null
+        if (current is StackDialog.Report) refresh()
+    }
+
+    fun previewStack() {
+        val here = place() ?: return
+        val source = connection ?: return
+        val shown = view
+        val pull = shown.selection.pull ?: return
+        val check = foreground ?: return
+        val number = pull.summary.number
+        fun eligible() =
+            check === foreground && check() && ready() && connection === source &&
+                view.version == shown.version && view.visit == shown.visit &&
+                view.selection.pull === pull && view.selection.runId == null &&
+                place() == here && offersStack(pull)
+        if (stack.value != null || !eligible()) return
+        val loading = StackDialog.Loading()
+        stack.value = loading
+        scope.launch {
+            val result = actions.forge(source, here.destination.previewStackMerge(number), ::eligible)
+            if (stack.value !== loading) return@launch
+            stack.value =
+                when {
+                    !eligible() -> null
+                    result is Failure -> StackDialog.Report(error = result.message)
+                    result is SessionResult.Success && result.value.selected == number ->
+                        StackDialog.Confirm(here.destination, result.value, ::eligible)
+                    else -> StackDialog.Report(error = "The selection changed. Refresh the stack.")
+                }
+        }
+    }
+
+    fun mergeStack(preview: StackDialog.Confirm) {
+        if (stack.value !== preview) return
+        val source = connection
+        val here = place()
+        if (source == null || here == null || !preview.eligible()) {
+            stack.value = StackDialog.Report(error = "The confirmation expired. Nothing was sent.")
+            return
+        }
+        val plan = preview.plan
+        val places = plan.layers.map { here.copy(item = it.number.toString()) }
+        if (!work.startStack(places)) {
+            stack.value = StackDialog.Report(error = "Another change is in progress.")
+            return
+        }
+        stack.value = StackDialog.Running
+        owner.launch {
+            try {
+                val call = here.destination.mergeStack(plan.selected, plan)
+                val result = actions.write(source) { if (preview.eligible()) forgeWrite(call) else null }
+                if (result != null) work.wrote(project)
+                stack.value =
+                    when (result) {
+                        is SessionResult.Success -> StackDialog.Report(result.value.steps)
+                        is Failure ->
+                            StackDialog.Report(
+                                error =
+                                    if (result.replyLost) "Outcome uncertain. Refresh before trying again."
+                                    else result.message
+                            )
+                        null -> StackDialog.Report(error = "The confirmation expired. Nothing was sent.")
+                    }
+            } finally {
+                places.forEach(work::finish)
+            }
+        }
+    }
+
     fun refresh() {
         if (connection == null) return
         invalidate()

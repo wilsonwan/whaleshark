@@ -458,6 +458,12 @@ class ForgeWork {
         names.keys.toList().forEach { retire(it) }
     }
 
+    internal fun startStack(places: List<Place>): Boolean {
+        if (places.any { next -> pending.value.any { it.conflicts(next) } }) return false
+        sending.value += places
+        return true
+    }
+
     internal fun start(form: ForgeForm) {
         dispatched[form.place] = form
         sending.value += form.place

@@ -1207,3 +1207,34 @@ test.each([true, false])(
     expect((await pending).ok).toBe(!supported);
   },
 );
+
+test("stack calls are negotiated and a lost write reply is uncertain", async () => {
+  const fake = fakeServer(connectedState(1));
+  const request = vi.spyOn(fake.server, "request");
+  const old = createForgeServerSource(fake.server, project);
+  expect(old.stackMerge).toBe(false);
+  expect(await old.previewStackMerge(pull)).toMatchObject({ ok: false });
+  expect(fake.requests).toHaveLength(0);
+  const source = createForgeServerSource(
+    fake.server,
+    project,
+    (feature) => feature === "github-stack-merge",
+  );
+  expect(source.stackMerge).toBe(true);
+  const preview = source.previewStackMerge(pull);
+  const plan = methods["forge.previewStackMerge"].result.parse({
+    method: "merge",
+    layers: [
+      { number: 100, title: "Grid", head: "a", base: "main", headCommit: head, action: "merge" },
+      { number: 101, title: "Layout", head: "b", base: "a", headCommit: head, action: "merge" },
+    ],
+  });
+  fake.replyTo("forge.previewStackMerge", result(plan));
+  expect(await preview).toEqual(ok(plan));
+  const pending = source.mergeStack({ ...pull, ...plan });
+  expect(fake.requests.at(-1)?.params).toEqual({ ...pull, ...plan, target });
+  fake.replyTo("forge.mergeStack", { outcome: "failure", reason: "connection_lost" });
+  expect(await pending).toMatchObject({ failure: { code: "uncertain" } });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(fake.requests).toHaveLength(0);
+});

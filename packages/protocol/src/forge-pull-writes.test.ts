@@ -318,3 +318,45 @@ test("review requests take up to twenty distinct logins and team slugs", () => {
     ),
   ).toBe(false);
 });
+
+test("a stack confirms distinct pulls through the selection with at most one successor", () => {
+  const preview = methods["forge.previewStackMerge"];
+  const mergeStack = methods["forge.mergeStack"];
+  const plan = preview.result.parse(methodExamples["forge.previewStackMerge"].result[0]);
+  const request = mergeStack.params.parse(methodExamples["forge.mergeStack"].params[0]);
+  expect(preview.params.parse(item)).toEqual(item);
+  expect(preview.params.safeParse({ ...item, login: "" }).success).toBe(false);
+  expect(request.layers).toEqual(plan.layers);
+  const first = plan.layers[0]!;
+  const ten = Array.from({ length: 10 }, (_, i) => ({
+    ...first,
+    number: i + 1,
+    base: "branch-" + i,
+    head: "branch-" + (i + 1),
+  }));
+  expect(preview.result.safeParse({ ...plan, layers: ten }).success).toBe(true);
+  for (const layers of [
+    [first],
+    [first, { ...first, base: first.head }],
+    [first, { ...first, number: 2, base: "unrelated" }],
+    [...ten, { ...first, number: 11, base: "branch-10" }],
+    [{ ...first, headCommit: "bad" }, ...plan.layers.slice(1)],
+    plan.layers.toReversed(),
+  ]) {
+    expect(preview.result.safeParse({ ...plan, layers }).success).toBe(false);
+    expect(mergeStack.params.safeParse({ ...request, layers }).success).toBe(false);
+  }
+  for (const change of [{ method: "squash" }, { number: 43 }, { method: "rebase" }])
+    expect(mergeStack.params.safeParse({ ...request, ...change }).success).toBe(false);
+  const valid = (status: string, message?: string) =>
+    mergeStack.result.safeParse({ steps: [{ number: 1, action: "merge", status, message }] })
+      .success;
+  for (const status of ["failed", "uncertain"]) {
+    expect(valid(status)).toBe(false);
+    expect(valid(status, " ")).toBe(false);
+    expect(valid(status, "Stopped.")).toBe(true);
+  }
+  expect(valid("done")).toBe(true);
+  expect(valid("skipped")).toBe(true);
+  expect(valid("queued")).toBe(false);
+});

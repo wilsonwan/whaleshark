@@ -82,6 +82,15 @@ internal fun ForgeDetailPane(
             LazyListState()
         }
     val pullMode = pull != null && selection.runId == null
+    val stack by store.stackDialog.collectAsState()
+    val stackFocus = remember { FocusRequester() }
+    var returnToStack by remember { mutableStateOf(false) }
+    stack?.let { dialog ->
+        StackSheet(store, dialog) {
+            returnToStack = dialog is StackDialog.Confirm || dialog is StackDialog.Loading
+            store.dismissStack()
+        }
+    }
     val interactive =
         enabled &&
             Part.DETAIL !in view.busy &&
@@ -341,6 +350,21 @@ internal fun ForgeDetailPane(
                                     style = MaterialTheme.typography.bodySmall,
                                     inlineContent = marks,
                                 )
+                            }
+                            if (store.offersStack(pull)) {
+                                Action(
+                                    "Merge stack",
+                                    "merge-stack",
+                                    Modifier.focusRequester(stackFocus),
+                                    enabled = interactive && store.ready() && stack == null,
+                                    onClick = store::previewStack,
+                                )
+                                LaunchedEffect(stack, returnToStack) {
+                                    if (stack == null && returnToStack) {
+                                        returnToStack = false
+                                        stackFocus.requestFocus()
+                                    }
+                                }
                             }
                         }
                     LaunchedEffect(row.key) {

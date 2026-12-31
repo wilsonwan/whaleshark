@@ -37,6 +37,7 @@ class ForgeScreenTest : ComputersFixture() {
         sinceLook: Boolean = false,
         keep: Boolean = false,
         multiple: Boolean = false,
+        stacks: Boolean = false,
     ): FakeMachine {
         val fake =
             FakeMachine(
@@ -51,6 +52,7 @@ class ForgeScreenTest : ComputersFixture() {
                 ),
             )
         if (reviewRequests) fake.features += "review-requests"
+        if (stacks) fake.features += "github-stack-merge"
         if (revert) fake.features += GITHUB_REVERT
         if (sinceLook) fake.features += "forge-since-look"
         if (keep) fake.features += "kept-filters"
@@ -2728,6 +2730,7 @@ class ForgeScreenTest : ComputersFixture() {
         flush()
         pullScreen(fake, chain = true)
         tag("forge-title").assertTextContains("Open")
+        tag("merge-stack").assertDoesNotExist()
         tag("chain-42").assertTextContains("#42 Layout · open · Here")
         tag("write-MERGE").assertIsEnabled().assertTextContains("Merge into main · Base PR #41")
         val result = fake.forge.example("pullRequest")
@@ -2801,6 +2804,45 @@ class ForgeScreenTest : ComputersFixture() {
         loaded("forge-row-42")
         tap("forge-row-42")
         loaded("forge-title")
+    }
+
+    @Test
+    fun mergeTheFirstTwoAndShowWhereItStopped() = runTest {
+        val fake = browser(stacks = true)
+        pullScreen(fake, chain = true)
+        fake.forge.enqueue("mergeStack", fake.forge.example("mergeStack"))
+        tap("merge-stack")
+        loaded("stack-confirm")
+        tag("stack-layer-43").assertTextContains("Leave open", substring = true)
+        tap("stack-cancel")
+        flush()
+        assertTrue(fake.params("forge.mergeStack").isEmpty())
+        tap("merge-stack")
+        loaded("stack-confirm")
+        compose.runOnUiThread {
+            val dialog = ShadowDialog.getLatestDialog() as ComponentDialog
+            dialog.onBackPressedDispatcher.onBackPressed()
+        }
+        flush()
+        assertTrue(fake.params("forge.mergeStack").isEmpty())
+        tap("merge-stack")
+        loaded("stack-confirm")
+        val held = fake.stall("forge.mergeStack")
+        tap("stack-confirm")
+        flush()
+        tag("stack-running").assertExists()
+        tag("stack-confirm").assertDoesNotExist()
+        held.complete(Unit)
+        loaded("stack-refresh")
+        tag("stack-step-1").assertTextContains("Change base · Completed", substring = true)
+        tag("stack-step-2").assertTextContains("Checks failed.", substring = true)
+        tag("stack-step-3").assertTextContains("Not attempted", substring = true)
+        val sent = fake.params("forge.mergeStack").single()
+        assertEquals(fake.forge.example("previewStackMerge")["layers"], sent["layers"])
+        tap("stack-refresh")
+        flush()
+        assertEquals(JsonPrimitive(true), fake.params("forge.pullRequest").last()["refresh"])
+        assertEquals(1, fake.params("forge.mergeStack").size)
     }
 
     @Test

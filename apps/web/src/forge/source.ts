@@ -54,12 +54,13 @@ export type Write =
   | "rerunRun"
   | "approveRun"
   | "cancelRun";
+export type Stack = "previewStackMerge" | "mergeStack";
 type Routed<P> = P extends unknown ? Omit<P, "target" | "forge"> : never;
-export type Request<K extends Read | Write> = Routed<Params<`forge.${K}`>>;
-export type Reply<K extends Read | Write> = Result<`forge.${K}`>;
+export type Request<K extends Read | Write | Stack> = Routed<Params<`forge.${K}`>>;
+export type Reply<K extends Read | Write | Stack> = Result<`forge.${K}`>;
 export type ForgeSource = {
-  [K in Read | Write]: (params: Request<K>) => Promise<Outcome<Reply<K>>>;
-};
+  [K in Read | Write | Stack]: (params: Request<K>) => Promise<Outcome<Reply<K>>>;
+} & { stackMerge?: boolean };
 export type RoutedForge = ForgeSource & {
   checksComparison?: boolean;
   current?: () => boolean;
@@ -79,7 +80,7 @@ export function routeForge(
   const original = member() ? identity() : undefined;
   const listed = () =>
     member() && (!part?.projectIdentity || (!!original && identity() === original));
-  async function send<K extends Read | Write>(
+  async function send<K extends Read | Write | Stack>(
     key: K,
     params: Request<K>,
   ): Promise<Outcome<Reply<K>>> {
@@ -105,6 +106,9 @@ export function routeForge(
   }
   return {
     checksComparison: routed?.checksComparison,
+    stackMerge: routed?.stackMerge,
+    previewStackMerge: (p) => send("previewStackMerge", p),
+    mergeStack: (p) => send("mergeStack", p),
     current: () =>
       !!parsed && !!part && lookup(parsed.machine) === part && !part.retired.aborted && listed(),
     editPullRequest: (p) => send("editPullRequest", p).then(qualifyPull),
