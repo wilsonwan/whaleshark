@@ -1,7 +1,11 @@
+import type { Programs } from "./program.ts";
+import type { WorktreeFiles } from "./windows-worktree-files.ts";
+import type { SessionClock } from "./timeline.ts";
 import type { RunGit } from "./git-run.ts";
 import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
+  networkPathError,
   type ParsedParams,
   type PermissionMode,
   type Result,
@@ -36,6 +40,8 @@ export function moveFailure(
   message: string = descriptions[kind],
 ) {
   if (error instanceof MoveProblem) return error;
+  if (error instanceof MethodError && error.message.startsWith(networkPathError))
+    return new MoveProblem(error.message, kind);
   if (
     (isSystemError(error) && ["ENOSPC", "EDQUOT"].includes(error.code)) ||
     (error instanceof MethodError && error.code === errorCode.storageFull)
@@ -87,6 +93,9 @@ export function keepsMoveChoice(
 }
 
 export interface MovePackingOptions {
+  system?: Programs;
+  windowsFiles?: WorktreeFiles;
+  clock?: SessionClock;
   db: DatabaseSync;
   choose: (
     wanted: MoveOffer["wanted"],

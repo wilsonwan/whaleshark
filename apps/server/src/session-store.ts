@@ -3,6 +3,8 @@ import { requireDurableWrite } from "./full-disk.ts";
 import { bestEffort } from "./best-effort.ts";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
+  hostPathKey,
+  hostPathKind,
   type SessionSearch,
   type PullSource,
   type LinksSummary,
@@ -125,9 +127,22 @@ export function heldWorktreeNames(db: DatabaseSync): {
       .prepare(`SELECT 1 FROM worktrees WHERE state <> 'removed' AND ${condition}`)
       .get(...values) !== undefined;
   return {
-    folder: (folder) => holds("folder = ?", folder),
+    folder: (folder) =>
+      hostPathKind(folder) === "drive"
+        ? db
+            .prepare("SELECT folder FROM worktrees WHERE state <> 'removed'")
+            .all()
+            .some((row) => hostPathKey(String(row.folder)) === hostPathKey(folder))
+        : holds("folder = ?", folder),
     branch: (repository, branch, except) =>
-      holds("repository = ? AND branch = ? AND id <> ?", repository, branch, except),
+      hostPathKind(repository) === "drive"
+        ? db
+            .prepare(
+              "SELECT repository FROM worktrees WHERE state <> 'removed' AND branch = ? AND id <> ?",
+            )
+            .all(branch, except)
+            .some((row) => hostPathKey(String(row.repository)) === hostPathKey(repository))
+        : holds("repository = ? AND branch = ? AND id <> ?", repository, branch, except),
   };
 }
 

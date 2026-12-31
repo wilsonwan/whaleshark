@@ -1,6 +1,7 @@
 import { macGroupPrograms } from "./agent-programs.ts";
 import type { TreePlatform } from "./program-tree.ts";
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
+import { localFolder } from "./host-paths.ts";
 import { posix, win32 } from "node:path";
 
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -126,7 +127,19 @@ export class Programs {
     return undefined;
   }
 
-  start(name: string, args: readonly string[], env: Environment = process.env): ProgramStart {
+  start(
+    name: string,
+    args: readonly string[],
+    env: Environment = process.env,
+    cwd?: string,
+  ): ProgramStart {
+    const start = this.#resolve(name, args, env);
+    if (this.windows && cwd && win32.basename(start.command).toLowerCase() === "cmd.exe")
+      localFolder(cwd, this);
+    return start;
+  }
+
+  #resolve(name: string, args: readonly string[], env: Environment): ProgramStart {
     if (!this.windows) return { command: name, args, options: {} };
     const command = this.find(name, env, "agent");
     if (!command) throw Object.assign(new Error("The program was not found."), { code: "ENOENT" });

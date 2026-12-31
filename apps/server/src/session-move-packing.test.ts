@@ -37,6 +37,9 @@ import {
   type GitEnvironment,
 } from "./git-test-support.ts";
 import type { IncomingMove, MovePackingOptions } from "./session-move-pack.ts";
+import { Programs } from "./program.ts";
+import { undoCheckout } from "./session-move-checkout.ts";
+import { testWorktreeFiles } from "./test-worktree-files.ts";
 import { SessionMovePacking } from "./session-move-packing.ts";
 import { session as published } from "./session-entity.ts";
 import { SessionStore } from "./session-store.ts";
@@ -1571,4 +1574,29 @@ test("a worktree whose ownership mark was replaced by a link stays out of the mo
   write(root, "copy", there.worktree!.id);
   symlinkSync(join(root, "copy"), mark);
   await expect(receiver.pack(there.id, true, [])).rejects.toMatchObject({ name: "MoveProblem" });
+});
+
+test("Windows checkout rollback keeps a checkout with an unknown reparse point for retry", async () => {
+  const plan = new SessionStore(b.db).worktree((await roundTrip(false)).worktree!.id)!;
+  const checkout = { root: target, plan };
+  const files = testWorktreeFiles();
+  const run = vi.fn(b.git);
+  const options = {
+    ...b,
+    windowsFiles: files,
+    system: new Programs(true, { isFile: vi.fn(), readLauncher: vi.fn(), checkExecute: vi.fn() }),
+    git: run,
+  };
+  files.hooks.unknown.add(join(plan.folder, "file"));
+  await expect(undoCheckout(options, checkout)).rejects.toThrow(/Could not finish/);
+  expect(files.removed).toEqual([]);
+  files.hooks.unknown.clear();
+  await undoCheckout(options, checkout);
+  expect(existsSync(plan.folder)).toBe(false);
+  expect(files.removed.at(-2)).toBe(plan.folder);
+  expect(
+    run.mock.calls.some(
+      ([command]) => command.args.includes("remove") || command.args.includes("prune"),
+    ),
+  ).toBe(false);
 });
