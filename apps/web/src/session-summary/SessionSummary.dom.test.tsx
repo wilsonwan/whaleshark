@@ -17,6 +17,7 @@ import {
 import {
   createMockGitSource,
   createMockSource,
+  createMockTerminalSource,
   currentView,
   getHistory,
   newSessionView,
@@ -24,10 +25,11 @@ import {
   setWindowSize,
 } from "../test/app";
 import { openSession } from "../test/git";
+import { friendsSource } from "../test/missions";
 import { hour, project, session, T0, useFakeClock } from "../test/sessions";
 import { toolItem, userItem } from "../test/timeline";
 import { messageTime, type TimelineItem } from "../timeline";
-import { SourceProvider, failed, ok } from "../sessions";
+import { SourceProvider, failed, ok, showSession } from "../sessions";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { placeFor } from "./SummaryPage";
 
@@ -779,14 +781,42 @@ test("the repository root, Git actions and the side chat use this session", asyn
   expect(selectedTool()).toBe("Side chat");
 });
 
-test("folder commands use the existing terminal and remain running after hiding the row", async () => {
+function folderCommand() {
   stubTerminalScreen();
-  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1600);
   onTestFinished(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
-  const command = { name: "Run shop", line: "make shop" };
+  return { name: "Run shop", line: "make shop" };
+}
+
+test.each([1400, 600])(
+  "a folder command from a project thread starts in the open bottom pane at %i px",
+  async (width) => {
+    const command = folderCommand();
+    const source = friendsSource();
+    source.put({ projects: [{ ...project("p1"), commands: [command] }] });
+    const terminals = createMockTerminalSource(source);
+    const { user } = renderApp({ source, terminals, width });
+    await user.keyboard("{Control>}`{/Control}");
+    await screen.findByText("Open a session to use a terminal");
+    act(() => showSession(source, "laptop"));
+    const thread = within(await screen.findByRole("region", { name: /^Thread: / }));
+    await user.click(await thread.findByRole("button", { name: "Session summary" }));
+    await user.click(await screen.findByRole("button", { name: "Folder commands" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Run shop/ }));
+    expect(currentView(getHistory())).toEqual({ kind: "session", id: "laptop" });
+    await act(() => vi.dynamicImportSettled());
+    await screen.findByLabelText(command.name, { selector: "[data-terminal-input]" });
+    expect(await terminals("local", 0, "laptop").list()).toMatchObject({
+      value: { terminals: [{ command }] },
+    });
+  },
+);
+
+test("folder commands use the existing terminal and remain running after hiding the row", async () => {
+  const command = folderCommand();
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1600);
   const source = createMockSource({
     projects: [{ ...project("p1"), commands: [command] }],
     sessions: [session("s1")],
