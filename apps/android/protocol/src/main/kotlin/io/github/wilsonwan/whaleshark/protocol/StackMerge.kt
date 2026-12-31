@@ -39,7 +39,8 @@ internal fun readStackPlan(f: Fields): StackPlan {
             layers[1].action != "merge" ||
             layers.dropLast(1).any { it.action != "merge" } ||
             layers.zipWithNext().any { (a, b) -> a.head != b.base }
-    ) invalid(f.at("layers"), "invalid stack")
+    )
+        invalid(f.at("layers"), "invalid stack")
     return StackPlan(layers, f.one("method", "merge"))
 }
 

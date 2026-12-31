@@ -1072,15 +1072,22 @@ class ForgeStore(
         val check = foreground ?: return
         val number = pull.summary.number
         fun eligible() =
-            check === foreground && check() && ready() && connection === source &&
-                view.version == shown.version && view.visit == shown.visit &&
-                view.selection.pull === pull && view.selection.runId == null &&
-                place() == here && offersStack(pull)
+            check === foreground &&
+                check() &&
+                ready() &&
+                connection === source &&
+                view.version == shown.version &&
+                view.visit == shown.visit &&
+                view.selection.pull === pull &&
+                view.selection.runId == null &&
+                place() == here &&
+                offersStack(pull)
         if (stack.value != null || !eligible()) return
         val loading = StackDialog.Loading()
         stack.value = loading
         scope.launch {
-            val result = actions.forge(source, here.destination.previewStackMerge(number), ::eligible)
+            val result =
+                actions.forge(source, here.destination.previewStackMerge(number), ::eligible)
             if (stack.value !== loading) return@launch
             stack.value =
                 when {
@@ -1111,7 +1118,8 @@ class ForgeStore(
         owner.launch {
             try {
                 val call = here.destination.mergeStack(plan.selected, plan)
-                val result = actions.write(source) { if (preview.eligible()) forgeWrite(call) else null }
+                val result =
+                    actions.write(source) { if (preview.eligible()) forgeWrite(call) else null }
                 if (result != null) work.wrote(project)
                 stack.value =
                     when (result) {
@@ -1119,10 +1127,14 @@ class ForgeStore(
                         is Failure ->
                             StackDialog.Report(
                                 error =
-                                    if (result.replyLost) "Outcome uncertain. Refresh before trying again."
+                                    if (result.replyLost)
+                                        "Outcome uncertain. Refresh before trying again."
                                     else result.message
                             )
-                        null -> StackDialog.Report(error = "The confirmation expired. Nothing was sent.")
+                        null ->
+                            StackDialog.Report(
+                                error = "The confirmation expired. Nothing was sent."
+                            )
                     }
             } finally {
                 places.forEach(work::finish)

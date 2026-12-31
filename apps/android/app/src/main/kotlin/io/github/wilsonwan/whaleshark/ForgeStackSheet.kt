@@ -24,17 +24,21 @@ internal fun StackSheet(store: ForgeStore, dialog: StackDialog, dismiss: () -> U
         ) {
             when (dialog) {
                 is StackDialog.Loading -> Text("Checking stack…")
-                StackDialog.Running -> Text("Merging pull requests in order…", Modifier.testTag("stack-running"))
+                StackDialog.Running ->
+                    Text("Merging pull requests in order…", Modifier.testTag("stack-running"))
                 is StackDialog.Confirm -> {
                     val repo = dialog.destination.repository
                     val base = dialog.plan.layers.first().base
                     Text(
-                        forgeLine("${repo.owner}/${repo.name} · @${dialog.destination.login} · $base · Merge commits"),
+                        forgeLine(
+                            "${repo.owner}/${repo.name} · @${dialog.destination.login} · $base · Merge commits"
+                        ),
                         inlineContent = marks,
                     )
                     for ((index, layer) in dialog.plan.layers.withIndex()) {
                         val action = if (layer.action == "merge") "Merge" else "Leave open"
-                        val change = if (index == 0) "" else "Change base from ${layer.base} to $base · "
+                        val change =
+                            if (index == 0) "" else "Change base from ${layer.base} to $base · "
                         Text(
                             buildAnnotatedString {
                                 append(forgeLine("#${layer.number} ${layer.title}"))
@@ -70,7 +74,10 @@ internal fun StackSheet(store: ForgeStore, dialog: StackDialog, dismiss: () -> U
                 }
             }
         }
-        FlowRow(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             if (dialog is StackDialog.Report) {
                 ForgeButton("Dismiss", "stack-dismiss", click = dismiss)
                 ForgeButton("Refresh", "stack-refresh", click = store::refresh)

@@ -71,7 +71,10 @@ class PullWritesTest {
                 method.result(Json.parseToJsonElement(value).jsonObject)
             }
         }
-        invalid(PullWrites.mergeStack, """{"steps":[{"number":1,"action":"merge","status":"failed"}]}""")
+        invalid(
+            PullWrites.mergeStack,
+            """{"steps":[{"number":1,"action":"merge","status":"failed"}]}""",
+        )
         invalid(PullWrites.previewStackMerge, """{"method":"merge","layers":[]}""")
         invalid(PullWrites.merge, """{"merged":false,"commit":null}""")
         invalid(PullWrites.merge, """{"merged":true,"commit":"abcdef"}""")

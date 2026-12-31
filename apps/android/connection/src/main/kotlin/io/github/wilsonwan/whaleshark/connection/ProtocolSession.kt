@@ -56,8 +56,8 @@ import io.github.wilsonwan.whaleshark.protocol.FOLDER_ORDER
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REVERT
-import io.github.wilsonwan.whaleshark.protocol.GITHUB_STACK_MERGE
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
+import io.github.wilsonwan.whaleshark.protocol.GITHUB_STACK_MERGE
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
 import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_STAGE
 import io.github.wilsonwan.whaleshark.protocol.GIT_BRANCH_REVIEW
