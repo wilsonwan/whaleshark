@@ -262,6 +262,30 @@ class SessionChangesTest : ShellFixture() {
     }
 
     @Test
+    fun aFinishedTurnKeepsTheBaseFileFoldedWhileRefreshingItsLines() = runTest {
+        val fake = machineWithCommits()
+        fake.features += "git-branch-review"
+        fake.files.diffs["base:docs/note"] = fake.files.diff("docs/note", listOf("before"))
+        openList(fake)
+        openFiles()
+        menu("changes-base")
+        awaitFile(0, "note, Changed, in docs, 1 added").performClick()
+        folds(0, true)
+
+        val calls = fake.params("git.baseFiles").size
+        val reply = fake.hold("git.baseFiles")
+        fake.files.diffs["base:docs/note"] = fake.files.diff("docs/note", listOf("after", "next"))
+        finishTurn(fake)
+        assertEquals(calls + 1, fake.params("git.baseFiles").size)
+        folds(0, true).assert(hasContentDescription("note, Changed, in docs, 1 added"))
+
+        reply.complete(Unit)
+        awaitFile(0, "note, Changed, in docs, 2 added")
+        folds(0, true).performClick()
+        awaitNode(line("Line 1, added: after")).assertExists()
+    }
+
+    @Test
     fun comparisonJumpsToTheEighthFileAndKeepsItsBaseAndCommitPages() = runTest {
         val fake = machineWithCommits()
         fake.features += "git-branch-review"

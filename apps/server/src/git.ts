@@ -214,12 +214,7 @@ export class GitReader {
   }
 
   diff(params: ParsedParams<"git.diff">): Promise<Result<"git.diff">> {
-    return this.#logged("git.diff", params.target, async (execute) => {
-      const run =
-        params.comparison ||
-        (params.side === "commit" && (params.oldPath || params.more?.some((file) => file.oldPath)))
-          ? localReview(execute)
-          : execute;
+    return this.#logged("git.diff", params.target, async (run) => {
       const { targets } = this.#options;
       const folder = await targets.folder(params.target);
       const repository = await targets.repository(run, folder);
@@ -326,11 +321,16 @@ export class GitReader {
         if (entries.length && entries.toString("ascii", 7, 11) === "blob") {
           if ((await untrackedFile(join(root, file.path))).kind === "too-large")
             return result({ path: file.path, change: "modified" }, { shown: "too-large" }, null);
-          return withBaseIndex(run, root, hidden, entries, (indexed) =>
-            this.#trackedDiff(this.#gitIn(indexed, root, hidden), file, false, [
-              ...diffCommand,
-              ...spaces,
-            ]),
+          return withBaseIndex(
+            params.comparison ? run : localReview(run),
+            root,
+            hidden,
+            entries,
+            (indexed) =>
+              this.#trackedDiff(this.#gitIn(indexed, root, hidden), file, false, [
+                ...diffCommand,
+                ...spaces,
+              ]),
           );
         }
       }
@@ -400,8 +400,7 @@ export class GitReader {
     tooLarge: () => MethodError,
   ): Promise<{ kind: "bytes"; bytes: Buffer } | { kind: "disk"; root: string }> {
     const target = { session: change.session };
-    return this.#logged("images.read", target, async (execute) => {
-      const run = change.comparison ? localReview(execute) : execute;
+    return this.#logged("images.read", target, async (run) => {
       const { targets } = this.#options;
       const folder = await targets.folder(target);
       const repository = await targets.repository(run, folder);
@@ -427,7 +426,7 @@ export class GitReader {
       const revision = change.commit
         ? change.commit + (change.end === "before" ? "^1" : "")
         : (base?.commit ?? (change.side === "staged" && change.end === "before" ? "HEAD" : ":0"));
-      const blob = { cwd: root, overflow: "fail" as const, localOnly: true };
+      const blob = { cwd: root, overflow: "fail" as const, localOnly: !change.comparison };
       const name = `${revision}:${change.path}`;
       const size = await run({
         ...blob,
@@ -474,8 +473,7 @@ export class GitReader {
   }
 
   commits(params: ParsedParams<"git.commits">): Promise<Result<"git.commits">> {
-    return this.#logged("git.commits", params.target, async (execute) => {
-      const run = params.comparison ? localReview(execute) : execute;
+    return this.#logged("git.commits", params.target, async (run) => {
       const { targets } = this.#options;
       const folder = await targets.folder(params.target);
       const repository = await targets.repository(run, folder);
@@ -574,8 +572,7 @@ export class GitReader {
   }
 
   baseFiles(params: ParsedParams<"git.baseFiles">): Promise<Result<"git.baseFiles">> {
-    return this.#logged("git.baseFiles", params.target, async (execute) => {
-      const run = params.comparison || params.details ? localReview(execute) : execute;
+    return this.#logged("git.baseFiles", params.target, async (run) => {
       const { targets } = this.#options;
       const folder = await targets.folder(params.target);
       const repository = await targets.repository(run, folder);
@@ -665,8 +662,7 @@ export class GitReader {
   whitespaceOnly(
     params: ParsedParams<"git.whitespaceOnly">,
   ): Promise<Result<"git.whitespaceOnly">> {
-    return this.#logged("git.whitespaceOnly", params.target, async (execute) => {
-      const run = params.comparison ? localReview(execute) : execute;
+    return this.#logged("git.whitespaceOnly", params.target, async (run) => {
       const { targets } = this.#options;
       const folder = await targets.folder(params.target);
       const repository = await targets.repository(run, folder);
@@ -718,13 +714,14 @@ export class GitReader {
   }
 
   async #base(
-    run: Run,
+    execute: Run,
     repository: Repository,
     hidden: Hidden,
     target: GitTarget,
     choice?: GitComparison,
   ): Promise<Base | null> {
     const { root } = repository;
+    const run = choice ? localReview(execute) : execute;
     const branch = choice ? await currentBranch(run, root, hidden) : undefined;
     const head = choice ? await refCommit({ run, repository }, "HEAD") : null;
     if (choice && choice !== "auto") {
@@ -1027,8 +1024,9 @@ async function withBaseIndex<T>(
   const temp = await mkdtemp(join(tmpdir(), "whaleshark-base-"));
   try {
     const indexFile = join(temp, "index");
-    const indexed: Run = (command) => run({ ...command, indexFile, localOnly: true });
+    const indexed: Run = (command) => run({ ...command, indexFile });
     const output = await indexed({
+      localOnly: true,
       cwd: root,
       args: [
         "-c",

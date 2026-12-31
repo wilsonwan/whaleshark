@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   encodeMessage,
   errorCode,
@@ -2401,6 +2402,93 @@ test("a staged file and directory swap keeps each rename separate", async () => 
       diff: { change: "renamed", oldPath, path, hunks: [] },
     });
   }
+});
+
+describe("branch review in a partial clone", () => {
+  function partialClone() {
+    write(repo, "old", numbered("line", 10));
+    write(repo, "text", "hello\n");
+    write(repo, "logo.png", Buffer.from([0, 1]));
+    commitAll(env, repo);
+    git(env, repo, "switch", "-c", "topic");
+    git(env, repo, "mv", "old", "new");
+    write(repo, "new", numbered("line", 10) + "extra\n");
+    write(repo, "text", " hello\n");
+    write(repo, "logo.png", Buffer.from([0, 2]));
+    commitAll(env, repo, "Move and edit");
+    git(env, repo, "switch", "main");
+    git(env, repo, "config", "uploadpack.allowFilter", "true");
+    const work = join(root, "partial");
+    git(
+      env,
+      root,
+      "clone",
+      "-q",
+      "--filter=blob:none",
+      "-b",
+      "topic",
+      pathToFileURL(repo).href,
+      work,
+    );
+    const missing = git(env, work, "rev-list", "--objects", "--missing=print", "HEAD");
+    expect(missing).toContain("?" + git(env, repo, "rev-parse", "main:old").trim());
+    const { reader, project, sessionIn } = open(work);
+    const commit = git(env, work, "rev-parse", "HEAD").trim();
+    return { reader, target: { session: sessionIn(project) }, commit, work };
+  }
+
+  const rename = { path: "new", oldPath: "old", change: "renamed" };
+  test.each(["base", "commit"])("%s files recognise an edited rename", async (side) => {
+    const { reader, target, commit } = partialClone();
+    const result =
+      side === "base"
+        ? await reader.baseFiles({ target, comparison: "auto" })
+        : await reader.baseFiles({ target, commit, details: true });
+    expect(result.base).toBe(side === "base" ? "origin/main" : commit);
+    expect(result.files).toContainEqual(rename);
+    if (side === "commit") expect(result.details?.message.trim()).toBe("Move and edit");
+  });
+
+  test.each(["base", "commit"] as const)("%s diffs read the previous blob", async (side) => {
+    const { reader, target, commit } = partialClone();
+    const file = { target, path: "new", oldPath: "old" };
+    const result =
+      side === "base"
+        ? await reader.diff({ ...file, side, comparison: "auto" })
+        : await reader.diff({ ...file, side, commit });
+    expect(result.diff).toMatchObject(rename);
+    expect(result.diff.hunks?.[0]?.lines).toContainEqual(added("extra"));
+  });
+
+  test("a recreated file compares against its original blob", async () => {
+    const { reader, target, work } = partialClone();
+    git(env, work, "rm", "--cached", "text");
+    const result = await reader.diff({ target, side: "base", comparison: "auto", path: "text" });
+    expect(result.diff.hunks?.[0]?.lines).toEqual([removed("hello"), added(" hello")]);
+  });
+
+  test("whitespace review reads the original text", async () => {
+    const { reader, target } = partialClone();
+    const result = await reader.whitespaceOnly({ target, side: "base", comparison: "auto" });
+    expect(result.paths).toEqual(["text"]);
+  });
+
+  test("the before image can be read directly from the chosen base", async () => {
+    const { reader, target } = partialClone();
+    const source = {
+      kind: "change",
+      ...target,
+      path: "logo.png",
+      side: "base",
+      end: "before",
+    } as const;
+    const result = await reader.changedFile(
+      { ...source, comparison: { remote: "origin", name: "main" } },
+      100,
+      () => new MethodError(errorCode.tooLarge, "Too large"),
+    );
+    expect(result).toEqual({ kind: "bytes", bytes: Buffer.from([0, 1]) });
+  });
 });
 
 describe("local branch review", () => {

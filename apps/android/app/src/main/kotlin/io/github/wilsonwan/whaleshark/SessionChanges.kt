@@ -266,10 +266,17 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         selected = commit
         commitFiles = null
         val returningToList = commit == null && page != null && !more && historyFailure == null
-        historyFailure = null
         readingHistory = false
         if (returningToList && !historyStale) return
+        readHistory(connection, more)
+    }
+
+    private fun readHistory(connection: Connected, more: Boolean) {
+        val commit = selected
+        val base = againstBase
+        historyFailure = null
         if (unborn) {
+            readingHistory = false
             val repository = status?.repository ?: return
             commitFiles = repository.entries
             moreFiles = !repository.complete || repository.truncated
@@ -505,30 +512,24 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         status = read
         if (history) {
             historyStale = true
-            if (againstBase) return browse(base = true)
             val connection = source ?: return
             if (selected == null) {
                 historyTask?.cancel()
-                readingHistory = true
-                historyTask =
-                    machine.scope.launch {
-                        readCommits(connection, more = false)
-                        readingHistory = false
-                    }
+                readHistory(connection, more = false)
             }
             return
         }
+        work.accept(read.repository, more)
+        readFiles()
+    }
+
+    private fun readFiles() {
         filesTask?.cancel()
         val paths = entries.readablePaths()
         files.keys.retainAll(paths)
         failures.keys.retainAll(paths)
         current.clear()
         reads++
-        work.accept(read.repository, more)
-        readFiles()
-    }
-
-    private fun readFiles() {
         if (showing && readsAll)
             filesTask = machine.scope.launch { for (entry in entries) launch { read(entry) } }
     }
