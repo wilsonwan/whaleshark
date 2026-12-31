@@ -195,9 +195,16 @@ test("Details in the menu of the session brings the card back", async () => {
 });
 
 test("the button hides the card for every session, warns while the context is nearly full, and the choice is kept", async () => {
-  showSummaryRows("context");
   const { user } = start({ context: { used: 80, limit: 100 } }, undefined, [session("s2")]);
   await openSession("s1");
+  expect(within(card()!).queryByRole("button", { name: /^Context: / })).toBeNull();
+  fireEvent.contextMenu(card()!.querySelector("[data-summary-section]")!);
+  const usage = choice("Context usage");
+  expect(usage.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(usage);
+  expect(usage.getAttribute("aria-checked")).toBe("true");
+  fireEvent.keyDown(usage, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   const context = await within(card()!).findByRole("button", { name: "Context: 80% used" });
   expect(context.textContent).toContain("80% used");
   expect(toggle().getAttribute("aria-pressed")).toBe("true");

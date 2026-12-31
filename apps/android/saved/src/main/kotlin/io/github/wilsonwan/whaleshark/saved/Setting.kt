@@ -331,6 +331,7 @@ object SettingNames {
             Settings.rawTsv.name,
             Settings.rawSvg.name,
             Settings.showSkillsInSlash.name,
+            "session.summaryLayout",
             Settings.openAtLastMessage.name,
             "bottom.height",
             "forge.width",

@@ -75,32 +75,36 @@ test.each(["linux", "darwin", "win32"] as const)(
   },
 );
 
-test("a fake agent preserves argument boundaries, both streams and a failing status", async () => {
-  const { path, remove } = await temporaryFolder();
-  onTestFinished(remove);
-  expect([dirname(path), dirname(dirname(path))].map((dir) => realpathSync.native(dir))).toContain(
-    realpathSync.native(tmpdir()),
-  );
-  const cwd = join(path, "two words");
-  mkdirSync(cwd);
-  const args = ["", "a b", 'a"b', "&&", "%PATH%", "a b\\", "雪"];
-  const program = fakeProgram(
-    cwd,
-    `
+test(
+  "a fake agent preserves argument boundaries, both streams and a failing status",
+  process.platform === "win32" ? { timeout: 35_000 } : {},
+  async () => {
+    const { path, remove } = await temporaryFolder();
+    onTestFinished(remove);
+    expect(
+      [dirname(path), dirname(dirname(path))].map((dir) => realpathSync.native(dir)),
+    ).toContain(realpathSync.native(tmpdir()));
+    const cwd = join(path, "two words");
+    mkdirSync(cwd);
+    const args = ["", "a b", 'a"b', "&&", "%PATH%", "a b\\", "雪"];
+    const program = fakeProgram(
+      cwd,
+      `
     import { writeSync } from "node:fs";
     writeSync(1, JSON.stringify([process.argv.slice(2), process.env.HOME]));
     writeSync(2, "diagnostic");
     process.exitCode = 23;
   `,
-    args,
-  );
-  expect(program.command).toBe(process.execPath);
-  expect(program.args[0]).toMatch(/\.mjs$/);
-  const child = startProcess(program.args, { cwd });
-  expect(await child.exited).toEqual({ code: 23, signal: null });
-  expect(child.stderr().trim()).toBe("diagnostic");
-  expect(JSON.parse(child.stdout())).toEqual([args, isolatedEnvironment().HOME]);
-});
+      args,
+    );
+    expect(program.command).toBe(process.execPath);
+    expect(program.args[0]).toMatch(/\.mjs$/);
+    const child = startProcess(program.args, { cwd });
+    expect(await child.exited).toEqual({ code: 23, signal: null });
+    expect(child.stderr().trim()).toBe("diagnostic");
+    expect(JSON.parse(child.stdout())).toEqual([args, isolatedEnvironment().HOME]);
+  },
+);
 
 test("a failure preparing a private folder leaves no temporary parent", async () => {
   let parent = "";

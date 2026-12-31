@@ -327,8 +327,10 @@ class MachineSshTest {
         phone.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             seen.complete(machine.events.first { it == pinged })
         }
+        val subscription = machine.directory.activity.value.subscription
         links.take().send(DirectoryExamples.change(6), pinged)
         seen.await()
+        machine.directory.activity.first { it.subscription > subscription && !it.pending }
         machine.call("ping", JsonObject(emptyMap()))
         assertEquals(
             listOf("directory.subscribe", "directory.subscribe", "ping"),
