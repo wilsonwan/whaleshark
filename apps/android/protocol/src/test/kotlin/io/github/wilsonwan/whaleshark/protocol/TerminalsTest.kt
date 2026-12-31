@@ -287,9 +287,12 @@ class TerminalsTest {
                 "http://host/%GG",
                 "http://host/\\a",
             )
-        for (url in invalid)
-            assertThrows(JsonReadException::class.java) { read(data.with("url", url)) }
-        assertThrows(JsonReadException::class.java) { read(data.with("transfer", JsonPrimitive(0))) }
+        for (url in invalid) assertThrows(JsonReadException::class.java) {
+            read(data.with("url", url))
+        }
+        assertThrows(JsonReadException::class.java) {
+            read(data.with("transfer", JsonPrimitive(0)))
+        }
         assertThrows(JsonReadException::class.java) { read(data.with("terminal", "a/b")) }
     }
 

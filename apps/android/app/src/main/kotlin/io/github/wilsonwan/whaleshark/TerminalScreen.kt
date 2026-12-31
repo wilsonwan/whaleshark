@@ -125,32 +125,40 @@ internal fun TerminalRoute(
             }
     }
     var requested by remember(terminals.shown, connection) { mutableStateOf<PageRequest?>(null) }
-    val receive by rememberUpdatedState<(String) -> Unit> { url ->
-        if (active && connection != null && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            val address = requestedAddress(url)
-            val problem =
-                when (address) {
-                    is WebAddress.Here -> {
-                        val browser = sessions.browser(id)
-                        when {
-                            settings?.allowPortForwardStreams == false -> "Port forwarding is off."
-                            browser.tooOld(connection) -> "Update the server to forward this page."
-                            browser.needs != null -> browser.needs
-                            row?.archivedAt != null -> "Unarchive this session to open the page."
-                            else -> {
-                                browser.open(address, url)
-                                if (browser.notice == null) showBrowser()
-                                browser.notice
+    val receive by
+        rememberUpdatedState<(String) -> Unit> { url ->
+            if (
+                active &&
+                    connection != null &&
+                    lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            ) {
+                val address = requestedAddress(url)
+                val problem =
+                    when (address) {
+                        is WebAddress.Here -> {
+                            val browser = sessions.browser(id)
+                            when {
+                                settings?.allowPortForwardStreams == false ->
+                                    "Port forwarding is off."
+                                browser.tooOld(connection) ->
+                                    "Update the server to forward this page."
+                                browser.needs != null -> browser.needs
+                                row?.archivedAt != null ->
+                                    "Unarchive this session to open the page."
+                                else -> {
+                                    browser.open(address, url)
+                                    if (browser.notice == null) showBrowser()
+                                    browser.notice
+                                }
                             }
                         }
+                        WebAddress.Encrypted -> ENCRYPTED_PAGE
+                        WebAddress.Unreadable -> "This phone cannot display that address."
+                        is WebAddress.Web -> "This website opens in your own browser."
                     }
-                    WebAddress.Encrypted -> ENCRYPTED_PAGE
-                    WebAddress.Unreadable -> "This phone cannot display that address."
-                    is WebAddress.Web -> "This website opens in your own browser."
-                }
-            requested = problem?.let { PageRequest(url, it, address is WebAddress.Web) }
+                requested = problem?.let { PageRequest(url, it, address is WebAddress.Web) }
+            }
         }
-    }
     DisposableEffect(terminals, active, connection) {
         if (active) terminals.openPage = { receive(it) }
         onDispose { terminals.openPage = null }
