@@ -133,7 +133,7 @@ internal fun StartComposer(
         }
     val disabled = blocked ?: "Enter a message.".takeIf { !draft.sendable }
     val directories = connections.map { key(it.entry.id) { it.entry.id to it.directory() } }
-    val folder =
+    val joinedProject =
         remember(directories, machine.entry.id, choices.project?.id) {
             choices.project?.id?.let { project ->
                 joinProjects(directories).forNewSessions().find {
@@ -152,7 +152,8 @@ internal fun StartComposer(
     }
     val automatic =
         if (linked == null || picture?.states.isNullOrEmpty() || !form.mayShare(choices)) null
-        else AutomaticStart.forFolder(sessions, folder, ready) { linked.picture.value.states }
+        else
+            AutomaticStart.forFolder(sessions, joinedProject, ready) { linked.picture.value.states }
     fun begin(sent: StartChoices, withoutFetch: Boolean = false): Boolean {
         val began = connection != null && form.start(connection, sent, automatic, withoutFetch)
         if (began && form.shown) actions.started()
@@ -276,7 +277,7 @@ internal fun StartComposer(
                             connections
                                 .find { it.entry.id == id }
                                 ?.let {
-                                    actions.move(it, folder?.on(id)?.id)
+                                    actions.move(it, joinedProject?.on(id)?.id)
                                     it.sessions?.newSession?.nameComputer(true)
                                 }
                     }
