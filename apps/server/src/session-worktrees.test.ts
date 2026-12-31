@@ -1,5 +1,6 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -1071,6 +1072,28 @@ describe("restore on send", () => {
     expect((await next.data(copy)).worktree?.state).toBe("ready");
     await vi.waitFor(() => expect(next.agent.last().turns).toEqual([text]));
     expect(next.agent.last().options.folder).toBe(folder);
+  });
+
+  test("restores after a restart when only the repository device number changed", async () => {
+    const scene = await open();
+    const session = await scene.start();
+    const id = worktreeId(scene, session);
+    const details = await scene.details(session);
+    const { dev, ino } = lstatSync(join(repo, ".git"));
+    await stopScenes();
+    git(env, repo, "worktree", "remove", details.folder);
+    const changed = scene.db
+      .prepare(
+        "UPDATE worktree_restore SET repository_id=? WHERE worktree_id=? AND repository_id=?",
+      )
+      .run(`${dev + 1}/${ino}`, id, `${dev}/${ino}`);
+    expect(changed.changes).toBe(1);
+
+    const again = await open({ db: scene.db });
+    await again.recovered;
+    await again.call("sessions.send", { session, text }, features);
+    expect(await again.details(session)).toEqual(details);
+    await vi.waitFor(() => expect(again.agent.last().turns).toEqual([text]));
   });
 
   test("refuses a replacement repository even at the same path with a matching branch", async () => {

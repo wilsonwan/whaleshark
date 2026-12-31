@@ -1,7 +1,7 @@
 import { gitFolderMode } from "./private-files.ts";
 import { branchNaming, type BranchNamingSettings } from "./branch-naming.ts";
 import type { CleanupWindow } from "./cleanup-window.ts";
-import { fileIdentity } from "./git-move-files.ts";
+import { fileIdentity, statAt } from "./git-move-files.ts";
 import { baseRemote, remoteHead, remoteNames } from "./git-remote.ts";
 import { createHash, type Hash } from "node:crypto";
 import { constants } from "node:fs";
@@ -521,7 +521,7 @@ export class Worktrees {
         const { tip, repositoryId } = recovery();
         if (
           hostPathKey(located.common) !== hostPathKey(repository) ||
-          (repositoryId && (await fileIdentity(repository)) !== repositoryId) ||
+          (repositoryId && !(await sameRepositoryInode(repository, repositoryId))) ||
           hostPathKey(join(folder, located.sessionPath)) !== hostPathKey(sessionFolder)
         )
           throw new MethodError(
@@ -2537,6 +2537,12 @@ function fitsName(name: string): boolean {
 
 function shown(name: string): string {
   return Array.from(name.replace(controlCharacters, "")).slice(0, 200).join("");
+}
+
+async function sameRepositoryInode(repository: string, saved: string) {
+  const stat = await statAt(repository);
+  // The device number in a saved device/inode pair can change when the filesystem is remounted.
+  return stat !== null && stat.isDirectory() && saved.endsWith(`/${stat.ino}`);
 }
 
 export async function isFolder(path: string): Promise<boolean> {
