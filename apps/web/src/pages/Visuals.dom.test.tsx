@@ -1,3 +1,5 @@
+import { folderCommandId } from "../commands";
+import { stubTerminalScreen, typingInTerminal } from "../test/terminal-screen";
 import { createAgentSource, deferred } from "../test/agents";
 import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -580,6 +582,22 @@ test("an app shortcut pressed in a page works as in the app", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
   report({ state: "shortcut", shortcut: "escape" });
   expect(document.activeElement).toBe(button("Full screen"));
+});
+
+test("a visual can run a folder command that arrives after the page opened", async () => {
+  stubTerminalScreen();
+  writeSavedSetting("keyboard.shortcuts", { [folderCommandId("local", "Build")]: "Ctrl+Shift+U" });
+  const { loaded, show, desktop, report, source } = await setup();
+  await loaded(1);
+  await show();
+  act(() =>
+    source.put({ projects: [{ ...project("p1"), commands: [{ name: "Build", line: "make" }] }] }),
+  );
+  const keys = desktop.shortcuts.mock.calls.at(-1)![0] as Parameters<DesktopPages["shortcuts"]>[0];
+  const shortcut = keys.findIndex((k) => k.ctrl && k.shift && k.key === "u");
+  expect(shortcut).toBeGreaterThanOrEqual(0);
+  report({ state: "shortcut", shortcut });
+  expect((await typingInTerminal())?.getAttribute("aria-label")).toBe("Build");
 });
 
 test("open pages register a changed shortcut and drop the old one", async () => {
