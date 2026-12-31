@@ -1,3 +1,4 @@
+import type { Socket } from "node:net";
 import {
   connectLocalServer,
   localSystem,
@@ -22,9 +23,19 @@ export async function checkServer(
   timeoutMs = 2000,
   system = localSystem(process.platform),
 ): Promise<ServerCheck> {
-  const until = performance.now() + timeoutMs;
-  const socket = await connectLocalServer(dataDir, system, { timeoutMs }).catch(() => undefined);
-  if (!socket) return { kind: "no_answer" };
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), timeoutMs);
+  try {
+    const { signal } = deadline;
+    const socket = await connectLocalServer(dataDir, system, { signal }).catch(() => undefined);
+    if (!socket) return { kind: "no_answer" };
+    return await ping(socket, signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function ping(socket: Socket, signal: AbortSignal): Promise<ServerCheck> {
   const client = new ClientConnection({
     app: { name: "whaleshark-status", version: serverApp.version },
     write: (bytes) => {
@@ -35,7 +46,7 @@ export async function checkServer(
   socket.on("data", (chunk: Buffer) => client.receive(chunk));
   socket.on("error", () => {});
   socket.on("close", () => client.streamClosed());
-  const timer = setTimeout(() => client.close(), Math.max(0, until - performance.now()));
+  signal.addEventListener("abort", () => client.close(), { once: true });
   client.open();
   try {
     const hello = await client.ready;
@@ -48,7 +59,6 @@ export async function checkServer(
     }
     return { kind: "no_answer" };
   } finally {
-    clearTimeout(timer);
     client.close();
     socket.destroy();
   }
