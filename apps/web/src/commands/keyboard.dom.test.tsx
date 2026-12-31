@@ -282,6 +282,14 @@ async function addKeys(user: User, name: string, keys: string) {
 
 const alt = (key: string) => `{Alt>}${key}{/Alt}`;
 
+test("a click that leaves focus elsewhere still starts recording", async () => {
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  fireEvent.click(changeKeys("Side panel"));
+  await user.keyboard(alt("j"));
+  expect(readBindings()["layout.tools"]).toBe("Alt+J");
+});
+
 test("a command without a usual key gets one and a second, both work at once, and removing them ends that", async () => {
   const { user } = renderApp();
   act(() => openSettings("shortcuts"));
@@ -447,7 +455,7 @@ test("moving a key takes only that one, also when it is the second key of the ot
   expect(stored()).toEqual([["git.pull", "Alt+J"]]);
 });
 
-test("a control of the browser and the usual key of Send and go to next cannot be shared", async () => {
+test("an unrestricted shortcut cannot share a browser control or the usual send and go key", async () => {
   const { user } = renderApp();
   act(() => openSettings("shortcuts"));
   for (const keys of ["{Control>}r{/Control}", "{Control>}{Shift>}{Enter}{/Shift}{/Control}"]) {
@@ -661,6 +669,38 @@ test("terminal and composer can share a shortcut without taking it elsewhere", a
 
 const whenButton = (name: string) => screen.getByRole("button", { name: "When for " + name });
 const expression = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Expression" });
+
+test("a conditional second shortcut can share the usual key of Send and go to next", async () => {
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  await choose(user, "Side panel", "Add another shortcut");
+  await user.click(whenButton("shortcut 2 for Side panel"));
+  fireEvent.change(expression(), { target: { value: "composerEmpty" } });
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  await user.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Use Ctrl+Shift+Enter" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Use for both" }));
+  expect(readBindings()["layout.tools/2"]).toEqual({
+    keys: "Ctrl+Shift+Enter",
+    when: "composerEmpty",
+  });
+  expect(changeKeys("Send and go to next").textContent).toBe("CtrlShiftEnter");
+  for (const name of ["Side panel", "Send and go to next"])
+    expect(row(name).textContent).toContain("Where both can run, Side panel does.");
+});
+
+test("restoring the usual send and go key can keep a conditional shortcut", async () => {
+  const keys = "Ctrl+Shift+Enter";
+  const conditional = { keys, when: "composerEmpty" };
+  writeBindings({ "session.sendNext": null, "layout.tools/2": conditional });
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  await user.click(resetKeys("Send and go to next"));
+  await user.click(screen.getByRole("button", { name: "Use for both" }));
+  expect(readBindings()).toEqual({ "layout.tools/2": conditional });
+  expect(commandById("session.sendNext").shortcut).toBe(keys);
+});
 
 test("When edits blocks and text, rejecting unfinished edits and cancelling on Escape", async () => {
   const { user } = renderApp();

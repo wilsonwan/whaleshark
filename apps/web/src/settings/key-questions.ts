@@ -33,8 +33,7 @@ function holders(command: WithKeys, keys: string, choices: Bindings, when?: stri
   );
 }
 
-/** Send and go to next does without its usual key as soon as another command has it. */
-const givesWay = ({ id, normalShortcut }: WithKeys, keys: string, choices: Bindings) =>
+const isUsualSendNext = ({ id, normalShortcut }: WithKeys, keys: string, choices: Bindings) =>
   id === "session.sendNext" &&
   !!normalShortcut &&
   keysInPlace(id, choices, normalShortcut).every(
@@ -73,7 +72,9 @@ export function whoHas(
       : undefined;
   if (!others.length && !control) return undefined;
   const canShare =
-    !givesWay(command, keys, next) && others.some((other) => !givesWay(other, keys, choices));
+    (!isUsualSendNext(command, keys, next) ||
+      others.every((other) => whenAssigned(other, keys, choices))) &&
+    others.some((other) => when || !isUsualSendNext(other, keys, choices));
   return { holders: others, control, canShare };
 }
 
