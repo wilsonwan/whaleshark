@@ -1,7 +1,7 @@
+import { fileMode, tightenFile } from "./private-files.ts";
 import {
   closeSync,
   constants,
-  fchmodSync,
   fstatSync,
   fsyncSync,
   linkSync,
@@ -513,10 +513,10 @@ function copyFile(source: string, target: string): void {
     const output = openSync(
       target,
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-      0o600,
+      fileMode(target),
     );
     try {
-      fchmodSync(output, 0o600);
+      tightenFile(output);
       const buffer = Buffer.alloc(copyChunkBytes);
       for (;;) {
         const read = readSync(input, buffer, 0, buffer.length, null);

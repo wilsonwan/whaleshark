@@ -1,3 +1,4 @@
+import { windowsFiles } from "./private-files.ts";
 import {
   agentIdSchema,
   errorCode,
@@ -154,7 +155,7 @@ export class Variables {
 
   constructor(options: {
     dataDir: string;
-    uid: number;
+    uid: number | undefined;
     log: (line: string) => void;
     owners: VariableOwners;
   }) {
@@ -167,6 +168,8 @@ export class Variables {
    * A null value deletes the saved value and unlists it.
    */
   setSecret(owner: string, name: string, value: string | null, replace?: string) {
+    if (windowsFiles())
+      throw new MethodError(errorCode.unsupported, "Secret variables are unavailable on Windows.");
     this.#owners.check(owner);
     const rows = this.#owners.rows(owner);
     const at = rows.findIndex((row) => row.name === (replace ?? name));

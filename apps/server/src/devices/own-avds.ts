@@ -1,3 +1,4 @@
+import { folderMode } from "../private-files.ts";
 import { randomBytes } from "node:crypto";
 import { link, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -73,7 +74,7 @@ export class OwnAvds {
     titles: readonly string[],
   ): Promise<string> {
     const name = `Whaleshark_${randomBytes(4).toString("hex")}`;
-    await mkdir(this.#files(name), { recursive: true, mode: 0o700 });
+    await mkdir(this.#files(name), { recursive: true, mode: folderMode(this.#files(name)) });
     try {
       if ((await this.#freeDisk(this.#folder)) < neededDisk)
         throw new DeviceRefused("An emulator needs 8 GB of free space on the disk.");

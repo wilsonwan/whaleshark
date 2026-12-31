@@ -1,13 +1,5 @@
-import {
-  accessSync,
-  chmodSync,
-  closeSync,
-  constants,
-  fchmodSync,
-  lstatSync,
-  openSync,
-  type Stats,
-} from "node:fs";
+import { fileMode, openPrivateSync, windowsFiles, owned, tightenFile } from "./private-files.ts";
+import { accessSync, closeSync, constants, lstatSync, openSync, type Stats } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { ExitError, exitCode, isSystemError, unusable } from "./exit.ts";
 import { log } from "./log.ts";
@@ -105,7 +97,7 @@ export type ExistingFiles = Record<keyof DatabaseFiles, boolean>;
  */
 export function checkDatabaseFiles(
   files: DatabaseFiles,
-  uid: number,
+  uid: number | undefined,
   describeBackup: () => string,
 ): ExistingFiles {
   const stats = {
@@ -123,8 +115,17 @@ export function checkDatabaseFiles(
   const present = (["db", "wal", "shm"] as const).filter((key) => stats[key] !== undefined);
   for (const key of present) {
     const path = files[key];
+    const required = fileMode(path);
+    if (required === undefined) {
+      try {
+        closeSync(openPrivateSync(path, constants.O_RDWR));
+      } catch (error) {
+        throw unusable(`This user cannot both read and write ${path}`, error);
+      }
+      continue;
+    }
     const mode = (stats[key] as Stats).mode & 0o777;
-    if ((mode & 0o600) !== 0o600) {
+    if ((mode & required) !== required) {
       throw new ExitError(
         exitCode.unusable,
         `This user cannot both read and write ${path}, which has mode ${octal(mode)}, so the server does not start`,
@@ -138,10 +139,11 @@ export function checkDatabaseFiles(
   }
   for (const key of present) {
     const path = files[key];
+    if (windowsFiles()) break;
     const mode = (stats[key] as Stats).mode & 0o777;
     if ((mode & 0o077) === 0) continue;
     try {
-      chmodSync(path, 0o600);
+      tightenFile(path);
     } catch (error) {
       throw unusable(`Cannot set the mode of ${path}`, error);
     }
@@ -150,7 +152,7 @@ export function checkDatabaseFiles(
   return { db: stats.db !== undefined, wal: stats.wal !== undefined, shm: stats.shm !== undefined };
 }
 
-function statEntry(path: string, uid: number): Stats | undefined {
+function statEntry(path: string, uid: number | undefined): Stats | undefined {
   let stats: Stats;
   try {
     stats = lstatSync(path);
@@ -170,7 +172,7 @@ function statEntry(path: string, uid: number): Stats | undefined {
       `${path} is not a regular file, so the server leaves it alone and does not start`,
     );
   }
-  if (stats.uid !== uid) {
+  if (!owned(stats, uid)) {
     throw new ExitError(
       exitCode.unusable,
       `${path} belongs to user id ${stats.uid}, not to this user (${uid}), so the server does not start`,
@@ -183,13 +185,13 @@ function statEntry(path: string, uid: number): Stats | undefined {
 export function createDatabaseFile(path: string): void {
   let fd: number;
   try {
-    fd = openSync(path, "wx", 0o600);
+    fd = openSync(path, "wx", fileMode(path));
   } catch (error) {
     throw unusable(`Cannot create the database ${path}`, error);
   }
   try {
     // The mode given to open passes through the umask, so set it again.
-    fchmodSync(fd, 0o600);
+    tightenFile(fd);
   } catch (error) {
     throw unusable(`Cannot set the mode of the database ${path}`, error);
   } finally {

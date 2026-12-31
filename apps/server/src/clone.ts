@@ -1,3 +1,4 @@
+import { folderMode, fileMode, windowsFiles } from "./private-files.ts";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
@@ -185,7 +186,7 @@ async function saveRecords(file: string, records: RecordEntry[]) {
   if (Buffer.byteLength(data) > maxRecordBytes) throw new Error("Clone records are too large");
   const next = file + "." + randomUUID();
   try {
-    await writeFile(next, data, { mode: 0o600, flag: "wx" });
+    await writeFile(next, data, { mode: fileMode(next), flag: "wx" });
     await rename(next, file);
   } finally {
     await unlink(next).catch(() => {});
@@ -476,6 +477,8 @@ export class Clones {
     { url, name: asked, parent: path }: ParsedParams<"projects.clone">,
     ways: CloneWays = this.#options.ways ?? plainWays,
   ) {
+    if (windowsFiles())
+      throw new MethodError(errorCode.unsupported, "Cloning projects is unavailable on Windows.");
     const { clock, log } = this.#options;
     const startedAt = clock.now();
     const address = cloneAddress(url);
@@ -541,7 +544,7 @@ export class Clones {
       try {
         signal.throwIfAborted();
         const path = join(descriptor(handle), temporaryName(id));
-        await mkdir(path, { mode: 0o700 });
+        await mkdir(path, { mode: folderMode(path) });
         const stats = await lstat(path, { bigint: true });
         if (!stats.isDirectory()) throw changed();
         const entry = { parent, directory, id, temporary: identity(stats) };
@@ -552,7 +555,9 @@ export class Clones {
         await handle.close();
       }
       await withTemporary(record, async (_parent, temporary) => {
-        await mkdir(join(descriptor(temporary), "template"), { mode: 0o700 });
+        await mkdir(join(descriptor(temporary), "template"), {
+          mode: folderMode(join(descriptor(temporary), "template")),
+        });
       });
       signal.throwIfAborted();
       await this.#clone(job);

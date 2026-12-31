@@ -19,7 +19,8 @@ import { readMigration } from "./backup.ts";
 import { applicationId } from "./database.ts";
 import { latestVersion, migrations, type Migration } from "./migrations.ts";
 import { ExitError } from "./exit.ts";
-import { openStorage } from "./storage.ts";
+import { withPrivateFiles } from "./private-files.ts";
+import { damagedDatabaseFailure, openStorage } from "./storage.ts";
 import { releaseFile, testSetups } from "./test-setups.ts";
 import {
   killStartedServers,
@@ -578,5 +579,93 @@ describe("database files", () => {
     expect(folder.code).toBe(4);
     expect(folder.log).toContain(`${dbPath} is not a regular file`);
     expect(statSync(dbPath).isDirectory()).toBe(true);
+  });
+});
+
+describe("Windows storage", () => {
+  const identity = { kind: "windows", sid: "S-1-5-21-1001" } as const;
+  const open = (list = migrations) =>
+    openStorage({
+      dataDir,
+      identity,
+      migrations: list,
+      stopRequested: () => false,
+    });
+  test("creates a WAL database, reopens with sidecars and backs up before upgrading", async () => {
+    mkdirSync(dataDir);
+    const first = await open(migrations.slice(0, 1));
+    try {
+      expect(first.db.prepare("PRAGMA journal_mode").get()?.journal_mode).toBe("wal");
+      expect(existsSync(dbPath + "-wal")).toBe(true);
+      expect(existsSync(dbPath + "-shm")).toBe(true);
+      const other = await open(migrations.slice(0, 1));
+      other.db.close();
+    } finally {
+      first.db.close();
+    }
+    chmodSync(dbPath, 0o666);
+    const upgraded = await open();
+    try {
+      expect(statSync(dbPath).mode & 0o777).toBe(0o666);
+      expect(upgraded.db.prepare("PRAGMA user_version").get()?.user_version).toBe(
+        latestVersion(migrations),
+      );
+      const migration = readMigration(dataDir)!;
+      expect(migration).toMatchObject({ from: 1, to: latestVersion(migrations) });
+      withDatabase(join(backups, migration.backup), (copy) => {
+        expect(copy.prepare("PRAGMA integrity_check").get()?.integrity_check).toBe("ok");
+        expect(copy.prepare("PRAGMA user_version").get()?.user_version).toBe(1);
+      });
+    } finally {
+      upgraded.db.close();
+    }
+  });
+  test("damage reported after storage opens still names the migration backup outside its folder scope", async () => {
+    makeDatabase(1);
+    const list = migrations.slice(0, 2);
+    (await open(list)).db.close();
+    const [backup] = readdirSync(backups);
+    expect(backup).toMatch(backupName);
+    (await open(list)).db.close();
+
+    const other = join(root, "other");
+    mkdirSync(other);
+    const corrupt = Object.assign(new Error("corrupt"), { code: "ERR_SQLITE_ERROR", errcode: 11 });
+    const failure = withPrivateFiles({ path: other, identity }, () =>
+      damagedDatabaseFailure(corrupt),
+    );
+    expect(failure?.exitCode).toBe(7);
+    expect(failure?.message).toContain(`The newest backup is ${join(backups, backup!)}.`);
+  });
+  test.each(["", "-wal", "-shm"])(
+    "refuses a link at server.db%s before opening SQLite",
+    async (suffix) => {
+      mkdirSync(dataDir);
+      const target = join(root, "outside");
+      writeFileSync(target, "unchanged");
+      symlinkSync(target, dbPath + suffix);
+      await expect(open()).rejects.toMatchObject({ exitCode: 4 });
+      expect(readFileSync(target, "utf8")).toBe("unchanged");
+      expect(lstatSync(dbPath + suffix).isSymbolicLink()).toBe(true);
+    },
+  );
+  test("leaves an earlier schema and an unsafe migration record untouched", async () => {
+    mkdirSync(dataDir);
+    (await open(migrations.slice(0, 1))).db.close();
+    const target = join(root, "outside");
+    writeFileSync(target, "unchanged");
+    const partial = join(dataDir, "last-migration.json.partial");
+    symlinkSync(target, partial);
+    await expect(open()).rejects.toMatchObject({ exitCode: 4 });
+    expect(readFileSync(target, "utf8")).toBe("unchanged");
+    expect(lstatSync(partial).isSymbolicLink()).toBe(true);
+    expect(versionOf(dbPath)).toBe(1);
+  });
+  test("refuses an orphan log without making a replacement database", async () => {
+    mkdirSync(dataDir);
+    writeFileSync(dbPath + "-wal", "keep");
+    await expect(open()).rejects.toMatchObject({ exitCode: 7 });
+    expect(existsSync(dbPath)).toBe(false);
+    expect(readFileSync(dbPath + "-wal", "utf8")).toBe("keep");
   });
 });

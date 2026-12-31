@@ -1,3 +1,4 @@
+import { folderMode } from "./private-files.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -363,7 +364,7 @@ export async function prepareCheckout(
     : await defaultBase(place, options, signal);
   const id = randomUUID();
   check(!isInsideHostFolder(parent, source.root));
-  await mkdir(parent, { recursive: true, mode: 0o700 });
+  await mkdir(parent, { recursive: true, mode: folderMode(parent) });
   check(hostPathKey(await realpath(parent)) === hostPathKey(parent));
   const folder = join(parent, id);
   return {

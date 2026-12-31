@@ -1,3 +1,4 @@
+import { fileMode } from "../private-files.ts";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect, isIP, isIPv6 } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
@@ -237,7 +238,7 @@ async function accepts(
     const name = port === 22 ? host : `[${host}]:${port}`;
     await writeFile(known, keys.map((key) => `${name} ${key.type} ${key.encoded}\n`).join(""));
     await writeFile(publicHalf, `${line.slice(line.indexOf(" ssh-ed25519 ") + 1)}\n`, {
-      mode: 0o600,
+      mode: fileMode(publicHalf),
     });
     const settings = [
       "BatchMode=yes",

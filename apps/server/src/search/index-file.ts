@@ -1,3 +1,4 @@
+import { fileMode } from "../private-files.ts";
 import { closeSync, openSync, rmSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { busyTimeoutMs, databaseFiles, readNumber } from "../database.ts";
@@ -53,7 +54,7 @@ export class SearchIndex {
   }
 
   private constructor(path: string) {
-    closeSync(openSync(path, "a", 0o600));
+    closeSync(openSync(path, "a", fileMode(path)));
     this.#db = new DatabaseSync(path, { timeout: busyTimeoutMs, allowExtension: false });
     try {
       this.#prepareLayout();

@@ -1,3 +1,4 @@
+import { folderMode } from "./private-files.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
@@ -18,8 +19,8 @@ function withPrivateFolder<T>(dataDir: string, use: (path: string, id: string) =
   const id = randomUUID();
   const root = privateRoot(dataDir);
   const path = join(root, id);
-  mkdirSync(root, { recursive: true, mode: 0o700 });
-  mkdirSync(path, { mode: 0o700 });
+  mkdirSync(root, { recursive: true, mode: folderMode(root) });
+  mkdirSync(path, { mode: folderMode(path) });
   try {
     return use(path, id);
   } catch (error) {
@@ -119,7 +120,8 @@ export async function movePrivateFolder(
 }
 
 export function restorePrivateFolder(project: StoredProject | undefined) {
-  if (project?.withoutFolder) mkdirSync(project.path, { recursive: true, mode: 0o700 });
+  if (project?.withoutFolder)
+    mkdirSync(project.path, { recursive: true, mode: folderMode(project.path) });
 }
 
 export type ProjectFolder = Pick<StoredProject, "id" | "path" | "withoutFolder">;

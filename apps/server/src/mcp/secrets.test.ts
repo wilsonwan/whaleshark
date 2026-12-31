@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
+  existsSync,
   fstatSync,
   fsyncSync,
   readSync,
@@ -24,6 +25,7 @@ vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
   return {
     ...fs,
+    existsSync: vi.fn(fs.existsSync),
     fstatSync: vi.fn(fs.fstatSync),
     fsyncSync: vi.fn(fs.fsyncSync),
     readSync: vi.fn(fs.readSync),
@@ -56,6 +58,33 @@ beforeEach(() => {
 });
 
 afterEach(() => rmSync(dataDir, { force: true, recursive: true }));
+
+test("cleanup without /proc/self/fd removes only unused credentials", () => {
+  const id = randomUUID();
+  const orphan = randomUUID();
+  const active = randomUUID();
+  for (const owner of [id, orphan, active, "variable", "webhook"])
+    store.set(owner, "env", "old", "secret");
+  store.set("variable", "env", "current", "kept");
+  store.set(active, "oauth", "current", "kept");
+  const root = join(dataDir, "mcp", "secrets");
+  vi.mocked(existsSync).mockReturnValue(false);
+  try {
+    store.pruneServer(id);
+    expect(readdirSync(root)).not.toContain(id);
+    store.prune(new Map([[active, { transport }]]));
+    expect(readdirSync(root)).not.toContain(orphan);
+    expect(readdirSync(join(root, active))).toEqual(["oauth-current"]);
+    store.retain(
+      new Map([["variable", new Set(["env-current"])]]),
+      (name) => name === "variable" || name === "webhook",
+    );
+    expect(readdirSync(root)).not.toContain("webhook");
+    expect(readdirSync(join(root, "variable"))).toEqual(["env-current"]);
+  } finally {
+    vi.mocked(existsSync).mockReset();
+  }
+});
 
 test.each([0, 0o777])("private folders and atomic replacements under umask %i", (mask) => {
   const previous = process.umask(mask);

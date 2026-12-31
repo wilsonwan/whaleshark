@@ -60,7 +60,7 @@ export class Webhooks {
   #open = false;
   #revision = 0;
   #stopped = false;
-  #timer: NodeJS.Timeout;
+  #timer?: NodeJS.Timeout;
   #unwatch?: () => void;
   #projects = new Set<string>();
 
@@ -84,6 +84,7 @@ export class Webhooks {
       (id) => (this.open() ? this.#enabled(id) : undefined),
       () => this.#publish(),
     );
+    if (options.uid === undefined) return;
     this.#timer = setInterval(() => {
       try {
         this.#prune();
@@ -160,7 +161,8 @@ export class Webhooks {
     );
     const setting = this.#store.setting();
     this.#waiting = hooks.some((h) => h.enabled);
-    const active = !this.#stopped && this.#options.isHub() && setting.on;
+    const active =
+      this.#options.uid !== undefined && !this.#stopped && this.#options.isHub() && setting.on;
     const open = active && this.#waiting;
     const changed = open !== this.#open;
     this.#open = open;

@@ -1,3 +1,5 @@
+import { win32 } from "node:path";
+import { localSystem } from "../../../packages/local-server/src/local-server.ts";
 import { parseArgs } from "node:util";
 import { phoneVariable } from "./attach.ts";
 import { findRunningBundle, installBundle } from "./bundle/install.ts";
@@ -10,6 +12,7 @@ import {
   defaultServiceContext,
   install,
   status,
+  serverStatus,
   uninstall,
   type ServiceContext,
 } from "./service.ts";
@@ -97,7 +100,11 @@ export function runInstall(entry: string, context: ServiceContext): number {
 }
 
 /** Runs a command, with what the server is built from, and ends the process with its exit code. */
-export async function runCli(argv: readonly string[], setup: ServerSetup): Promise<void> {
+export async function runCli(
+  argv: readonly string[],
+  setup: ServerSetup,
+  system = localSystem(process.platform),
+): Promise<void> {
   delete process.env[phoneVariable];
   process.on("uncaughtException", fail);
   process.on("unhandledRejection", fail);
@@ -119,7 +126,16 @@ export async function runCli(argv: readonly string[], setup: ServerSetup): Promi
       process.exitCode = uninstall(defaultServiceContext(), resolveDataDir(undefined));
       break;
     case "status":
-      process.exitCode = await status(defaultServiceContext(), resolveDataDir(command.dataDir));
+      process.exitCode =
+        system.platform === "win32"
+          ? await serverStatus(
+              command.dataDir === undefined
+                ? resolveDataDir(undefined)
+                : win32.resolve(command.dataDir),
+              (line) => process.stdout.write(line + "\n"),
+              system,
+            )
+          : await status(defaultServiceContext(), resolveDataDir(command.dataDir));
       break;
     case "rollback":
       process.exitCode = await runRollback(entryPath, defaultServiceContext(), command);

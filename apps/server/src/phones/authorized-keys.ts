@@ -1,3 +1,4 @@
+import { folderMode, tightenFolder, owned } from "../private-files.ts";
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -162,13 +163,13 @@ export class AuthorizedKeys {
     let stats = statsOf(folder);
     if (!stats) {
       if (!create) return;
-      mkdirSync(folder, { mode: 0o700 });
-      chmodSync(folder, 0o700);
+      mkdirSync(folder, { mode: folderMode(folder) });
+      tightenFolder(folder);
       stats = lstatSync(folder);
     }
     if (stats.isSymbolicLink()) throw new KeysFileError(`${folder} is a link to another folder.`);
     if (!stats.isDirectory()) throw new KeysFileError(`${folder} is not a folder.`);
-    if (stats.uid !== this.#options.uid)
+    if (!owned(stats, this.#options.uid))
       throw new KeysFileError(`${folder} belongs to another user.`);
     if (!(stats.mode & ownerCanWrite)) throw new KeysFileError(`${folder} is read-only.`);
     if (create && stats.mode & othersCanWrite)
@@ -181,7 +182,7 @@ export class AuthorizedKeys {
     if (stats.isSymbolicLink() || (stats.isFile() && stats.nlink > 1))
       throw new KeysFileError(`${this.path} is a link to another file.`);
     if (!stats.isFile()) throw new KeysFileError(`${this.path} is not a file.`);
-    if (stats.uid !== this.#options.uid)
+    if (!owned(stats, this.#options.uid))
       throw new KeysFileError(`${this.path} belongs to another user.`);
     if (stats.size > maxKeysFileBytes)
       throw new KeysFileError(`${this.path} is too large for Whaleshark to change.`);

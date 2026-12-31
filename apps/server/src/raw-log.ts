@@ -1,16 +1,9 @@
+import { openPrivateSync, owned, tightenFile, fileMode, windowsFiles } from "./private-files.ts";
 import { logsFolderName } from "@whaleshark/server-release";
 
 export { logsFolderName };
 import { bestEffort } from "./best-effort.ts";
-import {
-  closeSync,
-  constants,
-  fchmodSync,
-  fstatSync,
-  openSync,
-  renameSync,
-  writeSync,
-} from "node:fs";
+import { closeSync, constants, fstatSync, renameSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { preparePrivateFolder } from "./backup.ts";
 import { octal } from "./database.ts";
@@ -39,7 +32,7 @@ export interface RawLogWriter {
 export interface RawLogOptions {
   /** The data folder, by its real path. */
   dataDir: string;
-  uid: number;
+  uid: number | undefined;
   log: (line: string) => void;
   /** The size past which the file is rotated. */
   maxBytes?: number;
@@ -107,24 +100,20 @@ export class RawLog implements RawLogWriter {
     }
     let fd: number;
     try {
-      fd = openSync(
-        this.#path,
-        constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW,
-        0o600,
-      );
+      fd = openPrivateSync(this.#path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT);
     } catch (error) {
       this.#fail(`Cannot open the raw log ${this.#path}: ${osReason(error)}`);
       return false;
     }
     try {
       const stats = fstatSync(fd);
-      if (!stats.isFile() || stats.uid !== this.#options.uid) {
+      if (!stats.isFile() || !owned(stats, this.#options.uid)) {
         throw new Error("it is not a regular file of this user");
       }
-      const mode = stats.mode & 0o777;
+      const mode = windowsFiles() ? undefined : stats.mode & 0o777;
       // The mode given to open passes through the umask, and an old file may have another.
-      if (mode !== 0o600) {
-        fchmodSync(fd, 0o600);
+      if (mode !== undefined && mode !== fileMode(this.#path)) {
+        tightenFile(fd);
         if (stats.size > 0) {
           this.#options.log(`Changed the raw log ${this.#path} from mode ${octal(mode)} to 0600`);
         }

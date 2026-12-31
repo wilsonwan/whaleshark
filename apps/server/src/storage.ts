@@ -1,3 +1,5 @@
+import type { DataDir } from "./data-dir.ts";
+import { bindPrivateFiles, withPrivateFiles } from "./private-files.ts";
 import { renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -36,13 +38,12 @@ import { log } from "./log.ts";
 import { runMigrations } from "./migrate.ts";
 import { latestVersion, type Migration } from "./migrations.ts";
 
-export interface StorageOptions {
+export type StorageOptions = ({ identity: DataDir["identity"] } | { uid: number }) & {
   /** The data folder, by its real path. The caller holds its lock. */
   dataDir: string;
-  uid: number;
   migrations: readonly Migration[];
   stopRequested: () => boolean;
-}
+};
 
 /** The open database, and whether a stop signal ended the start before it was ready. */
 export interface Storage {
@@ -53,7 +54,7 @@ export interface Storage {
   stopped: boolean;
 }
 
-let current: { path: string; backupsFolder: string } | undefined;
+let current: { path: string; backupNote: () => string } | undefined;
 
 /**
  * Opens the database and brings it to the version of the last migration. It checks the files,
@@ -62,7 +63,15 @@ let current: { path: string; backupsFolder: string } | undefined;
  * it up and runs the pending migrations in one transaction.
  */
 export async function openStorage(options: StorageOptions): Promise<Storage> {
-  const { dataDir, uid, migrations } = options;
+  const identity =
+    "identity" in options ? options.identity : { kind: "posix" as const, uid: options.uid };
+  return withPrivateFiles({ path: options.dataDir, identity }, () =>
+    openVerified(options, identity.kind === "posix" ? identity.uid : undefined),
+  );
+}
+
+async function openVerified(options: StorageOptions, uid: number | undefined): Promise<Storage> {
+  const { dataDir, migrations } = options;
   const latest = latestVersion(migrations);
   const files = databaseFiles(join(dataDir, databaseFileName));
   const path = files.db;
@@ -118,11 +127,12 @@ export async function openStorage(options: StorageOptions): Promise<Storage> {
       ? `Opened the new database ${path}, at version 0`
       : `Opened the database ${path}, at version ${info.version}`,
   );
-  current = { path, backupsFolder };
+  current = { path, backupNote: bindPrivateFiles(backupNote) };
 
   try {
     useWriteAheadLog(db, path);
   } catch (error) {
+    if (!existing.wal && !existing.shm) closeQuietly(db);
     throw openFailure(
       error,
       path,
@@ -133,7 +143,7 @@ export async function openStorage(options: StorageOptions): Promise<Storage> {
   const storage: Storage = { db, path, backupsFolder, stopped: false };
   if (kind === "current") return storage;
   try {
-    const stopped = await bringUpToDate({ ...options, db, path, backupsFolder, info });
+    const stopped = await bringUpToDate({ ...options, db, path, backupsFolder, info }, uid);
     return { ...storage, stopped };
   } catch (error) {
     const damaged =
@@ -150,8 +160,9 @@ async function bringUpToDate(
     backupsFolder: string;
     info: DatabaseInfo;
   },
+  uid: number | undefined,
 ): Promise<boolean> {
-  const { db, path, dataDir, backupsFolder, info, uid, migrations, stopRequested } = options;
+  const { db, path, dataDir, backupsFolder, info, migrations, stopRequested } = options;
   let note = "";
   if (info.version > 0) {
     if (await stopSeen(stopRequested)) return true;
@@ -220,7 +231,7 @@ export function damagedDatabaseFailure(error: unknown): ExitError | undefined {
   if (!isDamageError(error)) return undefined;
   const stack = error instanceof Error ? (error.stack ?? error.message) : String(error);
   const where = current
-    ? `The database ${current.path} is damaged. ${describeNewestBackup(current.backupsFolder)}`
+    ? `The database ${current.path} is damaged. ${current.backupNote()}`
     : "The database is damaged.";
   return new ExitError(exitCode.damaged, `${where}\n${stack}`);
 }

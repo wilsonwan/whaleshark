@@ -16,11 +16,11 @@ import { detectMachineIcon } from "./machine-icon.ts";
 
 export interface HostNameSetup {
   /** Reads the name people know the machine by. It is given the server's data folder. */
-  read(dataDir: string): string;
+  read(dataDir: string, platform?: NodeJS.Platform): string;
   /** How long the server waits between two reads, in milliseconds. */
   checkIntervalMs: number;
   /** Finds what kind of computer the machine is. It is given the server's data folder. */
-  detectIcon?(dataDir: string): MachineIcon | undefined;
+  detectIcon?(dataDir: string, platform?: NodeJS.Platform): MachineIcon | undefined;
 }
 
 export interface NameSources {
@@ -78,9 +78,10 @@ export function readMachineName(sources: NameSources = systemSources): string {
 
 /** The production source: the operating system's name for the machine, read every 30 seconds. */
 export const systemHostName: HostNameSetup = {
-  read: () => readMachineName(),
+  read: (_dataDir, platform = process.platform) => readMachineName({ ...systemSources, platform }),
   checkIntervalMs: 30_000,
-  detectIcon: () => detectMachineIcon(),
+  detectIcon: (_dataDir, platform = process.platform) =>
+    platform === "win32" ? undefined : detectMachineIcon(),
 };
 
 export const unknownMachineName = "unknown";

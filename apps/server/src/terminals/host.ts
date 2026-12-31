@@ -1,6 +1,7 @@
+import { tightenFile } from "../private-files.ts";
 import { bestEffort } from "../best-effort.ts";
 import { randomBytes } from "node:crypto";
-import { chmodSync, lstatSync, unlinkSync } from "node:fs";
+import { lstatSync, unlinkSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -94,7 +95,7 @@ export class TerminalHost {
       unlinkSync(this.#socketPath);
       this.#server = await this.#bind();
     }
-    chmodSync(this.#socketPath, 0o600);
+    tightenFile(this.#socketPath);
     this.#socketInode = lstatSync(this.#socketPath).ino;
     this.#options.log(`Started the terminal host, pid ${process.pid}`);
     this.#checkIdle();

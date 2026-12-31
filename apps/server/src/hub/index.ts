@@ -68,7 +68,7 @@ export interface HubOptions {
   id: string;
   db: DatabaseSync;
   dataDir: string;
-  uid: number;
+  uid: number | undefined;
   directory: Directory;
   saved: Pick<SavedSettings, "kept" | "value" | "onKept">;
   clock: SessionClock;
@@ -432,11 +432,15 @@ export class Hub {
   }
 
   #use(): void {
+    const { uid, account } = this.#options;
+    if (uid === undefined && !account?.builtInSsh) return;
     this.#hub = this.#chosen();
     const isHub = this.#hub === this.#options.id;
-    this.#keeper.use(isHub);
-    if (this.#devices?.reporting) this.#member.withdrawDevices();
-    this.#member.use(this.#hub, isHub);
+    if (uid !== undefined || isHub || this.#keeper.isHub) this.#keeper.use(isHub);
+    if (uid !== undefined) {
+      if (this.#devices?.reporting) this.#member.withdrawDevices();
+      this.#member.use(this.#hub, isHub);
+    }
     this.#devices?.use(this.#hub);
     this.#here?.use(this.#hub, isHub);
     this.#offerMcp();

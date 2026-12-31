@@ -1,4 +1,5 @@
 import type { BuiltInSsh } from "./phones/built-in-ssh.ts";
+import type { DataDir } from "./data-dir.ts";
 import { createHash } from "node:crypto";
 import { ComputerMoves, noMoves } from "./session-moves.ts";
 import type { MovePacking, MovePackingOptions } from "./session-move-pack.ts";
@@ -97,6 +98,7 @@ import { SessionMoves } from "./git-move.ts";
 import { join } from "node:path";
 import { Favicons } from "./favicons.ts";
 import { Images } from "./images.ts";
+import { counterReader } from "./computer-counters.ts";
 import { computerReader } from "./computer-use.ts";
 import { SessionServers } from "./session-ports.ts";
 import { gitTextRules } from "./git-text-rules.ts";
@@ -260,6 +262,7 @@ export type Handlers = {
 export interface ServerParts {
   builtInSsh?: BuiltInSsh | undefined;
   platform?: NodeJS.Platform;
+  identity?: DataDir["identity"];
   directory: Directory;
   db: DatabaseSync;
   /** The data folder, by its real path. */
@@ -267,7 +270,7 @@ export interface ServerParts {
   /** The home folder, as the operating system gives it to the server process. */
   home: string;
   /** The user the server runs as. */
-  uid: number;
+  uid: number | undefined;
   log: (line: string) => void;
   /**
    * Registers work to finish when the server stops, after its connections closed and before its
@@ -433,22 +436,24 @@ function serverHandlers(
   underway: Underway,
 ): Handlers & ConversationHandlers {
   parts.machine.start(archivedSessionCount(parts.db), readServerId(parts.db));
+  const platform = parts.platform ?? process.platform;
+  const windows = parts.identity?.kind === "windows" || platform === "win32";
   const adapters = [...options.adapters];
   const builtInSsh = parts.builtInSsh ?? options.phones?.builtInSsh;
-  options = {
-    ...options,
-    adapters,
-    ...(builtInSsh && {
-      phones: {
+  options = { ...options, adapters };
+  const account: HandlerOptions["phones"] = builtInSsh
+    ? {
         home: parts.home,
         user: builtInSsh.user,
         builtInSsh,
         program: () => {
           throw new Error("Built-in SSH uses no key commands.");
         },
-      },
-    }),
-  };
+      }
+    : !windows && parts.uid !== undefined
+      ? options.phones
+      : undefined;
+  const memberDoors = !windows || builtInSsh !== undefined;
   const custom = new CustomAcp(
     parts.db,
     parts.dataDir,
@@ -578,22 +583,34 @@ function serverHandlers(
     displayName: () => settings.values.displayName,
     automationName: (id) => schedules.name(id),
     hubChanged: () => webhooks.hubChanged(),
-    account: options.phones,
+    account,
     notify: (notice) => notifications.say(notice),
   });
   parts.onStop(() => hub.stop());
-  const notifications = notificationHandlers(
-    parts.directory,
-    sessionClock,
-    parts.log,
-    (notice) => hub.made(notice),
-    (session) => sessions.restsAfterOwnTurn(session),
-    (session, request) => hub.answered(session, request),
-    (session, request) => sessions.personOnlyQuestion(session, request),
-    (mission) => hub.quieted(mission),
-  );
+  const notifications: ReturnType<typeof notificationHandlers> = windows
+    ? {
+        handlers: {
+          "notifications.subscribe": () => ({ epoch: parts.directory.epoch, notifications: [] }),
+        },
+        say: () => {},
+        about: () => {},
+        answered: () => {},
+        standing: () => undefined,
+        quiet: () => {},
+      }
+    : notificationHandlers(
+        parts.directory,
+        sessionClock,
+        parts.log,
+        (notice) => hub.made(notice),
+        (session) => sessions.restsAfterOwnTurn(session),
+        (session, request) => hub.answered(session, request),
+        (session, request) => sessions.personOnlyQuestion(session, request),
+        (mission) => hub.quieted(mission),
+      );
   const { sleepBlock } = options;
-  const awake = sleepBlock && keepAwake(parts, sessionClock, settings, sleepBlock);
+  const awake =
+    !windows && sleepBlock ? keepAwake(parts, sessionClock, settings, sleepBlock) : undefined;
   const gitHubTool =
     options.gitHubTool &&
     new GitHubTool({
@@ -947,8 +964,8 @@ function serverHandlers(
     agentChanged: (id) => browser.withdraw(id),
     modeChanged: (id) => browser.withdrawControl(id),
     modelLine: (...change) => missions.modelLine(...change),
-    jobSecretGiven: (id) => jobs.secretGiven(id),
-    archiveJobs: (id) => jobs.archive(id),
+    jobSecretGiven: (id) => jobs?.secretGiven(id),
+    archiveJobs: (id) => jobs?.archive(id),
     quickReplies: () => sideChats?.quick,
     quickEnabled: (agent) => settings.values.quickReplies?.[agent] ?? quickReplyDefault(agent),
     sideChatWorking: (id) => sideChats?.working(id) ?? false,
@@ -1040,7 +1057,7 @@ function serverHandlers(
     }),
     log: parts.log,
   });
-  folderFiles.start();
+  if (!windows) folderFiles.start();
   parts.onStop(() => folderFiles?.close());
   const forges = new Forges({
     forges: [gitHub],
@@ -1201,6 +1218,7 @@ function serverHandlers(
   });
   const shell = () => userShell(process.env, () => userInfo().shell ?? undefined);
   const terminals = new Terminals({
+    system,
     launched: (terminal, pid, mark) => servers.launches.terminal(terminal, pid, mark),
     dataDir: parts.dataDir,
     log: parts.log,
@@ -1248,7 +1266,7 @@ function serverHandlers(
   });
   const notes = new DeviceNotes(parts.dataDir, parts.log);
   const devices = new Devices({
-    ...(process.platform === "linux" && {
+    ...(platform === "linux" && {
       desktops: { dataDir: parts.dataDir, directory: parts.directory },
     }),
     notes,
@@ -1256,7 +1274,7 @@ function serverHandlers(
       options.memory ??
       (() => ({
         total: totalmem(),
-        free: process.platform === "linux" ? freemem() : undefined,
+        free: platform === "linux" ? freemem() : undefined,
       })),
     isWorking: (session) => sessions.turnRunning(session),
     clock: sessionClock,
@@ -1539,7 +1557,7 @@ function serverHandlers(
   sessions.usage.native = usageHistory;
   record.describe({ "whaleshark.server.id": readServerId(parts.db) });
   const receiver = new RecordReceiver({ record, dataDir: parts.dataDir, log: parts.log });
-  receiver.start();
+  if (!windows) receiver.start();
   record.keep(settings.values.keepRecord ?? true);
   variables.changed();
   parts.machine.setDisplay({
@@ -1603,31 +1621,35 @@ function serverHandlers(
       },
       choose,
     });
-  watches.load();
+  if (!windows) watches.load();
   sessions.useSchedules(schedules);
-  hub.start();
-  const jobs = new TerminalJobs({
-    db: parts.db,
-    sessions,
-    terminals,
-    now: () => sessionClock.now(),
-    fail: parts.fail,
-  });
+  if (!windows) hub.start();
+  const jobs = windows
+    ? undefined
+    : new TerminalJobs({
+        db: parts.db,
+        sessions,
+        terminals,
+        now: () => sessionClock.now(),
+        fail: parts.fail,
+      });
   if (awake) {
     const countJobs = () => awake.setJobs(terminals.list().some(runningJob));
     terminals.watch(countJobs);
     countJobs();
   }
-  closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
-  attachments.start();
-  sessions.pages.start();
-  sessions.builds.start();
-  sessions.proofs.start();
-  screenshots.start();
-  recordings.open();
-  sessions.usage.start();
-  sessionWorktrees.recover().catch(parts.fail);
-  sessions.goOnAfterRestart();
+  if (!windows) {
+    closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
+    attachments.start();
+    sessions.pages.start();
+    sessions.builds.start();
+    sessions.proofs.start();
+    screenshots.start();
+    recordings.open();
+    sessions.usage.start();
+    sessionWorktrees.recover().catch(parts.fail);
+    sessions.goOnAfterRestart();
+  }
   parts.onStop(async () => {
     if (transfers) await transfers.close();
     awake?.stop();
@@ -1646,7 +1668,7 @@ function serverHandlers(
     recordings.close();
     sessions.usage.stop();
     usageHistory.close();
-    jobs.stop();
+    jobs?.stop();
     worktreeSetups.stop();
     terminals.stop();
     await Promise.all([readers, sessions.close(), missions.close(), chats.close(), logs.close()]);
@@ -1655,7 +1677,7 @@ function serverHandlers(
   const setups = new AgentSetups({
     db: parts.db,
     adapters: options.adapters,
-    enabled: () => settings.values.updateAgents === true,
+    enabled: () => !windows && settings.values.updateAgents === true,
     removed: wasRemoved,
     signInEnvironment,
     limits,
@@ -1680,12 +1702,14 @@ function serverHandlers(
   parts.onStop(async () => gitHubSignIn.shutdown());
   const mcp = createMcpHandlers(parts, projects, files, options.adapters, sessionClock);
   favorites.load();
-  const hubServers = hub.serveMcp({
-    list: mcp.list,
-    environment: () => environments.get(),
-    processes: parts.processes,
-    listener: parts.tools.url,
-  });
+  const hubServers = !memberDoors
+    ? undefined
+    : hub.serveMcp({
+        list: mcp.list,
+        environment: () => environments.get(),
+        processes: parts.processes,
+        listener: parts.tools.url,
+      });
   sessionTools.relay?.({
     apps: mcp.apps,
     list: mcp.list,
@@ -1700,15 +1724,17 @@ function serverHandlers(
   });
   parts.directory.beforeSubscribe = mcp.refresh;
   const phones = phoneHandlers(
-    options.phones && {
-      ...options.phones,
-      uid: parts.uid,
-      dataDir: parts.dataDir,
-      clock: sessionClock,
-      log: parts.log,
-      displayName: () => settings.values.displayName,
-      notify: (notice) => notifications.say(notice),
-    },
+    account
+      ? {
+          ...account,
+          uid: parts.uid,
+          dataDir: parts.dataDir,
+          clock: sessionClock,
+          log: parts.log,
+          displayName: () => settings.values.displayName,
+          notify: (notice) => notifications.say(notice),
+        }
+      : undefined,
   );
   parts.onStop(async () => phones.stop());
   const others = otherComputers({
@@ -1717,18 +1743,19 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
     shown: () => parts.machine.shown,
-    account: options.phones,
+    account,
   });
   parts.machine.follow(() => others.shownChanged());
   parts.onStop(async () => others.stop());
   const deviceHandlers = hub.useDevices(phones.phones, () => others.current());
   hub.tellAddresses(() => others.addresses());
-  others.onChanged(
-    hub.serveReach({
-      sshServer: (signal) => others.sshServer(signal),
-      network: ownNetwork,
-    }),
-  );
+  if (memberDoors)
+    others.onChanged(
+      hub.serveReach({
+        sshServer: (signal) => others.sshServer(signal),
+        network: ownNetwork,
+      }),
+    );
   const work: LinkedWork = {
     store: awayStore,
     conversation: toolConversation,
@@ -1775,14 +1802,14 @@ function serverHandlers(
     hub: hub.forLinks,
     addresses: () => others.addresses(),
     displayName: () => settings.values.displayName,
-    account: options.phones,
+    account,
     work,
   });
   const linkedWork = options.linkedWork?.(work) ?? computerLinks;
-  missions.start();
+  if (!windows) missions.start();
   hub.useLinks(computerLinks);
   parts.onStop(() => computerLinks.stop());
-  computerLinks.start();
+  if (memberDoors) computerLinks.start();
   const keys = openCloudKeys(parts.dataDir, parts.log);
   const dictation = createDictationHandlers(
     { ...parts, saved, keys: keys.dictation },
@@ -1867,11 +1894,12 @@ function serverHandlers(
   guests = guestLinks;
   hub.useGuests(guestLinks);
   parts.onStop(() => guestLinks.stop());
-  guestLinks.start();
-  const readUse = computerReader(parts.dataDir, () => [
-    ...sessions.agentOwners(),
-    ...terminals.sessionShells(),
-  ]);
+  if (!windows) guestLinks.start();
+  const readUse = computerReader(
+    parts.dataDir,
+    () => [...sessions.agentOwners(), ...terminals.sessionShells()],
+    counterReader(system),
+  );
   const toDirectory = directoryHandlers(parts.directory);
   return {
     ...toDirectory,

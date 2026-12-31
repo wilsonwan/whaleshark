@@ -37,7 +37,7 @@ type Admitted = Result<"hub.admit">;
 export interface KeeperOptions {
   db: DatabaseSync;
   dataDir: string;
-  uid: number;
+  uid: number | undefined;
   clock: SessionClock;
   log: (line: string) => void;
   displayName: () => string | undefined;
@@ -71,12 +71,13 @@ export class Keeper {
     this.#instance = instanceOf(options.dataDir);
     this.#keys =
       options.account?.builtInSsh?.keys ??
-      (options.account &&
-        new AuthorizedKeys({
-          home: options.account.home,
-          uid: options.uid,
-          instance: this.#instance,
-        }));
+      (options.account && options.uid !== undefined
+        ? new AuthorizedKeys({
+            home: options.account.home,
+            uid: options.uid,
+            instance: this.#instance,
+          })
+        : undefined);
     if (options.account?.builtInSsh)
       options.account.builtInSsh.member = (id, key) => this.#allows(id, key);
     this.#notices = new HubNotices(options.db, options.clock);

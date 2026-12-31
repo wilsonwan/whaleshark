@@ -1,4 +1,5 @@
-import { closeSync, constants, fsyncSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { fileMode, readPrivateText } from "../private-files.ts";
+import { closeSync, fsyncSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { isSystemError, osReason } from "../exit.ts";
@@ -45,10 +46,7 @@ export class PhoneNotes {
 
   #read(): Map<string, PhoneNote> {
     try {
-      const text = readFileSync(this.#path, {
-        encoding: "utf8",
-        flag: constants.O_RDONLY | constants.O_NOFOLLOW,
-      });
+      const text = readPrivateText(this.#path);
       return new Map(Object.entries(fileSchema.parse(JSON.parse(text)).phones));
     } catch (error) {
       if (!isSystemError(error) || error.code !== "ENOENT")
@@ -60,6 +58,8 @@ export class PhoneNotes {
   #write(): void {
     const partial = `${this.#path}.partial`;
     try {
+      fileMode(this.#path);
+      fileMode(partial);
       rmSync(partial, { force: true });
       const fd = createPartial(partial);
       try {

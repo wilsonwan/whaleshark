@@ -1,3 +1,4 @@
+import { fileMode } from "./private-files.ts";
 import { constants } from "node:fs";
 import { mkdir, open, unlink, type FileHandle } from "node:fs/promises";
 import { isSystemError } from "./exit.ts";
@@ -624,7 +625,7 @@ class Copier implements Sink {
       handle = await open(
         target,
         constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-        0o600,
+        fileMode(target.toString()),
       );
     } catch (error) {
       const code = codeOf(error);

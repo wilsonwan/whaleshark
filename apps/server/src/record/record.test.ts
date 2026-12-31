@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { withPrivateFiles } from "../private-files.ts";
 import { MethodError } from "../method-error.ts";
 import { maxHeldEntries, Record } from "./record.ts";
 import { readEvents, readSpans, recordText } from "./test-reading.ts";
@@ -46,6 +47,39 @@ function open(maxPieceBytes?: number): Record {
 }
 
 const names = () => readSpans(folder).map(({ name }) => name);
+
+test("Windows records startup and a failed exit after leaving the verified folder scope", async () => {
+  const identity = { kind: "windows", sid: "S-1-5-21-1001" } as const;
+  const record = new Record();
+  record.gather({});
+  const run = record.start("server_run");
+  await record.run(run, () =>
+    record.time("server_start", {}, () =>
+      withPrivateFiles({ path: dataDir, identity }, async () => {
+        record.useFolder({ dataDir, identity, log: (line) => logged.push(line) });
+        record.keep(true);
+        await record.flushed();
+      }),
+    ),
+  );
+  await record.flushed();
+  await record.close();
+  expect(logged).toEqual([]);
+  expect(names()).toContain("server_start");
+
+  const failing = new Record();
+  failing.gather({});
+  failing.start("server_run");
+  withPrivateFiles({ path: dataDir, identity }, () =>
+    failing.useFolder({ dataDir, identity, log: (line) => logged.push(line) }),
+  );
+  failing.closeNow({ "error.type": "server_exited", "process.exit.code": 4 });
+  expect(logged).toEqual([]);
+  expect(readSpans(folder).at(-1)).toMatchObject({
+    name: "server_run",
+    attributes: { "process.exit.code": 4 },
+  });
+});
 
 test("quick work is counted by length, and slow or failed work is kept", async () => {
   const record = open();

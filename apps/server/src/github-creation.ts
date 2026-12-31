@@ -1,5 +1,6 @@
+import { fileMode, writePrivateText } from "./private-files.ts";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   errorCode,
@@ -11,6 +12,7 @@ import { MethodError } from "./method-error.ts";
 
 function progressFile(dataDir: string, gitDir: string) {
   const file = join(dataDir, "github-" + createHash("sha256").update(gitDir).digest("hex"));
+  fileMode(file);
   const saved = existsSync(file) ? readFileSync(file, "utf8").split("\n") : null;
   return { file, saved };
 }
@@ -51,7 +53,7 @@ export function creationProgress(
     );
   const marker = saved?.[1] ?? "Whaleshark " + randomUUID();
   function save(id: string) {
-    writeFileSync(file + ".new", [target, marker, id].join("\n"), { mode: 0o600 });
+    writePrivateText(file + ".new", [target, marker, id].join("\n"));
     renameSync(file + ".new", file);
   }
   return {

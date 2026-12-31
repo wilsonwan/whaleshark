@@ -27,60 +27,9 @@ if (command === "attach") {
   const { runUpdateCommand } = await import("./self-update/command.ts");
   await runUpdateCommand(args);
 } else {
-  const [
-    { checkCacheMs },
-    { environmentReader },
-    { agents },
-    { runCli },
-    { systemHostName },
-    { modelList },
-    { createHandlers },
-    { SessionMovePacking },
-    { migrations },
-    { maxProjects },
-    { idleCloseMs, maxSessions },
-    { gatherMs },
-    { firstTools },
-    { systemSleepBlock },
-    { accountPhones },
-    { gitHubToolFor },
-  ] = await Promise.all([
-    import("./agent-checks.ts"),
-    import("./agent-environment.ts"),
-    import("./agents.ts"),
+  const [{ runCli }, { production }] = await Promise.all([
     import("./cli.ts"),
-    import("./machine.ts"),
-    import("./dictation/models.ts"),
-    import("./methods.ts"),
-    import("./session-move-packing.ts"),
-    import("./migrations.ts"),
-    import("./projects.ts"),
-    import("./sessions.ts"),
-    import("./missions/together.ts"),
-    import("./tools/first-tools.ts"),
-    import("./awake/sleep-block.ts"),
-    import("./phones/account.ts"),
-    import("./forge-github-tool-release.ts"),
+    import("./production.ts"),
   ]);
-  await runCli(argv.slice(2), {
-    migrations,
-    handlers: (parts) =>
-      createHandlers(parts, {
-        maxProjects,
-        maxSessions,
-        idleCloseMs,
-        gatherMs,
-        checkCacheMs,
-        adapters: agents,
-        movePacking: (options) => new SessionMovePacking(options),
-        environment: environmentReader(),
-        gitHubTool: { release: gitHubToolFor(process.platform, process.arch) },
-        dictation: { list: modelList, program: () => ({ backend: "real" }) },
-        serviceManager: true,
-        tools: firstTools(),
-        sleepBlock: systemSleepBlock,
-        phones: accountPhones(parts),
-      }),
-    hostName: systemHostName,
-  });
+  await runCli(argv.slice(2), production);
 }

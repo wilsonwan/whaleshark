@@ -1,3 +1,4 @@
+import { gitFolderMode } from "./private-files.ts";
 import { branchNaming, type BranchNamingSettings } from "./branch-naming.ts";
 import type { CleanupWindow } from "./cleanup-window.ts";
 import { baseRemote, remoteHead, remoteNames } from "./git-remote.ts";
@@ -272,6 +273,19 @@ export function worktreeFolder(setting: string | null, dataDir: string, system =
   )
     return setting ?? joinHostPath(dataDir, "worktrees");
   return setting === null ? join(dataDir, "worktrees") : resolve(setting);
+}
+
+export async function prepareWorktreeFolders(place: { base: string; folder: string }) {
+  try {
+    await mkdir(place.base, { recursive: true, mode: gitFolderMode(place.base) });
+    await mkdir(place.folder, { recursive: true, mode: gitFolderMode(place.folder) });
+  } catch (error) {
+    if (!isSystemError(error)) throw error;
+    throw new MethodError(
+      errorCode.gitFailed,
+      `The worktree folder could not be made: ${osReason(error)}. Choose another worktree folder in the settings.`,
+    );
+  }
 }
 
 export interface Located {
@@ -1111,16 +1125,7 @@ export class Worktrees {
     branch: string,
     commit: string,
   ): Promise<PlannedWorktree> {
-    try {
-      await mkdir(place.base, { recursive: true, mode: 0o700 });
-      await mkdir(place.folder, { recursive: true, mode: 0o700 });
-    } catch (error) {
-      if (!isSystemError(error)) throw error;
-      throw new MethodError(
-        errorCode.gitFailed,
-        `The worktree folder could not be made: ${osReason(error)}. Choose another worktree folder in the settings.`,
-      );
-    }
+    await prepareWorktreeFolders(place);
     if (!(await lstat(place.folder)).isDirectory()) {
       throw new MethodError(
         errorCode.gitFailed,

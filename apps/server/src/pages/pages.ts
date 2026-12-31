@@ -25,7 +25,7 @@ const fullText = "Pages on this machine are using their 512 MiB.";
 
 export interface PageStorage {
   dataDir: string;
-  uid: number;
+  uid: number | undefined;
   readPage: Files["readPage"];
   storeBytes?: number;
 }

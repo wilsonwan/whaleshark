@@ -1,3 +1,4 @@
+import type { DataDir } from "../data-dir.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
@@ -211,8 +212,14 @@ export class Record {
     this.#summaryAt = this.#steady();
   }
 
-  useFolder(options: { dataDir: string; uid: number; log: (line: string) => void }): void {
-    this.#files = new RecordFiles(options.dataDir, options.uid, this.#maxPieceBytes);
+  useFolder(
+    options: { dataDir: string; log: (line: string) => void } & (
+      | { identity: DataDir["identity"] }
+      | { uid: number }
+    ),
+  ): void {
+    const owner = "identity" in options ? options.identity : options.uid;
+    this.#files = new RecordFiles(options.dataDir, owner, this.#maxPieceBytes);
     this.#log = options.log;
   }
 
