@@ -166,7 +166,8 @@ internal fun derive(
                 val level = requested.level()
                 val contrast =
                     (maxOf(windowLevel, level) + 0.05) / (minOf(windowLevel, level) + 0.05)
-                if (contrast >= 1.15) requested else ground(requested.readable(ink, windowLevel, 1.15))
+                if (contrast >= 1.15) requested
+                else ground(requested.readable(ink, windowLevel, 1.15))
             } ?: ground(sidebar.readable(ink, sidebar.level(), 1.08))
         val fills =
             mapOf(

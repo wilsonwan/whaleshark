@@ -23,13 +23,17 @@ class ColourThemesTest {
         val theme = buildJsonObject {
             put("name", "Sea")
             put("scheme", "light")
-            for (key in listOf("background", "surface", "text", "accent", "border"))
-                put(key, "#abcdef")
+            for (key in listOf("background", "surface", "text", "accent", "border")) put(
+                key,
+                "#abcdef",
+            )
         }
         val automatic = checkNotNull(readTheme(theme))
         assertNull(automatic.selection)
-        for (value in listOf(JsonNull, JsonPrimitive(42), JsonPrimitive("#12345678")))
-            assertEquals(automatic, readTheme(theme, selection = value))
+        for (value in listOf(JsonNull, JsonPrimitive(42), JsonPrimitive("#12345678"))) assertEquals(
+            automatic,
+            readTheme(theme, selection = value),
+        )
         assertEquals(0x123abc, readTheme(theme, selection = JsonPrimitive("#123aBC"))?.selection)
     }
 
