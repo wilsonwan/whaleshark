@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { hostPathKind } from "./host-paths.ts";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
+import { networkPathError } from "./paths.ts";
 
 export const mcpAppsFeature = "mcp-apps";
 export const appUri = z
@@ -35,9 +37,13 @@ const envName = envNameSchema;
 const headerName = z.string().regex(/^[!#$%&'*+.^_`|~A-Za-z0-9-]{1,128}$/);
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 export const mcpIdSchema = id;
-const command = text(1024).refine(
-  (value) => value.startsWith("/") || (!value.includes("/") && value !== "." && value !== ".."),
-);
+const command = text(1024).superRefine((value, context) => {
+  if (!value.includes("/") && value !== "." && value !== "..") return;
+  const kind = hostPathKind(value);
+  if (kind === "unc") context.addIssue({ code: "custom", message: networkPathError });
+  if (kind === undefined)
+    context.addIssue({ code: "custom", message: "expected a command name or an absolute path" });
+});
 const url = text(2048).transform((value, context) => {
   const parsed = URL.parse(value);
   if (
@@ -139,6 +145,13 @@ const transport = z
 export const mcpDefinitionSchema = z.object({ name, enabled: z.boolean(), transport });
 export type McpDefinition = z.output<typeof mcpDefinitionSchema>;
 
+export const mcpInputSchema = mcpDefinitionSchema.extend({
+  transport: transport.refine(
+    (value) => value.kind !== "command" || hostPathKind(value.command) !== "unc",
+    { message: networkPathError, path: ["command"] },
+  ),
+});
+
 const listed = z.discriminatedUnion("kind", [
   program.extend({ secretEnv: z.array(z.object({ name: envName, set: z.boolean() })).max(32) }),
   http.extend({
@@ -178,11 +191,11 @@ const repoFile = z.union([
 const empty = z.object({});
 const saved = z.object({ server });
 export const mcpMethods = {
-  "mcp.add": { params: mcpDefinitionSchema, result: saved },
+  "mcp.add": { params: mcpInputSchema, result: saved },
   "mcp.update": {
-    params: mcpDefinitionSchema
+    params: mcpInputSchema
       .partial()
-      .extend({ id, ifUnchanged: mcpDefinitionSchema.partial().optional() })
+      .extend({ id, ifUnchanged: mcpInputSchema.partial().optional() })
       .refine((p) => p.name !== undefined || p.enabled !== undefined || p.transport !== undefined),
     result: saved,
   },

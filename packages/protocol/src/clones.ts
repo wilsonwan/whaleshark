@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { entityIdSchema } from "./directory.ts";
 import { boundedText, errorCode, safeCount } from "./messages.ts";
-import { clientPathSchema, realPathSchema } from "./paths.ts";
+import { clientPathSchema, localPathSchema, realPathSchema } from "./paths.ts";
 import { controlCharacter, folderNameSchema } from "./projects.ts";
 
 export const maxRunningClones = 2;
@@ -87,7 +87,7 @@ export const cloneFailureSchema = z.enum([
 const common = z.object({
   id: z.uuid(),
   url: z.string().refine((url) => "host" in cloneAddress(url)),
-  parent: realPathSchema.refine((path) => path.startsWith("/") && !controlCharacter.test(path)),
+  parent: localPathSchema(realPathSchema).refine((path) => !controlCharacter.test(path)),
   name: folderNameSchema,
   phase: z.enum([
     "connecting",

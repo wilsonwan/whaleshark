@@ -7,6 +7,9 @@ import {
   maxNewFolderNameBytes,
   controlCharacter,
   errorCode,
+  hostPathKind,
+  isInsideHostFolder,
+  joinHostPath,
   newProjectsFolder,
   type FolderEntry,
   type FoldersListResult,
@@ -159,18 +162,16 @@ export function compareNames(a: string, b: string): number {
 }
 
 /** Whether `path` is `folder` or inside it. Both are real paths. */
-export function isInside(path: string, folder: string): boolean {
-  return path === folder || path.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
-}
+export const isInside = isInsideHostFolder;
 
-/**
- * A path a client sent, with a leading `~` replaced by the home folder. The protocol's schema has
- * already checked that it is absolute, `~`, or starts with `~/`.
- */
 export function expandHome(path: string, home: string): string {
   if (path === "~") return home;
-  if (path.startsWith("~/")) return `${home}${path.slice(1)}`;
-  return path;
+  if (!path.startsWith("~/") && !path.startsWith("~\\")) return path;
+  if (hostPathKind(home) === "posix") {
+    const suffix = path.slice(1);
+    return home + (path.startsWith("~/") ? suffix : suffix.replaceAll("\\", "/"));
+  }
+  return joinHostPath(home, path.slice(2));
 }
 
 /** A folder that an agent named, by its real path. */

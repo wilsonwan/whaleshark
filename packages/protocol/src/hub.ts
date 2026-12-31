@@ -17,8 +17,8 @@ import {
 import {
   maxMcpSwitches,
   maxMcpServers,
-  mcpDefinitionSchema,
   mcpIdSchema,
+  mcpInputSchema,
   mcpServerSchema,
 } from "./mcp.ts";
 import { boundedText, safeCount } from "./messages.ts";
@@ -289,7 +289,7 @@ export const hubMethods = {
    * from the list of another computer, and an address that means that computer itself is refused.
    */
   "hub.mcpAdd": {
-    params: mcpDefinitionSchema.extend({
+    params: mcpInputSchema.extend({
       computers: allowedSchema,
       moved: z.boolean().optional(),
       by,
@@ -314,7 +314,7 @@ export const hubMethods = {
     params: z.object({
       server: mcpIdSchema,
       to: mcpIdSchema.nullable(),
-      ifUnchanged: mcpDefinitionSchema.optional(),
+      ifUnchanged: mcpInputSchema.optional(),
     }),
     result: z.object({}),
   },

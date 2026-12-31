@@ -170,10 +170,14 @@ fun validMcpAddress(address: String): Boolean {
     return scheme.equals("https", ignoreCase = true) || loopbackHost.matches(host)
 }
 
+private val networkCommand = Regex("""(?i)^\\\\(?:\?\\UNC\\|(?![?.]\\))[^\\]+\\[^\\]+""")
+
+private fun commandName(name: String) =
+    "/" !in name && name != "." && name != ".." && !networkCommand.containsMatchIn(name)
+
 /** A name to look up, or an absolute path. */
 fun validMcpCommand(command: String) =
-    cleanText(command, MAX_COMMAND_LENGTH) &&
-        (command.startsWith("/") || "/" !in command && command != "." && command != "..")
+    cleanText(command, MAX_COMMAND_LENGTH) && (isLocalPath(command) || commandName(command))
 
 fun validMcpArgument(argument: String) = cleanText(argument, MAX_ARGUMENT_LENGTH)
 

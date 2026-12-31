@@ -240,14 +240,10 @@ class McpTest {
                 "https://",
                 "https://example.com/" + "a".repeat(2048),
             )) assertFalse(address, validMcpAddress(address))
-        for (command in listOf("npx", "/usr/bin/tool", "a tool")) assertTrue(
-            command,
-            validMcpCommand(command),
-        )
-        for (command in listOf("", "bin/tool", "./tool", ".", "..", "a\nb")) assertFalse(
-            command,
-            validMcpCommand(command),
-        )
+        val commands = listOf("npx", "/usr/bin/tool", "a tool", "C:\\tool", "d:/tool")
+        for (command in commands) assertTrue(command, validMcpCommand(command))
+        val invalid = listOf("", "bin/tool", "./tool", ".", "..", "a\nb", "\\\\server\\share\\tool")
+        for (command in invalid) assertFalse(command, validMcpCommand(command))
         assertTrue(validPlainValue(""))
         assertTrue(validPlainValue("a\tb"))
         assertFalse(validPlainValue("a\nb"))
