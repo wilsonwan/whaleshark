@@ -1,4 +1,5 @@
 import {
+  type PermissionMode,
   methodExamples,
   methods,
   errorCode,
@@ -72,8 +73,8 @@ const pull = {
   mergeMethods: ["squash" as const],
 };
 const issue = methods["forge.issue"].result.parse(methodExamples["forge.issue"].result[0]).issue;
-function harness(overrides: Partial<ForgeTools> = {}) {
-  const h = setup({ mode: "full-access" });
+function harness(overrides: Partial<ForgeTools> = {}, mode: PermissionMode = "full-access") {
+  const h = setup({ mode });
   let options!: Omit<ToolCallsOptions, "log">;
   setupHandlers({
     onTools: (tools) => {
@@ -101,7 +102,7 @@ function harness(overrides: Partial<ForgeTools> = {}) {
     clock: h.clock,
     log: (line) => logs.push(line),
     conversation: () => ({
-      ...options.conversation!(),
+      ...h.optionsForTools.conversation!(),
       scrub: (_, text, options) => secrets.scrub(text, options),
     }),
   });
@@ -163,6 +164,117 @@ test("eleven strict bounded forge writes load by name with adapter permissions",
         accepts(name, { ...inputs[name], number: n }, n === 1 || n === max);
   }
 });
+const createResult = { number, url: null, created: true };
+
+test("creating a pull request only pushes for an explicit boolean true", async () => {
+  const name = "pull_request_create";
+  for (const push of [null, 1, 0, "true", "false", {}]) accepts(name, { ...basic, push }, false);
+  accepts(name, { ...basic, push: true });
+  expect(catalogue.asksPerson).not.toContain(name);
+  const create = vi.fn<ForgeTools["create"]>(async () => createResult);
+  const h = harness({ create });
+  for (const args of [basic, { ...basic, push: false }]) {
+    expect(await h.call(name, args)).toEqual({ text: JSON.stringify(createResult) });
+    const [target, fields] = create.mock.lastCall!;
+    expect(target.tool.push).toBeUndefined();
+    expect(fields).toEqual({ ...basic, draft: false });
+  }
+  expect(await h.call(name, { ...basic, push: true })).toEqual({
+    error: expect.stringMatching(/^not_allowed: .*running turn/),
+  });
+  expect(create).toHaveBeenCalledTimes(2);
+});
+
+function pushHarness(mode: PermissionMode, path = "/checkout/hidden\u202e/pre-push") {
+  return harness(
+    {
+      create: async ({ tool }) => {
+        await tool.push!.approve("topic", "origin", [path]);
+        return createResult;
+      },
+    },
+    mode,
+  );
+}
+
+test.each(["ask", "auto", "accept-edits"] as const)(
+  "push approval in %s is for one push only",
+  async (mode) => {
+    const h = pushHarness(mode);
+    await h.start();
+    const session = h.caller;
+    const pending = h.call("pull_request_create", { ...basic, push: true });
+    await tick();
+    const request = h.data(session).request!.id;
+    const item = h.sessions.fetch({ session }).items.find((entry) => entry.id === request);
+    if (item?.kind !== "request" || item.details.kind !== "approval")
+      throw Error("missing approval");
+    expect(item.details.choices).toEqual([
+      { id: "allow", label: "Allow once", allows: true, reach: "once" },
+      { id: "deny", label: "Do not push", allows: false },
+    ]);
+    expect(item.details.subject).toEqual({
+      kind: "tool",
+      name: "pull_request_create",
+      input: '{"branch":"topic","remote":"origin","hooks":["/checkout/hidden\\u202e/pre-push"]}',
+    });
+    h.sessions.answer({ session, request, answer: { kind: "approval", choice: "deny" } });
+    expect(await pending).toEqual({ error: expect.stringMatching(/^not_allowed:/) });
+  },
+);
+
+test("secret, ambiguous and over-budget previews cannot ask or push", async () => {
+  for (const path of ["/" + secret, "a\nb", whale.repeat(2048), "https://example.test/repo"]) {
+    const h = pushHarness("ask", path);
+    await h.start();
+    expect(await h.call("pull_request_create", { ...basic, push: true })).toEqual({
+      error: expect.stringMatching(/^not_allowed: .*preview/),
+    });
+    expect(h.data(h.caller).request).toBeFalsy();
+  }
+});
+
+test("full access lets Git run a hook and a full request queue stops a push in ask mode", async () => {
+  for (const mode of ["full-access", "ask"] as const) {
+    const h = pushHarness(mode);
+    await h.start();
+    for (let i = 0; i < 16; i++)
+      h.agent.report({ type: "request", key: String(i), details: { kind: "question", questions } });
+    const result = await h.call("pull_request_create", { ...basic, push: true });
+    expect(result).toEqual(
+      mode === "full-access"
+        ? { text: JSON.stringify(createResult) }
+        : { error: expect.stringMatching(/^limit_reached: Could not get approval/) },
+    );
+  }
+});
+
+test("a mode change invalidates a pending push even on allow", async () => {
+  const h = pushHarness("ask");
+  await h.start();
+  const session = h.caller;
+  const pending = h.call("pull_request_create", { ...basic, push: true });
+  await tick();
+  const request = h.data(session).request!.id;
+  await h.sessions.setMode({ session, mode: "full-access" });
+  h.sessions.answer({ session, request, answer: { kind: "approval", choice: "allow" } });
+  expect(await pending).toEqual({ error: expect.stringMatching(/^not_allowed: .*mode changed/) });
+});
+
+test("cancelling the tool withdraws the push question", async () => {
+  const h = pushHarness("ask");
+  await h.start();
+  const controller = new AbortController();
+  const pending = h.call("pull_request_create", { ...basic, push: true }, controller.signal);
+  await tick();
+  const request = h.data(h.caller).request!.id;
+  controller.abort();
+  expect(await pending).toEqual({ error: cancelledText });
+  expect(
+    h.sessions.fetch({ session: h.caller }).items.find((row) => row.id === request),
+  ).toMatchObject({ outcome: "cancelled" });
+});
+
 test("titles, descriptions, branch bytes, run identifiers and metadata count raw input", () => {
   for (const name of ["issue_create", "pull_request_create"]) {
     accepts(name, { title: whale.repeat(256), body: whale.repeat(65536) });

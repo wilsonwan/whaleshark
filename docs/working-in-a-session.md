@@ -672,6 +672,21 @@ Git shows what the remote took or where the pull left the folder, without undoin
 2. The button becomes **Open a PR**. The title and the description are written for you too.
 3. The pull request then stands there with its checks.
 
+An agent can ask to push your current branch before opening or reusing a pull request.
+Its `pull_request_create` tool does this only with `push: true`. It sends the last commit and
+leaves staged and unstaged changes alone.
+
+Git can run a repository script called `pre-push` on the computer hosting your session.
+In **Ask for everything**, **Accept edits** and **Auto**, you decide each time the tool would run one,
+even in a trusted folder. Check the branch, remote name and script paths on desktop or phone.
+**Allow** applies to this push only. **Do not push** declines it. Answer on either device
+and the question closes on both. **Stop** cancels a pending question. In **Full access**,
+Git runs the script without asking.
+
+If the branch, commit, destination or script changes while you decide, the agent must try again.
+A script can stop the push. If the push succeeds but the pull request fails, the branch stays
+on the remote and the agent is told what happened.
+
 If the repository has a pull request template, the suggested description fills it in. Turn this off with
 **Use the repository's template** in the same settings.
 

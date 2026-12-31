@@ -1,6 +1,6 @@
 import { StringDecoder } from "node:string_decoder";
-import { existsSync } from "node:fs";
-import { access, constants, realpath, copyFile, rename } from "node:fs/promises";
+import { createReadStream, existsSync } from "node:fs";
+import { access, constants, realpath, copyFile, rename, stat } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { isSystemError } from "./exit.ts";
 import { lockCommitIndex } from "./git-commit-index.ts";
@@ -24,7 +24,7 @@ import { creationProgress, unfinishedCreation } from "./github-creation.ts";
 import { grantScope } from "./forge-run.ts";
 import { signInOptions } from "./forge-github-clone.ts";
 import type { GitHub } from "./forge-github.ts";
-import type { ForgeRequest, Forges } from "./forge.ts";
+import type { ForgeLocation, ForgeRequest, Forges } from "./forge.ts";
 import { readStatus } from "./git-status.ts";
 import { newFileSecrets } from "./likely-secrets.ts";
 import {
@@ -174,7 +174,13 @@ interface Publication {
   request: () => ForgeRequest;
 }
 
+interface ToolPublication {
+  check: () => void;
+  pushed: () => void;
+}
+
 interface Scene {
+  tool?: ToolPublication;
   transfer?: Transfer;
   fetchUrl?: string;
   pushUrls?: string[];
@@ -562,7 +568,9 @@ export class GitWriter {
       committed,
       expected,
       verify,
+      tool,
     }: {
+      tool?: ToolPublication;
       signal: AbortSignal;
       branch: string;
       remote: string;
@@ -605,6 +613,7 @@ export class GitWriter {
     const head = await verify();
     if (!head) throw new MethodError(errorCode.gitFailed, "There is no commit to push.");
     const push = step("git.push");
+    push.tool = tool;
     if (destination && destination !== (await pushDestination(push, remote))) {
       throw new MethodError(errorCode.gitFailed, "The checkout or push destination changed.");
     }
@@ -1103,11 +1112,13 @@ async function pushBranch(
       ...(githubTool ? signInOptions(githubTool.command) : []),
       "push",
       "--porcelain",
+      ...(scene.tool ? ["--no-follow-tags", "--recurse-submodules=no"] : []),
       ...(!upstream && !head ? ["--set-upstream"] : []),
       "--end-of-options",
       remote,
       `${head ?? ref}:${ref}`,
     ],
+    check: scene.tool?.check,
     maxStdout: maxWriteStdoutBytes,
     overflow: "drop",
   });
@@ -1121,6 +1132,7 @@ async function pushBranch(
       throw new MethodError(errorCode.forgeSignedOut, "Sign in to GitHub again in Whaleshark.");
   }
   if (output.code !== 0) throw await pushFailure(scene, output, remote, ref);
+  scene.tool?.pushed();
   if (scene.transfer?.push) scene.transfer.push.accepted = true;
   if (head && !upstream) {
     await git(scene, ["config", `branch.${branch}.remote`, remote]);
@@ -1368,7 +1380,11 @@ async function commitDestination(scene: Scene, branch: string) {
   }
 }
 
-async function pushDestination(scene: Scene, remote: string) {
+export async function toolPushDestination(location: ForgeLocation, remote: string) {
+  return pushDestination({ ...location, remoteUrls: [] }, remote, true);
+}
+
+async function pushDestination(scene: Scene, remote: string, single = false) {
   const output = await git(scene, [
     "remote",
     "get-url",
@@ -1377,6 +1393,8 @@ async function pushDestination(scene: Scene, remote: string) {
     "--end-of-options",
     remote,
   ]);
+  if (single && !outputLines(output.stdout, 1)[0])
+    throw new MethodError(errorCode.gitFailed, "The push needs one destination.");
   return createHash("sha256").update(remote).update("\0").update(output.stdout).digest("hex");
 }
 
@@ -1480,17 +1498,47 @@ function pushedRefSummary(stdout: Buffer, ref: string): string | undefined {
   return undefined;
 }
 
-async function hookRuns(scene: Scene, hook: string): Promise<boolean> {
-  const output = await scene.run({
-    cwd: scene.repository.root,
-    args: ["rev-parse", "--git-path", `hooks/${hook}`],
+type HookLocation = Pick<Scene, "run" | "repository">;
+
+async function hookPath({ run, repository: { root } }: HookLocation, hook: string) {
+  const output = await run({
+    cwd: root,
+    args: ["rev-parse", "--git-path", "hooks/" + hook],
     maxStdout: maxSmallOutputBytes,
     overflow: "fail",
   });
-  const [path] = output.code === 0 ? outputLines(output.stdout, 1) : [];
-  if (path === undefined) return false;
+  const [name] = output.code === 0 ? outputLines(output.stdout, 1) : [];
+  return !name || isAbsolute(name) ? name : `${root}/${name}`;
+}
+
+export async function prePushHooks(location: HookLocation, signal: AbortSignal) {
+  const path = await hookPath(location, "pre-push");
+  if (!path) throw new MethodError(errorCode.gitFailed, "Cannot resolve the pre-push hook.");
+  const info = await stat(path, { bigint: true }).catch((error: unknown) => {
+    if (isSystemError(error) && (error.code === "ENOENT" || error.code === "ENOTDIR")) return;
+    throw error;
+  });
+  if (!info) return [];
   try {
-    await access(isAbsolute(path) ? path : join(scene.repository.root, path), constants.X_OK);
+    await access(path, constants.X_OK);
+  } catch (error) {
+    if (isSystemError(error) && error.code === "EACCES") return [];
+    throw error;
+  }
+  if (!info.isFile())
+    throw new MethodError(errorCode.gitFailed, "Cannot inspect the pre-push hook.");
+  const target = await realpath(path, { encoding: "buffer" });
+  const digest = createHash("sha256");
+  const bytes: AsyncIterable<Buffer> = createReadStream(path, { signal });
+  for await (const chunk of bytes) digest.update(chunk);
+  return [{ path, target, dev: info.dev, ino: info.ino, digest: digest.digest("hex") }];
+}
+
+async function hookRuns(scene: Scene, hook: string): Promise<boolean> {
+  const path = await hookPath(scene, hook);
+  if (!path) return false;
+  try {
+    await access(path, constants.X_OK);
     return true;
   } catch {
     return false;

@@ -143,6 +143,7 @@ describe("client connection", () => {
           "git-commit-checkout",
           "git-commit-index",
           "git-push-checkout",
+          "git-push-hooks",
           "review-requests",
           "pull-chains",
           "github-repositories",

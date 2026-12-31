@@ -1,6 +1,6 @@
 import { errorCode, pullRequestBranchSchema, pullRequestSchema } from "@whaleshark/protocol";
 import type { z } from "zod";
-import { changedDestination, type ToolWrite } from "../forge-write.ts";
+import { changedDestination, ToolPushError, type ToolWrite } from "../forge-write.ts";
 import { previewJson } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
 import {
@@ -14,6 +14,7 @@ import {
 import { ForgeResults } from "./forge-results.ts";
 import { forgeScrub, invalidInput, unsafe, type ForgeTools } from "./forge-tools.ts";
 import * as schema from "./forge-write-input.ts";
+import { pushApproval } from "./push-approval.ts";
 import { maxBodyBytes } from "./relay-buffers.ts";
 import { fitText } from "./session-results.ts";
 
@@ -37,6 +38,10 @@ function failure(error: unknown, outcome: ToolWrite["outcome"]) {
       ? (Object.values(errorCode).find((code) => code === error.code) ?? errorCode.forgeFailed)
       : errorCode.forgeFailed;
   const prefix = code === errorCode.invalidParams ? "invalid_input" : code;
+  if (error instanceof ToolPushError && !outcome.pushed)
+    return { code, error: prefix + ": " + error.message };
+  if (code === errorCode.hookFailed && !outcome.pushed)
+    return { code, error: prefix + ": A Git hook stopped the push." };
   const message =
     outcome.status === "accepted"
       ? "The forge accepted the change but the follow-up failed. Read again before continuing."
@@ -45,8 +50,11 @@ function failure(error: unknown, outcome: ToolWrite["outcome"]) {
         : "The forge action failed. Read again before continuing.";
   return {
     code,
-    error:
-      code === errorCode.invalidParams && !outcome.status ? invalidInput : prefix + ": " + message,
+    error: outcome.pushed
+      ? prefix + ": The branch was pushed. " + message
+      : code === errorCode.invalidParams && !outcome.status
+        ? invalidInput
+        : prefix + ": " + message,
   };
 }
 function unavailable(): never {
@@ -87,9 +95,14 @@ function write<Input extends object>(
           }) > maxBodyBytes
         )
           return { error: invalidInput, code: errorCode.invalidParams };
+        const push =
+          name === "pull_request_create" && "push" in input && input.push === true
+            ? pushApproval(session, sessions, conversation, signal, scrub)
+            : undefined;
+        const active = push?.signal ?? signal;
         const result = new ForgeResults(scrub);
-        const { repository, login, checkout } = await forge.destination(session, signal);
-        signal.throwIfAborted();
+        const { repository, login, checkout } = await forge.destination(session, active);
+        active.throwIfAborted();
         if (
           [repository.owner, repository.name, login].some(
             (value, i) =>
@@ -103,7 +116,8 @@ function write<Input extends object>(
           repository,
           login,
           tool: {
-            signal,
+            signal: active,
+            ...(push && { push }),
             checkout,
             scrub,
             outcome,
@@ -261,14 +275,20 @@ export const forgeWriteTools = [
   write(
     "pull_request_create",
     "Create a pull request",
-    "Open or reuse a pull request for the already pushed current branch. Draft defaults to false.",
+    "Open or reuse a pull request for the current branch. Set push to true to push the committed head first, without staging or committing. Repository scripts may need approval. Push and draft default to false.",
     schema.create,
     async ({ forge, destination, result }, { title, body, base, draft = false }) => {
       if (
         !result.exact(destination.tool.checkout.branch) &&
         destination.tool.checkout.branch !== null
-      )
+      ) {
+        if (destination.tool.push)
+          throw new ToolPushError(
+            errorCode.notAllowed,
+            "Cannot safely show the branch for this push.",
+          );
         unavailable();
+      }
       const { number, url, created } = await forge.create(destination, {
         title: title.trim(),
         body,

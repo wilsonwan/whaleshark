@@ -34,13 +34,21 @@ export async function checkLogin(forge: Pick<Forge, "account">, request: ForgeWr
   if ((await signedIn(forge, request)) !== request.login) changedDestination();
 }
 
+export class ToolPushError extends MethodError {}
+
+export interface ToolPush {
+  check: () => void;
+  approve: (branch: string, remote: string, hooks: string[]) => Promise<void>;
+}
+
 export interface ToolWrite {
+  push?: ToolPush;
   signal: AbortSignal;
   checkout: ForgeDestination["checkout"];
   expectedBase?: string;
   scrub: (text: string) => string;
   checkSecrets: (...values: unknown[]) => void;
-  outcome: { status?: "sent" | "accepted" };
+  outcome: { status?: "sent" | "accepted"; pushed?: boolean };
 }
 
 export async function toolDestination(forges: Forges, session: string, signal: AbortSignal) {

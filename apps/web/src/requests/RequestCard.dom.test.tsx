@@ -284,6 +284,54 @@ describe("an approval", () => {
     expect(buttonNames(region).slice(-2)).toEqual(["Deny", "Allow"]);
   });
 
+  test.each(["allow", "deny", "elsewhere"])(
+    "the pre-push question shows every path and closes on %s",
+    async (action) => {
+      const asks = "Run repository scripts before pushing?";
+      const reason =
+        "These scripts run on the computer hosting this session. Approval applies to this push only.";
+      const branch = "feature/" + "long".repeat(40);
+      const hooks = ["/work/.git/hooks/pre-push", "/work/hidden\u202e/pre-push"];
+      const request = approvalRequest("r1", {
+        title: asks,
+        asks,
+        reason,
+        subject: {
+          kind: "tool",
+          name: "pull_request_create",
+          input: JSON.stringify({ branch, remote: "origin", hooks }),
+        },
+        choices: approvalChoices([
+          { id: "allow", label: "Allow once", allows: true, reach: "once" },
+          { id: "deny", label: "Do not push", allows: false },
+        ]),
+      });
+      const { user, source } = start([asking(request)]);
+      const answer = vi.spyOn(source, "answer");
+      await open();
+      const region = card(asks);
+      const body = within(region);
+      body.getByText(reason);
+      expect(body.getByText("Branch").nextElementSibling?.textContent).toBe(branch);
+      expect(body.getByText("Remote").nextElementSibling?.textContent).toBe("origin");
+      const paths = body.getByText("Hooks").nextElementSibling!;
+      expect(paths.textContent).toBe(hooks.join("\n"));
+      expect(paths.querySelector('[data-hidden-character="U+202E"]')).not.toBeNull();
+      expect(buttonNames(region)).toEqual(["Do not push", "Allow"]);
+      expect(body.queryByRole("combobox")).toBeNull();
+      if (action === "elsewhere") {
+        act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+        expect(answer).not.toHaveBeenCalled();
+      } else {
+        await user.click(
+          body.getByRole("button", { name: action === "allow" ? "Allow" : "Do not push" }),
+        );
+        expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "approval", choice: action });
+      }
+      await waitFor(() => expect(queryCard()).toBeNull());
+    },
+  );
+
   test("keeps the reason before another tool's name and input", async () => {
     start([
       asking(
