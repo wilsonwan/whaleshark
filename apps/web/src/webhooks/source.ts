@@ -65,6 +65,8 @@ export function serverWebhooks(ask: Ask, connection: () => number | undefined = 
     remove: (id: string) => call("webhooks.delete", { id }),
     newSecret: (id: string) => call("webhooks.newSecret", { id }),
     deliveries: (id: string) => call("webhooks.deliveries", { id }),
+    delivery: (id: string, delivery: string) => call("webhooks.delivery", { id, delivery }),
+    preview: (params: Params<"webhooks.preview">) => call("webhooks.preview", params),
     again: (id: string, delivery: string) => call("webhooks.again", { id, delivery }),
   };
 }

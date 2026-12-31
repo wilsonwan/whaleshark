@@ -1,11 +1,13 @@
 import type { Webhook, WebhookDelivery } from "@whaleshark/protocol";
-import { SessionLink } from "../schedules";
+import { useMinuteClock } from "../sessions";
+import { SessionLink, when } from "../schedules";
 import { Button } from "../ui/Button";
 import { CopyButton } from "../ui/Command";
 import { Revealed } from "../ui/Revealed";
-import { when } from "../schedules";
 
 const outcomes: Record<WebhookDelivery["outcome"], string> = {
+  waiting: "Waiting",
+  superseded: "A newer update took its place",
   started: "Started",
   filtered: "Filtered out",
   "too-old": "Too old",
@@ -47,7 +49,47 @@ export function Setup({ hook, secret }: { hook: Webhook; secret?: string }) {
   );
 }
 
+export function Summary({ item, now }: { item: WebhookDelivery; now: number }) {
+  const tone =
+    item.outcome === "failed"
+      ? "text-error"
+      : item.outcome === "waiting"
+        ? "text-working"
+        : item.outcome === "started"
+          ? "text-primary"
+          : "text-muted";
+  return (
+    <>
+      <span className="block font-medium">
+        <Revealed text={item.event ?? "No event name"} controls /> ·{" "}
+        <span className={tone}>{outcomes[item.outcome]}</span>
+      </span>
+      <span className="block text-small text-muted">
+        <time title={when(Math.min(now, item.at))}>
+          {now - item.at < 60000 ? "Just received" : when(item.at)}
+        </time>{" "}
+        · {item.bytes.toLocaleString()} bytes
+        {item.deliveryId && (
+          <>
+            {" "}
+            · <Revealed text={item.deliveryId} controls />
+          </>
+        )}
+      </span>
+      {item.outcome === "waiting" && (
+        <span className="block">Window closes {new Date(item.dueAt).toLocaleString()}</span>
+      )}
+      {(item.outcome === "failed" || item.outcome === "filtered") && item.reason && (
+        <span className="block">
+          <Revealed text={item.reason} controls />
+        </span>
+      )}
+    </>
+  );
+}
+
 export function Deliveries({
+  inspect,
   hook,
   deliveries,
   again,
@@ -55,9 +97,11 @@ export function Deliveries({
 }: {
   hook: Webhook;
   deliveries: WebhookDelivery[];
+  inspect: ((id: string) => void) | undefined;
   again: (id: string) => void;
   busy: boolean;
 }) {
+  const now = useMinuteClock();
   return (
     <section aria-label="Deliveries" className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -72,23 +116,23 @@ export function Deliveries({
           key={item.id}
           className="flex flex-wrap items-center justify-between gap-2 border-t border-line py-3"
         >
-          <div className="flex min-w-0 flex-col gap-1">
-            <div className="font-medium">
-              <Revealed text={item.event ?? "No event name"} controls /> · {outcomes[item.outcome]}
-            </div>
-            <div className="text-small text-muted">
-              {when(item.at)} · {item.bytes.toLocaleString()} bytes{" "}
-              {item.deliveryId && (
-                <>
-                  {" "}
-                  · <Revealed text={item.deliveryId} controls />
-                </>
-              )}
-            </div>
+          <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
             {item.outcome === "started" && <SessionLink id={item.session} />}
-            {item.outcome === "failed" && <Revealed text={item.reason} controls />}
+            {inspect ? (
+              <button
+                type="button"
+                className="w-full rounded-row p-1 text-left wrap-anywhere hover:bg-hover"
+                onClick={() => inspect(item.id)}
+              >
+                <Summary item={item} now={now} />
+              </button>
+            ) : (
+              <div>
+                <Summary item={item} now={now} />
+              </div>
+            )}
           </div>
-          {item.kept && (
+          {item.kept && item.outcome !== "waiting" && (
             <Button size="small" disabled={busy} onClick={() => again(item.id)}>
               Start again
             </Button>

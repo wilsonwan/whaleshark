@@ -23,6 +23,8 @@ test("the page sends each webhook request with its own parameters", async () => 
     store.update(update),
     store.newSecret(id),
     store.deliveries(id),
+    store.delivery(id, delivery),
+    store.preview({ id, event: null, body: "{}" }),
     store.again(id, delivery),
     store.remove(id),
   ];
@@ -34,6 +36,8 @@ test("the page sends each webhook request with its own parameters", async () => 
     ["webhooks.update", update],
     ["webhooks.newSecret", { id }],
     ["webhooks.deliveries", { id }],
+    ["webhooks.delivery", { id, delivery }],
+    ["webhooks.preview", { id, event: null, body: "{}" }],
     ["webhooks.again", { id, delivery }],
     ["webhooks.delete", { id }],
   ]);

@@ -404,6 +404,7 @@ test("the form stays open across a disconnect and cannot save offline", async ()
       connection = next;
       for (const listener of listeners) listener();
     });
+  const retry = vi.spyOn(source, "retryConnection");
   const { user } = renderApp({ source });
   open();
   await user.click(await screen.findByRole("button", { name: "New webhook" }));
@@ -417,6 +418,8 @@ test("the form stays open across a disconnect and cannot save offline", async ()
     state: { state: "connecting", socket: "", machine: "local" },
   });
   expect(button("Save").hasAttribute("disabled")).toBe(true);
+  await user.click(button("Retry"));
+  expect(retry).toHaveBeenCalledOnce();
   change({ source: "sample" });
   expect(screen.getByLabelText("Prompt")).toHaveProperty("value", "Investigate failures");
   expect(screen.getByLabelText("Name")).toHaveProperty("value", "New build");
@@ -438,4 +441,109 @@ test("same-name folders show their paths and save the chosen repository", async 
   field("Prompt", "Check");
   await user.click(button("Save"));
   expect((await source.webhooks!.list()).webhooks.at(-1)?.project).toBe("personal");
+});
+
+test("grouping validates the window, preserves the prompt, previews on demand and clears", async () => {
+  const { user, store } = await start();
+  await user.click(button("New webhook"));
+  field("Name", "Grouped updates");
+  field("Prompt", "Read {{issue.id}}");
+  expect((screen.getByLabelText("Wait (seconds)") as HTMLInputElement).value).toBe("120");
+  field("Group by", "issue.*");
+  await user.click(button("Save"));
+  expect(screen.getByText(/path like issue.id/)).toBeTruthy();
+  field("Group by", "issue.id");
+  field("Wait (seconds)", "10.5");
+  await user.click(button("Save"));
+  expect(screen.getByText(/whole seconds/)).toBeTruthy();
+  field("Wait (seconds)", "10");
+  await user.click(button("Save"));
+  await user.click(await screen.findByRole("button", { name: "Done" }));
+  const row = (await store.list()).webhooks.at(-1)!;
+  expect(row.coalesce).toEqual({ path: "issue.id", seconds: 10 });
+  await user.click(button(/^Grouped updates/));
+  await user.click(await screen.findByRole("button", { name: "Try sample" }));
+  field("JSON body", "{");
+  await user.click(button("Preview"));
+  expect(screen.getByText(/not valid JSON/)).toBeTruthy();
+  field("JSON body", '{"issue":{"id":{"number":42}}}');
+  await user.click(button("Preview"));
+  expect(await screen.findByText(/Would start immediately/)).toBeTruthy();
+  field("JSON body", '{"issue":{"id":false}}');
+  await user.click(button("Preview"));
+  expect((await screen.findByText(/Would wait/)).textContent).toContain("false");
+  field("JSON body", '{"issue":{"id":"<script>42</script>"}}');
+  await user.click(button("Preview"));
+  expect(await screen.findByText(/Would wait/)).toBeTruthy();
+  expect(screen.getByText("Proposed message")).toBeTruthy();
+  expect((await store.deliveries(row.id)).deliveries).toEqual([]);
+  await user.keyboard("{Escape}");
+  await user.click(button("Edit"));
+  field("Group by", "");
+  await user.click(button("Save"));
+  expect((await store.list()).webhooks.at(-1)).toMatchObject({
+    coalesce: null,
+    prompt: row.prompt,
+  });
+});
+
+test("keyboard inspection follows the selected receipt through a revision and a retry", async () => {
+  const { user, store } = await start();
+  const hook = (await store.list()).webhooks[0]!;
+  const row = (await store.deliveries(hook.id)).deliveries[0]!;
+  const detail = vi.spyOn(store, "delivery");
+  await user.click(button(/^Review new issues/));
+  const skipped = await screen.findByRole("button", { name: /Filtered out/ });
+  expect(detail).not.toHaveBeenCalled();
+  skipped.focus();
+  await user.keyboard("{Enter}");
+  expect(await screen.findByText("No session started.")).toBeTruthy();
+  expect(screen.getByText("Received body")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const waiting = {
+    ...row,
+    outcome: "waiting" as const,
+    dueAt: Date.now() + 120000,
+    at: Date.now() + 5000,
+  };
+  const list = vi.spyOn(store, "deliveries").mockResolvedValue({ deliveries: [waiting] });
+  act(() => store.refresh());
+  const pending = await screen.findByRole("button", { name: /Waiting/ });
+  expect(pending.textContent).toContain("Just received");
+  detail
+    .mockRejectedValueOnce(new Error("Disconnected"))
+    .mockResolvedValue({ delivery: waiting, headers: null, body: null, prompt: null });
+  await user.click(pending);
+  await user.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Work has not started yet.")).toBeTruthy();
+  const started = { ...row, outcome: "started" as const, session: "s" };
+  list.mockResolvedValue({ deliveries: [started] });
+  detail.mockResolvedValue({
+    delivery: started,
+    body: "<b>body</b>",
+    headers: { "x-github-event": "issues" },
+    prompt: "Original message",
+  });
+  act(() => store.refresh());
+  expect(await screen.findByText("Original message")).toBeTruthy();
+  expect(screen.getByText("<b>body</b>")).toBeTruthy();
+  await user.click(button("Back to deliveries"));
+  expect(await screen.findByRole("button", { name: /Started/ })).toBeTruthy();
+});
+
+test("an older hub keeps the original editor and never gets a grouping field", async () => {
+  const { source, fake } = await liveSource({ entities: [] });
+  fake.setState(connectedState(1, "1", [webhooksFeature]));
+  const { user } = renderApp({ source });
+  open();
+  await act(async () => {
+    fake.replyTo("webhooks.status", result({ on: false }));
+    await flush();
+    fake.replyTo("webhooks.list", result({ webhooks: [] }));
+    await flush();
+  });
+  await user.click(await screen.findByRole("button", { name: "New webhook" }));
+  expect(screen.queryByLabelText("Group by")).toBeNull();
+  expect(screen.getByLabelText("Events")).toBeTruthy();
 });

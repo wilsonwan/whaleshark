@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   errorCode,
-  matchesWebhook,
+  webhookDeliveriesFeature,
   maxWebhookBodyBytes,
   maxWebhookKeptBytes,
   maxWebhooks,
@@ -17,11 +17,11 @@ import { PatientDatabase, requireDurableWrite, storageFull } from "../full-disk.
 import { parseExactly } from "../hub/exact-json.ts";
 import { Secrets } from "../mcp/secrets.ts";
 import { MethodError } from "../method-error.ts";
-import type { Handlers, ServerParts } from "../methods.ts";
+import type { Call, Handlers, ServerParts } from "../methods.ts";
 import { newId } from "../schedules/store.ts";
 import { inTransaction } from "../session-store.ts";
 import { activeSender } from "../sessions.ts";
-import { beginSignature, prompt, verify } from "./input.ts";
+import { beginSignature, evaluate, prompt, verify } from "./input.ts";
 import { Runs, type RunOptions } from "./runs.ts";
 import type { Delivery, WebhookWay, WebhookWayOptions } from "./way/index.ts";
 import { Store, type Receipt } from "./store.ts";
@@ -39,6 +39,14 @@ interface Options extends RunOptions, Pick<ServerParts, "dataDir" | "uid" | "dir
 }
 const hubOnly = "Only the hub receives webhooks.";
 const conflict = () => new MethodError(errorCode.conflict, "The webhook changed. Read it again.");
+
+function extended(call: Call) {
+  return call.features?.includes(webhookDeliveriesFeature) === true;
+}
+function requireExtension(call: Call) {
+  if (!extended(call))
+    throw new MethodError(errorCode.notAllowed, "Update the app to use webhook deliveries.");
+}
 
 export class Webhooks {
   #options: Options;
@@ -89,7 +97,7 @@ export class Webhooks {
       });
     this.#prune();
     this.#useHub();
-    if (this.#store.next()) this.#runs.wake();
+    if (this.#store.next() || this.#store.deadline() !== undefined) this.#runs.wake();
   }
   async stop() {
     if (this.#stopped) return;
@@ -186,8 +194,13 @@ export class Webhooks {
       throw new MethodError(errorCode.notAllowed, hubOnly);
     if (write) requireDurableWrite(this.#options.db);
   }
-  #public(h: Webhook, origin = this.#origin()) {
-    return { ...h, address: h.enabled && origin ? origin + "/hook/" + h.id : null };
+  #public(h: Webhook, call: Call, origin = this.#origin()) {
+    const { coalesce, ...base } = h;
+    return {
+      ...base,
+      ...(extended(call) && coalesce && { coalesce }),
+      address: h.enabled && origin ? origin + "/hook/" + h.id : null,
+    };
   }
   #origin() {
     return this.#status().on ? this.#way.origin : null;
@@ -218,13 +231,14 @@ export class Webhooks {
       this.#refresh(true);
       return this.#status();
     },
-    "webhooks.list": (params) => {
+    "webhooks.list": (params, call) => {
       this.#person(params, false);
       const origin = this.#origin();
-      return { webhooks: this.#store.list().map((h) => this.#public(h, origin)) };
+      return { webhooks: this.#store.list().map((h) => this.#public(h, call, origin)) };
     },
-    "webhooks.create": async (params) => {
+    "webhooks.create": async (params, call) => {
       this.#person(params);
+      if ("coalesce" in params) requireExtension(call);
       const checked = webhookMethods["webhooks.create"].params.safeParse(params);
       if (!checked.success)
         throw new MethodError(errorCode.invalidParams, "Check the webhook settings.");
@@ -250,9 +264,10 @@ export class Webhooks {
         throw error;
       }
       this.#refresh();
-      return { webhook: this.#public(hook), secret };
+      return { webhook: this.#public(hook, call), secret };
     },
-    "webhooks.update": async (params) => {
+    "webhooks.update": async (params, call) => {
+      if ("coalesce" in params) requireExtension(call);
       const disable = params.enabled === false && Object.keys(params).length === 3;
       this.#person(params, !disable);
       const { id, ifUpdatedAt, ...patch } = params;
@@ -273,14 +288,14 @@ export class Webhooks {
       next.data.wrongSignatures = current.wrongSignatures;
       this.#store.save(next.data);
       this.#refresh();
-      return { webhook: this.#public(next.data) };
+      return { webhook: this.#public(next.data, call) };
     },
-    "webhooks.newSecret": (params) => {
+    "webhooks.newSecret": (params, call) => {
       this.#person(params);
       const hook = this.#get(params.id);
       const secret = this.#secret(hook.id);
       this.#publish();
-      return { webhook: this.#public(hook), secret };
+      return { webhook: this.#public(hook, call), secret };
     },
     "webhooks.delete": (params) => {
       this.#person(params);
@@ -288,10 +303,44 @@ export class Webhooks {
       this.#refresh();
       return {};
     },
-    "webhooks.deliveries": (params) => {
+    "webhooks.deliveries": (params, call) => {
       this.#person(params, false);
       this.#prune();
-      return { deliveries: this.#store.history(this.#get(params.id).id) };
+      return { deliveries: this.#store.history(this.#get(params.id).id, extended(call)) };
+    },
+    "webhooks.delivery": (params, call) => {
+      this.#person(params, false);
+      requireExtension(call);
+      this.#prune();
+      const result = this.#store.detail(this.#get(params.id).id, params.delivery);
+      if (!result)
+        throw new MethodError(errorCode.notFound, "This delivery is no longer available.");
+      return result;
+    },
+    "webhooks.preview": (params, call) => {
+      this.#person(params, false);
+      requireExtension(call);
+      const hook = this.#get(params.id);
+      const checked = webhookMethods["webhooks.preview"].params.safeParse(params);
+      if (!checked.success)
+        throw new MethodError(
+          errorCode.invalidParams,
+          "Check the event and use a body up to 256 KiB.",
+        );
+      const { body, event } = checked.data;
+      let value: unknown;
+      try {
+        value = parseExactly(body);
+      } catch {
+        throw new MethodError(errorCode.invalidParams, "The body is not valid JSON.");
+      }
+      const { reason, group } = evaluate(hook, event, value);
+      return {
+        matches: reason === null,
+        reason,
+        group,
+        prompt: reason ? null : prompt(hook.prompt, event, value, body),
+      };
     },
     "webhooks.again": async (params) => {
       this.#person(params);
@@ -305,7 +354,7 @@ export class Webhooks {
         hook,
         saved.body,
         this.#options.now(),
-        { event, deliveryId, old: false, invalid: false },
+        { event, deliveryId, old: false, invalid: false, headers: saved.headers },
         true,
       );
       return { delivery: "outcome" in result ? result : await this.#runs.wait(result) };
@@ -357,7 +406,9 @@ export class Webhooks {
     hook: Webhook,
     body: Uint8Array,
     at: number,
-    signed: NonNullable<ReturnType<typeof verify>>,
+    signed: Omit<NonNullable<ReturnType<typeof verify>>, "headers"> & {
+      headers: Record<string, string> | null;
+    },
     again: boolean,
     bytes = body.byteLength,
   ): Receipt | WebhookDelivery {
@@ -388,24 +439,34 @@ export class Webhooks {
         }
         if (!again && deliveryId && this.#store.seen(hook.id, deliveryId))
           return { ...receipt, outcome: "seen" };
-        if (!again && !matchesWebhook(hook.filter, event, value))
-          return { ...receipt, outcome: "filtered" };
-        if (this.#store.atLimit(hook, this.#options.now()))
+        const { reason, key } = evaluate(hook, event, value);
+        if (!again && reason) return { ...receipt, outcome: "filtered", reason };
+        const group =
+          !again && hook.coalesce && key !== null
+            ? { value: key, due: at + hook.coalesce.seconds * 1000 }
+            : undefined;
+        const window = group && this.#store.window(hook, group.value, at);
+        if (!window && this.#store.atLimit(hook, this.#options.now()))
           return { ...receipt, outcome: "over-limit" };
-        this.#store.queue({
-          hook: hook.id,
-          version: hook.updatedAt,
-          receipt,
-          text: prompt(hook.prompt, event, value, raw),
-        });
+        if (group && window) group.due = Number(window.due);
+        this.#store.queue(
+          {
+            hook: hook.id,
+            version: hook.updatedAt,
+            receipt,
+            text: prompt(hook.prompt, event, value, raw),
+          },
+          group && { ...group, ...(window && { previous: String(window.id) }) },
+        );
+        if (group) return { ...receipt, outcome: "waiting", dueAt: group.due };
         return receipt;
       };
       const delivery = decide();
-      this.#store.record(hook.id, delivery, body);
+      this.#store.record(hook.id, delivery, body, signed.headers);
       return delivery;
     });
     this.#publish();
-    if (!("outcome" in result)) this.#runs.wake();
+    if (!("outcome" in result) || result.outcome === "waiting") this.#runs.wake();
     return result;
   }
 }

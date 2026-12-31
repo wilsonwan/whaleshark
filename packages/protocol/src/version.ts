@@ -3,7 +3,7 @@ import { sessionTitleInstructionsFeature } from "./title-instructions.ts";
 import { hubDevicesFeature } from "./hub-devices.ts";
 import { phoneSignOutFeature } from "./phones.ts";
 import { moveSettingsFeature, moveHistoryFeature, sessionMoveFeature } from "./session-move.ts";
-import { webhooksFeature } from "./webhooks.ts";
+import { webhooksFeature, webhookDeliveriesFeature } from "./webhooks.ts";
 import { computerUseFeature } from "./computer-use.ts";
 import { mediaFeature } from "./media.ts";
 import { otherComputersFeature } from "./computers.ts";
@@ -249,6 +249,7 @@ export const supportedFeatures: readonly string[] = [
   guestNoticesFeature,
   guestLoansFeature,
   webhooksFeature,
+  webhookDeliveriesFeature,
   changeNoticesFeature,
   conversationSearchFeature,
   projectConversationSearchFeature,
@@ -463,6 +464,7 @@ export const androidAppName = "whaleshark-android";
  * notification that names neither a session nor an automation.
  * `guest-loans`: it lends its sessions to its hub with `guests.lend`, and as the hub it lets guests
  * watch what other computers lend.
+ * `webhook-deliveries`: grouping, delivery inspection and samples on the hub.
  * `webhooks`: the hub receives signed deliveries with the `webhooks.*` methods.
  * `guests-outside`: it lets guests in from outside of its computer once a person chose that with
  * `guests.outside`.
@@ -692,6 +694,7 @@ export const serverFeatures: readonly string[] = [
   guestNoticesFeature,
   guestLoansFeature,
   webhooksFeature,
+  webhookDeliveriesFeature,
   guestsOutsideFeature,
   changeNoticesFeature,
   conversationSearchFeature,

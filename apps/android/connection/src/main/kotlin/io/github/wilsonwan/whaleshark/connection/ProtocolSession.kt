@@ -282,6 +282,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         GUEST_NOTICES,
         Guests.LOANS,
         Webhooks.FEATURE,
+        Webhooks.DELIVERIES,
         CHANGE_NOTICES,
         CONVERSATION_SEARCH,
         PROJECT_CONVERSATION_SEARCH,

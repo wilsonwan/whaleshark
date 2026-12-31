@@ -1,6 +1,7 @@
 import {
   maxWebhooks,
   webhooksFeature,
+  webhookDeliveriesFeature,
   type Webhook,
   type WebhookDelivery,
   type WebhookStatus,
@@ -18,6 +19,7 @@ import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Revealed } from "../ui/Revealed";
 import { Switch } from "../ui/Switch";
+import { Inspection, Sample } from "./Inspection";
 import { Deliveries, Setup } from "./Details";
 import { Editor } from "./Editor";
 import type { Webhooks } from "./source";
@@ -25,6 +27,8 @@ import type { Webhooks } from "./source";
 type Place = Extract<View, { kind: "webhooks" }>;
 type Action =
   | { kind: "edit"; original?: Webhook }
+  | { kind: "inspect"; id: string; delivery: string }
+  | { kind: "sample"; hook: Webhook }
   | { kind: "delete" | "rotate"; hook: Webhook }
   | { kind: "made"; webhook: Webhook; secret: string };
 type Picture = {
@@ -38,7 +42,8 @@ function problem(error: unknown) {
 }
 
 export function WebhooksView({ view }: { view: Place }) {
-  const { webhooks } = useSource();
+  const source = useSource();
+  const { webhooks } = source;
   const connection = useConnection();
   const old =
     connection.source === "server" &&
@@ -51,11 +56,18 @@ export function WebhooksView({ view }: { view: Place }) {
         {old ? (
           <TooOld>This server is too old for webhooks. Update the server on the hub.</TooOld>
         ) : !webhooks ? (
-          <p role="status">Disconnected.</p>
+          <div role="alert">
+            Disconnected. <Button onClick={() => source.retryConnection()}>Retry</Button>
+          </div>
         ) : (
           <Page
             view={view}
             store={webhooks}
+            extended={
+              connection.source !== "server" ||
+              (connection.state.state === "connected" &&
+                connection.state.features.includes(webhookDeliveriesFeature))
+            }
             offline={connection.source === "server" && !connection.live}
           />
         )}
@@ -67,12 +79,15 @@ export function WebhooksView({ view }: { view: Place }) {
 function Page({
   view: { machine, id },
   store,
+  extended,
   offline,
 }: {
   view: Place;
   store: Webhooks;
   offline: boolean;
+  extended: boolean;
 }) {
+  const source = useSource();
   const name = useMachineName(machine);
   const [picture, show] = useState<Picture>();
   const [revision, reload] = useState(0);
@@ -125,8 +140,12 @@ function Page({
         store.refresh();
       });
   }
-  const disconnected = <p role="status">Disconnected.</p>;
-  if (offline && !action) return disconnected;
+  const disconnected = (
+    <div role="alert">
+      Disconnected. <Button onClick={() => source.retryConnection()}>Retry</Button>
+    </div>
+  );
+  if (offline && !picture) return disconnected;
   if (failed && (!picture || picture.id !== id))
     return (
       <div role="alert">
@@ -157,6 +176,7 @@ function Page({
   );
   return (
     <>
+      {offline && !action && disconnected}
       {!action && <FieldError error={error} />}
       {failed && (
         <div role="alert">
@@ -186,6 +206,11 @@ function Page({
             {!status.on && <p className="text-muted">Webhooks are off on the hub.</p>}
             <Setup hook={hook} />
             <div className="flex flex-wrap gap-2">
+              {extended && (
+                <Button disabled={busy} onClick={() => dialog({ kind: "sample", hook })}>
+                  Try sample
+                </Button>
+              )}
               <Button disabled={busy} onClick={() => dialog({ kind: "rotate", hook })}>
                 New secret
               </Button>
@@ -200,7 +225,12 @@ function Page({
             <Deliveries
               hook={hook}
               deliveries={deliveries}
-              busy={busy}
+              inspect={
+                extended
+                  ? (delivery) => dialog({ kind: "inspect", id: hook.id, delivery })
+                  : undefined
+              }
+              busy={busy || offline}
               again={(delivery) =>
                 act(async () => {
                   const result = await store.again(hook.id, delivery);
@@ -295,17 +325,25 @@ function Page({
         <Dialog
           key={action.kind}
           open
-          size={action.kind === "edit" ? "large" : "default"}
+          size={
+            action.kind === "edit" || action.kind === "sample" || action.kind === "inspect"
+              ? "large"
+              : "default"
+          }
           title={
-            action.kind === "edit"
-              ? action.original
-                ? "Edit webhook"
-                : "New webhook"
-              : action.kind === "delete"
-                ? "Delete webhook?"
-                : action.kind === "rotate"
-                  ? "Make a new secret?"
-                  : "Connect your sender"
+            action.kind === "inspect"
+              ? "Delivery"
+              : action.kind === "sample"
+                ? "Try sample"
+                : action.kind === "edit"
+                  ? action.original
+                    ? "Edit webhook"
+                    : "New webhook"
+                  : action.kind === "delete"
+                    ? "Delete webhook?"
+                    : action.kind === "rotate"
+                      ? "Make a new secret?"
+                      : "Connect your sender"
           }
           onOpenChange={(next) => {
             if (!next && !busy) {
@@ -316,8 +354,22 @@ function Page({
           finalFocus={() => (opener.current?.isConnected ? opener.current : title.current)}
         >
           {offline && disconnected}
-          {action.kind === "edit" ? (
+          {!offline && !extended && (action.kind === "inspect" || action.kind === "sample") ? (
+            <p role="alert">Update the hub to inspect deliveries and try samples.</p>
+          ) : action.kind === "inspect" ? (
+            <Inspection
+              store={store}
+              id={action.id}
+              delivery={action.delivery}
+              revision={revision}
+              enabled={extended && !offline}
+              back={() => open(undefined)}
+            />
+          ) : action.kind === "sample" ? (
+            <Sample store={store} hook={hook ?? action.hook} enabled={extended && !offline} />
+          ) : action.kind === "edit" ? (
             <Editor
+              extended={extended}
               original={action.original}
               busy={busy || offline}
               save={(value) =>

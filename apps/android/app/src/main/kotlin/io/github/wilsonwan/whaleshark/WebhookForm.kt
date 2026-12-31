@@ -21,6 +21,8 @@ private class WebhookDraft(plan: WebhookPlan?) {
     var sender by mutableStateOf(plan?.sender ?: WebhookSender.GITHUB)
     var on by mutableStateOf(plan?.enabled ?: false)
     var runs by mutableStateOf((plan?.perHour ?: Webhooks.DEFAULT_RUNS).toString())
+    var group by mutableStateOf(plan?.coalesce?.path.orEmpty())
+    var seconds by mutableStateOf((plan?.coalesce?.seconds ?: 120).toString())
     val events = mutableStateListOf<String>().apply { addAll(plan?.filter?.events.orEmpty()) }
     val conditions =
         mutableStateListOf<WebhookCondition>().apply {
@@ -37,7 +39,7 @@ private class WebhookDraft(plan: WebhookPlan?) {
             )
         )
 
-    fun problem(place: AutomationTarget): String? =
+    fun problem(place: AutomationTarget, extended: Boolean): String? =
         when {
             !name.trim().within(Webhooks.MAX_NAME) ->
                 "Enter a name of up to ${Webhooks.MAX_NAME} characters."
@@ -51,6 +53,12 @@ private class WebhookDraft(plan: WebhookPlan?) {
                 "Enter a path such as issue.labels.0.name."
             conditions.any { it.text.length > 1024 } ->
                 "Use up to 1024 characters for each condition."
+            extended && group.isNotBlank() && !Webhooks.validPath(group) ->
+                "Enter a group path such as issue.id."
+            extended &&
+                group.isNotBlank() &&
+                (seconds.any { it !in '0'..'9' } || seconds.toIntOrNull() !in 10..3600) ->
+                "Wait must be 10 to 3600 whole seconds."
             target.mode == null || target.mode == PermissionMode.FULL_ACCESS ->
                 "Choose permissions."
             place.place.failure?.code == ErrorCodes.NOT_A_REPOSITORY ->
@@ -61,7 +69,7 @@ private class WebhookDraft(plan: WebhookPlan?) {
             else -> place.problem
         }
 
-    fun plan(place: AutomationTarget): WebhookPlan {
+    fun plan(place: AutomationTarget, extended: Boolean, previous: WebhookGroup?): WebhookPlan {
         val choice = place.choices.choice
         return WebhookPlan(
             name.trim(),
@@ -76,6 +84,11 @@ private class WebhookDraft(plan: WebhookPlan?) {
             if (events.isEmpty() && conditions.isEmpty()) null
             else WebhookFilter(events.toList(), conditions.toList()),
             runs.toInt(),
+            when {
+                !extended -> previous
+                group.isBlank() -> null
+                else -> WebhookGroup(group, seconds.toInt())
+            },
         )
     }
 }
@@ -89,6 +102,7 @@ internal fun WebhookForm(
     save: (Webhook?, WebhookPlan) -> Unit,
 ) {
     val draft = retain(sessions, before?.id) { WebhookDraft(before?.plan) }
+    val extended = Webhooks.DELIVERIES in source.connected?.features.orEmpty()
     val values = AutomationValues(AutomationDraft(target = draft.target), null)
     val target =
         rememberAutomationTarget(source, sessions, values, enabled, webhook = true) {
@@ -132,6 +146,32 @@ internal fun WebhookForm(
             draft.runs = it
         }
         FilterFields(draft, enabled)
+        if (extended) {
+            FormText(
+                "Group by",
+                "webhook-group",
+                draft.group,
+                false,
+                enabled,
+                hint = "issue.id",
+                keyboard = KeyboardOptions.Default,
+            ) {
+                draft.group = it
+            }
+            FormText(
+                "Wait (seconds)",
+                "webhook-wait",
+                draft.seconds,
+                false,
+                enabled,
+                keyboard = KeyboardOptions(keyboardType = KeyboardType.Number),
+            ) {
+                draft.seconds = it
+            }
+            HubWords(
+                "Leave Group by blank to start immediately. The first match starts the wait. The newest update for that value supplies the data."
+            )
+        }
         SwitchRow("Webhook on", "webhook-enabled", draft.on, enabled = enabled) { draft.on = it }
         invalid?.let { HubProblem(it, "webhook-invalid") }
         if (target.place.failure != null)
@@ -140,9 +180,9 @@ internal fun WebhookForm(
                 target.place.retry()
             }
         Action("Save", "webhook-save", side, enabled, Look.FILLED) {
-            invalid = draft.problem(target)
+            invalid = draft.problem(target, extended)
             if (invalid == null) {
-                val plan = draft.plan(target)
+                val plan = draft.plan(target, extended, before?.plan?.coalesce)
                 try {
                     save(before, plan)
                 } catch (_: IllegalArgumentException) {

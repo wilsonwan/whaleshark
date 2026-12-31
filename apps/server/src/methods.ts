@@ -1816,6 +1816,7 @@ function serverHandlers(
   });
   const webhooks = new Webhooks({
     ...parts,
+    clock: sessionClock,
     connect: (hooks) =>
       new WebhookWay({
         ...wayOptions,

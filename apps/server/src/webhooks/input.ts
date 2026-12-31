@@ -5,6 +5,7 @@ import {
   webhookSkewSeconds,
   webhookValue,
   webhookContainer,
+  webhookMismatch,
   type Webhook,
 } from "@whaleshark/protocol";
 import { prefix } from "../schedules/check.ts";
@@ -43,13 +44,28 @@ export function verify(
   const name = headers.get(github ? "x-github-event" : "x-webhook-event");
   const deliveryId = field.safeParse(id).data ?? null;
   const event = field.safeParse(name).data ?? null;
+  const safe: Record<string, string> = {};
+  if (event) safe[github ? "x-github-event" : "x-webhook-event"] = event;
+  if (deliveryId) safe[github ? "x-github-delivery" : "x-webhook-id"] = deliveryId;
+  if (!github) safe["x-webhook-timestamp"] = timestamp;
   return {
+    headers: safe,
     deliveryId,
     event,
     invalid:
       (!deliveryId && (github || id !== undefined)) || (!event && (github || name !== undefined)),
     old: !github && Math.abs(at / 1000 - Number(timestamp)) > webhookSkewSeconds,
   };
+}
+
+export function evaluate(hook: Webhook, event: string | null, value: unknown) {
+  const reason = webhookMismatch(hook.filter, event, value);
+  const field = !reason && hook.coalesce ? webhookValue(value, hook.coalesce.path) : undefined;
+  const key =
+    field == null || webhookContainer(field) || (typeof field === "string" && !field.trim())
+      ? null
+      : JSON.stringify(field);
+  return { reason, key, group: typeof field === "string" && key !== null ? field : key };
 }
 
 export function prompt(text: string, event: string | null, body: unknown, raw: string) {
