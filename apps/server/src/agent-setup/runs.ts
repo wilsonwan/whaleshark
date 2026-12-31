@@ -39,7 +39,7 @@ interface Options {
   sessions: Pick<Sessions, "adapter" | "hasRunningTurn" | "reopenAgents">;
   checks: Pick<AgentChecks, "get" | "forget" | "saw">;
   signInEnvironment: SignInEnvironment;
-  environments: Pick<AgentEnvironments, "get">;
+  environments: Pick<AgentEnvironments, "get" | "afterInstall">;
   log: (line: string) => void;
   home: string;
   dataDir: string;
@@ -391,6 +391,7 @@ export class AgentSetups {
     active.install = active.process = undefined;
     output?.end();
     await active.steps?.end(exitCode !== 0 && !outcome && !active.muted);
+    if (install) await this.#options.environments.afterInstall();
     const signedIn = !install && exitCode === 0 && !outcome;
     const check = await this.#checkAgain(adapter, install && !outcome && !refusal, signedIn);
     this.#options.models.forget(adapter.id);

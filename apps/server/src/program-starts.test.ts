@@ -6,6 +6,10 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { piProviders } from "./agent-setup/pi-providers.ts";
 import { SetupProcess } from "./agent-setup/process.ts";
+import { AgentEnvironments, environmentReader } from "./agent-environment.ts";
+import { agents } from "./agents.ts";
+import { installedCodex } from "./codex.ts";
+import { plainText } from "./clean-text.ts";
 import { readProgramVersion } from "./agent-versions.ts";
 import { counterReader } from "./computer-counters.ts";
 import { findAdb, startAdb } from "./devices/android-tools.ts";
@@ -737,3 +741,140 @@ test.each(["success", "failure", "too much stdout", "too much stderr"])(
     }
   },
 );
+
+test("a single hidden registry query supplies the agent, its npm runtime and ordinary tools", async () => {
+  const shell = root + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+  const node = bin + "\\node.EXE";
+  const git = bin + "\\git.EXE";
+  const npm = "E:\\User Tools\\npm";
+  const shim = npm + "\\codex.CMD";
+  const source = [
+    "@echo off",
+    'if exist "%~dp0\\node.exe" (',
+    '  "%~dp0\\node.exe" "%~dp0\\node_modules\\cli\\run.js" %*',
+    ") else (",
+    '  node "%~dp0\\node_modules\\cli\\run.js" %*',
+    ")",
+  ].join("\r\n");
+  const system = new Programs(true, {
+    isFile: (name) => [shell, node, git, shim].includes(name),
+    checkExecute: vi.fn(),
+    readLauncher: (name) => (name === shim ? source : undefined),
+  });
+  const inherited = { systemRoot: root, Path: "D:\\old", AppData: "E:\\User Tools" };
+  const read = environmentReader({ system, env: inherited });
+  const environments = new AgentEnvironments({
+    system,
+    read,
+    clock,
+    log: vi.fn(),
+    fallback: () => inherited,
+  });
+  calls.execFile.mockImplementationOnce((_file, _args, _options, done) =>
+    done(null, JSON.stringify([{ kind: "String", value: bin }, null]), ""),
+  );
+  const env = await environments.get();
+  expect(env).toEqual({ systemRoot: root, PATH: bin + ";D:\\old", AppData: inherited.AppData });
+  expect(calls.execFile).toHaveBeenCalledExactlyOnceWith(
+    shell,
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      expect.stringContaining("DoNotExpandEnvironmentNames"),
+    ],
+    {
+      ...hidden,
+      shell: false,
+      env: inherited,
+      timeout: 3000,
+      killSignal: "SIGKILL",
+      maxBuffer: 512 * 1024,
+    },
+    expect.any(Function),
+  );
+  const script = calls.execFile.mock.calls[0]![1][3] as string;
+  expect(script).toContain("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment");
+  expect(script).toContain("CurrentUser) 'Environment'");
+  expect(script).not.toContain(inherited.Path);
+  const program = installedCodex(env, system)!;
+  expect(program.command).toBe(shim);
+  const args = [...program.args, "two words", "--option"];
+  output("codex 1.2.3");
+  expect(await readProgramVersion({ ...program, args, system, env, cwd: bin, clock })).toEqual([
+    1, 2, 3,
+  ]);
+  output("git version 2.49.1");
+  expect(
+    await readProgramVersion({
+      command: "git",
+      args: [],
+      system,
+      env: await environments.get(),
+      cwd: bin,
+      clock,
+    }),
+  ).toEqual([2, 49, 1]);
+  const options = { ...hidden, shell: false, env, cwd: bin, stdio: ["ignore", "pipe", "ignore"] };
+  expect(calls.spawn.mock.calls).toEqual([
+    [node, [npm + "\\node_modules\\cli\\run.js", ...args, "--version"], options],
+    [git, ["--version"], options],
+  ]);
+  expect(calls.execFile).toHaveBeenCalledTimes(1);
+});
+
+test("all built-in checks run the discovered Windows executable before deciding it is outdated", async () => {
+  const env = { Path: bin, PATHEXT: ".exe" };
+  const system = new Programs(true, {
+    isFile: (name) => name.startsWith(bin + "\\") && name.endsWith(".exe"),
+    checkExecute: vi.fn(),
+    readLauncher: vi.fn(),
+  });
+  for (const adapter of agents) {
+    output("v0.0.1");
+    expect(await adapter.check({ env, system, signal, clean: plainText })).toMatchObject({
+      state: "outdated",
+      version: "0.0.1",
+    });
+  }
+  const names = ["claude", "codex", "agy", "pi", "opencode", "copilot", "grok"];
+  expect(calls.spawn.mock.calls).toHaveLength(names.length);
+  expect(calls.spawn.mock.calls).toEqual(
+    expect.arrayContaining(
+      names.map((name) => [
+        bin + "\\" + name + ".exe",
+        ["--version"],
+        {
+          ...hidden,
+          env,
+          shell: false,
+          cwd: expect.any(String),
+          stdio: ["ignore", "pipe", "ignore"],
+        },
+      ]),
+    ),
+  );
+});
+
+test("a Windows file needs a readable version and the agent's own sign-in check", async () => {
+  const claude = agents.find((adapter) => adapter.id === "claudecode")!;
+  const system = new Programs(true, {
+    isFile: (name) => name === bin + "\\claude.EXE",
+    checkExecute: vi.fn(),
+    readLauncher: vi.fn(),
+  });
+  const check = (Path: string) => claude.check({ env: { Path }, system, clean: plainText, signal });
+  expect(await check("")).toMatchObject({ state: "missing", version: null });
+  expect(calls.spawn).not.toHaveBeenCalled();
+  output("no version");
+  expect(await check(bin)).toMatchObject({ state: "unknown", version: null });
+  for (const loggedIn of [false, true]) {
+    output("v3.0.0");
+    output(JSON.stringify({ loggedIn }));
+    expect(await check(bin)).toMatchObject({
+      state: loggedIn ? "ready" : "signed-out",
+      version: "3.0.0",
+    });
+    expect(calls.spawn.mock.calls.at(-1)?.[1]).toEqual(["auth", "status", "--json"]);
+  }
+});

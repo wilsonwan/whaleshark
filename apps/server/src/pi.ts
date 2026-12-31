@@ -13,6 +13,7 @@ import {
   type AdapterOpenOptions,
   type AdapterSession,
 } from "./adapter.ts";
+import type { Programs } from "./program.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { killGraceMs, killProcessGroup, startAgentProcess } from "./agent-process.ts";
 import { PiConversation } from "./pi-conversation.ts";
@@ -30,7 +31,7 @@ import { PiLines } from "./pi-rpc.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
 export function piAdapter(
-  locate: (env: AgentEnvironment) => PiProgram | undefined = installedPi,
+  locate: (env: AgentEnvironment, system?: Programs) => PiProgram | undefined = installedPi,
   clock: SessionClock = systemSessionClock,
 ): AgentAdapter {
   return {
@@ -105,7 +106,7 @@ export function piAdapter(
     },
     async check(input, onModels) {
       const options = { ...input, env: piEnvironment(input.env) };
-      const program = locate(options.env);
+      const program = locate(options.env, options.system);
       const checked = await checkPi(program, options, clock);
       if (!program || (checked.state !== "ready" && checked.state !== "signed-out")) return checked;
       const { version } = checked;

@@ -7,7 +7,7 @@ import { randomUUID, type UUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import {
   query,
   type CanUseTool,
@@ -35,7 +35,8 @@ import type {
 } from "./adapter.ts";
 import { letsThrough, prepareCopy, OnlyToolsError } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
-import { findOnPath } from "./agent-program.ts";
+import { findAgentProgram } from "./agent-program.ts";
+import type { Programs } from "./program.ts";
 import {
   checkFolder,
   killGraceMs,
@@ -106,7 +107,7 @@ export interface ClaudeCodeProgram {
 
 export interface ClaudeCodeOptions {
   /** Finds the program, each time a process is about to start. */
-  locate: (env: AgentEnvironment) => ClaudeCodeProgram | undefined;
+  locate: (env: AgentEnvironment, system?: Programs) => ClaudeCodeProgram | undefined;
   clock?: SessionClock;
   /** Reads and redeems resets with the machine's Claude Code sign-in; absent, none are reported. */
   resets?: ClaudeResets;
@@ -189,11 +190,11 @@ type TurnEnded = Extract<AdapterEvent, { type: "turn-ended" }>;
 
 const noRecorder = { add: () => {}, remove: () => {} };
 
-/** `claude` in the folders of the environment's `PATH`, then in `~/.local/bin`. */
-export function installedClaudeCode(env: AgentEnvironment): ClaudeCodeProgram | undefined {
-  const home = env.HOME !== undefined && isAbsolute(env.HOME) ? env.HOME : homedir();
-  const command = findOnPath("claude", env, [join(home, ".local", "bin")]);
-  return command === undefined ? undefined : { command, args: [] };
+export function installedClaudeCode(
+  env: AgentEnvironment,
+  system?: Programs,
+): ClaudeCodeProgram | undefined {
+  return findAgentProgram("claude", env, system);
 }
 
 /**
@@ -353,12 +354,12 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
         );
       return session;
     },
-    async check({ env, signal }) {
-      const program = options.locate(env);
+    async check({ env, signal, system }) {
+      const program = options.locate(env, system);
       if (program === undefined)
         return { state: "missing", version: null, message: missingMessage };
       const cwd = env.HOME !== undefined && isAbsolute(env.HOME) ? env.HOME : homedir();
-      const run = { command: program.command, env, cwd, clock, signal };
+      const run = { system, command: program.command, env, cwd, clock, signal };
       const version = await readProgramVersion({ ...run, args: program.args });
       if (version === undefined) {
         return { state: "unknown", version: null, message: unreadableVersionMessage };

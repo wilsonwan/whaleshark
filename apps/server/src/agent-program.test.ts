@@ -1,7 +1,16 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { locateProgram } from "./acp.ts";
+import { antigravity } from "./antigravity.ts";
+import { installedClaudeCode } from "./claude-code.ts";
+import { installedCodex } from "./codex.ts";
+import { copilot } from "./copilot.ts";
+import { grok } from "./grok.ts";
+import { installedOpenCode } from "./opencode.ts";
+import { installedPi } from "./pi-program.ts";
+import { Programs } from "./program.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
 
 let root: string;
@@ -69,4 +78,95 @@ describe("pathFolders", () => {
   test("leaves out empty and relative entries", () => {
     expect(pathFolders("/usr/bin::bin:./tools:/opt/bin")).toEqual(["/usr/bin", "/opt/bin"]);
   });
+});
+
+function windows(...files: string[]) {
+  const isFile = vi.fn((file: string) => files.includes(file));
+  const system = new Programs(true, { isFile, checkExecute: vi.fn(), readLauncher: vi.fn() });
+  return { system, isFile };
+}
+
+const roots = {
+  UserProfile: "C:\\My Home",
+  appData: "D:\\Roaming",
+  LocalAppData: "E:\\Local",
+  pathExt: ".cmd;.exe",
+};
+
+const installed = {
+  claude: installedClaudeCode,
+  codex: installedCodex,
+  pi: installedPi,
+  opencode: installedOpenCode,
+  agy: locateProgram.bind(null, antigravity),
+  copilot: locateProgram.bind(null, copilot),
+  grok: locateProgram.bind(null, grok),
+};
+
+describe.each(Object.entries(installed))("%s on Windows", (name, locate) => {
+  test.each([
+    "C:\\My Home\\.local\\bin",
+    "D:\\Roaming\\npm",
+    "E:\\Local\\pnpm",
+    "E:\\Local\\Microsoft\\WinGet\\Links",
+    "C:\\My Home\\.bun\\bin",
+    "C:\\My Home\\scoop\\shims",
+  ])("finds a launcher under %s after PATH, respecting PATHEXT", (folder) => {
+    const local = folder + "\\" + name;
+    const first = "F:\\On Path\\" + name + ".exe";
+    const { system } = windows(first, local + ".exe", local + ".cmd");
+    expect(locate(roots, system)).toEqual({ command: local + ".cmd", args: [] });
+    expect(locate({ ...roots, Path: '"F:\\On Path"' }, system)).toEqual({
+      command: first,
+      args: [],
+    });
+  });
+
+  test("never searches relative, network or unexpanded folders, or guesses missing roots", () => {
+    const { system, isFile } = windows();
+    expect(locate({}, system)).toBeUndefined();
+    expect(
+      locate(
+        {
+          Path: ".;relative;;C:folder;\\rooted;\\\\host\\share;D:\\%missing%;//host/share",
+          HOME: "relative",
+          USERPROFILE: "\\\\host\\share",
+          APPDATA: "C:relative",
+          LOCALAPPDATA: "%missing%",
+        },
+        system,
+      ),
+    ).toBeUndefined();
+    expect(isFile).not.toHaveBeenCalled();
+  });
+});
+
+test.each([
+  ["pi", ".pi\\agent\\bin"],
+  ["opencode", ".opencode\\bin"],
+] as const)("%s has its own bin under an absolute HOME or the profile", (name, folder) => {
+  const suffix = "\\" + folder + "\\" + name + ".exe";
+  const home = "F:\\Preferred" + suffix;
+  const profile = roots.UserProfile + suffix;
+  const { system, isFile } = windows(home, profile);
+  expect(installed[name]({ ...roots, hOmE: "F:\\Preferred" }, system)?.command).toBe(home);
+  expect(installed[name]({ ...roots, HOME: "relative" }, system)?.command).toBe(profile);
+  isFile.mockClear();
+  expect(installedCodex(roots, system)).toBeUndefined();
+  expect(isFile.mock.calls.some(([path]) => path.includes(folder))).toBe(false);
+});
+
+test("an ACP adapter can still supply its own folders after the common ones", () => {
+  const command = "G:\\extra\\agy.exe";
+  const { system } = windows(command);
+  const program = { ...antigravity.program, folders: ["G:\\extra"] };
+  expect(locateProgram({ ...antigravity, program }, roots, system)).toEqual({ command, args: [] });
+});
+
+test("POSIX discovery uses PATH, then the home bin and no Windows candidates", () => {
+  const env = { ...roots, HOME: join(root, "second"), PATH: first };
+  const local = install(second, "codex");
+  const command = install(first, "codex");
+  expect(installedCodex(env)).toEqual({ command, args: [] });
+  expect(installedCodex({ ...env, PATH: "." })).toEqual({ command: local, args: [] });
 });

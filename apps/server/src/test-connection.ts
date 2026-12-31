@@ -78,6 +78,7 @@ export interface HandlerSetupOptions {
   guestLauncher?: HandlerOptions["guestLauncher"];
   guestsOutside?: HandlerOptions["guestsOutside"];
   environment?: HandlerOptions["environment"];
+  environmentSystem?: HandlerOptions["environmentSystem"];
   gitHubTool?: HandlerOptions["gitHubTool"];
   presenceFiles?: HandlerOptions["presenceFiles"];
   devices?: HandlerOptions["devices"];
@@ -151,6 +152,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       checkCacheMs,
       adapters: options.adapters ?? [],
       environment: options.environment ?? serverEnvironmentReader,
+      environmentSystem: options.environmentSystem,
       gitHubTool: options.gitHubTool,
       dictation: fakeDictation,
       search: testSearch,
