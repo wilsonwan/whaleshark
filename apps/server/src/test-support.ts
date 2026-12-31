@@ -88,8 +88,12 @@ function removeTree(path: string, system = programs): void {
   }
 }
 
+function onExit(): void {
+  cleanIsolation(false);
+}
+
 function onTerminate(signal: NodeJS.Signals): void {
-  removeIsolatedEnvironment();
+  onExit();
   try {
     process.kill(process.pid, signal);
   } catch {
@@ -163,7 +167,7 @@ function createIsolation(system: Programs, parent: NodeJS.ProcessEnv) {
 export function isolatedEnvironment(): Record<string, string> {
   if (!isolated) {
     isolated = createIsolation(programs, process.env);
-    process.once("exit", removeIsolatedEnvironment);
+    process.once("exit", onExit);
     process.once("SIGTERM", onTerminate);
     process.once("SIGINT", onTerminate);
   }
@@ -172,18 +176,30 @@ export function isolatedEnvironment(): Record<string, string> {
 
 /** Removes the temporary folder behind `isolatedEnvironment`. Call it after a file's tests. */
 export function removeIsolatedEnvironment(): void {
+  cleanIsolation(programs.windows);
+}
+
+function cleanIsolation(waitForClose: boolean): void {
   if (!isolated) return;
-  process.off("exit", removeIsolatedEnvironment);
+  process.off("exit", onExit);
   process.off("SIGTERM", onTerminate);
   process.off("SIGINT", onTerminate);
   const { root } = isolated;
   isolated = undefined;
   const children = new Set([...started, ...stopping.keys()]);
-  if (children.size === 0) return removeTree(root);
+  if (!waitForClose || children.size === 0) {
+    for (const child of children) forceStop(child);
+    return removeTree(root);
+  }
+  function finish() {
+    process.off("exit", finish);
+    removeTree(root);
+  }
+  process.once("exit", finish);
   for (const child of children) {
     child.once("close", () => {
       children.delete(child);
-      if (children.size === 0) removeTree(root);
+      if (children.size === 0) finish();
     });
     forceStop(child);
   }
