@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { BigIntStats } from "node:fs";
 import { link, lstat, mkdtemp, open, rename, rmdir, unlink } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { mediaFeature, mediaPageBytes, methods } from "@whaleshark/protocol";
@@ -48,7 +49,12 @@ async function publishNew(path: string, target: string, current: () => boolean) 
 
   // FAT and some network mounts support exclusive creation and rename but not hard links.
   const reservation = await open(target, "wx", 0o600);
-  const saved = await reservation.stat({ bigint: true }).finally(() => reservation.close());
+  let saved: BigIntStats;
+  try {
+    saved = await reservation.stat({ bigint: true });
+  } finally {
+    await reservation.close();
+  }
   async function reserved() {
     const now = await existing(target);
     return (
