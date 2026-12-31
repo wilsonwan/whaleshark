@@ -184,6 +184,43 @@ test.each([
   });
 });
 
+test.each([
+  ["Send it to Priya, no, I mean Marcus.", "Priya", "Send it to Marcus."],
+  ["Ask Priya first, no, I mean Marcus first.", "Priya", "Ask Marcus first."],
+  ["Deploy it to Kubernetes, no, I mean Docker.", "Kubernetes", "Deploy it to Docker."],
+])("a spoken correction can supersede a listed term in %s", (spoken, term, revised) => {
+  expect(checkFinalRevision(spoken, [{ term }], revised)).toEqual({ revised });
+});
+
+test.each([
+  ["Meet at", "3:30", "4:30", "4:35"],
+  ["Pay", "$30", "$40", "40"],
+  ["Give", "20%", "30%", "30"],
+  ["Pay", "1,200", "1,300", "1,200"],
+  ["Pay", "€1,200.50", "€1,300.50", "€1,300.05"],
+])("a correction from %s %s keeps the entire spoken value", (prefix, old, next, wrong) => {
+  const spoken = `${prefix} ${old}, no, I mean ${next}.`;
+  const revised = `${prefix} ${next}.`;
+  expect(checkFinalRevision(spoken, [], revised)).toEqual({ revised });
+  expect(typeof checkRevision(spoken, [], revised)).toBe("string");
+  expect(typeof checkFinalRevision(spoken, [], `${prefix} ${wrong}.`)).toBe("string");
+  expect(typeof checkFinalRevision(`${prefix} ${old}.`, [], revised)).toBe("string");
+});
+
+test("correcting a quantity keeps the recipient and other amounts", () => {
+  const spoken = "At 3:30 send Priya four folders, no, I mean six folders.";
+  const entries = [{ term: "Priya" }];
+  const revised = "At 3:30 send Priya six folders.";
+  expect(checkFinalRevision(spoken, entries, revised)).toEqual({ revised });
+  for (const answer of [
+    "At 3:30 send six folders.",
+    "At 3:30 send priya six folders.",
+    "At 4:30 send Priya six folders.",
+  ]) {
+    expect(typeof checkFinalRevision(spoken, entries, answer)).toBe("string");
+  }
+});
+
 test("one valid correction cannot excuse an unrelated change", () => {
   const spoken =
     "Keep Minke. Do not send four, no I mean six to cooper netties on Monday, no I mean Tuesday.";

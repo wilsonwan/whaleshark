@@ -72,8 +72,10 @@ function unwrap(text: string, answer: string) {
 }
 
 const tokenPattern = new RegExp(`(${dictationWord.source})|\\S`, "gu");
+const quantity = /\p{Sc}?\p{Nd}+(?:[.,:]\p{Nd}+)*%?(?![\p{L}\p{Nd}]|['._/-][\p{L}\p{Nd}])/u;
+const finalTokenPattern = new RegExp(`(${quantity.source}|${dictationWord.source})|\\S`, "gu");
 
-function tokens(text: string) {
+function tokens(text: string, pattern = tokenPattern) {
   const parts = Array.from(text.matchAll(/[\p{L}\p{Nd}]+/gu));
   const numeric = (part?: RegExpExecArray) =>
     !!part && (numbers.has(part[0].toLowerCase()) || /\p{Nd}/u.test(part[0]));
@@ -96,7 +98,7 @@ function tokens(text: string) {
     }
   }
   let i = 0;
-  return Array.from(text.matchAll(tokenPattern), (match, index) => {
+  return Array.from(text.matchAll(pattern), (match, index) => {
     const start = match.index;
     const end = start + match[0].length;
     let number = false;
@@ -255,7 +257,7 @@ const correctionCues = [
 ];
 
 function content(text: string) {
-  return tokens(text).filter(
+  return tokens(text, finalTokenPattern).filter(
     (t) =>
       t.word ||
       !/^[.,!;:，。！]$/u.test(t.value) ||
@@ -322,7 +324,12 @@ export function checkFinalRevision(
         if (!replacement.length || [...old, ...replacement].some((t) => !t.word)) continue;
         if (/[.!?。！？]/u.test(text.slice(old[0].start, old.at(-1)!.end).replace(/\d\.\d/gu, "")))
           continue;
-        if (old.some((t) => fixed.has(t.start))) continue;
+        if (
+          old.some((t) => fixed.has(t.start)) &&
+          (replacement.length !== old.length ||
+            old.filter((t, i) => !same(t, replacement[i])).length > 1)
+        )
+          continue;
         if (old.filter((t) => t.number).length > replacement.filter((t) => t.number).length)
           continue;
         if (
