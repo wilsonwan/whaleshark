@@ -2,9 +2,10 @@ import { computerUseFeature, sessionServersFeature } from "@whaleshark/protocol"
 import { InUseNow } from "../settings";
 import { setSummaryRows, showSummaryRows } from "../test/summary";
 import { useFastClock } from "../test/fast-clock";
+import { stubTerminalScreen } from "../test/terminal-screen";
 import { markWords } from "../test/selection";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { commandById } from "../commands";
 import {
   agentWith,
@@ -759,6 +760,12 @@ test("the repository root, Git actions and the side chat use this session", asyn
 });
 
 test("folder commands use the existing terminal and remain running after hiding the row", async () => {
+  stubTerminalScreen();
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1600);
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
   const command = { name: "Run shop", line: "make shop" };
   const source = createMockSource({
     projects: [{ ...project("p1"), commands: [command] }],
@@ -769,6 +776,10 @@ test("folder commands use the existing terminal and remain running after hiding 
   await user.click(await within(card()!).findByRole("button", { name: "Folder commands" }));
   await user.click(await screen.findByRole("menuitem", { name: /Run shop/ }));
   const terminal = await screen.findByRole("tab", { name: "Run shop" });
+  await act(() => vi.dynamicImportSettled());
+  const input = await screen.findByLabelText(command.name, { selector: "[data-terminal-input]" });
   act(() => setSummaryRows(false, "commands"));
+  expect(within(card()!).queryByRole("button", { name: "Folder commands" })).toBeNull();
+  expect(input.isConnected).toBe(true);
   expect(terminal.isConnected).toBe(true);
 });
