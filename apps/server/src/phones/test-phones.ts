@@ -1,5 +1,6 @@
 import type { Socket } from "node:net";
-import { Duplex, Transform } from "node:stream";
+import { Duplex } from "node:stream";
+import { TransformStream } from "node:stream/web";
 import { once } from "node:events";
 import { Client, utils, type ClientChannel, type ConnectConfig, type ExecOptions } from "ssh2";
 import { type BuiltInSsh, serverSsh } from "./built-in-ssh.ts";
@@ -178,16 +179,10 @@ export function memorySsh(dataDir: string) {
     { platform: "win32" },
   )!;
   const connect = (options: ConnectConfig) => {
-    const wire = () =>
-      new Transform({
-        transform(data: Buffer, _encoding, done) {
-          setImmediate(() => done(null, data));
-        },
-      });
-    const toServer = wire();
-    const toClient = wire();
-    const client = Duplex.from({ readable: toClient, writable: toServer });
-    const peer = Duplex.from({ readable: toServer, writable: toClient });
+    const toServer = new TransformStream<Buffer, Buffer>();
+    const toClient = new TransformStream<Buffer, Buffer>();
+    const client = Duplex.fromWeb({ readable: toClient.readable, writable: toServer.writable });
+    const peer = Duplex.fromWeb({ readable: toServer.readable, writable: toClient.writable });
     client.once("end", () => client.end());
     peer.once("end", () => peer.end());
     client.once("close", () => peer.destroy());
