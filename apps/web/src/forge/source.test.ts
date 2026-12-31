@@ -1013,7 +1013,7 @@ test.each(Object.keys(pullRequests) as PullWrite[])(
   async (key) => {
     const fake = fakeServer(connectedState(1));
     const project = "🌊".repeat(200);
-    const source = createForgeServerSource(fake.server, project);
+    const source: ForgeSource = createForgeServerSource(fake.server, project);
     const sample = createMockForgeSource("a/b");
     const id = Number.MAX_SAFE_INTEGER;
     const pad = <T extends object>(data: T, mib: number) => {

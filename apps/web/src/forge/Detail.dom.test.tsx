@@ -9,7 +9,7 @@ import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
 import { session, project } from "../test/sessions";
 import { createMockForgeSource } from "./mock-source";
-import type { Reply } from "./source";
+import type { Reply, RoutedForge } from "./source";
 import { showEverythingInForge, actionButton, forgeColumn } from "../test/forge";
 import { forgeActions } from "./navigation";
 import { extendLog } from "./log-range";
@@ -36,7 +36,7 @@ describe("item detail", () => {
   });
   function setup() {
     const source = createMockSource({ projects: [project("p1")], sessions: [session("s")] });
-    const forge = createMockForgeSource("p1", "s");
+    const forge: RoutedForge = createMockForgeSource("p1", "s");
     source.forge = () => forge;
     const send = vi.spyOn(source, "startSession");
     renderApp({ source });

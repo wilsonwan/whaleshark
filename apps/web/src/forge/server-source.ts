@@ -11,13 +11,13 @@ import {
 } from "@whaleshark/protocol";
 import type { DesktopServer } from "../desktop/server";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
-import type { ForgeSource, Read, Write, Stack } from "./source";
+import type { RoutedForge, Read, Write, Stack } from "./source";
 
 export function createForgeServerSource(
   server: DesktopServer,
   project: string,
   announces: (feature: string) => boolean = () => false,
-): ForgeSource {
+): RoutedForge {
   const target = { project };
   async function request<M extends `forge.${Read | Write | Stack}`>(
     method: M,

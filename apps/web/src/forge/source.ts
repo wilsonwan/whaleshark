@@ -60,8 +60,9 @@ export type Request<K extends Read | Write | Stack> = Routed<Params<`forge.${K}`
 export type Reply<K extends Read | Write | Stack> = Result<`forge.${K}`>;
 export type ForgeSource = {
   [K in Read | Write | Stack]: (params: Request<K>) => Promise<Outcome<Reply<K>>>;
-} & { stackMerge?: boolean };
+};
 export type RoutedForge = ForgeSource & {
+  stackMerge?: boolean;
   checksComparison?: boolean;
   current?: () => boolean;
 };
