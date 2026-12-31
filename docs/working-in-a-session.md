@@ -873,6 +873,18 @@ address yourself. An older server can still list ports and offer its usual agent
 
 ## Open a link in the terminal
 
+In a new Linux session terminal you start, a command can ask Whaleshark to open a page, even on a
+computer without a screen. This works for saved commands too. For example, run
+`xdg-open 'http://localhost:4321/sign-in?from=terminal#continue'` while looking at that terminal.
+The session’s **Browser** opens the local page through the session connection. A request for another
+website shows the address first. Choose **Open in browser** to open it yourself.
+
+Whaleshark supplies a terminal-only `xdg-open` and sets `BROWSER` if you have not set it. Your own
+`BROWSER` takes precedence for programs that use it. Files and other kinds of links still go to
+the computer’s usual opener. The supplied opener prints the web address even when nobody is watching.
+You can copy it if forwarding is off, the page is unavailable or your app is older. Returning to the
+terminal does not reopen old requests. A program that only prints a link never opens it for you.
+
 On the desktop, hold **Ctrl** (**Command** on a Mac) and click a web address to open it,
 or a file name to go to the line shown in **Files**. On the desktop and phone, pages on the session’s
 computer, such as `http://localhost:3000`, open in the session’s **Browser** and other pages open in

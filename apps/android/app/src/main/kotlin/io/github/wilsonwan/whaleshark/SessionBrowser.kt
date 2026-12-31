@@ -154,7 +154,11 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
             "Update the server to open explicit IP addresses."
         else null
 
-    fun open(here: WebAddress.Here) {
+    var terminalAddress by mutableStateOf<String?>(null)
+        private set
+
+    fun open(here: WebAddress.Here, requested: String? = null) {
+        terminalAddress = requested
         notice = addressNotice(machine.connection, here)
         leaving = null
         if (notice != null) return
@@ -223,6 +227,7 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
     }
 
     fun close() {
+        terminalAddress = null
         opening = null
         leaving = null
         notice = null

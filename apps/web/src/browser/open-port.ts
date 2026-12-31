@@ -11,7 +11,7 @@ export function useOpenAddress(session: Session) {
   const showBeside = useShowBeside(session);
   if (!browser || session.archivedAt !== null) return;
   const { target, connection, pane, forwarded } = browser;
-  return async (destination: URL | number, signal: AbortSignal) => {
+  return async (destination: URL | number, signal: AbortSignal, personalOnly = false) => {
     const address =
       typeof destination === "number" ? new URL(`http://localhost:${destination}`) : destination;
     const text =
@@ -24,7 +24,7 @@ export function useOpenAddress(session: Session) {
         if (signal.aborted) return resolve(false);
         selectPage();
         showToolsTab("browser");
-        resolve(pane.load(target, connection, text));
+        resolve(pane.load(target, connection, text, personalOnly));
       });
     });
     if (opened) endCommandPage(session.id);

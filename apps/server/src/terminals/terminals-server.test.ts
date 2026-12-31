@@ -250,3 +250,105 @@ describe("terminals on the server", () => {
     expect(Number(session)).toBe(hostPid);
   });
 });
+
+test.runIf(process.platform === "linux")(
+  "Linux openers reach only negotiated live attachments, including after adoption",
+  async () => {
+    const server = await startTerminalServer({ SHELL: "/bin/sh", PS1: "ws$ " });
+    const client = await terminalClient();
+    const project = await addProject(client, folder);
+    const startSession = async () =>
+      (await client.client.call("sessions.start", { project, agent: "fake" })).session.id;
+    const terminal = await createTerminal(client, { session: await startSession() });
+    const other = await createTerminal(client, { session: await startSession() });
+    const watcher = await terminalClient();
+    await watcher.client.call("terminals.list", { watch: true });
+    const older = await terminalClient(false);
+    await attach(client, terminal.id, 1);
+    await attach(client, terminal.id, 2);
+    await attach(watcher, other.id, 1);
+    await attach(older, terminal.id, 1);
+    const url = "http://localhost:4321/sign-in?from=terminal#continue";
+    const pages = (peer: typeof client) =>
+      peer.events.flatMap(({ event }) => (event.name === "terminals.openPage" ? [event.data] : []));
+    await input(
+      client,
+      terminal.id,
+      "printf 'http://localhost:4321/printed\\n'\rWHALESHARK_TERMINAL_LAUNCH=old xdg-open http://localhost:4321/stale\r",
+    );
+    await input(client, terminal.id, "python3 -m webbrowser http://localhost:4321\r");
+    await client.waitForEvent("terminals.openPage", (data) => data.transfer === 2);
+    await client.client.call("terminals.detach", { transfer: 2 });
+    await input(client, terminal.id, "xdg-open '" + url + "'\r");
+    await client.waitForEvent("terminals.openPage", (data) => data.url === url);
+    await client.waitForText(1, "\r\n" + url + "\r\n");
+    await older.waitForText(1, "\r\n" + url + "\r\n");
+    expect(pages(client)).toEqual([
+      { terminal: terminal.id, transfer: 1, url: "http://localhost:4321" },
+      { terminal: terminal.id, transfer: 2, url: "http://localhost:4321" },
+      { terminal: terminal.id, transfer: 1, url },
+    ]);
+    expect(pages(watcher)).toEqual([]);
+    expect(pages(older)).toEqual([]);
+    const command = {
+      name: "Sign in",
+      line: "echo ready; read answer; xdg-open http://localhost:4321/saved",
+    };
+    await client.client.call("projects.setChoices", { project, commands: [command] });
+    const { terminal: saved } = await client.client.call("terminals.create", {
+      target: terminal.target,
+      command,
+      cols: 80,
+      rows: 24,
+    });
+    await attach(client, saved.id, 4, "ready");
+    await input(client, saved.id, "go\r");
+    await client.waitForEvent("terminals.openPage", (data) => data.transfer === 4);
+    expect(pages(client).at(-1)).toEqual({
+      terminal: saved.id,
+      transfer: 4,
+      url: "http://localhost:4321/saved",
+    });
+    expect(server.stderr()).not.toContain(url);
+    await stop(server);
+    await startTerminalServer();
+    const again = await terminalClient();
+    await attach(again, terminal.id, 3, url);
+    await input(again, terminal.id, "xdg-open https://example.org/again\r");
+    await again.waitForEvent("terminals.openPage", (data) => data.url.endsWith("/again"));
+    expect(pages(again)).toEqual([
+      { terminal: terminal.id, transfer: 3, url: "https://example.org/again" },
+    ]);
+  },
+);
+
+test.runIf(process.platform === "linux")(
+  "a custom browser survives and file arguments reach the original opener",
+  async () => {
+    const bin = join(root, "openers");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "xdg-open"), '#!/bin/sh\nprintf "original %s\\n" "$1"\n', {
+      mode: 0o755,
+    });
+    await startTerminalServer({
+      SHELL: "/bin/sh",
+      PS1: "ws$ ",
+      BROWSER: "my-browser",
+      PATH: bin + ":" + isolatedEnvironment().PATH,
+    });
+    const client = await terminalClient();
+    const project = await addProject(client, folder);
+    const { session } = await client.client.call("sessions.start", { project, agent: "fake" });
+    const terminal = await createTerminal(client, { session: session.id });
+    await attach(client, terminal.id, 1);
+    await input(
+      client,
+      terminal.id,
+      'echo "browser=$BROWSER"\rxdg-open "my file"\rxdg-open mailto:person@example.org\r',
+    );
+    await client.waitForText(1, "original mailto:person@example.org");
+    expect(client.text(1)).toContain("browser=my-browser");
+    expect(client.text(1)).toContain("original my file");
+    expect(client.events.some(({ event }) => event.name === "terminals.openPage")).toBe(false);
+  },
+);

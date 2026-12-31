@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.FolderCommand
 import io.github.wilsonwan.whaleshark.protocol.LEFT_OUT_EVENT
+import io.github.wilsonwan.whaleshark.protocol.TERMINAL_OPEN_PAGE
 import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
 import io.github.wilsonwan.whaleshark.protocol.TerminalChange
 import io.github.wilsonwan.whaleshark.protocol.TerminalRecord
@@ -15,6 +16,7 @@ import io.github.wilsonwan.whaleshark.protocol.TerminalSize
 import io.github.wilsonwan.whaleshark.protocol.TerminalState
 import io.github.wilsonwan.whaleshark.protocol.TerminalText
 import io.github.wilsonwan.whaleshark.protocol.readTerminalChange
+import io.github.wilsonwan.whaleshark.protocol.readTerminalPage
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
@@ -150,7 +152,25 @@ internal class SessionTerminals(
             }
     }
 
+    var openPage: ((String) -> Unit)? = null
+
     private fun heard(event: Event) {
+        readTerminalPage(event)?.let { page ->
+            val connection = source ?: return
+            val screen = shown ?: return
+            if (
+                visible &&
+                    connection === machine.connection &&
+                    TERMINAL_OPEN_PAGE in connection.features &&
+                    screen.record.session == session &&
+                    screen.record.id == page.terminal &&
+                    !screen.record.byAgent &&
+                    screen.typing &&
+                    screen.shows(connection, page.transfer)
+            )
+                openPage?.invoke(page.url)
+            return
+        }
         if (event.name == LEFT_OUT_EVENT) {
             val name = event.data["name"]?.jsonPrimitive?.content.orEmpty()
             if (name.startsWith("terminals.") && (listed || listing != null)) list()

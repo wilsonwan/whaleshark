@@ -749,10 +749,15 @@ export function browsers(
     }
     return slot;
   }
-  function open(target: Target, connection: number, text: string): true | undefined {
+  function open(
+    target: Target,
+    connection: number,
+    text: string,
+    personalOnly = false,
+  ): true | undefined {
     if (closed) return;
     const choice = forwards.select(target, connection, text);
-    if (choice && loadPage(target, choice, text)) return true;
+    if (choice && loadPage(target, choice, text, undefined, personalOnly)) return true;
   }
   async function openAgent(
     target: Target,
@@ -806,11 +811,18 @@ export function browsers(
     address.hostname = address.hostname === "[::1]" ? "127.0.0.1" : "[::1]";
     return openAgent(target, connection, agent, { ...params, url: address.href }, signal);
   }
-  function loadPage(target: Target, choice: Choice, text: string, page?: AgentPage) {
+  function loadPage(
+    target: Target,
+    choice: Choice,
+    text: string,
+    page?: AgentPage,
+    personalOnly = false,
+  ) {
     const port = pagePort(choice.url);
     if (port === devPort || port === reservedPort) return;
     const id = key(target, page?.id);
     const old = live.get(id);
+    if (personalOnly && (old?.sharing === "shared" || old?.sharing === "starting")) return;
     if (page && !old) {
       const others = agentViews(target);
       if (others.some((row) => row.agentPage?.generation === page.generation))
@@ -830,7 +842,7 @@ export function browsers(
       if (page && (!page.opening || live.get(id)?.sharing !== "shared")) return;
       const url = new URL(choice.url);
       url.hostname = keepIPv6 ? "127.0.0.1" : "[::1]";
-      if (loadPage(target, { ...choice, url }, text, page)) return true;
+      if (loadPage(target, { ...choice, url }, text, page, personalOnly)) return true;
     };
     if (old) {
       if (
@@ -859,6 +871,7 @@ export function browsers(
     }
     if (slots.length === 4 && !slots.some((s) => !s.busy && !s.broken)) {
       if (page) throw new BrowserReadError("limit_reached");
+      if (personalOnly) return;
       const oldest = live.values().next().value;
       if (oldest) end(oldest, "evicted");
     }
@@ -943,8 +956,13 @@ export function browsers(
       if (action === "status") forwards.watch(target);
       return row ? snapshot(row) : ended.get(id);
     }
-    if (action === "load" && count === 6 && positive(connection) && bounded(text))
-      return open(target, connection, text);
+    if (
+      (action === "load" || action === "loadPersonal") &&
+      count === 6 &&
+      positive(connection) &&
+      bounded(text)
+    )
+      return open(target, connection, text, action === "loadPersonal");
     if (action === "closeTab" && count === 4) {
       const tab = tabKey(target);
       if (

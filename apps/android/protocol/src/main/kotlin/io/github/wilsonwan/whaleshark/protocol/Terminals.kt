@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.protocol
 
+import java.net.URI
 import java.nio.ByteBuffer
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
@@ -167,6 +168,30 @@ sealed interface TerminalChange {
     data class Removed(val id: String) : TerminalChange
 }
 
+const val TERMINAL_OPEN_PAGE = "terminal-open-page"
+private const val OPEN_PAGE = "terminals.openPage"
+
+data class TerminalPage(val terminal: String, val transfer: Long, val url: String)
+
+private fun readPage(f: Fields): TerminalPage {
+    val url = f.text("url", 2048)
+    val uri = runCatching { URI(url) }.getOrNull()
+    if (
+        uri == null ||
+            !(uri.scheme.equals("http", true) || uri.scheme.equals("https", true)) ||
+            uri.host.isNullOrEmpty() ||
+            uri.rawUserInfo != null ||
+            uri.rawAuthority.endsWith(':') ||
+            (uri.port != -1 && uri.port !in 1..65535) ||
+            url.any { it.isWhitespace() || it.isISOControl() || it == '\\' }
+    )
+        invalid(f.at("url"), "expected a web address without credentials")
+    return TerminalPage(f.terminalId("terminal"), f.transfer(), url)
+}
+
+fun readTerminalPage(event: Event): TerminalPage? =
+    if (event.name == OPEN_PAGE) readPage(Fields(event.data, "data")) else null
+
 internal const val TERMINAL_RESYNC = "terminals.resync"
 
 internal val terminalReaders =
@@ -181,6 +206,7 @@ internal val terminalReaders =
             {
                 KnownEvent.TerminalsChanged(TerminalChange.Removed(it.terminalId("terminal")))
             },
+        OPEN_PAGE to { KnownEvent.TerminalPageRequested(readPage(it)) },
         TERMINAL_RESYNC to
             {
                 it.count("offset")
@@ -192,7 +218,7 @@ internal val terminalReaders =
 
 /** What [event] says of the terminals, or null when it is about something else. */
 fun readTerminalChange(event: Event): TerminalChange? =
-    if (event.name == TERMINAL_RESYNC) null
+    if (event.name == TERMINAL_RESYNC || event.name == OPEN_PAGE) null
     else
         (terminalReaders[event.name]?.invoke(Fields(event.data, "data"))
                 as? KnownEvent.TerminalsChanged)

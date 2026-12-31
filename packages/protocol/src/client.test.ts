@@ -177,6 +177,7 @@ describe("client connection", () => {
           "replace-side-chat",
           "side-chat-keys",
           "terminal-read",
+          "terminal-open-page",
           "queue-edits",
           "queue-revisions",
           "queue-action-revisions",

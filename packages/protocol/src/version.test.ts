@@ -119,6 +119,7 @@ describe("compatibility", () => {
       "replace-side-chat",
       "side-chat-keys",
       "terminal-read",
+      "terminal-open-page",
       "devices",
       "device-input",
       "device-pause",

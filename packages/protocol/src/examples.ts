@@ -6796,6 +6796,13 @@ const terminalsChanged = [
   { terminal: lostTerminal },
 ];
 const terminalsRemoved = [{ terminal: "t-4f2a9c1e" }];
+const terminalsOpenPage = [
+  {
+    terminal: "t-4f2a9c1e",
+    transfer: 1,
+    url: "http://localhost:4321/sign-in?from=terminal#continue",
+  },
+];
 const terminalsResync = [
   { transfer: 1, offset: 4194304, snapshotBytes: 3072 },
   { transfer: 4294967295, offset: 9007199254740991, snapshotBytes: 4194304 },
@@ -8870,6 +8877,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...setupOutput.map((data) => ({ type: "event", name: "agents.setupOutput", data })),
     ...terminalsChanged.map((data) => ({ type: "event", name: "terminals.changed", data })),
     ...terminalsRemoved.map((data) => ({ type: "event", name: "terminals.removed", data })),
+    ...terminalsOpenPage.map((data) => ({ type: "event", name: "terminals.openPage", data })),
     ...terminalsResync.map((data) => ({ type: "event", name: "terminals.resync", data })),
     ...childDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
     { type: "event", name: "directory.changed", data: forwardChange },
@@ -9998,6 +10006,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "agents.setupOutput": setupOutput,
   "terminals.changed": terminalsChanged,
   "terminals.removed": terminalsRemoved,
+  "terminals.openPage": terminalsOpenPage,
   "terminals.resync": terminalsResync,
 };
 

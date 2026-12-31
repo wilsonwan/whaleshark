@@ -2250,3 +2250,14 @@ test("only the visible loaded page can be captured, and a point cannot follow a 
   wc.emit("did-navigate-in-page", {}, wc.url, true);
   expect(await pending).toBeUndefined();
 });
+
+test("a terminal request cannot navigate a shared view and does not restore stopped access", async () => {
+  const { b } = await shown(true);
+  const page = { ...load, action: "loadPersonal", text: origin + "/sign-in" };
+  const before = b.last();
+  expect(await b.request(page)).toBeUndefined();
+  expect(b.last()).toEqual(before);
+  await b.command("unshare");
+  expect(await b.request(page)).toBe(true);
+  expect(b.last().sharing).not.toBe("shared");
+});

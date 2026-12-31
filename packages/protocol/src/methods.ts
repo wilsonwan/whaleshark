@@ -292,6 +292,7 @@ import {
   terminalsResizeParamsSchema,
   terminalsResizeResultSchema,
   terminalsResyncSchema,
+  terminalsOpenPageSchema,
 } from "./terminals.ts";
 import {
   timelineChangedSchema,
@@ -796,6 +797,7 @@ export const events = {
   /** A terminal's id after it was closed, sent to a connection that listed with `watch`. */
   "terminals.removed": { data: terminalsRemovedSchema },
   /** A transfer fell behind: a new snapshot and the output after it follow. */
+  "terminals.openPage": { data: terminalsOpenPageSchema },
   "terminals.resync": { data: terminalsResyncSchema },
 } as const satisfies Record<string, EventSpec>;
 

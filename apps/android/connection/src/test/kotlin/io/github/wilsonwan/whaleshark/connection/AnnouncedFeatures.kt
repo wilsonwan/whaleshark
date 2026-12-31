@@ -153,6 +153,7 @@ internal val announcedFeatures =
         "held-messages",
         "queued-file-reuse",
         "terminal-read",
+        "terminal-open-page",
         "queue-actions",
         "devices",
         "device-input",

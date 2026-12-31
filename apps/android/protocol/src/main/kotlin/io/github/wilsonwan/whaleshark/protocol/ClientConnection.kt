@@ -79,6 +79,8 @@ sealed interface KnownEvent {
 
     data class DevicesChanged(val change: DeviceChange) : KnownEvent
 
+    data class TerminalPageRequested(val page: TerminalPage) : KnownEvent
+
     data class TerminalRedrawn(val snapshot: TerminalOutput.Snapshot) : KnownEvent
 
     /** A known event named [name] could not be read at [path] and was left out. */

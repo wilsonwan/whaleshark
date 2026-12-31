@@ -265,6 +265,12 @@ private fun Lines(
         browser.notice
             ?: if (facts?.problem == PageProblem.AWAY) null else browser.addressNotice(connection)
     notice?.let { Note(it, "browser-notice", problem = true) }
+    if (notice != null || facts?.problem != null)
+        browser.terminalAddress?.let { url ->
+            SlimLine(url.marked(), "Copy address", "browser-copy-terminal-address") {
+                context.copyText(url)
+            }
+        }
     when (val to = browser.leaving) {
         is WebAddress.Here ->
             SlimLine(

@@ -8,6 +8,7 @@ import {
   maxConnectionAttachments,
   maxServerAttachments,
   maxTerminalFrameBytes,
+  terminalOpenPageFeature,
   maxTerminals,
   maxTerminalsPerTarget,
   type FolderCommand,
@@ -50,6 +51,7 @@ import {
 import { runsProgram } from "./foreground.ts";
 import type { TerminalJobs } from "./jobs.ts";
 import type { HostLaunch } from "./launch.ts";
+import { pageOpener } from "./page-opener.ts";
 import { newestLines } from "./newest-lines.ts";
 import { preferredShell } from "./shell.ts";
 import { OutputWaits, type WaitCondition, type WaitOutcome } from "./output-waits.ts";
@@ -94,6 +96,7 @@ interface Snapshot {
 }
 
 interface Entry {
+  launchMark?: string;
   finalSnapshot?: Snapshot;
   finalRows?: ReadResult;
   finalLines?: ReadResult;
@@ -107,6 +110,7 @@ interface Entry {
 }
 
 interface Attachment {
+  pages: boolean;
   entry: Entry;
   transfers: Transfers;
   transfer: number;
@@ -181,6 +185,7 @@ export class Terminals {
   #entries = new Map<string, Entry>();
   #byNumber = new Map<number, Entry>();
   #peers = new Map<Transfers, Peer>();
+  #pages: ReturnType<typeof pageOpener>;
   #attachments = 0;
   #watchers = new Set<EventSender>();
   #waits: OutputWaits;
@@ -376,7 +381,12 @@ export class Terminals {
   async attach(
     id: string,
     transfer: number,
-    call: { transfers: Transfers; sendEvent: EventSender; afterReply(callback: () => void): void },
+    call: {
+      features?: readonly string[];
+      transfers: Transfers;
+      sendEvent: EventSender;
+      afterReply(callback: () => void): void;
+    },
   ): Promise<Result<"terminals.attach">> {
     const entry = this.#get(id);
     if (entry.number === undefined && !entry.finalSnapshot) throw lost();
@@ -398,6 +408,7 @@ export class Terminals {
       );
     }
     const attachment: Attachment = {
+      pages: call.features?.includes(terminalOpenPageFeature) === true,
       entry,
       transfers: call.transfers,
       transfer,
@@ -449,6 +460,7 @@ export class Terminals {
   stop(): void {
     const host = this.#host;
     this.#host = { kind: "stopped" };
+    this.#pages?.close();
     if (host.kind === "connected") host.connection.close();
     this.#options.clock.clearTimeout(this.#behindTimer);
     for (const entry of this.#entries.values()) this.#options.clock.clearTimeout(entry.changeTimer);
@@ -560,6 +572,7 @@ export class Terminals {
     const names = new Set(ofTarget.map(({ terminal }) => terminal.name));
     let n = 1;
     while (names.has(`Terminal ${n}`)) n++;
+    if (target.session && startedBy === "user" && !checkSetup) this.#pages?.install(env);
     checkSetup?.(folder);
     let entry: Entry | undefined;
     await connection.request<HostResults["create"]>(
@@ -606,6 +619,7 @@ export class Terminals {
     const { shellPid, shellExecutable: _shell, number, exitedAt, launchMark, ...terminal } = record;
     if (shellPid && launchMark) this.#options.launched?.(record, shellPid, launchMark);
     const entry: Entry = {
+      launchMark,
       shellPid,
       terminal,
       exitedAt,
@@ -637,6 +651,7 @@ export class Terminals {
     const { shellPid, shellExecutable: _shell, number, exitedAt, launchMark, ...terminal } = record;
     if (shellPid && launchMark) this.#options.launched?.(record, shellPid, launchMark);
     entry.exitedAt = exitedAt;
+    entry.launchMark = launchMark;
     entry.shellPid = shellPid;
     entry.number = number;
     this.#byNumber.set(number, entry);
@@ -758,6 +773,27 @@ export class Terminals {
       return;
     }
     this.#host = { kind: "connected", connection, pid: hello.pid };
+    if (process.platform === "linux" && !this.#options.system?.windows)
+      this.#pages ??= pageOpener(this.#options.dataDir, (id, mark, url) => {
+        const entry = this.#entries.get(id);
+        if (!entry || this.#host.kind !== "connected" || entry.launchMark !== mark) return;
+        const { terminal } = entry;
+        if (
+          !terminal.target.session ||
+          terminal.startedBy !== "user" ||
+          terminal.state !== "running" ||
+          this.isSetup(id)
+        )
+          return;
+        for (const attachment of entry.attachments) {
+          if (attachment.pages && attachment.state === "live")
+            attachment.sendEvent("terminals.openPage", {
+              terminal: id,
+              transfer: attachment.transfer,
+              url,
+            });
+        }
+      });
     this.#supportsCommands = hello.commands === true;
     this.#supportsJobs = hello.jobs === true;
     for (const record of hello.terminals) {

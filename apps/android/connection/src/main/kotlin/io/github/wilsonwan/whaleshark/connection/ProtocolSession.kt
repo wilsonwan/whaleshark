@@ -156,6 +156,7 @@ import io.github.wilsonwan.whaleshark.protocol.START_ANEW
 import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
+import io.github.wilsonwan.whaleshark.protocol.TERMINAL_OPEN_PAGE
 import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.USAGE_CHOICE
@@ -368,6 +369,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         HELD_MESSAGES,
         QUEUED_FILE_REUSE,
         TERMINAL_READ,
+        TERMINAL_OPEN_PAGE,
         QUEUE_ACTIONS,
         DEVICES,
         DEVICE_INPUT,
