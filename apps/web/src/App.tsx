@@ -67,7 +67,7 @@ import { LastVisited } from "./last-visited";
 import { noteVisits, threadSession } from "./sessions";
 import { setCommandSource } from "./sessions/current";
 import { ownScope, useScopeChoice } from "./settings/scope";
-import { ThemeEditorHost } from "./settings/ThemeEditor";
+import { ThemeEditorHost } from "./settings";
 import { SettingsWindow } from "./settings/SettingsWindow";
 import { ReadAloudProvider, deviceSpeech, createPlayer, webAudioOutput } from "./read-aloud";
 import { finishGettingStarted, useLinuxSetupGate, useStartGate } from "./start";

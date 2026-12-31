@@ -31,58 +31,59 @@ function token(name: string, inWindow: boolean): ColourRole | undefined {
     return "surface";
 }
 
+type Paint = ColourRole | "fixed" | undefined;
+
+function editable(paint: Paint) {
+  return paint === "fixed" ? undefined : paint;
+}
+
 function roles(element: Element) {
   const inWindow =
     element.parentElement
       ?.closest(".bg-window,.bg-sheet,.bg-float,.floating-layer,.bg-fill,.bg-user-msg")
       ?.classList.contains("bg-window") ?? false;
   const floating = element.classList.contains("floating-layer");
-  let background: ColourRole | undefined = floating ? "surface" : undefined;
-  let foreground: ColourRole | undefined = floating ? "text" : undefined;
-  let border: ColourRole | undefined = floating ? "border" : undefined;
-  let fixed = false;
+  let background: Paint = floating ? "surface" : undefined;
+  let foreground: Paint = floating ? "text" : undefined;
+  let border: Paint = floating ? "border" : undefined;
   for (const word of element.classList) {
     const parts = word.split(":");
     const utility = parts.pop()!.replace(/!$|\/\d+$/g, "");
     const match = /^(bg|text|fill|stroke|border|ring|outline)-([a-z-]+)$/.exec(utility);
     if (!match || !parts.every((variant) => active(element, variant))) continue;
     const [, property, name] = match;
-    const role = token(name!, inWindow);
-    if (!role) {
-      if (/^(?:error|working|done|appr-|diff-|syn-|github-|look-|mark)/.test(name!)) fixed = true;
-      continue;
-    }
+    const role =
+      token(name!, inWindow) ??
+      (/^(?:error|working|done|appr-|diff-|syn-|github-|look-|mark)/.test(name!)
+        ? "fixed"
+        : undefined);
+    if (!role) continue;
     if (property === "bg") background = role;
     else if (property === "text" || property === "fill" || property === "stroke") foreground = role;
     else if (property === "border" || parts.length) border = role;
   }
   const style = element.getAttribute("style") ?? "";
-  if (
-    /(?:^|;)\s*(?:background(?:-color)?|color|fill|stroke)\s*:\s*(?!\s|var\(|currentColor|inherit|transparent)/i.test(
-      style,
-    )
-  )
-    fixed = true;
-  for (const [, field, variable] of style.matchAll(
-    /(?:^|;)\s*(background(?:-color)?|color|border-color|fill|stroke)\s*:\s*var\(--([\w-]+)\)/g,
+  for (const [, field, value] of style.matchAll(
+    /(?:^|;)\s*(background(?:-color)?|color|border-color|fill|stroke)\s*:\s*([^;]+)/g,
   )) {
-    const name = variable!
+    if (/^(?:currentColor|inherit|transparent)/i.test(value!)) continue;
+    const variable = /^var\(--([\w-]+)\)/.exec(value!)?.[1] ?? "";
+    const name = variable
       .replace(/^bg-window-hover$/, "window")
       .replace(/^bg-|^text-/, "")
       .replace(/^border-(subtle|strong)$/, "line")
       .replace(/^user-msg-bg$/, "user-msg");
-    const role = variable === "bg-window-chosen" ? "selection" : token(name, inWindow);
+    const role = variable === "bg-window-chosen" ? "selection" : (token(name, inWindow) ?? "fixed");
     if (field!.startsWith("background")) background = role;
     else if (field === "border-color") border = role;
     else foreground = role;
-    if (!role) fixed = true;
   }
   if (element.matches('[data-region="sidebar"]')) background = "background";
   if (element.matches("[data-row-id].bg-chosen")) background = "selection";
-  return { background, foreground, border, fixed };
+  return { background, foreground, border };
 }
 
-const outside = "[data-theme-editor],.sr-only,[hidden],[inert],[data-closed]";
+const outside = "[data-theme-editor],.sr-only,[hidden],[inert]";
 
 export function inspectColour(element: Element, x?: number, y?: number): ColourRole | undefined {
   if (element.closest(outside)) return;
@@ -91,19 +92,18 @@ export function inspectColour(element: Element, x?: number, y?: number): ColourR
   if (row?.classList.contains("bg-accent-soft")) return "accent";
   const text = paintsText(element);
   for (let node: Element | null = element; node; node = node.parentElement) {
-    const { background, foreground, border, fixed } = roles(node);
-    if (fixed) return;
+    const { background, foreground, border } = roles(node);
     if (border && x !== undefined && y !== undefined) {
       const box = node.getBoundingClientRect();
       const edge = Math.min(x - box.left, box.right - x, y - box.top, box.bottom - y);
-      if (box.width && box.height && edge >= 0 && edge <= 3) return border;
+      if (box.width && box.height && edge >= 0 && edge <= 3) return editable(border);
     }
-    if (node !== element && text && !node.matches("button,a,[role=button]")) {
-      if (foreground) return foreground;
-      continue;
+    if (node !== element && text) {
+      if (foreground) return editable(foreground);
+      if (!node.matches("button,a,[role=button]")) continue;
     }
     const role = background ?? foreground ?? border;
-    if (role) return role;
+    if (role) return editable(role);
   }
   return text ? "text" : undefined;
 }
@@ -118,13 +118,12 @@ function paintsText(node: Element) {
 }
 
 function uses(element: Element, wanted: ColourRole) {
-  const { background, foreground, border, fixed } = roles(element);
+  const { background, foreground, border } = roles(element);
   if (background === wanted || border === wanted) return true;
   if (foreground === wanted && (paintsText(element) || element.matches("button,a"))) return true;
-  if (fixed || foreground || !paintsText(element)) return false;
+  if (foreground || !paintsText(element)) return false;
   for (let parent = element.parentElement; parent; parent = parent.parentElement) {
     const inherited = roles(parent);
-    if (inherited.fixed) return false;
     if (inherited.foreground) return inherited.foreground === wanted;
   }
   return wanted === "text";

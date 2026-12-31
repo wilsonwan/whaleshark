@@ -259,7 +259,8 @@ function ThemeEditor({
       return;
     }
     const replaceId = switching ? undefined : existing;
-    const name = theme.name.trim();
+    const name =
+      switching && theme.name === start.theme.name ? unique(theme).name : theme.name.trim();
     const others = [...latest].filter(([id]) => id !== replaceId).map(([, item]) => item);
     if (!name || name.length > 64 || /\p{Cc}/u.test(name))
       return fail("Use a name of 1 to 64 characters.");
@@ -404,10 +405,7 @@ function ThemeEditor({
                   size="small"
                   variant={theme.scheme === scheme ? "primary" : "quiet"}
                   aria-pressed={theme.scheme === scheme}
-                  onClick={() => {
-                    const changed = { ...theme, scheme };
-                    update(existing && scheme !== start.theme.scheme ? unique(changed) : changed);
-                  }}
+                  onClick={() => update({ ...theme, scheme })}
                 >
                   {scheme === "light" ? "Light" : "Dark"}
                 </Button>

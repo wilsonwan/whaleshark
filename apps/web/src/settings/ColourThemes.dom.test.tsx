@@ -326,7 +326,29 @@ test("an imported theme, its copy and automatic selection keep the terminal pale
   press("Save theme");
   expect(readSavedSetting("theme.light")).not.toBe(id);
   expect(customThemes().get(readSavedSetting("theme.light"))).toEqual(copy);
-  expect(customThemes().get(readSavedSetting("theme.dark"))?.scheme).toBe("dark");
+  expect(customThemes().get(readSavedSetting("theme.dark"))).toMatchObject({
+    name: "Estuary copy copy",
+    scheme: "dark",
+  });
+});
+
+test("trying another scheme and returning keeps the original name and any explicit rename", () => {
+  make();
+  press("Save theme");
+  const id = readSavedSetting("theme.light");
+  fireEvent.click(screen.getByText("Edit"));
+  press("Dark");
+  press("Light");
+  press("Save theme");
+  expect(readSavedSetting("theme.light")).toBe(id);
+  expect(customThemes().get(id)?.name).toBe("Original copy");
+  fireEvent.click(screen.getByText("Edit"));
+  press("Dark");
+  set("Theme name", "Harbour");
+  press("Light");
+  press("Save theme");
+  expect(customThemes().get(id)?.name).toBe("Harbour");
+  expect(customThemes().size).toBe(1);
 });
 
 test("a dirty desktop editor holds a window close and restart until resolved", () => {
@@ -360,9 +382,10 @@ test("the header moves the bounded panel and resizing keeps the opposite corner 
   const header = within(editor).getByText("Theme editor").closest("header")!;
   const corner = within(editor).getByTitle("Resize theme editor");
   const move = (target: HTMLElement, clientX: number, clientY: number) => {
-    target.setPointerCapture = vi.fn();
+    const capture = vi.fn();
+    target.setPointerCapture = capture;
     fireEvent.pointerDown(target, { button: 0, pointerId: 7, clientX: 0, clientY: 0 });
-    expect(target.setPointerCapture).toHaveBeenCalledWith(7);
+    expect(capture).toHaveBeenCalledWith(7);
     fireEvent.pointerMove(target, { pointerId: 7, clientX, clientY });
     fireEvent.pointerUp(target, { pointerId: 7 });
   };
@@ -374,6 +397,7 @@ test("the header moves the bounded panel and resizing keeps the opposite corner 
   expect(parseInt(style.top) + parseInt(style.height)).toBe(window.innerHeight - 16);
   move(header, -window.innerWidth, -window.innerHeight);
   expect(style.top).toBe("0px");
+  expect(header.closest(".no-drag")).toBe(editor);
   expect(style.left).toBe("0px");
   move(header, window.innerWidth, window.innerHeight);
   expect(parseInt(style.top) + parseInt(style.height)).toBe(window.innerHeight);

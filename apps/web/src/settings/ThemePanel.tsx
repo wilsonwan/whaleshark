@@ -98,7 +98,7 @@ export function ThemePanel({
     <section
       aria-label="Theme editor"
       data-theme-editor=""
-      className="floating-layer fixed z-48 flex flex-col overflow-hidden rounded-dialog border border-line-strong bg-float text-ui text-primary shadow-(--shadow-float)"
+      className="floating-layer no-drag fixed z-48 flex flex-col overflow-hidden rounded-dialog border border-line-strong bg-float text-ui text-primary shadow-(--shadow-float)"
       style={{ ...box, height: collapsed ? 52 : box.height }}
     >
       {!collapsed && (
