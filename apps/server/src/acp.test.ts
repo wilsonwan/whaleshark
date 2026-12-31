@@ -86,6 +86,28 @@ describe("finding the program", () => {
   const hooks = antigravity;
   const file = hooks.program.file;
 
+  test("a check finds an agent outside PATH and probes it with the same Windows system", async () => {
+    const command = "D:\\Roaming\\npm\\acp-test-agent.cmd";
+    const system = new Programs(true, {
+      isFile: (file) => file === command,
+      checkExecute: vi.fn(),
+      readLauncher: vi.fn(),
+    });
+    const readVersion = vi.fn(async () => acpVersions.acptest);
+    const adapter = acpAdapter({ ...acpTest, readVersion }, { versions: acpVersions });
+    const env = { AppData: "D:\\Roaming", Path: "C:\\Other", PATHEXT: ".cmd" };
+    const result = await adapter.check({
+      env,
+      system,
+      clean: plainText,
+      signal: new AbortController().signal,
+    });
+    expect(result.state).toBe("ready");
+    expect(readVersion).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ command, env, system }),
+    );
+  });
+
   test("a program in a folder of the hook set's own is found after the other two", () => {
     const own = join(root, "own");
     mkdirSync(own);
