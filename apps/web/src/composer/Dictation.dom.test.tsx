@@ -202,6 +202,51 @@ test("silence sends nothing and says so", async () => {
   expect(bar().textContent).toContain("Nothing was understood, so nothing was sent.");
 });
 
+test.each(["skip", "escape", "edited", "finish", "stop"])(
+  "final clean-up with %s protects edits and pending delivery",
+  async (action) => {
+    const { dictation, send } = await setup([]);
+    act(() => dictation.update({ cleanUp: true }));
+    const skip = vi.spyOn(dictation, "skipCleanUp");
+    await click("Dictate");
+    const id = "sample-1";
+    act(() =>
+      dictation.emit({ name: "dictation.text", data: { dictation: id, piece: 0, text: "four" } }),
+    );
+    await click(action === "stop" ? "Stop dictation" : "Send");
+    expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
+    act(() => {
+      dictation.emit({ name: "dictation.text", data: { dictation: id, piece: 1, text: "no six" } });
+      dictation.emit({ name: "dictation.cleaning", data: { dictation: id } });
+    });
+    button("Skip");
+    button("Cancel dictation");
+    expect(send).not.toHaveBeenCalled();
+    if (action === "skip" || action === "stop") {
+      await click("Skip");
+      expect(skip).toHaveBeenCalledExactlyOnceWith(id);
+      if (action === "skip")
+        expect(send).toHaveBeenCalledExactlyOnceWith("a", "four no six", "start");
+    } else if (action === "escape") await act(async () => escape());
+    else if (action === "edited") change("my words");
+    await act(async () => {
+      dictation.emit({
+        name: "dictation.ended",
+        data: { dictation: id, reason: "finished", message: null, replacement: "Six." },
+      });
+    });
+    if (action === "stop" || action === "escape") {
+      expect(send).not.toHaveBeenCalled();
+      expect(field().value).toBe(action === "stop" ? "four no six" : "");
+    } else
+      expect(send).toHaveBeenCalledExactlyOnceWith(
+        "a",
+        action === "edited" ? "my words" : action === "skip" ? "four no six" : "Six.",
+        "start",
+      );
+  },
+);
+
 describe("Send while the microphone is on", () => {
   test("Send stands in an empty box that listens, takes the place of the voice button, and sends the words without another press", async () => {
     const { tick, send, finish } = await setup();

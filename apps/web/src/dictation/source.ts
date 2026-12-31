@@ -35,6 +35,7 @@ export type DictationEvent = Extract<
       | "dictation.notice"
       | "dictation.preview"
       | "dictation.text"
+      | "dictation.cleaning"
       | "dictation.revised"
       | "dictation.ended";
   }
@@ -77,6 +78,7 @@ export interface DictationSource {
     params: Params<"dictation.begin">,
   ) => Promise<Outcome<Result<"dictation.begin">>>;
   audio: (chunk: Params<"dictation.audio">) => Promise<Outcome<void>>;
+  skipCleanUp?: (dictation: string) => Promise<Outcome<void>>;
   finish: (dictation: string) => Promise<Outcome<void>>;
   cancel: (dictation: string) => Promise<Outcome<void>>;
   configure: (change: DictationChange) => Promise<Outcome<void>>;

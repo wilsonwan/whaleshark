@@ -190,6 +190,8 @@ sealed interface EntityData {
         val knowsNewSessionAgent: Boolean = false,
         val newSessionAgent: NewSessionAgent? = null,
         val titleWriter: TitleWriter? = null,
+        val gitTextWriter: ShortWriter? = null,
+        val dictationWriter: ShortWriter? = null,
         val titleApi: TitleApi? = null,
         val titleKeySet: Boolean? = null,
         val worktreeFolder: String? = null,
@@ -493,6 +495,8 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                             readBounded(value, path, ProtocolLimits.MAX_MACHINE_NAME_LENGTH)
                         },
                     titleWriter = data.optional("titleWriter", ::readTitleWriter),
+                    gitTextWriter = data.nullable("gitTextWriter", ::readShortWriter),
+                    dictationWriter = data.nullable("dictationWriter", ::readShortWriter),
                     titleInstructions = data.optional("titleInstructions", ::readTitleInstructions),
                     titleApi = data.nullable("titleApi", ::readTitleApi),
                     titleKeySet = data.optional("titleKeySet", ::readBoolean),

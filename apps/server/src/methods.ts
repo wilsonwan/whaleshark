@@ -886,6 +886,7 @@ function serverHandlers(
     toolTitle: (tool) => catalogue.entries.get(tool)?.title,
     threadTitle: (session, thread) => missions.threadTitle(session, thread),
     titleWriter: () => settings.values.titleWriter,
+    shortWriter: (field) => settings.values[field],
     titleInstructions: (project) =>
       projects.get(project)?.choices?.titleInstructions ?? settings.values.titleInstructions,
     containsToken: (text) => parts.tools.containsToken(text),
@@ -2066,7 +2067,11 @@ function serverHandlers(
       settings.publish();
       return {};
     },
-    "titleApi.check": (params) => titleApi.check(params),
+    "titleApi.check": (params, call) => {
+      if (params.model && !call.features?.includes("short-text-writers"))
+        throw new MethodError(errorCode.notAllowed, "This app does not support model testing.");
+      return titleApi.check(params);
+    },
     ...readAloud.handlers,
     "server.activity": async () => ({
       busy:
@@ -2369,6 +2374,11 @@ function serverHandlers(
       return {};
     },
     "settings.update": (params, call) => {
+      if (
+        (params.gitTextWriter !== undefined || params.dictationWriter !== undefined) &&
+        !call.features?.includes("short-text-writers")
+      )
+        throw new MethodError(errorCode.notAllowed, "This app does not support separate writers.");
       settings.update("person", {
         ...params,
         ...(params.agentPreferences &&
@@ -2770,9 +2780,19 @@ export function directoryHandlers(
     ping: () => ({}),
     "directory.subscribe": (params, call) => {
       const checks = call.features?.includes("schedule-checks");
+      const writers = call.features?.includes("short-text-writers");
+      function compatible(entity: Entity): Entity {
+        if (writers || entity.kind !== "settings") return entity;
+        const { gitTextWriter: _git, dictationWriter: _speech, ...data } = entity.data;
+        return { ...entity, data };
+      }
       const deletes = call.features?.includes(deleteSessionFeature);
       const subscription = directory.subscribe(params.cursor, (change) => {
-        const event = checks ? change : legacyEvent(change);
+        const current = checks ? change : legacyEvent(change);
+        const event =
+          writers || !current.entities.some((e) => e.kind === "settings")
+            ? current
+            : { ...current, entities: current.entities.map(compatible) };
         if (
           !deletes &&
           event.entities.some((entity) => entity.kind === "machine" && entity.data.deletedSession)
@@ -2783,7 +2803,12 @@ export function directoryHandlers(
       });
       call.subscribe("directory", subscription.unsubscribe);
       const { result } = subscription;
-      return checks ? result : { ...result, entities: result.entities.map(legacyOutcome) };
+      return checks && writers
+        ? result
+        : {
+            ...result,
+            entities: result.entities.map((e) => compatible(checks ? e : legacyOutcome(e))),
+          };
     },
   };
 }

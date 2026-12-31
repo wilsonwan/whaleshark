@@ -30,7 +30,8 @@ class DictationTest {
         server.receive(encodeMessage(future))
         assertNull(readDictationEvent(future))
         assertTrue(received.isEmpty())
-        for (type in listOf("changed", "text", "revised", "preview", "notice", "ended")) {
+        for (type in
+            listOf("changed", "text", "cleaning", "revised", "preview", "notice", "ended")) {
             val name = "dictation.$type"
             for (raw in events.objects(name)) {
                 val event = Event(name, raw.with("unknown", "future"))
@@ -47,6 +48,7 @@ class DictationTest {
                         assertEquals(raw.num("piece"), result.piece)
                         assertEquals(raw.str("text"), result.text)
                     }
+                    is DictationEvent.Cleaning -> assertEquals("cleaning", type)
                     is DictationEvent.Revised -> {
                         assertEquals("revised", type)
                         assertEquals(raw.num("piece"), result.piece)
@@ -156,7 +158,7 @@ class DictationTest {
 
     @Test
     fun piecesAndNoticesCountCodePointsAndSafeIntegers() {
-        for (type in listOf("text", "revised", "preview")) {
+        for (type in listOf("text", "cleaning", "revised", "preview")) {
             val source = example(type)
             for (piece in listOf(0L, MAX_SAFE_INTEGER)) assertNotNull(
                 read(type, source.with("piece", JsonPrimitive(piece)))

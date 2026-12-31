@@ -24,6 +24,8 @@ export interface DictationSettings {
   customAddress: string | null;
   cloudFallback: boolean;
   cleanUp: boolean;
+  cleanUpInstructions?: string;
+  correctionPhrase?: string;
 }
 
 export interface GpuFailure {
@@ -98,6 +100,14 @@ export function readSettings(
     customAddress,
     cloudFallback: value.cloudFallback === true,
     cleanUp: value.cleanUp === true,
+    ...(typeof value.cleanUpInstructions === "string" &&
+      Array.from(value.cleanUpInstructions).length <= 2000 && {
+        cleanUpInstructions: value.cleanUpInstructions,
+      }),
+    ...(typeof value.correctionPhrase === "string" &&
+      Array.from(value.correctionPhrase).length <= 100 && {
+        correctionPhrase: value.correctionPhrase,
+      }),
   };
 }
 

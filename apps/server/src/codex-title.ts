@@ -50,7 +50,7 @@ export function codexWriter(
     branchName: (options) => write(options, options.instructions),
     pullRequestText: (options) => write(options, withAdded(pullRequest, options.added)),
     commitText: (options) => write(options, withAdded(commitText, options.added)),
-    cleanUp: (options) => write(options, cleanUp),
+    cleanUp: (options) => write(options, options.instructions ?? cleanUp),
   };
 }
 

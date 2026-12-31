@@ -780,3 +780,76 @@ test.each(["running", "waiting"])(
   },
   15000,
 );
+
+test("one final correction across a pause with no list, five recordings", async () => {
+  const first = "Keep this. Order four blue folders";
+  const second = "no, I mean six blue folders";
+  const cleanUp = vi.fn(async (_options: TitleOptions) => "Keep this. Order six blue folders.");
+  const made = world(
+    { ...testAdapter().adapter, cleanUp },
+    Array.from({ length: 5 }, () => [first, second]).flat(),
+  );
+  const client = made.connect(["dictation-corrections"]);
+  expect(
+    client.call("dictation.configure", {
+      cleanUp: true,
+      cleanUpInstructions: "Keep sentences.",
+      correctionPhrase: "try again",
+    }).result,
+  ).toEqual({});
+  expect(client.call("dictation.subscribe").result).toMatchObject({
+    correctionPhrase: "try again",
+  });
+  expect(made.client.call("dictation.subscribe").result).not.toHaveProperty("correctionPhrase");
+  for (let i = 0; i < 5; i++) {
+    const r = begin(client, undefined, "test", { finalCleanUp: true });
+    r.send(join16(pause, speech(500)));
+    r.finish();
+    expect(await r.untilEnded()).toMatchObject({
+      reason: "finished",
+      replacement: "Keep this. Order six blue folders.",
+      cleanUp: { ...counts, revised: 1 },
+    });
+    expect(r.pieces()).toEqual([first, second]);
+    expect(r.revisions()).toEqual([]);
+    expect(cleanUp.mock.calls[i]?.[0]).toMatchObject({
+      text: first + " " + second,
+      instructions: expect.stringContaining("Keep sentences."),
+    });
+  }
+  expect(client.events("dictation.cleaning")).toHaveLength(5);
+});
+
+test.each(["skip", "timeout", "failure", "protected", "custom"])(
+  "final clean-up keeps originals and ignores late results on %s",
+  async (action) => {
+    const gate = heldAnswer();
+    const made = world({ ...testAdapter().adapter, cleanUp: () => gate.promise }, [
+      "Do not send four try again six",
+    ]);
+    made.configure();
+    const client = made.connect(["dictation-corrections"]);
+    client.call("dictation.configure", { correctionPhrase: "try again" });
+    const r = begin(client, undefined, "test", { finalCleanUp: true });
+    r.send(speech(500));
+    r.finish();
+    await until(() => expect(client.events("dictation.cleaning")).toHaveLength(1));
+    const params = { dictation: r.id };
+    expect(
+      made.connect(["dictation-corrections"]).call("dictation.skipCleanUp", params).error,
+    ).toBeDefined();
+    if (action === "skip") expect(client.call("dictation.skipCleanUp", params).result).toEqual({});
+    if (action === "timeout") made.clock.advance(20000);
+    if (action === "failure") gate.reject(new Error("private"));
+    if (action === "protected") gate.resolve("Do send six.");
+    if (action === "custom") gate.resolve("Do not send six.");
+    const ended = await r.untilEnded();
+    expect(ended.reason).toBe("finished");
+    expect(ended.replacement).toBe(action === "custom" ? "Do not send six." : undefined);
+    if (action === "failure" || action === "timeout") expect(ended.cleanUp?.failure).toBeTruthy();
+    gate.resolve("Do not send six.");
+    await tick();
+    expect(r.ended()).toHaveLength(1);
+    expect(r.revisions()).toEqual([]);
+  },
+);

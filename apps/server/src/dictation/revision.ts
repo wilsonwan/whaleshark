@@ -234,3 +234,101 @@ export function checkRevision(
   }
   return applied + text.slice(end) === revised ? { revised } : "not_a_term";
 }
+
+const correctionCues = [
+  "no i mean",
+  "no sorry",
+  "sorry i mean",
+  "change that to",
+  "or rather",
+  "no make that",
+  "i mean",
+  "make that",
+  "scratch that",
+  "rather",
+  "sorry",
+  "correction",
+  "no",
+];
+
+function content(text: string) {
+  return tokens(text).filter(
+    (t) =>
+      t.word ||
+      !/^[.,!;:，。！]$/u.test(t.value) ||
+      (/\p{Nd}/u.test(text[t.start - 1] ?? "") && /\p{Nd}/u.test(text[t.end] ?? "")),
+  );
+}
+
+export function checkFinalRevision(
+  text: string,
+  entries: readonly { term: string }[],
+  answer: string,
+  phrase = "",
+): Revision {
+  const strict = checkRevision(text, entries, answer);
+  if (
+    typeof strict !== "string" ||
+    ["reply", "unchanged", "empty", "invalid", "too_long"].includes(strict)
+  )
+    return strict;
+  const revised = unwrap(text, answer).replace(/\s+/gu, " ");
+  const source = content(text);
+  const target = content(revised);
+  if (!source.length || !target.some((t) => t.word)) return "empty";
+  const preferred = preferredSpellings(entries);
+  const words = Array.from(text.matchAll(dictationWord));
+  const fixed = new Set<number>();
+  for (let i = 0; i < words.length; i++) {
+    const found = preferred(text, words, i);
+    if (found) for (let j = i; j < i + found.length; j++) fixed.add(words[j].index);
+  }
+  const same = (a: Token, b: Token) =>
+    a.value === b.value || (!fixed.has(a.start) && a.value.toLowerCase() === b.value.toLowerCase());
+  const matches = (sequence: Token[]) =>
+    sequence.length === target.length && sequence.every((t, i) => same(t, target[i]));
+  if (matches(source)) return { revised };
+  const cues = [phrase, ...correctionCues]
+    .map((cue) => content(cue.toLowerCase()).map((t) => t.value))
+    .filter((cue) => cue.length);
+  for (let at = 1; at < source.length; at++) {
+    for (const cue of cues) {
+      const next = at + cue.length;
+      if (
+        next >= source.length ||
+        !cue.every((word, i) => source[at + i].value.toLowerCase() === word)
+      )
+        continue;
+      const removed = source.length - target.length - cue.length;
+      const start = at - removed;
+      if (removed < 1 || removed > 12 || start < 0) continue;
+      const old = source.slice(start, at);
+      const replacement = source.slice(next, next + removed);
+      if (!replacement.length || [...old, ...replacement].some((t) => !t.word)) continue;
+      if (/[.!?。！？]/u.test(text.slice(old[0].start, old.at(-1)!.end).replace(/\d\.\d/gu, "")))
+        continue;
+      if (old.some((t) => fixed.has(t.start))) continue;
+      if (old.filter((t) => t.number).length > replacement.filter((t) => t.number).length) continue;
+      if (
+        old.some((t) => t.negation) &&
+        !replacement.some((t) => old.some((o) => !o.negation && !o.number && same(o, t)))
+      )
+        continue;
+      if (
+        removed > 1 &&
+        !replacement.some((t) => old.some((o) => same(o, t))) &&
+        cue.join(" ") !== "scratch that"
+      )
+        continue;
+      if (
+        cue.length === 1 &&
+        cue[0] === "no" &&
+        !/[,!]/u.test(text.slice(source[at].end, source[next].start)) &&
+        !(old[0].number && replacement[0].number)
+      )
+        continue;
+      if (matches([...source.slice(0, start), ...source.slice(next)])) return { revised };
+    }
+  }
+  return strict;
+}

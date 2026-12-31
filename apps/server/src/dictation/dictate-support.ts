@@ -110,7 +110,7 @@ export function setup(options: SetupOptions = {}) {
     logs,
     stops,
     handlers,
-    connect: () => connect(handlers),
+    connect: (features: string[] = []) => connect(handlers, features),
     close: async () => {
       await made.dictation.close();
       rmSync(dataDir, { recursive: true, force: true });

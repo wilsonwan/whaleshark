@@ -514,7 +514,15 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                             "Dictation failed."
                         }
                 else -> {
-                    val attempt = Attempt(owner, on, place.agent, engine ?: state.provider, engine)
+                    val attempt =
+                        Attempt(
+                            owner,
+                            on,
+                            place.agent,
+                            engine ?: state.provider,
+                            engine,
+                            state.cleanUp == true && "dictation-corrections" in on.features,
+                        )
                     waiting = null
                     active = attempt
                     if (owner.conversation == null)
@@ -585,6 +593,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         private val agent: String?,
         provider: String,
         engine: String?,
+        private val finalCleanUp: Boolean,
     ) {
         private var expected = owner.draft
         val talking = owner.conversation != null
@@ -605,6 +614,13 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         /** Closes what the words are written in, once they are. */
         var close: (() -> Unit)? = null
         private var understood = false
+        var cleaning by mutableStateOf(false)
+            private set
+
+        fun skipCleanUp() {
+            if (cleaning) recording.skipCleanUp()
+        }
+
         var finishing by mutableStateOf(false)
         var model by mutableStateOf(if (provider == "local") "" else "cloud.$provider")
         var notice by mutableStateOf<String?>(null)
@@ -657,6 +673,30 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                 closed = ::ended,
                 cancelling = { if (source === connection) cancelled = it to owner },
                 engine = engine,
+                context =
+                    if (finalCleanUp)
+                        owner.input.value.let {
+                            val left = it.text.substring(0, it.selection.min)
+                            val right = it.text.substring(it.selection.max)
+                            DictationContext(
+                                left.substring(
+                                    Character.offsetByCodePoints(
+                                        left,
+                                        left.length,
+                                        -minOf(250, left.codePointCount(0, left.length)),
+                                    )
+                                ),
+                                right.substring(
+                                    0,
+                                    Character.offsetByCodePoints(
+                                        right,
+                                        0,
+                                        minOf(250, right.codePointCount(0, right.length)),
+                                    ),
+                                ),
+                            )
+                        }
+                    else null,
             )
 
         fun valid() = owner.place != null && owner.draft === expected && !owner.reserved
@@ -755,7 +795,15 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                         apply(edit)
                     }
                 }
+                is DictationEvent.Cleaning -> {
+                    if (finalCleanUp) {
+                        cleaning = true
+                        finishing = true
+                        preview = null
+                    }
+                }
                 is DictationEvent.Revised -> {
+                    if (finalCleanUp) return
                     select()
                     insertion.revise(value.piece, value.text)?.let { apply(it) }
                 }
@@ -808,6 +856,19 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                 select()
                 val edit = insertion.cancel()
                 if (expected.text != edit.text) apply(edit, restoring = true)
+            }
+            if (
+                !withdrawn &&
+                    finalCleanUp &&
+                    valid() &&
+                    writingFailure == null &&
+                    end != null &&
+                    (end.reason == "finished" || end.reason == "limit")
+            ) {
+                end.replacement?.let {
+                    select()
+                    insertion.reviseAll(it)?.let { edit -> apply(edit) }
+                }
             }
             active = null
             finishDeferred()

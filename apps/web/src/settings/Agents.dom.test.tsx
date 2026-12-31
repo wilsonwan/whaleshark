@@ -269,6 +269,32 @@ describe("Agents and agent tools", () => {
     const address = "https://models.example.test/v1";
     const endpoint = { kind: "anthropic", address } as const;
 
+    test("speech can use a tested API model and return to following Written by", async () => {
+      const { source, user, update } = app(null, writers);
+      await act(async () => {
+        await source.updateSettings({ titleApi: { kind: "openai", address, model: "one" } });
+      });
+      const page = await settingsPage();
+      const check = vi.spyOn(source, "checkTitleApi");
+      await user.click(
+        await page.findByRole("button", { name: /Clean-up model, Follow Written by/ }),
+      );
+      const menu = within(screen.getByRole("dialog", { name: "Clean-up model" }));
+      await user.click(menu.getByRole("button", { name: "Model by API key" }));
+      await user.keyboard("{Escape}");
+      typeField("Model", "two");
+      await clickButton("Test");
+      await screen.findByText("two responded.");
+      expect(check).toHaveBeenCalledExactlyOnceWith({ model: "two" });
+      await clickButton("Save");
+      expect(update).toHaveBeenLastCalledWith({ dictationWriter: { api: true, model: "two" } });
+      await user.click(await screen.findByRole("button", { name: "Follow Written by" }));
+      expect(update).toHaveBeenLastCalledWith({ dictationWriter: null });
+      expect(
+        page.getByRole("button", { name: /Git writing model, Follow Written by/ }),
+      ).toBeTruthy();
+    });
+
     test("removing the key elsewhere updates the open Sessions page", async () => {
       const settings = (seq: number, titleKeySet: boolean) =>
         ({
@@ -448,7 +474,8 @@ describe("Agents and agent tools", () => {
       expect(update).toHaveBeenCalledTimes(2);
       await clickButton("Remove connection");
       expect(update).toHaveBeenLastCalledWith({ titleApi: null });
-      await screen.findByText("Set up the model by API key.");
+      await screen.findByRole("button", { name: `Written by, ${each}` });
+      expect(source.getState()?.settings?.titleWriter).toBeNull();
     });
 
     test("a refused save does not send the key and cancelling clears the password", async () => {

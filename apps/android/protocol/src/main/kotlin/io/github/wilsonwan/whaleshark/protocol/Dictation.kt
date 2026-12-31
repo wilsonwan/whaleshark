@@ -8,6 +8,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+
+data class DictationContext(val before: String, val after: String)
 
 data class DictationState(
     val model: String,
@@ -22,6 +25,8 @@ data class DictationState(
     val customAddress: String? = null,
     /** Whether the models run on a GPU, which decides the speed that counts. */
     val onGpu: Boolean = false,
+    val cleanUpInstructions: String? = null,
+    val correctionPhrase: String? = null,
 )
 
 /**
@@ -82,6 +87,8 @@ sealed interface DictationEvent : KnownEvent {
 
     data class Text(override val dictation: String, val piece: Long, val text: String) : Recording
 
+    data class Cleaning(override val dictation: String) : Recording
+
     data class Revised(override val dictation: String, val piece: Long, val text: String) :
         Recording
 
@@ -99,6 +106,7 @@ sealed interface DictationEvent : KnownEvent {
         val reason: String,
         val message: String?,
         val cleanUp: DictationCleanUp?,
+        val replacement: String? = null,
     ) : Recording
 }
 
@@ -247,6 +255,8 @@ internal fun readDictationState(f: Fields): DictationState {
         cloud?.offered.orEmpty(),
         cloud?.address,
         device != "cpu" && gpuState == "available",
+        f.optional("cleanUpInstructions") { _, _ -> f.allowEmpty("cleanUpInstructions", 2000) },
+        f.optional("correctionPhrase") { _, _ -> f.allowEmpty("correctionPhrase", 100) },
     )
 }
 
@@ -266,17 +276,19 @@ private fun readCleanUp(f: Fields) =
 
 private fun readEnd(f: Fields): DictationEvent.Ended {
     val id = f.dictation()
+    val replacement =
+        f.optional("replacement") { _, _ -> f.text("replacement", Limits.MAX_PIECE_TEXT_LENGTH) }
     val cleanUp = f.nullable("cleanUp") { _, _ -> readCleanUp(f.fields("cleanUp")) }
     val limit = Limits.MAX_DICTATION_END_MESSAGE_LENGTH
     return when (val reason = f.string("reason")) {
         "finished",
         "cancelled" -> {
             if (f.required("message") != JsonNull) invalid(f.at("message"), "expected null")
-            DictationEvent.Ended(id, reason, null, cleanUp)
+            DictationEvent.Ended(id, reason, null, cleanUp, replacement)
         }
         "failed",
         "too_slow",
-        "limit" -> DictationEvent.Ended(id, reason, f.text("message", limit), cleanUp)
+        "limit" -> DictationEvent.Ended(id, reason, f.text("message", limit), cleanUp, replacement)
         else -> {
             val message = (f.json["message"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             val bounded = message?.takeIf { it.codePointCount(0, it.length) in 1..limit }
@@ -296,6 +308,7 @@ internal val dictationReaders: Map<String, (Fields) -> DictationEvent> =
                     it.text("text", Limits.MAX_PIECE_TEXT_LENGTH),
                 )
             },
+        "dictation.cleaning" to { DictationEvent.Cleaning(it.dictation()) },
         "dictation.revised" to
             {
                 DictationEvent.Revised(
@@ -340,6 +353,7 @@ fun beginDictation(
     agent: String?,
     engine: String? = null,
     terms: List<DictationTerm>? = null,
+    context: DictationContext? = null,
 ) =
     SessionCall(
         SessionMethods.dictationBegin,
@@ -347,6 +361,18 @@ fun beginDictation(
             if (engine != null) {
                 require(engine == "local" || engine in providers)
                 put("engine", engine)
+            }
+            if (context != null) {
+                require(
+                    listOf(context.before, context.after).all {
+                        it.codePointCount(0, it.length) <= 250
+                    }
+                )
+                put("finalCleanUp", true)
+                putJsonObject("context") {
+                    put("before", context.before)
+                    put("after", context.after)
+                }
             }
             if (terms != null) {
                 require(terms.size <= 500)
@@ -391,6 +417,12 @@ fun dictationAudio(id: String, seq: Long, pcm: String) =
             put("seq", seq)
             put("pcm", pcm)
         },
+    )
+
+fun skipDictationCleanUp(id: String) =
+    SessionCall(
+        SessionMethods.dictationSkipCleanUp,
+        buildJsonObject { put("dictation", checkedId(id)) },
     )
 
 fun finishDictation(id: String) =

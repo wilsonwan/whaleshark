@@ -85,6 +85,7 @@ import {
   type Subagent,
   type WorktreeState,
   type TitleWriter,
+  type ShortTextWriter,
   planStepSchema,
   maxPlanSteps,
   promptSuggestionSchema,
@@ -417,6 +418,7 @@ export interface SessionsOptions {
   /** The name of a thread, by the id that an agent of the session gives for its project. */
   threadTitle?: (session: string, thread: string) => string | undefined;
   titleWriter?: () => TitleWriter | null | undefined;
+  shortWriter?: (field: "gitTextWriter" | "dictationWriter") => ShortTextWriter | null | undefined;
   titleInstructions?: (project: string) => string | undefined;
   containsToken?: (text: string) => boolean;
   writerChecks?: Pick<AgentChecks, "get">;
@@ -9126,8 +9128,8 @@ export class Sessions implements ToolSessions {
     this.#options.log(`A ${trigger} compaction of session ${sessionId} ended as ${status}`);
   }
 
-  dictationWriter(agent?: string, project?: string) {
-    return this.#writers.dictation(agent, project);
+  dictationWriter(agent?: string, project?: string, instructions?: string) {
+    return this.#writers.dictation(agent, project, instructions);
   }
 
   pullRequestWriter(session: string) {

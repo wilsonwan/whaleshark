@@ -137,6 +137,8 @@ interface Props {
   onPick?: (choice: AgentChoice) => void;
   onPickMode?: (mode: PermissionMode) => void;
   onUseSessionAgent?: () => void;
+  inheritLabel?: string;
+  writerLabel?: string;
   onUseApi?: () => void;
   apiSelected?: boolean;
   /** What shows was not picked, so picking it counts as a change. */
@@ -213,6 +215,8 @@ export function ComposerPicker({
   onPick,
   onPickMode,
   onUseSessionAgent,
+  inheritLabel = sessionAgentLabel,
+  writerLabel = "Written by",
   onUseApi,
   apiSelected,
   automatic = false,
@@ -269,7 +273,7 @@ export function ComposerPicker({
   const agentId = agent?.id;
   const choices = agentChoices(useFromSource((state) => state?.settings));
   const writer = !!onUseSessionAgent;
-  const pickerName = writer ? "Written by" : "Agent and model";
+  const pickerName = writer ? writerLabel : "Agent and model";
   const offered = writer ? list : offeredAgents(list, choices?.agentPreferences, agent?.id);
   const agents = pickerAgents(offered, agent?.id, writer);
   const current = model === null && !writer ? defaultModel(models) : findModel(models, model);
@@ -725,10 +729,10 @@ export function ComposerPicker({
                   <button
                     className={cx(rowButton, "flex-none!")}
                     disabled={disabled}
-                    aria-pressed={label === sessionAgentLabel}
+                    aria-pressed={label === inheritLabel}
                     onClick={onUseSessionAgent}
                   >
-                    {sessionAgentLabel}
+                    {inheritLabel}
                   </button>
                 ) : (
                   <button

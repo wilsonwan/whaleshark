@@ -27,6 +27,8 @@ interface Capture {
   started: (model: string) => void;
   text: (piece: number, text: string, revised: boolean) => void;
   preview: (committed: string, tentative: string, piece: number) => void;
+  cleaning?: (skip: () => void) => void;
+  replacement?: (text: string) => void;
   transcribing: () => void;
   missing: (message: string) => void;
   notice: (text?: string) => void;
@@ -61,9 +63,14 @@ export function dictationParams(
   target: { source: DictationSource; engine?: Params<"dictation.begin">["engine"] },
   project: string | null | undefined,
   agent: string | null | undefined,
+  context?: Params<"dictation.begin">["context"],
 ): Capture["params"] {
   const { source, engine } = target;
-  const params = { ...(agent && { agent }), ...(engine && { engine }) };
+  const params = {
+    ...(context && { finalCleanUp: true as const, context }),
+    ...(agent && { agent }),
+    ...(engine && { engine }),
+  };
   if (project && source !== home && engine)
     return readTerms(home.wordList(project)).then((terms) => ({
       ...params,
@@ -153,6 +160,7 @@ export function record(source: DictationSource, capture: Capture): Recording {
     else cancel(failure.message);
   }
 
+  let finalCleanUp = false;
   function onEvent(event: DictationEvent) {
     if (phase === "closed") return;
     if (remote?.dictation !== event.data.dictation) return;
@@ -166,11 +174,26 @@ export function record(source: DictationSource, capture: Capture): Recording {
         if (remote?.liveText)
           capture.preview(event.data.committed, event.data.tentative, event.data.piece);
         break;
+      case "dictation.cleaning":
+        if (!finalCleanUp) break;
+        capture.cleaning?.(() => {
+          if (phase === "closed") return;
+          void source.skipCleanUp?.(event.data.dictation);
+          end("finished");
+        });
+        break;
       case "dictation.text":
       case "dictation.revised":
+        if (finalCleanUp && event.name === "dictation.revised") break;
         capture.text(event.data.piece, event.data.text, event.name === "dictation.revised");
         break;
       case "dictation.ended":
+        if (
+          finalCleanUp &&
+          event.data.replacement &&
+          (event.data.reason === "finished" || event.data.reason === "limit")
+        )
+          capture.replacement?.(event.data.replacement);
         cleanUp = event.data.cleanUp?.failure ?? undefined;
         if (event.data.message !== null) end("error", event.data.message);
         else if (event.data.reason === "cancelled" && inFlight) {
@@ -265,6 +288,7 @@ export function record(source: DictationSource, capture: Capture): Recording {
       return;
     }
     const params = await capture.params;
+    finalCleanUp = params.finalCleanUp === true;
     if (capture.ready) {
       await capture.ready;
       mostHeld = samples + maxHeldSamples;

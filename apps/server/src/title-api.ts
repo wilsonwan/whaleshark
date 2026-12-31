@@ -165,11 +165,43 @@ export class TitleService {
     return {};
   }
 
-  async check(params: ParsedParams<"titleApi.check">, signal = AbortSignal.timeout(10000)) {
+  async check(
+    params: ParsedParams<"titleApi.check">,
+    signal = AbortSignal.timeout(10000),
+    send = request,
+  ) {
     const saved = this.#saved();
     const endpoint = params.endpoint ?? saved;
     if (!endpoint) throw failure(missing);
     const useSaved = params.key === undefined && matches(saved, endpoint);
+    if (params.model) {
+      const key = useSaved ? this.key : (params.key ?? undefined);
+      if (key && params.model.includes(key)) throw failure(malformed);
+      const anthropic = endpoint.kind === "anthropic";
+      const body = JSON.stringify({
+        model: params.model,
+        max_tokens: 16,
+        messages: [{ role: "user", content: "Reply with the single word Ready." }],
+      });
+      const result = await send(
+        endpoint,
+        key,
+        anthropic ? "/messages" : "/chat/completions",
+        signal,
+        body,
+      );
+      const answer = anthropic
+        ? message
+            .safeParse(result)
+            .data?.content.map((p) => p.text)
+            .join("")
+        : chat.safeParse(result).data?.choices[0]?.message.content;
+      const reply = z.object({ model: titleModelSchema }).safeParse(result);
+      if (!answer?.trim() || !reply.success) throw failure(malformed);
+      const respondingModel = reply.data.model;
+      if (key && (answer.includes(key) || respondingModel.includes(key))) throw failure(malformed);
+      return { models: [], respondingModel };
+    }
     const models: string[] = [];
     const cursors = new Set<string>();
     let path = "/models";
@@ -177,7 +209,7 @@ export class TitleService {
       if (useSaved && !matches(this.#saved(), endpoint))
         throw failure("The model API connection changed.");
       const key = useSaved ? this.#access.readKey("title-api") : (params.key ?? undefined);
-      const result = page.safeParse(await request(endpoint, key, path, signal));
+      const result = page.safeParse(await send(endpoint, key, path, signal));
       if (!result.success) throw failure(malformed);
       const { data, has_more, last_id } = result.data;
       for (const { id } of data) {
@@ -195,15 +227,17 @@ export class TitleService {
   }
 
   /** `added` is the person's choice for a title, all the instructions for a branch, or extra rules for Git. */
-  writer(operation: Operation, added: string) {
+  writer(operation: Operation, added: string, model?: string) {
     const saved = this.#saved();
     const instructions =
       operation === "title"
         ? titlePrompt(added)
-        : withAdded(
-            { branchName: "", pullRequestText: pullRequest, commitText, cleanUp }[operation],
-            added,
-          );
+        : operation === "cleanUp"
+          ? added || cleanUp
+          : withAdded(
+              { branchName: "", pullRequestText: pullRequest, commitText }[operation],
+              added,
+            );
     const system = baseInstructions + "\n" + instructions;
     return async (text: string, signal: AbortSignal) => {
       if (!saved || !matches(this.#saved(), saved)) throw failure(missing);
@@ -213,7 +247,7 @@ export class TitleService {
       const user = { role: "user", content: shortTextPrompt(text) };
       const anthropic = saved.kind === "anthropic";
       const body = JSON.stringify({
-        model: saved.model,
+        model: model ?? saved.model,
         ...(anthropic
           ? { system, messages: [user], max_tokens: anthropicLimits[operation] }
           : { messages: [{ role: "system", content: system }, user] }),

@@ -63,6 +63,8 @@ const privateNames = [
   "onlyModels",
   "agentDetails",
   "titleWriter",
+  "gitTextWriter",
+  "dictationWriter",
   "titleInstructions",
   "titleApi",
 ];
@@ -306,6 +308,8 @@ test.each(["default", "widened"])(
     );
     const values: Record<string, unknown> = {
       ...defaultSettings,
+      gitTextWriter: null,
+      dictationWriter: null,
       titleApi: { kind: "openai", address: "https://example.org", model: "example" },
       priceOverrides: [],
       displayName: "",
@@ -332,6 +336,8 @@ test.each(["default", "widened"])(
         refusal(
           [
             "titleApi",
+            "gitTextWriter",
+            "dictationWriter",
             "titleInstructions",
             "projectsFolder",
             "keepRecord",

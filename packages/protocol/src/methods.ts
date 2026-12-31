@@ -626,9 +626,13 @@ export const methods = {
   "titleApi.check": {
     params: z.strictObject({
       endpoint: titleEndpointSchema.optional(),
+      model: titleModelSchema.optional(),
       key: cloudKeySchema.nullable().optional(),
     }),
-    result: z.object({ models: z.array(titleModelSchema) }),
+    result: z.object({
+      models: z.array(titleModelSchema),
+      respondingModel: titleModelSchema.optional(),
+    }),
   },
   "dictation.setKey": { params: dictationSetKeyParamsSchema, result: z.object({}) },
   "dictation.removeKey": { params: dictationRemoveKeyParamsSchema, result: z.object({}) },
@@ -664,6 +668,10 @@ export const methods = {
   "dictation.audio": {
     params: dictationAudioParamsSchema,
     result: dictationAudioResultSchema,
+  },
+  "dictation.skipCleanUp": {
+    params: dictationFinishParamsSchema,
+    result: dictationFinishResultSchema,
   },
   /** Takes no more audio. The last text and `dictation.ended` follow as events. */
   "dictation.finish": {
@@ -795,6 +803,7 @@ export const events = {
   ...readAloudEvents,
   /** The text of one piece of a dictation, sent to the connection that began it, in piece order. */
   "dictation.text": { data: dictationTextSchema },
+  "dictation.cleaning": { data: dictationFinishParamsSchema },
   "dictation.revised": { data: dictationTextSchema },
   /** Live text of the piece being recorded. It is never inserted, and the piece's text replaces it. */
   "dictation.preview": { data: dictationPreviewSchema },

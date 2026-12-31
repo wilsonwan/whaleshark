@@ -158,7 +158,7 @@ export function createMockDictationSource({
   ticker,
   engines = true,
   recommended,
-  initial = sampleDictation(),
+  initial = { ...sampleDictation(), cleanUpInstructions: "", correctionPhrase: "" },
   pieces = ["Check the connection", "and try again."],
   microphone = {
     inputs: async () => [],
@@ -372,6 +372,14 @@ export function createMockDictationSource({
         });
       }),
     audio: () => act(() => ok(undefined)),
+    skipCleanUp: (id) =>
+      act(() => {
+        emit({
+          name: "dictation.ended",
+          data: { dictation: id, reason: "finished", message: null },
+        });
+        return ok(undefined);
+      }),
     finish: (id) =>
       act(() => {
         if (recording?.id === id) recording.finishing = true;
@@ -399,6 +407,12 @@ export function createMockDictationSource({
         if (change.model !== undefined && !find(change.model)) return noModel(change.model);
         machine = {
           ...machine,
+          ...(change.cleanUpInstructions !== undefined && {
+            cleanUpInstructions: change.cleanUpInstructions,
+          }),
+          ...(change.correctionPhrase !== undefined && {
+            correctionPhrase: change.correctionPhrase,
+          }),
           ...(change.cleanUp === undefined ? {} : { cleanUp: change.cleanUp }),
           ...(change.model === undefined ? {} : { model: change.model }),
           ...(change.device === undefined ? {} : { device: change.device }),

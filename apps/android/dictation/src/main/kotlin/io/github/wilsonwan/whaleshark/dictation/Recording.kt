@@ -59,6 +59,7 @@ class Recording(
     private val closed: (String?, String?, DictationEvent.Ended?) -> Unit,
     private val cancelling: (String) -> Unit = {},
     private val engine: String? = null,
+    private val context: DictationContext? = null,
 ) {
     private val backlog = Backlog()
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -108,7 +109,7 @@ class Recording(
         scope.launch {
             val terms = projectTerms()
             if (done) return@launch
-            when (val reply = calls.begin(connection, project, agent, engine, terms)) {
+            when (val reply = calls.begin(connection, project, agent, engine, terms, context)) {
                 is Failure -> end(reply.message, reply.code)
                 is Success -> {
                     val started = reply.value
@@ -202,6 +203,13 @@ class Recording(
     private fun cancelId(current: String) {
         cancelling(current)
         scope.launch { calls.cancel(connection, current) }
+    }
+
+    fun skipCleanUp() {
+        val current = id ?: return
+        if (done || context == null || "dictation-corrections" !in connection.features) return
+        scope.launch { calls.skipCleanUp(connection, current) }
+        end(null, ended = DictationEvent.Ended(current, "finished", null, null))
     }
 
     fun cancel(message: String? = null) {

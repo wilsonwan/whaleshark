@@ -130,6 +130,61 @@ class ComposerDictationTest {
     }
 
     @Test
+    fun finalCleanUpOnlyTouchesIntactSpeechAndSkipPreservesOneSend() = runTest {
+        for (action in listOf("skip", "cancel", "edit", "finish", "stop")) {
+            with(Rig(this)) {
+                fake.features = fake.features + "dictation-corrections"
+                fake.dictation.state = fake.dictation.state.changed { put("cleanUp", true) }
+                open()
+                owner.input.change(TextFieldValue("Buy", TextRange(3)))
+                press()
+                val begin = fake.params("dictation.begin").single()
+                assertEquals(JsonPrimitive(true), begin["finalCleanUp"])
+                assertEquals(JsonPrimitive("Buy"), begin.getValue("context").jsonObject["before"])
+                fake.piece("four")
+                fake.piece("no six", 1)
+                run()
+                if (action == "stop") press() else finishAndSend()
+                assertFalse(active.cleaning)
+                fake.speech("cleaning") {}
+                run()
+                assertTrue(active.cleaning)
+                when (action) {
+                    "skip",
+                    "stop" -> active.skipCleanUp()
+                    "cancel" -> controller.cancel(owner)
+                    "edit" -> owner.input.change(TextFieldValue("Buy five", TextRange(8)))
+                }
+                run()
+                if (action == "skip") assertEquals(listOf("Buy four no six"), sentTexts())
+                fake.speech("ended") {
+                    put("reason", "finished")
+                    put("message", JsonNull)
+                    put("replacement", "six.")
+                }
+                run()
+                when (action) {
+                    "cancel" -> {
+                        assertEquals("Buy", owner.draft.text)
+                        assertTrue(sent.isEmpty())
+                    }
+                    "stop" -> {
+                        assertEquals("Buy four no six", owner.draft.text)
+                        assertTrue(sent.isEmpty())
+                    }
+                    "skip" -> {
+                        assertEquals(1, fake.params("dictation.skipCleanUp").size)
+                        assertEquals(listOf("Buy four no six"), sentTexts())
+                    }
+                    "edit" -> assertEquals(listOf("Buy five"), sentTexts())
+                    else -> assertEquals(listOf("Buy six."), sentTexts())
+                }
+                machine.cancel()
+            }
+        }
+    }
+
+    @Test
     fun aMissingKeyComputerStopsBeforeListening() = runTest {
         with(Rig(this)) {
             open()

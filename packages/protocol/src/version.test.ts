@@ -23,6 +23,8 @@ describe("compatibility", () => {
       "project-icons",
       "favicons",
       "dictation-engines",
+      "dictation-corrections",
+      "short-text-writers",
       "checked-word-edits",
       "voice-replies",
       "question-field-start",

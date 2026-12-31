@@ -2007,8 +2007,16 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       (!change.titleApi ||
         change.titleApi.kind !== state.settings.titleApi?.kind ||
         change.titleApi.address !== state.settings.titleApi.address)
-    )
+    ) {
       titleKeySet = false;
+      if (state.settings.titleApi) {
+        if (state.settings.titleWriter === "api") Object.assign(change, { titleWriter: null });
+        for (const field of ["dictationWriter", "gitTextWriter"] as const) {
+          const writer = state.settings[field];
+          if (writer && "api" in writer) Object.assign(change, { [field]: null });
+        }
+      }
+    }
     const before = state.settings.onlyHere;
     const names = Object.keys(change).filter(isFollowedSetting);
     const own = before?.filter((name) => scope !== "everywhere" || !names.some((n) => n === name));
@@ -2555,7 +2563,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           !!state.settings?.titleApi && (state.settings.titleApi.kind === "openai" || titleKeySet),
       },
     }),
-    checkTitleApi: async ({ endpoint, key }) => {
+    checkTitleApi: async ({ endpoint, key, model }) => {
       const saved = state.settings?.titleApi;
       const api = endpoint ?? saved;
       if (!api) return failed("Set a model API connection first.");
@@ -2565,7 +2573,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         api.address === saved.address &&
         titleKeySet;
       if (api.kind === "anthropic" && !key && !stored) return failed("Anthropic needs a key.");
-      return ok({ models: ["sample-small", "sample-large"] });
+      return ok(
+        model
+          ? { models: [], respondingModel: model }
+          : { models: ["sample-small", "sample-large"] },
+      );
     },
     setTitleKey: ({ kind, address }) => {
       const saved = state.settings?.titleApi;

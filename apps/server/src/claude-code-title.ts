@@ -85,7 +85,7 @@ export function claudeCodeCleanUp(
   request: TitleOptions,
   clock?: SessionClock,
 ) {
-  return shortText(program, request, cleanUpInstructions, clock);
+  return shortText(program, request, request.instructions ?? cleanUpInstructions, clock);
 }
 
 export function claudeCodePullRequest(

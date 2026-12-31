@@ -164,9 +164,17 @@ not what they are called. The receiver also sees the internet address the comput
   **Written by**. The writer receives your [title instructions](working-in-a-session.md#choose-how-sessions-are-named)
   separately from the messages it uses to name a session. The instructions stay out of the
   conversation. If you add or remove a key for **Model by API key**, the other apps connected
-  to that computer show whether the key is set.
+  to that computer show whether the key is set. The key stays on the computer. **Test** sends a
+  fixed sample to the selected model. The **Git writing model** can receive changes and context
+  for commits, pull requests and branch names. You can choose it separately from **Written by**.
 - **Dictation**, if you choose **A cloud service**, sends your recordings to the company you choose.
   The computer you choose holds the key and sends them.
+- **Clean-up by model** starts off. When enabled, the writer shown in **Dictation** receives
+  dictated text and up to 250 characters of your draft on either side of the insertion. It never
+  receives audio for clean-up. It may charge for usage. Your instructions and correction phrase
+  are saved on the computer doing the transcription and included in its request. **Skip** stops
+  waiting and cannot take back text already sent. Older versions send individual pieces without
+  nearby draft text.
 - **Read aloud**, if you choose **A cloud service**, sends the text of the answers you listen to, also
   in a voice conversation, to the company you choose. It may charge you for that. The computer you
   choose holds the key and sends the text.

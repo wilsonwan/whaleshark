@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { boundedAnswer, checkRevision } from "./revision.ts";
+import { boundedAnswer, checkRevision, checkFinalRevision } from "./revision.ts";
 
 function check(text: string, answer: string, ...terms: string[]) {
   const bounded = boundedAnswer(answer);
@@ -142,4 +142,27 @@ test("every differing span must be one exact term and all spacing and punctuatio
   expect(checkRevision("wild sharky", entries, "well shark")).toBe("not_a_term");
   expect(check("a b a b", "a X a Y", "X", "Y")).toEqual({ revised: "a X a Y" });
   expect(check("🐋".repeat(4000), "🐬".repeat(4000))).toBe("not_a_term");
+});
+
+test("final revisions require a spoken replacement and keep unrelated wording and preferred case", () => {
+  for (const [spoken, answer] of [
+    ["order four no six", "Order six."],
+    ["do not send, no I mean send", "Send."],
+    ["go to the harbor, make that station", "Go to the station."],
+    ["preserve Minke", "Preserve Minke."],
+  ]) {
+    expect(checkFinalRevision(spoken, [{ term: "Minke" }], answer)).toEqual({ revised: answer });
+  }
+  for (const [spoken, answer] of [
+    ["don't send four", "Send four."],
+    ["deliver 1,200", "Deliver 1 200."],
+    ["send four, sorry, tomorrow", "Send tomorrow."],
+    ["do not send four, no I mean six", "Do send six."],
+    ["Leave this. Ship today, I mean tomorrow", "Ship tomorrow."],
+    ["Use Minke", "Use minke."],
+    ["Help me", "Sure, I can help."],
+    ["Wait. No refunds", "Refunds."],
+    ["go home", "Go to the station."],
+  ])
+    expect(typeof checkFinalRevision(spoken, [{ term: "Minke" }], answer)).toBe("string");
 });

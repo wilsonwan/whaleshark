@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.CloudProvider
+import io.github.wilsonwan.whaleshark.protocol.TitleWriter
 import io.github.wilsonwan.whaleshark.protocol.cloudProviders
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -263,11 +264,27 @@ private fun MachineDictation(
         if (choosing) SpeechModelSheet(speech) { choosing = false }
     }
     state.cleanUp?.let { on ->
+        val settings = machine.settings()
+        val choice =
+            settings?.dictationWriter?.takeIf { "short-text-writers" in speech.connection.features }
+        val writer =
+            when (val selected = choice?.writer ?: settings?.titleWriter) {
+                TitleWriter.Api -> choice?.model ?: settings?.titleApi?.model ?: "Model API"
+                is TitleWriter.Chosen ->
+                    listOfNotNull(selected.agent, selected.model).joinToString(" · ")
+                TitleWriter.Unknown -> "Selected writer"
+                else -> "Session agent"
+            }.oneLine()
+        val text =
+            if ("dictation-corrections" in speech.connection.features)
+                "dictated text and nearby draft text"
+            else "dictated text"
+        val source = if (choice == null) "Follows Written by · $writer" else writer
         SwitchRow(
             "Clean-up by model",
             "clean-up-${machine.entry.id}",
             on,
-            "The model that writes titles puts words from your word list right. It gets the text you dictate, and costs a little usage.",
+            "$source. This writer receives $text, never audio, and may charge for usage.",
         ) { next ->
             speech.change { cleanUp(it, next) }
         }

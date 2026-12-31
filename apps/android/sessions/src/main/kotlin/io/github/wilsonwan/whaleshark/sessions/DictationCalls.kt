@@ -34,11 +34,13 @@ internal constructor(private val client: SessionClient, private val worker: Coro
         agent: String?,
         engine: String? = null,
         terms: List<DictationTerm>? = null,
+        context: DictationContext? = null,
     ) =
         on(source) {
+            val nearby = context?.takeIf { "dictation-corrections" in source.features }
             if ("dictation-engines" in source.features)
-                beginDictation(project, agent, engine, terms)
-            else beginDictation(project, agent)
+                beginDictation(project, agent, engine, terms, nearby)
+            else beginDictation(project, agent, context = nearby)
         }
 
     /** The model to offer a person who speaks [languages], the most used first. */
@@ -67,6 +69,8 @@ internal constructor(private val client: SessionClient, private val worker: Coro
             bytes.asShortBuffer().put(samples)
             dictationAudio(id, seq, Base64.getEncoder().encodeToString(bytes.array()))
         }
+
+    suspend fun skipCleanUp(source: Connected, id: String) = on(source) { skipDictationCleanUp(id) }
 
     suspend fun finish(source: Connected, id: String) = on(source) { finishDictation(id) }
 
