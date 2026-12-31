@@ -94,6 +94,20 @@ describe("Windows program lookup", () => {
     expect(isFile.mock.calls).toEqual([[file]]);
   });
 
+  test.each(["python3.11", path + "\\python3.11"])("tries PATHEXT after the dot in %s", (name) => {
+    const stem = path + "\\python3.11";
+    const { system } = windows([stem, stem + ".exe", stem + ".cmd"]);
+    expect(system.find(name, env, "agent")).toBe(stem + ".EXE");
+    expect(system.find(name, { ...env, PATHEXT: ".CMD;.EXE" }, "agent")).toBe(stem + ".CMD");
+  });
+
+  test.each(["agent", "terminal"] as const)("unquotes absolute PATH entries for %s", (search) => {
+    const { system } = windows([file]);
+    const source = { PATH: '".";"relative";"' + path + '";"D:\\Tools"' };
+    expect(system.folders(source, search)).toEqual([path, "D:\\Tools"]);
+    expect(system.find("tool", source, search)).toBe(path + "\\tool.CMD");
+  });
+
   test.each([".", ".."])("does not turn %s into a program next to a PATH folder", (name) => {
     const { system, isFile } = windows();
     expect(system.find(name, env, "agent")).toBeUndefined();
@@ -133,6 +147,15 @@ const branches = [
   ")",
 ].join("\n");
 
+const nodePathPrefix = [
+  "@setlocal",
+  "@if not defined NODE_PATH (",
+  ' @set "NODE_PATH=C:\\lib"',
+  ") else (",
+  ' @set "NODE_PATH=C:\\lib;%NODE_PATH%"',
+  ")",
+].join("\n");
+
 describe("direct Windows starts", () => {
   const args = ['"quoted"', "%NAME%", "two words", "", "a\nb"];
 
@@ -141,20 +164,42 @@ describe("direct Windows starts", () => {
     expect(windows([command]).system.start(command, args, env)).toEqual({
       command,
       args,
-      options: { windowsHide: true },
+      options: { windowsHide: true, detached: false },
     });
   });
 
   test.each([
     [assigned, path + "\\pkg\\main.js"],
     [branches, "C:\\pkg\\app.cjs"],
+    [branches.replace("@set PATHEXT", "@SETLOCAL\n  @SET PATHEXT"), "C:\\pkg\\app.cjs"],
     ['@node "%~dp0pkg\\main.js" %*', path + "\\pkg\\main.js"],
   ])("looks for Node on PATH for launcher %#", (source, target) => {
     const { system } = windows([file, node], source);
     expect(system.start(file, args, env)).toEqual({
       command: node,
       args: [target, ...args],
-      options: { windowsHide: true },
+      options: { windowsHide: true, detached: false },
+    });
+  });
+
+  test.each<[string, string[], string]>([
+    [
+      assigned.replace('"%_prog%"', '"%_prog%" --no-warnings'),
+      ["--no-warnings"],
+      path + "\\pkg\\main.js",
+    ],
+    [
+      branches.replaceAll(' "%~dp0\\..', ' --no-warnings --stack-size=800 "%~dp0\\..'),
+      ["--no-warnings", "--stack-size=800"],
+      "C:\\pkg\\app.cjs",
+    ],
+    ['@node --trace-warnings "%~dp0pkg\\app.js" %*', ["--trace-warnings"], path + "\\pkg\\app.js"],
+  ])("passes plain Node flags before the script for form %#", (source, flags, target) => {
+    const { system } = windows([file, node], source);
+    expect(system.start(file, args, env)).toEqual({
+      command: node,
+      args: [...flags, target, ...args],
+      options: { windowsHide: true, detached: false },
     });
   });
 
@@ -167,15 +212,7 @@ describe("direct Windows starts", () => {
   test.each([undefined, "D:\\more"])(
     "preserves a launcher's NODE_PATH prefix with prior value %s",
     (prior) => {
-      const source = [
-        "@setlocal",
-        "@if not defined NODE_PATH (",
-        ' @set "NODE_PATH=C:\\lib"',
-        ") else (",
-        ' @set "NODE_PATH=C:\\lib;%NODE_PATH%"',
-        ")",
-        branches,
-      ].join("\n");
+      const source = nodePathPrefix + "\n" + branches;
       const { system } = windows([file, node], source);
       const child = system.start(file, args, prior ? { ...env, Node_Path: prior } : env);
       expect(child.options.env).toEqual({
@@ -193,14 +230,41 @@ describe("direct Windows starts", () => {
       expect(system.start(file, args, env)).toEqual({
         command,
         args,
-        options: { windowsHide: true },
+        options: { windowsHide: true, detached: false },
       });
     },
   );
 
-  test("never leaves a missing Node to the child process search path", () => {
-    expect(() => windows([file], assigned).system.start(file, [], env)).toThrow(/Node executable/);
+  test.each([
+    [nodePathPrefix, "C:\\lib;D:\\prior"],
+    ['@SET "NODE_PATH=C:\\lib"', "C:\\lib"],
+  ])("applies NODE_PATH for a native launcher %#", (prefix, expected) => {
+    const command = path + "\\pkg\\tool.exe";
+    const { system } = windows([file, command], prefix + '\n@"%~dp0\\pkg\\tool.exe" %*');
+    expect(system.start(file, args, { ...env, Node_Path: "D:\\prior" })).toEqual({
+      command,
+      args,
+      options: { windowsHide: true, detached: false, env: { ...env, NODE_PATH: expected } },
+    });
   });
+
+  test("looks past node.cmd for a later node.exe", () => {
+    const { system } = windows([file, path + "\\node.cmd", node], assigned);
+    const child = system.start(file, args, env);
+    expect(child.command.toLowerCase()).toBe(node.toLowerCase());
+    expect(child.args).toEqual([path + "\\pkg\\main.js", ...args]);
+  });
+
+  test.each([{ files: [] }, { files: [path + "\\node.cmd"] }])(
+    "starts the original launcher when Node is unavailable %#",
+    ({ files }) => {
+      const { system } = windows([file, ...files], nodePathPrefix + "\n" + branches);
+      const child = system.start(file, ["hello"], env);
+      expect(child.command).toBe("C:\\Windows\\System32\\cmd.exe");
+      expect(child.args).toEqual(["/d", "/s", "/c", '""' + file + '" "hello""']);
+      expect(child.options.env).toEqual({ ...env, NoDefaultCurrentDirectoryInExePath: "1" });
+    },
+  );
 
   test("requires a supported file type even if PATHEXT lists others", () => {
     const { system } = windows([path + "\\tool.OTHER"]);
@@ -210,10 +274,55 @@ describe("direct Windows starts", () => {
   });
 });
 
+function runtimeWords(line: string) {
+  const words: string[] = [];
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === " " || line[i] === "\t") {
+      i++;
+      continue;
+    }
+    let quoted = false;
+    let word = "";
+    while (i < line.length) {
+      if (!quoted && (line[i] === " " || line[i] === "\t")) break;
+      const start = i;
+      while (line[i] === "\\") i++;
+      const count = i - start;
+      if (line[i] === '"') {
+        word += "\\".repeat(Math.floor(count / 2));
+        if (count % 2) word += '"';
+        else quoted = !quoted;
+        i++;
+      } else {
+        word += line.slice(start, i);
+        if (count === 0) word += line[i++];
+      }
+    }
+    words.push(word);
+  }
+  return words;
+}
+
 describe("ordinary Windows batch files", () => {
+  test.each([
+    { args: ["--dir", "C:\\proj\\", "hello --yolo x"] },
+    { args: ["C:\\my folder\\\\", "other\\folder", ""] },
+    { args: ["", "\\", "\\\\", "\\\\\\", "", "two words", ""] },
+    { args: ["a\\\\b\\ c", "\t", "&|<>^()", "C:\\last\\"] },
+  ])("the C runtime reads the forwarded arguments unchanged for case %#", ({ args }) => {
+    const { system } = windows([file]);
+    const line = system.start(file, args, env).args[3];
+    expect(runtimeWords(line.slice(1, -1))).toEqual([file, ...args]);
+  });
+
   test.each([
     "echo custom\n" + assigned,
     branches.replace("app.cjs", "different.js"),
+    branches.replace('node "', 'node --no-warnings "'),
+    assigned.replace('"%_prog%"', '"%_prog%" --opt=%NAME%'),
+    assigned.replace('"%_prog%"', '"%_prog%" --test & echo'),
+    '@set "NODE_PATH=%other%"\n@"%~dp0\\pkg\\tool.exe" %*',
     branches + "\necho done",
     '@node "%~dp0\\%NAME%.js" %*',
     '@node "%~dp0\\app.js" %1',
@@ -229,9 +338,24 @@ describe("ordinary Windows batch files", () => {
     const args = ["two words", "&|<>^()", "folder\\", ""];
     expect(system.start(batch, args, { cOmSpEc: "D:\\Sys\\CMD.EXE" })).toEqual({
       command: "D:\\Sys\\CMD.EXE",
-      args: ["/d", "/s", "/c", '""' + batch + '" "two words" "&|<>^()" "folder\\" """'],
-      options: { windowsHide: true, windowsVerbatimArguments: true },
+      args: ["/d", "/s", "/c", '""' + batch + '" "two words" "&|<>^()" "folder\\\\" """'],
+      options: {
+        windowsHide: true,
+        detached: false,
+        windowsVerbatimArguments: true,
+        env: { cOmSpEc: "D:\\Sys\\CMD.EXE", NoDefaultCurrentDirectoryInExePath: "1" },
+      },
     });
+  });
+
+  test("sets PATH-only lookup once for cmd and leaves the source environment alone", () => {
+    const { system } = windows([file]);
+    const source = { ...env, NODEFAULTCURRENTDIRECTORYINEXEPATH: "0" };
+    expect(system.start(file, [], source).options.env).toEqual({
+      ...env,
+      NoDefaultCurrentDirectoryInExePath: "1",
+    });
+    expect(source.NODEFAULTCURRENTDIRECTORYINEXEPATH).toBe("0");
   });
 
   test.each(['a"b', "%NAME%", "100%", "!NAME!", "a\r", "a\nb", "a\0b"])(

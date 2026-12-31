@@ -17,6 +17,7 @@ interface ProgramStart {
   command: string;
   args: readonly string[];
   options: {
+    detached?: boolean;
     windowsHide?: boolean;
     windowsVerbatimArguments?: boolean;
     argv0?: string;
@@ -59,7 +60,11 @@ export class Programs {
 
   folders(env: Environment, search: Search = "agent") {
     const path = this.variable(env, "PATH") ?? "";
-    if (this.windows) return path.split(";").filter(absolute);
+    if (this.windows)
+      return path
+        .split(";")
+        .map((folder) => folder.replace(/^"([^"]+)"$/, "$1"))
+        .filter(absolute);
     return path
       .split(":")
       .filter((folder) => (search === "agent" ? posix.isAbsolute(folder) : folder !== ""));
@@ -97,10 +102,8 @@ export class Programs {
 
   #windowsFile(path: string, suffixes: string[]) {
     const ext = win32.extname(path).toUpperCase();
-    if (ext) {
-      return suffixes.some((suffix) => suffix.toUpperCase() === ext) && this.#files.isFile(path)
-        ? path
-        : undefined;
+    if (suffixes.some((suffix) => suffix.toUpperCase() === ext)) {
+      return this.#files.isFile(path) ? path : undefined;
     }
     for (const suffix of suffixes) {
       if (this.#files.isFile(path + suffix)) return path + suffix;
@@ -116,31 +119,45 @@ export class Programs {
     if (!this.windows) return { command: name, args, options: {} };
     const command = this.find(name, env, "agent");
     if (!command) throw new Error("Cannot start the agent because its program was not found.");
-    const options: ProgramStart["options"] = { windowsHide: true };
+    const options: ProgramStart["options"] = { windowsHide: true, detached: false };
     if (/\.(exe|com)$/i.test(command)) return { command, args, options };
     if (!/\.(cmd|bat)$/i.test(command))
       throw new Error("Cannot start this type of Windows program.");
-    const launcher = parseLauncher(this.#files.readLauncher(command));
-    if (launcher) {
-      const target = win32.join(win32.dirname(command), launcher.target);
-      if (launcher.kind === "exe") return { command: target, args, options };
-      const local = win32.join(win32.dirname(command), "node.exe");
-      const node =
-        launcher.local && this.#files.isFile(local) ? local : this.find("node", env, "agent");
-      if (!node || !/\.(exe|com)$/i.test(node)) {
-        throw new Error("Cannot start the agent because its Node executable was not found.");
-      }
-      if (launcher.nodePath) {
-        const existing = this.variable(env, "NODE_PATH");
-        const suffix = existing ? ";" + existing : "";
-        options.env = this.environment(env, { NODE_PATH: launcher.nodePath + suffix });
-      }
-      return { command: node, args: [target, ...args], options };
+    const launcher = parseLauncher(
+      this.#files.readLauncher(command),
+      this.variable(env, "NODE_PATH"),
+    );
+    if (!launcher) return this.#batch(command, args, env);
+    const folder = win32.dirname(command);
+    const target = win32.join(folder, launcher.target);
+    if (launcher.nodePath !== undefined) {
+      options.env = this.environment(env, { NODE_PATH: launcher.nodePath });
     }
-    return this.#batch(command, args, env);
+    if (launcher.kind === "exe") return { command: target, args, options };
+    const node = this.#node(env, launcher.local ? folder : undefined);
+    if (!node) return this.#batch(command, args, env);
+    return { command: node, args: [...launcher.flags, target, ...args], options };
   }
 
-  #batch(command: string, args: readonly string[], env: Environment): ProgramStart {
+  #node(env: Environment, folder: string | undefined) {
+    if (folder) {
+      const local = win32.join(folder, "node.exe");
+      if (this.#files.isFile(local)) return local;
+    }
+    const first = this.find("node", env, "agent");
+    if (first && /\.(exe|com)$/i.test(first)) return first;
+    for (const directory of this.folders(env)) {
+      const candidate = win32.join(directory, "node.exe");
+      if (this.#files.isFile(candidate)) return candidate;
+    }
+    return undefined;
+  }
+
+  #batch(
+    command: string,
+    args: readonly string[],
+    env: Readonly<Record<string, string>>,
+  ): ProgramStart {
     const line = [command, ...args].map(batchWord).join(" ");
     const root = this.variable(env, "SystemRoot");
     const interpreter = this.variable(env, "ComSpec");
@@ -164,21 +181,25 @@ export class Programs {
       command: cmd,
       args: words,
       options: {
+        detached: false,
         windowsHide: true,
         windowsVerbatimArguments: true,
+        env: this.environment(env, { NoDefaultCurrentDirectoryInExePath: "1" }),
         ...(argv0 !== cmd && { argv0 }),
       },
     };
   }
 }
 
-// With /s /c, cmd removes the outer pair of quotes. Inside each quoted word a backslash
-// is literal, but percent and delayed expansion can still substitute variables.
+// With /s /c, cmd removes the outer quotes. When a batch file forwards %*, the C runtime
+// treats pairs of backslashes before a closing quote as single backslashes.
 function batchWord(word: string) {
   if (/[\r\n"%!]/.test(word) || word.includes("\0")) {
     throw new Error("Cannot pass a line break, NUL, double quote, % or ! to a Windows batch file.");
   }
-  return '"' + word + '"';
+  let end = word.length;
+  while (word[end - 1] === "\\") end--;
+  return '"' + word + word.slice(end) + '"';
 }
 
 export const programs = new Programs(process.platform === "win32", {
@@ -200,10 +221,22 @@ export const programs = new Programs(process.platform === "win32", {
 });
 
 type Launcher =
-  | { kind: "exe"; target: string }
-  | { kind: "node"; target: string; local: boolean; nodePath?: string };
+  | { kind: "exe"; target: string; nodePath?: string }
+  | { kind: "node"; target: string; local: boolean; flags: string[]; nodePath?: string };
 
-function parseLauncher(source: string | undefined): Launcher | undefined {
+function nodeCall(line: string | undefined) {
+  if (!line) return;
+  const call = /^(?:"([^"]+)"|(node))\s([^"]*)"([^"]+)"\s+%\*$/i.exec(line);
+  if (!call || (call[3] && !/\s$/.test(call[3]))) return;
+  const flags = call[3].trim().split(/\s+/).filter(Boolean);
+  if (!flags.every((flag) => /^--?[\w-]+(?:=[\w./:+,-]+)?$/.test(flag))) return;
+  return { program: call[1] ?? call[2], flags, script: call[4] };
+}
+
+function parseLauncher(
+  source: string | undefined,
+  prior: string | undefined,
+): Launcher | undefined {
   if (!source || source.includes("\0") || source.includes("\ufffd")) return;
   const lines = source
     .split(/\r?\n/)
@@ -239,6 +272,10 @@ function parseLauncher(source: string | undefined): Launcher | undefined {
       !take(/^\)$/)
     )
       return;
+    if (prior) nodePath += ";" + prior;
+  } else {
+    const literal = take(/^set\s+"node_path=([^"%!]+)"$/i);
+    if (literal) nodePath = literal[1];
   }
   const prefix = subroutine ? "%dp0%" : "%~dp0";
   function relative(path: string) {
@@ -249,31 +286,45 @@ function parseLauncher(source: string | undefined): Launcher | undefined {
   }
   const condition = take(/^if\s+exist\s+"([^"]+)"\s*\($/i);
   if (!condition) {
-    if (lines.length !== 1 || nodePath) return;
-    const call = take(/^(?:(node|"node")\s+)?"([^"]+)"\s+%\*$/i);
-    if (!call) return;
-    const target = relative(call[2]);
-    if (!target) return;
-    if (call[1]) return { kind: "node", target, local: false };
-    if (/\.exe$/i.test(target)) return { kind: "exe", target };
+    if (lines.length !== 1) return;
+    const native = take(/^"([^"]+\.exe)"\s+%\*$/i);
+    if (native) {
+      const target = relative(native[1]);
+      return target ? { kind: "exe", target, nodePath } : undefined;
+    }
+    const call = nodeCall(lines[0]);
+    if (call?.program.toLowerCase() !== "node") return;
+    const target = relative(call.script);
+    if (target) return { kind: "node", target, local: false, flags: call.flags, nodePath };
     return;
   }
   if (relative(condition[1])?.toLowerCase() !== "node.exe") return;
   const assign = take(/^set\s+"_prog=([^"]+)"$/i);
-  const invoke = assign ? undefined : take(/^"([^"]+)"\s+"([^"]+)"\s+%\*$/);
-  if ((assign ?? invoke)?.[1] !== condition[1] || !take(/^\)\s*else\s*\($/i)) return;
+  const invoke = assign ? undefined : nodeCall(lines.shift());
+  if ((assign?.[1] ?? invoke?.program) !== condition[1] || !take(/^\)\s*else\s*\($/i)) return;
   if (assign && !take(/^set\s+"_prog=node"$/i)) return;
+  if (invoke) take(/^setlocal$/i);
   take(/^set\s+pathext=%pathext:;\.js;=;%$/i);
-  let script: string | undefined;
+  let call;
   if (assign) {
     if (!take(/^\)$/)) return;
-    script = take(
-      /^(?:endlocal\s*&\s*goto #_undefined_# 2>nul \|\| title %comspec% & )?"%_prog%"\s+"([^"]+)"\s+%\*$/i,
-    )?.[1];
+    const line = lines
+      .shift()
+      ?.replace(/^endlocal\s*&\s*goto #_undefined_# 2>nul \|\| title %comspec% & /i, "");
+    call = nodeCall(line);
+    if (call?.program.toLowerCase() !== "%_prog%") return;
   } else {
-    script = take(/^(?:node|"node")\s+"([^"]+)"\s+%\*$/i)?.[1];
-    if (script !== invoke?.[2] || !take(/^\)$/)) return;
+    call = nodeCall(lines.shift());
+    if (
+      call?.program.toLowerCase() !== "node" ||
+      !invoke ||
+      call.script !== invoke.script ||
+      call.flags.join(" ") !== invoke.flags.join(" ") ||
+      !take(/^\)$/)
+    )
+      return;
   }
-  const target = script && relative(script);
-  if (target && lines.length === 0) return { kind: "node", target, local: true, nodePath };
+  const target = relative(call.script);
+  if (target && lines.length === 0)
+    return { kind: "node", target, local: true, flags: call.flags, nodePath };
 }

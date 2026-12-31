@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { basename } from "node:path";
@@ -76,10 +76,9 @@ export function checkFolder(folder: string): void {
 }
 
 /**
- * Starts an agent's process the way the server runs every agent: in the
- * session's folder, in a process group of its own, with the environment it is given and pipes for
- * its input and output. What it writes to stderr goes to the raw log. It rejects with a message
- * for people when the process cannot be started.
+ * Starts an agent in the session's folder with the supplied environment and pipes for
+ * its input and output. On Unix it has its own process group. Standard error goes to the raw log.
+ * It rejects with a message for people when the process cannot be started.
  */
 export async function startAgentProcess(options: AgentProcessOptions): Promise<AgentProcess> {
   checkFolder(options.folder);
@@ -93,11 +92,19 @@ export async function startAgentProcess(options: AgentProcessOptions): Promise<A
  * does. An invalid Windows command throws before spawn. A spawn failure rejects `started`
  * without calling `onExit`.
  */
-export function spawnAgentProcess(options: AgentProcessOptions): AgentProcess {
+export function spawnAgentProcess(
+  options: AgentProcessOptions,
+  system = programs,
+  startChild: (
+    command: string,
+    args: readonly string[],
+    options: SpawnOptions,
+  ) => ChildProcess = spawn,
+): AgentProcess {
   const mark = randomUUID();
-  const env = programs.environment(options.env, { [agentVariable]: mark });
-  const start = programs.start(options.command, options.args, env);
-  const child = spawn(start.command, start.args, {
+  const env = system.environment(options.env, { [agentVariable]: mark });
+  const start = system.start(options.command, options.args, env);
+  const child = startChild(start.command, start.args, {
     cwd: options.folder,
     detached: true,
     env,

@@ -14,6 +14,7 @@ import {
   type ProcessExit,
 } from "./agent-process.ts";
 import { agentVariable, signalPrograms } from "./agent-programs.ts";
+import { Programs } from "./program.ts";
 import { readProcess } from "./process-stat.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import { handoverOpening } from "./handover.ts";
@@ -73,6 +74,56 @@ function recording(args: string[], processes: AgentProcessRecorder = new MemoryP
   };
   return { options, record, done };
 }
+
+test.each([
+  {
+    system: "Windows batch",
+    windows: true,
+    launcher: undefined,
+    command: "C:\\Windows\\System32\\cmd.exe",
+    args: ["/d", "/s", "/c", '""D:\\Tools\\agent.CMD" "two words""'],
+    flags: { detached: false, windowsHide: true, windowsVerbatimArguments: true },
+    extra: { NoDefaultCurrentDirectoryInExePath: "1" },
+  },
+  {
+    system: "Windows Node launcher",
+    windows: true,
+    launcher: '@node --no-warnings "%~dp0main.js" %*',
+    command: "D:\\Tools\\node.EXE",
+    args: ["--no-warnings", "D:\\Tools\\main.js", "two words"],
+    flags: { detached: false, windowsHide: true },
+    extra: {},
+  },
+  {
+    system: "Linux",
+    windows: false,
+    launcher: undefined,
+    command: "agent",
+    args: ["two words"],
+    flags: { detached: true },
+    extra: {},
+  },
+])("passes the $system program and options to spawn", (example) => {
+  const system = new Programs(example.windows, {
+    isFile: (name) => ["D:\\Tools\\agent.CMD", "D:\\Tools\\node.EXE"].includes(name),
+    checkExecute: vi.fn(),
+    readLauncher: () => example.launcher,
+  });
+  const { options } = recording(["two words"]);
+  const env = { Path: "D:\\Tools", SystemRoot: "C:\\Windows" };
+  const child = new EventEmitter() as unknown as ChildProcess;
+  const spawn = vi.fn(() => child);
+  spawnAgentProcess({ ...options, command: "agent", env }, system, spawn);
+  child.emit("error", new Error("test process"));
+  child.emit("close", null, null);
+  expect(spawn).toHaveBeenCalledExactlyOnceWith(example.command, example.args, {
+    cwd: folder,
+    env: { ...env, [agentVariable]: expect.any(String), ...example.extra },
+    shell: false,
+    stdio: ["pipe", "pipe", "pipe"],
+    ...example.flags,
+  });
+});
 
 test("a failed process echoing a multiline prompt leaves no record in stderr logs or diagnostics", async () => {
   const { options, record, done } = recording([
