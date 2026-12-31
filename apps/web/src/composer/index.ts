@@ -48,7 +48,7 @@ export { askInSideChat, sideChatDraft } from "./side-chat";
 export { cancelRecordingIn, stopRecording } from "./recording";
 export { Suggestion } from "./Suggestion";
 export type { NamedByTitle, ThreadsToName } from "./thread-offers";
-export { worktreeBlock } from "./worktree-block";
+export { canRestoreWorktree, worktreeBlock } from "./worktree-block";
 export { tooLong } from "./length";
 export {
   arrivedAs,

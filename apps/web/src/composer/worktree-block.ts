@@ -1,6 +1,5 @@
 import { worktreeRestoreFeature } from "@whaleshark/protocol";
-import { hasFeature, type ConnectionStatus, type Session } from "../sessions";
-import { agentRunning } from "../sessions/current";
+import { agentRunning, hasFeature, type ConnectionStatus, type Session } from "../sessions";
 
 export function canRestoreWorktree(session: Session, connection: ConnectionStatus) {
   const tree = session.worktree;

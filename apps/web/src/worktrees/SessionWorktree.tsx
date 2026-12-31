@@ -1,6 +1,6 @@
 import { GitBranch, Info, Trash2 } from "lucide-react";
 import { createContext, useContext, useRef, useState, type ReactNode } from "react";
-import { canRestoreWorktree } from "../composer/worktree-block";
+import { canRestoreWorktree } from "../composer";
 import { composerOf } from "../composer/focus";
 import { commandById, runCommand } from "../commands/registry";
 import { PathText } from "../git/PathText";

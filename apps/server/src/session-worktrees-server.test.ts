@@ -281,6 +281,10 @@ describe("automatic setup in a new worktree", () => {
       await start("worktree-cleanup", { ...serverEnvironment(), SHELL: "/bin/sh" });
       const project = await addProject(await terminalClient(), folder);
       const client = await connect();
+      const advance = async (ms: number) => {
+        writeFileSync(join(home, "advance"), String(ms));
+        await client.client.call("ping", {});
+      };
       const runs = join(root, "setup-runs");
       await approve(client, project, `pwd >> "${runs}"`);
       const {
@@ -288,13 +292,13 @@ describe("automatic setup in a new worktree", () => {
       } = await startInWorktree(client, project);
       const tree = await client.client.call("sessions.worktree", { session: id });
       const first = await vi.waitFor(async () => {
+        await advance(50);
         const attempt = await setup(client, id);
         expect(attempt.state).toBe("succeeded");
         return attempt.attempt;
       }, wait);
       await client.client.call("sessions.archive", { session: id, archived: true });
-      writeFileSync(join(home, "advance"), String(15 * 86_400_000));
-      await client.client.call("ping", {});
+      await advance(15 * 86_400_000);
       const { plan, proposed } = await client.client.call("worktrees.cleanupPlan", {});
       expect(proposed.map((row) => row.session)).toContain(id);
       const { results } = await client.client.call("worktrees.cleanUp", {
@@ -318,6 +322,7 @@ describe("automatic setup in a new worktree", () => {
       expect(existsSync(tree.folder)).toBe(false);
       expect(await turn(client, id, "folder")).toBe("done");
       const second = await vi.waitFor(async () => {
+        await advance(50);
         const attempt = await setup(client, id);
         expect(attempt.attempt).not.toBe(first);
         expect(attempt).toMatchObject({
