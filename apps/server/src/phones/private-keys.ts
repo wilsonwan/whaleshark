@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { phonePublicKeySchema } from "@whaleshark/protocol";
-import { utils, type ParsedKey } from "ssh2";
+import ssh2, { type ParsedKey } from "ssh2";
 import { z } from "zod";
 import {
   KeysFileError,
@@ -73,8 +73,8 @@ export const privateFiles: PrivateFiles = {
 
 function newKey() {
   for (let i = 0; i < 10; i++) {
-    const pair = utils.generateKeyPairSync("ed25519");
-    if (!(utils.parseKey(pair.private) instanceof Error)) return pair.private;
+    const pair = ssh2.utils.generateKeyPairSync("ed25519");
+    if (!(ssh2.utils.parseKey(pair.private) instanceof Error)) return pair.private;
   }
   throw new KeysFileError("Cannot generate an SSH host key.");
 }
@@ -86,7 +86,7 @@ export function hostKey(dataDir: string, files: PrivateFiles): ParsedKey {
     files.create(path, newKey());
     text = files.read(path);
   }
-  const key = text && utils.parseKey(text);
+  const key = text && ssh2.utils.parseKey(text);
   const probe = Buffer.from("Whaleshark host key");
   if (
     !key ||

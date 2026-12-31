@@ -2,7 +2,7 @@ import type { Socket } from "node:net";
 import { Duplex } from "node:stream";
 import { TransformStream } from "node:stream/web";
 import { once } from "node:events";
-import { Client, utils, type ClientChannel, type ConnectConfig, type ExecOptions } from "ssh2";
+import ssh2, { type ClientChannel, type ConnectConfig, type ExecOptions } from "ssh2";
 import { type BuiltInSsh, serverSsh } from "./built-in-ssh.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { getuid } from "node:process";
@@ -128,8 +128,8 @@ export class PhonesWorld {
 
 export function deviceKey() {
   for (let i = 0; i < 10; i++) {
-    const pair = utils.generateKeyPairSync("ed25519");
-    const parsed = utils.parseKey(pair.private);
+    const pair = ssh2.utils.generateKeyPairSync("ed25519");
+    const parsed = ssh2.utils.parseKey(pair.private);
     if (!(parsed instanceof Error))
       return { privateKey: pair.private, key: parsed.getPublicSSH().toString("base64"), parsed };
   }
@@ -137,7 +137,7 @@ export function deviceKey() {
 }
 
 export async function connectDevice(server: BuiltInSsh, options: ConnectConfig) {
-  const client = new Client();
+  const client = new ssh2.Client();
   client.on("error", () => {});
   const ready = once(client, "ready");
   client.connect({
@@ -157,7 +157,7 @@ export async function connectDevice(server: BuiltInSsh, options: ConnectConfig) 
   }
 }
 
-export function execute(client: Client, command: string, options: ExecOptions = {}) {
+export function execute(client: ssh2.Client, command: string, options: ExecOptions = {}) {
   return new Promise<ClientChannel>((resolve, reject) => {
     client.exec(command, options, (error, channel) => (error ? reject(error) : resolve(channel)));
   });
@@ -187,7 +187,7 @@ export function memorySsh(dataDir: string) {
     peer.once("end", () => peer.end());
     client.once("close", () => peer.destroy());
     peer.once("close", () => client.destroy());
-    accept(Object.assign(peer, { destroySoon: () => peer.end() }) as unknown as Socket);
+    accept(peer as Socket);
     return connectDevice(server, { ...options, sock: client });
   };
   return { server, connect };

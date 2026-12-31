@@ -283,6 +283,25 @@ describe.each(["loopback", "in memory"])("%s", (transport) => {
   );
 });
 
+test("revocation stops attached commands before the SSH connection finishes closing", async () => {
+  const memory = memorySsh(root);
+  server = memory.server;
+  grant("phone");
+  const attach = vi.fn<NonNullable<BuiltInSsh["attach"]>>();
+  server.attach = attach;
+  await server.start();
+  const client = await memory.connect({ privateKey: device.privateKey });
+  const channel = await execute(client, phoneAttach);
+  channel.resume();
+  const [stream] = attach.mock.calls[0]!;
+  expect(stream.destroyed).toBe(false);
+  const closed = once(client, "close");
+  server.keys.change({ remove: (line) => line.id === id });
+  server.recheck();
+  expect(stream.destroyed).toBe(true);
+  await closed;
+});
+
 test("an attach that fails identification never receives a local hello", async () => {
   const memory = memorySsh(root);
   server = memory.server;

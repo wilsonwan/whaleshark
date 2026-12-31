@@ -7,7 +7,7 @@ import {
   type HostKey,
   type ParsedParams,
 } from "@whaleshark/protocol";
-import { Server as SshListener, utils, type Connection, type ParsedKey } from "ssh2";
+import ssh2, { type Connection, type ParsedKey } from "ssh2";
 import { isSystemError } from "../exit.ts";
 import type { MemberDoors } from "../hub/member-door.ts";
 import { hubTakeLine } from "../hub/program.ts";
@@ -19,6 +19,7 @@ import { commandFor, commandStream, type SshHandlers } from "./ssh-command.ts";
 import type { SshServer } from "./ssh.ts";
 
 const loopback = "127.0.0.1";
+const disconnectGraceMs = 2000;
 const local = new BlockList();
 local.addSubnet("127.0.0.0", 8);
 local.addAddress("::1", "ipv6");
@@ -81,7 +82,7 @@ type Permitted = (line: string, key: string) => boolean;
 
 export class BuiltInSsh implements SshHandlers {
   readonly #options: Options;
-  readonly #connections = new Map<Socket, OwnLine | undefined>();
+  readonly #connections = new Map<Socket, { grant: OwnLine; revoke: () => void } | undefined>();
   readonly #running = new Map<string, number>();
   readonly keys: KeyStore;
   readonly user: string;
@@ -179,8 +180,8 @@ export class BuiltInSsh implements SshHandlers {
   }
 
   recheck() {
-    for (const [socket, grant] of this.#connections)
-      if (grant && !this.#allowed(grant)) socket.destroySoon();
+    for (const connection of this.#connections.values())
+      if (connection && !this.#allowed(connection.grant)) connection.revoke();
   }
 
   #lookup(key: string) {
@@ -213,7 +214,7 @@ export class BuiltInSsh implements SshHandlers {
     this.#connections.set(socket, undefined);
     socket.once("close", () => this.#connections.delete(socket));
     socket.on("error", () => socket.destroy());
-    const ssh = new SshListener({ hostKeys: [{ key }], ident: "Whaleshark" }, (client) =>
+    const ssh = new ssh2.Server({ hostKeys: [{ key }], ident: "Whaleshark" }, (client) =>
       this.#authenticate(socket, client),
     );
     ssh.on("error", () => socket.destroy());
@@ -222,9 +223,18 @@ export class BuiltInSsh implements SshHandlers {
 
   #authenticate(socket: Socket, client: Connection) {
     const active = new Set<Duplex>();
-    socket.once("close", () => {
+    const closeCommands = () => {
       for (const stream of active) stream.destroy();
-    });
+    };
+    socket.once("close", closeCommands);
+    const revoke = () => {
+      if (socket.destroyed || socket.writableEnded) return;
+      closeCommands();
+      client.end();
+      const timer = setTimeout(() => socket.destroy(), disconnectGraceMs);
+      timer.unref();
+      socket.once("close", () => clearTimeout(timer));
+    };
     client.on("error", () => socket.destroy());
     client.on("authentication", (ctx) => {
       const refuse = () => ctx.reject(["publickey"]);
@@ -239,13 +249,13 @@ export class BuiltInSsh implements SshHandlers {
       // ssh2 answers an unsigned enquiry with PK_OK. Only accepting a signed request completes authentication.
       if (!ctx.signature && !ctx.blob) return ctx.accept();
       if (!ctx.signature || !ctx.blob) return refuse();
-      const key = utils.parseKey("ssh-ed25519 " + grant.key);
+      const key = ssh2.utils.parseKey("ssh-ed25519 " + grant.key);
       if (key instanceof Error || key.verify(ctx.blob, ctx.signature) !== true) return refuse();
-      this.#connections.set(socket, grant);
+      this.#connections.set(socket, { grant, revoke });
       ctx.accept();
     });
     client.once("ready", () => {
-      const grant = this.#connections.get(socket);
+      const grant = this.#connections.get(socket)?.grant;
       if (!grant) return socket.destroy();
       client.on("session", (accept) => {
         const session = accept();
