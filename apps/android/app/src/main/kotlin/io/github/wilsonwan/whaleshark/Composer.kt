@@ -124,9 +124,10 @@ internal fun Composer(
     val recovery = controls.folderRecovery
     val repeat = !editing && recovery.repeat != null
     val resume = repeat || !editing && recovery.resumeDraft
-    val restore = session.restoreHint(connection).takeIf {
-        !editing && controls.replacing == null && action == SendAction.SEND
-    }
+    val restore =
+        session.restoreHint(connection).takeIf {
+            !editing && controls.replacing == null && action == SendAction.SEND
+        }
     val blocked = !editing && (recovery.blocked || session.worktreeBlocked && restore == null)
     fun send(chosen: SendAction, accepted: (() -> Unit)? = null) {
         if (blocked || !editing && recovery.blocked) return
