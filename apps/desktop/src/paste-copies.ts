@@ -5,7 +5,8 @@ import { basename, dirname, join } from "node:path";
 async function markerFor(path: string) {
   const file = await lstat(path, { bigint: true });
   if (!file.isFile()) throw new Error("Expected a clipboard file");
-  const identity = [file.dev, file.ino, file.ctimeNs, file.size, basename(path)].join(":");
+  // Btrfs can assign a different device number each time it mounts.
+  const identity = [file.ino, file.ctimeNs, file.size, basename(path)].join(":");
   return join(dirname(path), ".paste-" + createHash("sha256").update(identity).digest("hex"));
 }
 

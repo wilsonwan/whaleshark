@@ -2,11 +2,12 @@ import { expect, test, vi, onTestFinished } from "vite-plus/test";
 import { safeFilename } from "./file-transfers";
 import { insideFolder, linuxShare, originalFile } from "./original-file";
 import { linuxFormats, windowsDrop, publishFile } from "./file-clipboard";
+import { markPaste, reclaimPastes } from "./paste-copies";
 import { serverChannels } from "./server-channels";
 import { installMedia } from "./media";
 import type { BrowserWindow, IpcMain } from "electron";
 import type { MachineServers } from "./ssh/machines";
-import { link, mkdtemp, readFile, rm, writeFile, readdir, symlink } from "node:fs/promises";
+import { link, lstat, mkdtemp, readFile, rm, writeFile, readdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { mediaPageBytes } from "@whaleshark/protocol";
 const choose = vi.hoisted(() => vi.fn());
@@ -14,7 +15,7 @@ const replace = vi.hoisted(() => vi.fn());
 const userData = vi.hoisted(() => vi.fn());
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...fs, link: vi.fn(fs.link) };
+  return { ...fs, link: vi.fn(fs.link), lstat: vi.fn(fs.lstat) };
 });
 vi.mock("electron", () => ({
   app: { getPath: userData },
@@ -220,6 +221,22 @@ test("startup reclaims an interrupted copy and keeps live, replaced and unmarked
   expect(await readFile(live, "utf8")).toBe("private copy");
   expect(await readFile(changed, "utf8")).toBe("edited");
   expect(await readFile(join(other, "notes"), "utf8")).toBe("unrelated");
+});
+
+test("startup reclaims an abandoned copy after a remount changes the device number", async () => {
+  const root = await mkdtemp(join(process.cwd(), ".media-file-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const folder = await mkdtemp(join(root, "paste-"));
+  const path = join(folder, "notes.txt");
+  await writeFile(path, "private copy");
+  const before = await lstat(path, { bigint: true });
+  before.dev += 1n;
+  vi.mocked(lstat).mockResolvedValueOnce(before);
+  const marker = await markPaste(path);
+  await writeFile(marker, "2147483647");
+
+  await reclaimPastes(root);
+  expect(await readdir(root)).toEqual([]);
 });
 
 test("a refused clipboard publication cleans up its ownership marker too", async () => {
