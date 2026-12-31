@@ -1,8 +1,6 @@
 import type { GitComparison } from "@whaleshark/protocol";
 import { useEffect, useState } from "react";
-import { BranchSearch } from "../git/BranchSearch";
-import { plainText } from "../git/paths";
-import { useGitSource, type BranchChoice } from "../git/source";
+import { BranchSearch, plainText, useGitSource, type BranchChoice } from "../git";
 import { Button } from "../ui/Button";
 
 function label(choice: GitComparison) {
