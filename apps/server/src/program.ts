@@ -21,7 +21,7 @@ interface ProgramStart {
     windowsHide?: boolean;
     windowsVerbatimArguments?: boolean;
     argv0?: string;
-    env?: Record<string, string>;
+    env?: NodeJS.ProcessEnv;
   };
 }
 
@@ -51,7 +51,9 @@ export class Programs {
     return Object.entries(env).findLast(([other]) => other.toUpperCase() === key)?.[1];
   }
 
-  environment(...sources: Readonly<Record<string, string>>[]): Record<string, string> {
+  environment(...sources: Readonly<Record<string, string>>[]): Record<string, string>;
+  environment(...sources: Environment[]): NodeJS.ProcessEnv;
+  environment(...sources: Environment[]): NodeJS.ProcessEnv {
     const entries = sources.flatMap((source) => Object.entries(source));
     if (!this.windows) return Object.fromEntries(entries);
     const last = new Map(entries.map((entry) => [entry[0].toUpperCase(), entry]));
@@ -111,14 +113,10 @@ export class Programs {
     return undefined;
   }
 
-  start(
-    name: string,
-    args: readonly string[],
-    env: Readonly<Record<string, string>>,
-  ): ProgramStart {
+  start(name: string, args: readonly string[], env: Environment = process.env): ProgramStart {
     if (!this.windows) return { command: name, args, options: {} };
     const command = this.find(name, env, "agent");
-    if (!command) throw new Error("Cannot start the agent because its program was not found.");
+    if (!command) throw Object.assign(new Error("The program was not found."), { code: "ENOENT" });
     const options: ProgramStart["options"] = { windowsHide: true, detached: false };
     if (/\.(exe|com)$/i.test(command)) return { command, args, options };
     if (!/\.(cmd|bat)$/i.test(command))
@@ -153,11 +151,7 @@ export class Programs {
     return undefined;
   }
 
-  #batch(
-    command: string,
-    args: readonly string[],
-    env: Readonly<Record<string, string>>,
-  ): ProgramStart {
+  #batch(command: string, args: readonly string[], env: Environment): ProgramStart {
     const line = [command, ...args].map(batchWord).join(" ");
     const root = this.variable(env, "SystemRoot");
     const interpreter = this.variable(env, "ComSpec");

@@ -2,6 +2,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { cpus, freemem, totalmem } from "node:os";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import { programs, type Programs } from "./program.ts";
 
 export type Space = { total: number; free: number };
 
@@ -147,12 +148,23 @@ Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,K
  [Console]::WriteLine("end")
 }`;
 
-function windowsReader() {
+function windowsReader(system: Programs) {
   let worker: ReturnType<typeof start> | undefined;
   let idle: NodeJS.Timeout | undefined;
   function start() {
-    const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
-      windowsHide: true,
+    let program;
+    try {
+      program = system.start("powershell.exe", [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        script,
+      ]);
+    } catch {
+      return;
+    }
+    const child = spawn(program.command, program.args, {
+      ...program.options,
       stdio: ["pipe", "pipe", "ignore"],
     });
     child.stdin.on("error", () => child.stdin.destroy());
@@ -164,6 +176,7 @@ function windowsReader() {
     new Promise<string>((resolve) => {
       clearTimeout(idle);
       const active = (worker ??= start());
+      if (!active) return resolve("");
       const { child, lines } = active;
       const rows: string[] = [];
       const timeout = setTimeout(stop, 4000);
@@ -196,7 +209,7 @@ function windowsReader() {
     });
 }
 
-async function windowsCounters(programs?: () => Promise<string>): Promise<Counters> {
+async function windowsCounters(read?: () => Promise<string>): Promise<Counters> {
   const cores = cpus();
   let total = 0,
     idle = 0;
@@ -209,19 +222,18 @@ async function windowsCounters(programs?: () => Promise<string>): Promise<Counte
     cpu: total > 0 ? { total, idle } : undefined,
     unitsPerMs: cores.length * 10000,
     memory: space(totalmem(), freemem()),
-    processes: programs ? windowsPrograms(await programs()) : new Map(),
+    processes: read ? windowsPrograms(await read()) : new Map(),
   };
 }
 
-export function counterReader() {
-  const programs = windowsReader();
+export function counterReader(system = programs) {
+  const read = windowsReader(system);
   return async (
     includeProcesses: boolean,
     owners: Map<number | string, string>,
     previous: Counters | undefined,
   ) => {
-    if (process.platform === "win32")
-      return windowsCounters(includeProcesses ? programs : undefined);
+    if (system.windows) return windowsCounters(includeProcesses ? read : undefined);
     return linuxCounters(includeProcesses, owners, previous);
   };
 }

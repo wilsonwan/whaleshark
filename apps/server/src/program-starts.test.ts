@@ -1,0 +1,662 @@
+import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, win32 } from "node:path";
+import { PassThrough } from "node:stream";
+import { afterEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { piProviders } from "./agent-setup/pi-providers.ts";
+import { SetupProcess } from "./agent-setup/process.ts";
+import { readProgramVersion } from "./agent-versions.ts";
+import { counterReader } from "./computer-counters.ts";
+import { findAdb, startAdb } from "./devices/android-tools.ts";
+import { ChildEngine, engineProgramPath } from "./dictation/child-engine.ts";
+import { GhRunner } from "./forge-run.ts";
+import { gitEnvironment, gitOptions, gitRunner } from "./git-run.ts";
+import { generateKey, openLineToHub, startSsh } from "./hub/courier.ts";
+import { limitsCommand } from "./limits-command.ts";
+import { commandEnvironment, startCommand, type Command } from "./mcp/command.ts";
+import { runTool } from "./phones/ssh.ts";
+import { Programs } from "./program.ts";
+import { VoiceEngine, voiceProgramPath } from "./read-aloud/voice-engine.ts";
+import { HostedTerminal } from "./terminals/hosted-terminal.ts";
+import { Terminals } from "./terminals/terminals.ts";
+import { systemSessionClock as clock } from "./timeline.ts";
+
+const calls = vi.hoisted(() => ({
+  spawn: vi.fn(),
+  execFile: vi.fn(),
+  fork: vi.fn(),
+  pty: vi.fn(),
+}));
+
+vi.mock("node:child_process", async (load) => ({
+  ...(await load<typeof import("node:child_process")>()),
+  spawn: calls.spawn,
+  execFile: calls.execFile,
+  fork: calls.fork,
+}));
+vi.mock("node-pty", () => ({ spawn: calls.pty }));
+
+afterEach(() => {
+  vi.resetAllMocks();
+  vi.unstubAllEnvs();
+});
+
+function folder() {
+  const dir = mkdtempSync(join(tmpdir(), "starts-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function output(text: string, pid?: number) {
+  calls.spawn.mockImplementationOnce(() => {
+    const child = Object.assign(new EventEmitter(), {
+      pid,
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+    });
+    queueMicrotask(() => {
+      child.stdout.end(text);
+      child.stderr.end();
+      if (pid === undefined) child.emit("exit", 0);
+      child.emit("close", 0);
+    });
+    return child;
+  });
+}
+
+const signal = new AbortController().signal;
+const bin = "D:\\Some Tools";
+const root = "C:\\Windows";
+const cmd = root + "\\System32\\cmd.exe";
+const launcher = '@SET "NODE_PATH=D:\\libs"\n@node --no-warnings "%~dp0app.js" %*';
+const hidden = { windowsHide: true, detached: false };
+const stopped = new Error("Stopped at the start call");
+
+describe.each(["Linux", "Windows launcher", "Windows batch"])("%s", (kind) => {
+  const windows = kind !== "Linux";
+  const batch = kind === "Windows batch";
+  const path = windows ? bin : "/tools";
+  const env = { PATH: path, SystemRoot: root };
+  const system = new Programs(windows, {
+    isFile: (file) =>
+      windows ? file.endsWith(".CMD") || file === bin + "\\node.EXE" : file.startsWith("/tools/"),
+    checkExecute: () => {},
+    readLauncher: () => (batch ? undefined : launcher),
+  });
+
+  function expected(
+    name: string,
+    args: string[],
+    options: { env?: NodeJS.ProcessEnv; [key: string]: unknown },
+    pty = false,
+  ) {
+    if (!windows) return [name, args, options];
+    const file = win32.isAbsolute(name) ? name : bin + "\\" + name + ".CMD";
+    const source = options.env ?? process.env;
+    if (!batch)
+      return [
+        bin + "\\node.EXE",
+        ["--no-warnings", win32.join(win32.dirname(file), "app.js"), ...args],
+        {
+          ...options,
+          ...hidden,
+          env: { ...source, NODE_PATH: "D:\\libs" },
+        },
+      ];
+    const words = ["/d", "/s", "/c", '""' + [file, ...args].join('" "') + '""'];
+    return [
+      cmd,
+      pty ? words.join(" ") : words,
+      {
+        ...options,
+        ...hidden,
+        windowsVerbatimArguments: true,
+        env: { ...source, NoDefaultCurrentDirectoryInExePath: "1" },
+      },
+    ];
+  }
+
+  function inherited() {
+    vi.stubEnv("PATH", path);
+    vi.stubEnv("SystemRoot", root);
+    vi.stubEnv("PATHEXT", ".EXE;.CMD");
+  }
+
+  test("version probe", async () => {
+    output("agent 3.0.1");
+    const args = ["two words"];
+    const command = windows ? bin + "\\agent.CMD" : "/tools/agent";
+    expect(await readProgramVersion({ command, args, env, cwd: path, clock, system })).toEqual([
+      3, 0, 1,
+    ]);
+    expect(calls.spawn.mock.calls).toEqual([
+      expected(command, [...args, "--version"], {
+        cwd: path,
+        env,
+        detached: true,
+        shell: false,
+        stdio: ["ignore", "pipe", "ignore"],
+      }),
+    ]);
+  });
+
+  test("Git uses the same system for the version and a local command with a private index", async () => {
+    output("git version 2.49.1");
+    output("done", 10);
+    const run = gitRunner({ clock, environment: async () => env, system });
+    const args = ["status", "two words"];
+    await run({
+      args,
+      cwd: path,
+      localOnly: true,
+      indexFile: "index",
+      startedAt: clock.now(),
+      timeLimitMs: 5000,
+      maxStdout: 100,
+      overflow: "fail",
+    });
+    const base = gitEnvironment(env);
+    expect(calls.spawn.mock.calls).toEqual([
+      expected("git", [...gitOptions, "--version"], {
+        cwd: "/",
+        env: base,
+        detached: true,
+        shell: false,
+        stdio: ["ignore", "pipe", "ignore"],
+      }),
+      expected("git", [...gitOptions, ...args], {
+        cwd: path,
+        env: { ...base, GIT_INDEX_FILE: "index", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
+        detached: true,
+        shell: false,
+        stdio: ["pipe", "pipe", "pipe"],
+      }),
+    ]);
+  });
+
+  test("the forge tool uses the same system for version, protocol and API requests", async () => {
+    output("gh version 2.62.0", 10);
+    output("ssh", 11);
+    output("HTTP/2.0 200 OK\r\n\r\n{}", 12);
+    const runner = new GhRunner({ clock, environment: async () => env, system, log: vi.fn() });
+    const request = { startedAt: clock.now(), signal };
+    expect(await runner.cloneTool(request)).toMatchObject({ protocol: "ssh" });
+    await runner.api(request, "readIssue", "repos/test/project/issues/1", (json) => json);
+    const command = windows ? bin + "\\gh.CMD" : "/tools/gh";
+    const options = {
+      cwd: "/",
+      detached: true,
+      env: {
+        ...env,
+        GH_PROMPT_DISABLED: "1",
+        GH_NO_UPDATE_NOTIFIER: "1",
+        GH_NO_EXTENSION_UPDATE_NOTIFIER: "1",
+        GH_SPINNER_DISABLED: "1",
+        NO_COLOR: "1",
+        CLICOLOR: "0",
+        PAGER: "cat",
+        LC_MESSAGES: "C",
+      },
+    };
+    expect(calls.spawn.mock.calls).toEqual([
+      expected(command, ["--version"], options),
+      expected(command, ["config", "get", "git_protocol", "--host", "github.com"], options),
+      expected(
+        command,
+        ["api", "repos/test/project/issues/1", "--hostname", "github.com", "--include"],
+        options,
+      ),
+    ]);
+  });
+
+  test("limits probe keeps the isolated folder and removed variables", async () => {
+    output("plan");
+    const args = ["usage"];
+    const source = { ...env, DISABLED: undefined };
+    expect(
+      await limitsCommand(
+        "agent",
+        args,
+        signal,
+        "probe-",
+        () => source,
+        "bytes",
+        undefined,
+        system,
+      ),
+    ).toBe("plan");
+    expect(calls.spawn.mock.calls).toEqual([
+      expected("agent", args, {
+        cwd: expect.any(String),
+        env: source,
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      }),
+    ]);
+  });
+
+  test("MCP finds the tool in the filtered child environment", async () => {
+    const command: Command = {
+      kind: "command",
+      command: "tool",
+      args: ["two words"],
+      env: {},
+      secretEnv: ["TOKEN"],
+    };
+    const childEnv = commandEnvironment(
+      { ...env, OTHER: "private" },
+      command,
+      { TOKEN: "key" },
+      system,
+    );
+    expect(childEnv).toEqual({ PATH: path, TOKEN: "key", ...(windows && { SystemRoot: root }) });
+    output("");
+    const child = startCommand(
+      {
+        command,
+        env: childEnv,
+        folder: path,
+        session: "s",
+        server: "m",
+        processes: { add: vi.fn(), remove: vi.fn() },
+        log: vi.fn(),
+        output: vi.fn(),
+        ended: vi.fn(),
+      },
+      system,
+    );
+    await child?.stop();
+    expect(calls.spawn.mock.calls).toEqual([
+      expected(windows ? "tool" : "/tools/tool", command.args, {
+        cwd: path,
+        env: childEnv,
+        detached: true,
+        shell: false,
+        stdio: "pipe",
+      }),
+    ]);
+  });
+
+  test("adb starts with the selected SDK tool", async () => {
+    const adb = windows
+      ? await findAdb({ ...env, Android_Home: "D:\\SDK" }, "C:\\Home", undefined, system)
+      : "/tools/adb";
+    expect(adb).toBe(windows ? "D:\\SDK\\platform-tools\\adb.CMD" : "/tools/adb");
+    output("");
+    await startAdb(adb!, env, system);
+
+    const call = expected(adb!, ["start-server"], { env, stdio: "ignore", timeout: 15000 });
+    expect(calls.spawn.mock.calls).toEqual([call]);
+  });
+
+  test("setup pseudo-terminal keeps the batch line verbatim", () => {
+    const args = ["login", "two words"];
+    calls.pty.mockImplementationOnce(() => {
+      throw stopped;
+    });
+    expect(
+      () =>
+        new SetupProcess(
+          {
+            command: "agent",
+            args,
+            env,
+            cwd: path,
+            clock,
+            limitMs: 100,
+            onText: vi.fn(),
+            onEnd: vi.fn(),
+          },
+          system,
+        ),
+    ).toThrow(stopped);
+    expect(calls.pty.mock.calls).toEqual([
+      expected(
+        "agent",
+        args,
+        {
+          name: undefined,
+          cols: 100,
+          rows: 30,
+          env,
+          cwd: path,
+        },
+        true,
+      ),
+    ]);
+  });
+
+  test("an interactive terminal launches its selected shell through the pseudo-terminal", () => {
+    const record = {
+      id: "t",
+      number: 1,
+      target: { project: "p" },
+      name: "Terminal",
+      title: null,
+      folder: path,
+      startedBy: "user" as const,
+      cols: 80,
+      rows: 24,
+      state: "running" as const,
+      offset: 0,
+      agentInputAt: null,
+      createdAt: 1,
+    };
+    const shell = windows ? bin + "\\shell.CMD" : "/tools/shell";
+    calls.pty.mockImplementationOnce(() => {
+      throw stopped;
+    });
+    expect(
+      () =>
+        new HostedTerminal(
+          {
+            record,
+            shell,
+            env,
+            clock,
+            onOutput: vi.fn(),
+            onChanged: vi.fn(),
+          },
+          system,
+        ),
+    ).toThrow(stopped);
+    expect(calls.pty.mock.calls).toEqual([
+      expected(
+        shell,
+        [],
+        {
+          name: "xterm-256color",
+          cols: 80,
+          rows: 24,
+          env,
+          cwd: path,
+          encoding: null,
+        },
+        true,
+      ),
+    ]);
+  });
+
+  test("the terminal host follows the program's detachment option", async () => {
+    inherited();
+    const args = ["host.js"];
+    calls.spawn.mockImplementationOnce(() => {
+      throw stopped;
+    });
+    const terminals = new Terminals({
+      clock,
+      system,
+      dataDir: folder(),
+      log: vi.fn(),
+      folder: async () => path,
+      shell: () => "sh",
+      environment: async () => env,
+      launch: () => ({ kind: "detached", command: "host", args }),
+    });
+    await expect(
+      terminals.create({ session: "s" }, { cols: 80, rows: 24 }, "user"),
+    ).rejects.toThrow(stopped);
+    expect(calls.spawn.mock.calls).toEqual([
+      expected("host", args, { detached: true, stdio: "ignore", cwd: "/" }),
+    ]);
+  });
+
+  test("SSH runs with only absolute search folders", () => {
+    inherited();
+    vi.stubEnv("PATH", (windows ? ".;relative;" : ".:relative:") + path);
+    startSsh(path, "user", { address: "192.0.2.1", port: 22 }, "hub-take", { system });
+
+    const [file, args, options] = calls.spawn.mock.calls[0]!;
+    expect(file).toBe(batch ? cmd : windows ? bin + "\\node.EXE" : "ssh");
+    if (batch)
+      expect(args).toEqual([
+        "/d",
+        "/s",
+        "/c",
+        expect.stringMatching(/^""D:\\Some Tools\\ssh\.CMD" .* "hub-take""$/),
+      ]);
+    else {
+      if (windows) expect(args.slice(0, 2)).toEqual(["--no-warnings", bin + "\\app.js"]);
+      expect(args.at(-1)).toBe("hub-take");
+    }
+    expect(options.env.PATH).toBe(path);
+    expect(options.env.LC_ALL).toBe("C");
+    expect(options.windowsHide).toBe(windows ? true : undefined);
+    expect(options.windowsVerbatimArguments).toBe(batch ? true : undefined);
+  });
+
+  test("phone tools preserve timeouts and absolute PATH entries", async () => {
+    const args = ["-T", "5"];
+    calls.execFile.mockImplementationOnce((_file, _args, _options, done) => done(null, "out", ""));
+    const source = { ...env, PATH: (windows ? ".;relative;" : ".:relative:") + path };
+    expect(
+      await runTool("ssh-keyscan", args, { timeoutMs: 500, env: source, signal }, system),
+    ).toMatchObject({ code: 0, stdout: "out" });
+    expect(calls.execFile.mock.calls[0]!.slice(0, 3)).toEqual(
+      expected("ssh-keyscan", args, {
+        env: { ...env, LC_ALL: "C" },
+        timeout: 500,
+        killSignal: "SIGKILL",
+        maxBuffer: 1024 * 1024,
+        signal,
+      }),
+    );
+  });
+
+  test("hub and link key generation preserves the empty argument", async () => {
+    inherited();
+    calls.execFile.mockImplementationOnce((_file, _args, _options, done) => done(null));
+    await generateKey(path, "comment", system);
+    expect(calls.execFile.mock.calls[0]!.slice(0, 3)).toEqual(
+      expected("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "comment", "-f", "key"], {
+        cwd: path,
+        timeout: 60000,
+      }),
+    );
+  });
+
+  test("Pi provider discovery preserves its extension and limits", async () => {
+    const home = folder();
+    const source = { ...env, HOME: home };
+    calls.execFile.mockImplementationOnce(() => {
+      throw stopped;
+    });
+    await expect(
+      piProviders(
+        { agent: "pi", action: "list" },
+        { command: "pi", args: [] },
+        source,
+        home,
+        system,
+      ),
+    ).rejects.toThrow(/Pi providers/);
+    const args = calls.execFile.mock.calls[0]![1] as string[];
+    const script = batch ? /"([^"]+providers\.js)""$/.exec(args[3]!)?.[1] : args.at(-1);
+    expect(script).toMatch(/providers\.js$/);
+    expect(calls.execFile.mock.calls[0]!.slice(0, 3)).toEqual(
+      expected("pi", ["--mode", "rpc", "--no-session", "--extension", script!], {
+        env: source,
+        cwd: home,
+        timeout: 15000,
+        maxBuffer: 256 * 1024,
+        killSignal: "SIGKILL",
+      }),
+    );
+  });
+});
+
+test.each([false, true])(
+  "Node engine forks keep IPC and hide only Windows consoles (windows=%s)",
+  async (windows) => {
+    const system = new Programs(windows, {
+      isFile: vi.fn(),
+      checkExecute: vi.fn(),
+      readLauncher: vi.fn(),
+    });
+    const options = { system, program: () => ({ backend: "real" as const }), log: vi.fn() };
+    calls.fork.mockImplementation(() => {
+      throw stopped;
+    });
+    const engine = new ChildEngine(options);
+    await expect(engine.describe()).rejects.toThrow(stopped);
+    const voice = new VoiceEngine({ ...options, onState: vi.fn() });
+    try {
+      await expect(
+        voice.speak(
+          { model: "model", tokenizer: "tokens", lexicons: [], voices: {} },
+          "hi",
+          "voice",
+          1,
+          signal,
+        ),
+      ).rejects.toThrow(stopped);
+    } finally {
+      voice.close();
+    }
+    const common = {
+      serialization: "advanced",
+      execArgv: [],
+      ...(windows && { windowsHide: true }),
+    };
+    expect(calls.fork.mock.calls).toEqual([
+      [engineProgramPath, ["real"], { ...common, stdio: ["ignore", "pipe", "pipe", "ipc"] }],
+      [
+        voiceProgramPath,
+        ["real"],
+        { ...common, stdio: ["ignore", "ignore", "pipe", "ipc"], env: process.env },
+      ],
+    ]);
+  },
+);
+
+test("the Windows counter reader resolves PowerShell and hides it", async () => {
+  vi.stubEnv("PATH", bin);
+  vi.stubEnv("PATHEXT", ".EXE");
+  const exe = bin + "\\powershell.exe";
+  const system = new Programs(true, {
+    isFile: (file) => file === exe,
+    checkExecute: vi.fn(),
+    readLauncher: vi.fn(),
+  });
+  output("");
+  await counterReader(system)(true, new Map(), undefined);
+  expect(calls.spawn.mock.calls).toEqual([
+    [
+      exe,
+      ["-NoProfile", "-NonInteractive", "-Command", expect.stringContaining("Get-CimInstance")],
+      { ...hidden, stdio: ["pipe", "pipe", "ignore"] },
+    ],
+  ]);
+});
+
+test("missing Windows programs keep the runner's unavailable results without starting a child", async () => {
+  const system = new Programs(true, {
+    isFile: () => false,
+    checkExecute: vi.fn(),
+    readLauncher: vi.fn(),
+  });
+  const env = { Path: bin };
+  const common = { system, env, clock, cwd: bin, command: "absent", args: [] };
+  expect(await readProgramVersion(common)).toBeUndefined();
+  expect(await runTool("ssh", [], { env, timeoutMs: 100 }, system)).toBeUndefined();
+  await expect(generateKey(bin, "key", system)).rejects.toMatchObject({ code: "ENOENT" });
+  const address = { address: "192.0.2.1", port: 22 };
+  const ended = new Promise((resolve) => {
+    openLineToHub(
+      { way: { user: "user", addresses: [address], folder: bin }, address, word: "hub-take" },
+      "first",
+      { opened: vi.fn(), ended: resolve },
+      { signal, system },
+    );
+  });
+  expect(await ended).toBe("no-program");
+  expect(
+    startCommand(
+      {
+        command: { kind: "command", command: "absent", args: [], env: {}, secretEnv: [] },
+        env,
+        folder: bin,
+        server: "m",
+        session: "s",
+        log: vi.fn(),
+        processes: { add: vi.fn(), remove: vi.fn() },
+        output: vi.fn(),
+        ended: vi.fn(),
+      },
+      system,
+    ),
+  ).toBeUndefined();
+  expect(calls.execFile).not.toHaveBeenCalled();
+  expect(calls.spawn).not.toHaveBeenCalled();
+});
+
+test("Git refuses an unsupported batch argument before the command can run", async () => {
+  const system = new Programs(true, {
+    isFile: (file) => file.endsWith(".BAT"),
+    checkExecute: vi.fn(),
+    readLauncher: () => undefined,
+  });
+  const env = { Path: bin, ComSpec: cmd };
+  output("git version 2.49.1");
+  const run = gitRunner({ clock, environment: async () => env, system });
+  await expect(
+    run({
+      cwd: bin,
+      args: ["status", "100%"],
+      startedAt: clock.now(),
+      timeLimitMs: 5000,
+      maxStdout: 100,
+      overflow: "fail",
+    }),
+  ).rejects.toThrow(/batch file/);
+  expect(calls.spawn).toHaveBeenCalledTimes(1);
+});
+
+test.each(["success", "failure", "too much stdout", "too much stderr"])(
+  "a batch interpreter with spaces keeps its quoted first argument and output limit on %s",
+  async (outcome) => {
+    const env = { PATH: bin, SystemRoot: "C:\\My Windows" };
+    const interpreter = env.SystemRoot + "\\System32\\cmd.exe";
+    const system = new Programs(true, {
+      isFile: (path) => path === bin + "\\tool.BAT",
+      checkExecute: vi.fn(),
+      readLauncher: () => undefined,
+    });
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill: vi.fn(),
+    });
+    calls.spawn.mockReturnValueOnce(child);
+    const result = runTool("tool", ["two words"], { env, signal, timeoutMs: 1000 }, system);
+    expect(calls.execFile).not.toHaveBeenCalled();
+    expect(calls.spawn.mock.calls).toEqual([
+      [
+        interpreter,
+        ["/d", "/s", "/c", '""D:\\Some Tools\\tool.BAT" "two words""'],
+        {
+          ...hidden,
+          argv0: '"' + interpreter + '"',
+          windowsVerbatimArguments: true,
+          env: { ...env, LC_ALL: "C", NoDefaultCurrentDirectoryInExePath: "1" },
+          timeout: 1000,
+          killSignal: "SIGKILL",
+          signal,
+        },
+      ],
+    ]);
+    child.stdout.end(outcome === "too much stdout" ? Buffer.alloc(1024 * 1024 + 1) : "answer");
+    child.stderr.end(outcome === "too much stderr" ? Buffer.alloc(1024 * 1024 + 1) : "log");
+    const code = outcome === "failure" ? 3 : 0;
+    child.emit("close", code);
+    if (outcome.startsWith("too much")) {
+      expect(child.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
+      expect(await result).toMatchObject({ code: null });
+    } else {
+      expect(child.kill).not.toHaveBeenCalled();
+      expect(await result).toEqual({ code, stdout: "answer", stderr: "log" });
+    }
+  },
+);

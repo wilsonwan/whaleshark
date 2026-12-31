@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
-import { delimiter, isAbsolute, join } from "node:path";
+import { posix, win32 } from "node:path";
+import { programs } from "../program.ts";
 import { adbPort } from "./adb.ts";
 
 export type Environment = Readonly<Record<string, string | undefined>>;
@@ -9,10 +10,13 @@ export type Environment = Readonly<Record<string, string | undefined>>;
 const startMs = 15_000;
 
 /** The folders in which an Android SDK may be, the ones that the person named first. */
-export function sdkFolders(env: Environment, home: string): string[] {
-  return [env.ANDROID_HOME, env.ANDROID_SDK_ROOT, join(home, "Android", "Sdk")].filter(
-    (folder): folder is string => folder !== undefined && isAbsolute(folder),
-  );
+export function sdkFolders(env: Environment, home: string, system = programs): string[] {
+  const path = system.windows ? win32 : posix;
+  return [
+    system.variable(env, "ANDROID_HOME"),
+    system.variable(env, "ANDROID_SDK_ROOT"),
+    path.join(home, "Android", "Sdk"),
+  ].filter((folder): folder is string => folder !== undefined && path.isAbsolute(folder));
 }
 
 export const clean = (text: string, limit: number) =>
@@ -21,8 +25,8 @@ export const clean = (text: string, limit: number) =>
     .join("");
 
 /** `ownSdk` is that of this server, which comes after everything of the person. */
-export const findAdb = (env: Environment, home: string, ownSdk?: string) =>
-  findTool(env, home, "platform-tools", "adb", ownSdk);
+export const findAdb = (env: Environment, home: string, ownSdk?: string, system = programs) =>
+  findTool(env, home, "platform-tools", "adb", ownSdk, system);
 
 export const findEmulator = (env: Environment, home: string, ownSdk?: string) =>
   findTool(env, home, "emulator", "emulator", ownSdk);
@@ -33,14 +37,17 @@ async function findTool(
   part: string,
   name: string,
   ownSdk: string | undefined,
+  system = programs,
 ): Promise<string | undefined> {
+  const append = system.windows ? win32.join : posix.join;
   const folders = [
-    ...sdkFolders(env, home).map((folder) => join(folder, part)),
-    ...(env.PATH ?? "").split(delimiter).filter((folder) => isAbsolute(folder)),
-    ...(ownSdk ? [join(ownSdk, part)] : []),
+    ...sdkFolders(env, home, system).map((folder) => append(folder, part)),
+    ...system.folders(env),
+    ...(ownSdk ? [append(ownSdk, part)] : []),
   ];
+  if (system.windows) return system.find(name, env, "agent", folders);
   for (const folder of folders) {
-    const path = join(folder, name);
+    const path = posix.join(folder, name);
     const runs = await access(path, constants.X_OK).then(
       () => true,
       () => false,
@@ -57,10 +64,12 @@ export function adbPortOf(env: Environment): number {
 }
 
 /** Starts adb's server, which goes on by itself. Rejects when that fails. */
-export function startAdb(adb: string, env: Environment): Promise<void> {
+export function startAdb(adb: string, env: Environment, system = programs): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(adb, ["start-server"], {
-      env: env as NodeJS.ProcessEnv,
+    const start = system.start(adb, ["start-server"], env);
+    const child = spawn(start.command, start.args, {
+      env,
+      ...start.options,
       stdio: "ignore",
       timeout: startMs,
     });

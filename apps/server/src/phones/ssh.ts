@@ -1,9 +1,12 @@
-import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect, isIP, isIPv6 } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import { phoneSshPort } from "@whaleshark/protocol";
+import { isSystemError } from "../exit.ts";
+import { execProgram } from "../program-exec.ts";
+import { programs } from "../program.ts";
+import { sshEnvironment } from "../ssh-tools.ts";
 import { candidates, routes, tailscaleSshKeys } from "./addresses.ts";
 import { hostKeys, validKey, type Key, type Reachable } from "./code.ts";
 import { KeptAnswers } from "./kept-answers.ts";
@@ -65,21 +68,30 @@ interface Run {
   stderr: string;
 }
 
-type RunTool = (
+/** Undefined when the program is missing. Relative entries of the PATH are not searched. */
+export function runTool(
   name: string,
   args: readonly string[],
-  options: { timeoutMs: number; signal?: AbortSignal; env?: NodeJS.ProcessEnv },
-) => Promise<Run | undefined>;
-
-/** Undefined when the program is missing. Relative entries of the PATH are not searched. */
-const runTool: RunTool = (name, args, { timeoutMs, signal, env = process.env }) => {
-  const path = (env.PATH ?? "").split(delimiter).filter(isAbsolute).join(delimiter);
+  {
+    timeoutMs,
+    signal,
+    env = process.env,
+  }: { timeoutMs: number; signal?: AbortSignal; env?: NodeJS.ProcessEnv },
+  system = programs,
+): Promise<Run | undefined> {
+  const environment = sshEnvironment(env, system);
   return new Promise((resolve) => {
-    execFile(
-      name,
-      args,
+    let start;
+    try {
+      start = system.start(name, args, environment);
+    } catch (error) {
+      if (isSystemError(error) && error.code === "ENOENT") return resolve(undefined);
+      return resolve({ code: null, stdout: "", stderr: "" });
+    }
+    execProgram(
+      start,
       {
-        env: { ...env, PATH: path, LC_ALL: "C" },
+        env: environment,
         timeout: timeoutMs,
         killSignal: "SIGKILL",
         maxBuffer: 1024 * 1024,
@@ -92,7 +104,7 @@ const runTool: RunTool = (name, args, { timeoutMs, signal, env = process.env }) 
       },
     );
   });
-};
+}
 
 function address(hex: string): string {
   if (hex.length === 8)
