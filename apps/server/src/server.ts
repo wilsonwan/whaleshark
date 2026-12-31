@@ -9,7 +9,7 @@ import { recoverCommitIndexes } from "./git-commit-index.ts";
 import { recoverClones } from "./clone.ts";
 import { AgentRecords, endLeftoverAgents, prepareRecordsFolder } from "./agent-records.ts";
 import { removeEmptyTitleFolders } from "./title-queue.ts";
-import { prepareDataDir } from "./data-dir.ts";
+import { prepareDataDir, type DataDirSystem } from "./data-dir.ts";
 import { ExitError, exitCode } from "./exit.ts";
 import { freeSpace as diskSpace, refuseWhenFull } from "./full-disk.ts";
 import { acquireLock } from "./lock.ts";
@@ -136,7 +136,7 @@ interface Running {
   stop(signal: StopSignal): void;
 }
 
-async function start(
+export async function start(
   dataDir: string,
   {
     migrations,
@@ -147,12 +147,22 @@ async function start(
     freeSpace = diskSpace,
   }: ServerSetup,
   pendingSignal: () => StopSignal | undefined,
+  system?: DataDirSystem,
 ): Promise<Running> {
-  const realDataDir = step("data_folder", () => prepareDataDir(dataDir));
+  const { path: realDataDir, identity } = await step("data_folder", () =>
+    prepareDataDir(dataDir, system),
+  );
+  if (identity.kind === "windows") {
+    return step("lock", () => {
+      throw new ExitError(
+        exitCode.unusable,
+        `The native Windows server cannot yet acquire its one-instance lock for the data folder ${realDataDir}`,
+      );
+    });
+  }
+  const { uid } = identity;
   const socketPath = join(realDataDir, socketFileName);
   checkSocketPathLength(socketPath);
-  const uid = process.getuid?.();
-  if (uid === undefined) throw new Error("The server runs only on Linux");
   const lock = await step("lock", () => acquireLock(uid, realDataDir));
   record.useFolder({ dataDir: realDataDir, uid, log });
   const stopRequested = () => pendingSignal() !== undefined;
