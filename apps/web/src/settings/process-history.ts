@@ -14,11 +14,11 @@ export interface Reading {
 }
 const history = new WeakMap<ConnectionStatus, Reading[]>();
 function sum(rows: LiveProcess[], field: "processor" | "bytes" | "readRate" | "writeRate") {
-  let total = 0;
+  if (!rows.length) return 0;
+  let total: number | undefined;
   for (const row of rows) {
     const value = row[field];
-    if (value === undefined) return;
-    total += value;
+    if (value !== undefined) total = (total ?? 0) + value;
   }
   return total;
 }
@@ -90,17 +90,18 @@ export function interval(samples: Reading[], minutes: number) {
     if (sample.readRate !== undefined || sample.writeRate !== undefined)
       bar.disk = peak((sample.readRate ?? 0) + (sample.writeRate ?? 0), bar.disk);
     for (const row of sample.rows) {
-      const entry: Ranked = ranking.get(row.id) ?? {
+      const prior = ranking.get(row.id);
+      const entry: Ranked = prior ?? {
         row,
         at: sample.at,
         duration: 0,
         finished: true,
       };
-      const old = entry.row.cpuMs;
+      const old = prior ? prior.row.cpuMs : 0;
       if (
         sample.continuous &&
         previous &&
-        entry.at === previous.at &&
+        (!prior || prior.at === previous.at) &&
         old !== undefined &&
         row.cpuMs !== undefined &&
         row.cpuMs >= old

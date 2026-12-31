@@ -107,6 +107,7 @@ test("the eight largest are shown and the ninth stays out of everything else", a
 test("Linux reads past parentheses and skips missing counters", () => {
   const stat = "8 (a ) b) S 2 0 0 0 0 0 0 0 0 0 3 4 0 0 0 0 0 0 88 0 6";
   expect(linuxProgram(stat, 4096)).toEqual({
+    command: "a ) b",
     parent: 2,
     start: 88,
     ticks: 7,
@@ -279,6 +280,9 @@ test("process samples count every branch once and separate missing counters, gap
   current.processes!.set(21, program(20, 2, 180));
   expect(read(before).find((r) => r.pid === 21)).toMatchObject({ cpuMs: 1800, processor: 140 });
   expect(read(before, 6000).find((r) => r.pid === 21)?.processor).toBeUndefined();
+  before.processes!.get(21)!.measuredAt = 150;
+  current.processes!.get(21)!.measuredAt = 1150;
+  expect(read(before, 800).find((r) => r.pid === 21)?.processor).toBe(140);
   current.processes!.set(21, program(20, 4, 300));
   const reused = read(before).find((r) => r.pid === 21)!;
   expect(reused.id).not.toBe(child.id);
@@ -295,7 +299,8 @@ test("concurrent process requests share a reading and never start a collector", 
     launches: new PortLaunches(),
     checkControl: () => {},
   });
-  const sample = () => handlers["computer.processes"]({}, { features: ["computer-processes"] });
+  const call = viewer();
+  const sample = () => handlers["computer.processes"]({}, call);
   expect(read).not.toHaveBeenCalled();
   const first = sample();
   expect(sample()).toBe(first);
@@ -303,7 +308,7 @@ test("concurrent process requests share a reading and never start a collector", 
   expect(read).toHaveBeenCalledTimes(1);
   await sample();
   expect(read).toHaveBeenCalledTimes(2);
-  expect(() => handlers["computer.processes"]({}, {})).toThrow("Update");
+  expect(() => handlers["computer.processes"]({}, { transfers: call.transfers })).toThrow("Update");
 });
 
 test.runIf(process.platform === "linux")(
@@ -331,7 +336,7 @@ test.runIf(process.platform === "linux")(
       },
     };
     const handler = processHandlers(options);
-    const call = { features: ["computer-processes"] };
+    const call = viewer();
     const sample = async () => (await handler["computer.processes"]({}, call)).processes[0]!;
     const row = await sample();
     expect(row.stopToken).toEqual(expect.any(String));
@@ -380,4 +385,80 @@ test("Windows preserves process names and IO counts and identifies the measuring
     { kind: "monitor", name: "meter.exe", readBytes: 0, writtenBytes: 1 },
     { kind: "agent", name: "test.exe", cpuMs: 3, readBytes: 3, writtenBytes: 4 },
   ]);
+});
+
+test("a versioned executable displays its Linux command and keeps the executable for stop checks", () => {
+  const pid = 12345678;
+  const launches = new PortLaunches();
+  launches.agent("one", pid, "first");
+  const launch = launches.identify("WHALESHARK_AGENT=first")!;
+  const stat = "12345678 (builder) S 2 0 0 0 0 0 0 0 0 0 3 4 0 0 0 0 0 0 88 0 6";
+  const task = { ...linuxProgram(stat, 4096)!, name: "2.1.358", owned: true, launch };
+  const ticket = vi.fn(() => "token");
+  const rows = processRows(
+    { memory: undefined, cpu: undefined, processes: new Map([[pid, task]]) },
+    undefined,
+    0,
+    new Map([[pid, "one"]]),
+    new Map(),
+    ticket,
+  );
+  expect(rows).toMatchObject([{ name: "builder", stopToken: "token" }]);
+  expect(ticket).toHaveBeenCalledWith(pid, 88, "2.1.358", launch);
+});
+
+function viewer() {
+  return {
+    features: ["computer-processes"],
+    transfers: { open: () => false, close() {}, write() {}, unsentBytes: () => 0 },
+  };
+}
+
+test("staggered viewers use their own intervals measured when the scan completes", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  let ticks = 0;
+  let delay = 200;
+  const read = vi.fn(async () => {
+    vi.advanceTimersByTime(delay);
+    return {
+      memory: undefined,
+      cpu: undefined,
+      ticksPerSecond: 100,
+      processes: new Map([[process.pid, program(1, 1, ticks)]]),
+    };
+  });
+  const handlers = processHandlers({
+    read,
+    agents: () => [],
+    shells: () => [],
+    windows: true,
+    launches: new PortLaunches(),
+    checkControl: () => {},
+  });
+  const desktop = viewer();
+  const phone = viewer();
+  const sample = (call: ReturnType<typeof viewer>) => handlers["computer.processes"]({}, call);
+  const first = await sample(desktop);
+  ticks = 2;
+  delay = 100;
+  const second = await sample(phone);
+  vi.advanceTimersByTime(700);
+  ticks = 80;
+  delay = 200;
+  const next = await sample(desktop);
+  vi.advanceTimersByTime(50);
+  ticks = 90;
+  delay = 50;
+  const other = await sample(phone);
+  expect([next.processes[0]?.processor, other.processes[0]?.processor]).toEqual([80, 88]);
+  expect(second.processes[0]?.processor).toBeUndefined();
+  expect(next.sampledAt - first.sampledAt).toBe(1000);
+  expect(other.sampledAt - second.sampledAt).toBe(1000);
+  await Promise.all([sample(desktop), sample(phone)]);
+  expect(read).toHaveBeenCalledTimes(5);
 });

@@ -20,6 +20,8 @@ export function space(total: number, free: number): Space | undefined {
 
 interface Program {
   name?: string;
+  command?: string;
+  measuredAt?: number;
   readBytes?: number;
   writtenBytes?: number;
   launch?: PortLaunch;
@@ -54,6 +56,7 @@ export function linuxProgram(stat: string, page: number | undefined): Program | 
     return;
   const rss = Number(fields[21]);
   return {
+    command: stat.slice(stat.indexOf("(") + 1, end),
     parent,
     start,
     ticks,
@@ -120,6 +123,8 @@ async function linuxDetails(processes: Map<number, Program>, owners: Map<number 
         processes.delete(pid);
         continue;
       }
+      row.ticks = check.ticks;
+      row.measuredAt = performance.now();
       row.owned = uid !== undefined && uid === process.getuid?.();
       row.name = basename(exe);
       const read = Number(/^read_bytes:\s+(\d+)/m.exec(io)?.[1]);

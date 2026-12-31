@@ -47,9 +47,13 @@ function stillOwned(
 
 export function processHandlers(options: Options) {
   const key = randomBytes(32);
-  let previous: Counters | undefined;
-  let last = -Infinity;
-  let pending: Promise<ComputerProcesses> | undefined;
+  type View = {
+    previous?: Counters;
+    last?: number;
+    pending?: Promise<ComputerProcesses>;
+  };
+  const views = new WeakMap<Call["transfers"], View>();
+  let pending: Promise<Counters> | undefined;
   const stopping = new Set<string>();
   function ticket(pid: number, start: number, name: string, launch: PortLaunch) {
     if (
@@ -69,35 +73,42 @@ export function processHandlers(options: Options) {
       .update(JSON.stringify([pid, start, name, launch.session, launch.mark]))
       .digest("base64url");
   }
-  async function sample(fresh: boolean) {
+  function read(previous?: Counters) {
+    return options.read(true, new Map([...options.agents(), ...options.shells()]), previous);
+  }
+  async function sample(view?: View) {
+    const counters = await (view
+      ? (pending ??= read(view.previous).finally(() => {
+          pending = undefined;
+        }))
+      : read());
     const time = performance.now();
     const sampledAt = Date.now();
-    const agents = new Map(options.agents());
-    const shells = new Map(options.shells());
-    const counters = await options.read(true, new Map([...agents, ...shells]), previous);
     const processes = processRows(
       counters,
-      previous,
-      time - last,
+      view?.previous,
+      time - (view?.last ?? -Infinity),
       new Map(options.agents()),
       new Map(options.shells()),
       ticket,
     );
     if (!processes)
       throw new MethodError(errorCode.internal, "Could not read processes. Try again.");
-    if (!fresh) {
-      previous = counters;
-      last = time;
+    if (view) {
+      view.previous = counters;
+      view.last = time;
     }
     return { result: { sampledAt, speedLimit: counters.speedLimit, processes }, counters };
   }
   return {
-    "computer.processes": (_params, call: Pick<Call, "features">) => {
+    "computer.processes": (_params, call: Pick<Call, "features" | "transfers">) => {
       requireFeature(call.features);
-      return (pending ??= sample(false)
+      const view: View = views.get(call.transfers) ?? {};
+      views.set(call.transfers, view);
+      return (view.pending ??= sample(view)
         .then(({ result }) => result)
         .finally(() => {
-          pending = undefined;
+          delete view.pending;
         }));
     },
     "computer.stopProcess": async (
@@ -114,7 +125,7 @@ export function processHandlers(options: Options) {
         throw new MethodError(errorCode.busy, "This program is already stopping.");
       stopping.add(stopToken);
       try {
-        const { result, counters } = await sample(true);
+        const { result, counters } = await sample();
         const row = result.processes.find(
           (p) => p.session === session && p.stopToken === stopToken,
         );

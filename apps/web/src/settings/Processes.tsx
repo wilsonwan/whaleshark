@@ -34,8 +34,8 @@ function Now({ sample }: { sample: Reading }) {
     <>
       <h4 className="font-medium">Now</h4>
       <p className="text-muted">
-        Whaleshark and its work. Processor use is per core. The totals above cover the whole
-        computer.
+        Whaleshark and its work. Totals include available measurements only. Processor use is per
+        core. The totals above cover the whole computer.
       </p>
       <dl className="grid grid-cols-3 gap-2">
         {[
@@ -292,10 +292,10 @@ function Running({
       </tbody>
     );
   }
-  function tree(id: string, depth: number): ReactNode {
+  function tree(id: string, depth: number): ReactNode[] {
     return [
       branch(id, depth),
-      ...(folded.has(id) ? [] : nodes.get(id)!.children.map((child) => tree(child, depth + 1))),
+      ...(folded.has(id) ? [] : nodes.get(id)!.children.flatMap((child) => tree(child, depth + 1))),
     ];
   }
   return (
@@ -329,7 +329,7 @@ function Running({
                 <th>Written</th>
               </tr>
             </thead>
-            {roots.map((id) => tree(id, 0))}
+            {roots.flatMap((id) => tree(id, 0))}
           </table>
         </div>
       )}

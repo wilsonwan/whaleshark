@@ -122,11 +122,13 @@ internal fun ProcessList(
     val before = previous?.processes?.associateBy { it.id }
     val elapsed = current.sampledAt - (previous?.sampledAt ?: current.sampledAt)
     for ((session, rows) in groups) {
-        if (session == null) Text(title(null))
-        else TextButton(onClick = { openSession(session) }) { Text(title(session)) }
-        for (row in rows.sortedByDescending { it.processor }) {
-            key(row.id) {
-                ProgramRow(row, before?.get(row.id), elapsed, busy) { choice = it }
+        key(session) {
+            if (session == null) Text(title(null))
+            else TextButton(onClick = { openSession(session) }) { Text(title(session)) }
+            for (row in rows.sortedByDescending { it.processor }) {
+                key(row.id) {
+                    ProgramRow(row, before?.get(row.id), elapsed, busy) { choice = it }
+                }
             }
         }
     }

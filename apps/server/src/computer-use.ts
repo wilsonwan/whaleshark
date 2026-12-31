@@ -194,14 +194,19 @@ export function processRows(
           : shells.has(pid)
             ? "terminal"
             : "child";
+    const program = p.name && /^v?\d+(?:\.\d+)+$/.test(p.name) && p.command ? p.command : p.name;
     const name = server
       ? "Whaleshark"
-      : p.name?.replace(/\p{C}/gu, "").slice(0, 80) || "Unknown program";
+      : program?.replace(/\p{C}/gu, "").slice(0, 80) || "Unknown program";
     const cpuMs = hz ? Math.round((p.ticks * 1000) / hz) : undefined;
     const before = previous?.processes?.get(pid);
+    const ms =
+      p.measuredAt !== undefined && before?.measuredAt !== undefined
+        ? p.measuredAt - before.measuredAt
+        : elapsed;
     const processor =
-      hz && before?.start === p.start && elapsed > 0 && elapsed <= 5000 && p.ticks >= before.ticks
-        ? Math.round(((p.ticks - before.ticks) * 100000) / (elapsed * hz))
+      hz && before?.start === p.start && ms > 0 && ms <= 5000 && p.ticks >= before.ticks
+        ? Math.round(((p.ticks - before.ticks) * 100000) / (ms * hz))
         : undefined;
     const row: ComputerProcess = {
       id,

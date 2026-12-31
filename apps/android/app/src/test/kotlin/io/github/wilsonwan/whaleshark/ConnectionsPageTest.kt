@@ -491,9 +491,12 @@ class ConnectionsPageTest : ComputersFixture() {
         fake.showUse()
         fake.features = fake.features + "computer-processes"
         var running = true
+        var otherUse = 1
+        var sampledAt = 0
         fake.answers("computer.processes") {
+            sampledAt += 1000
             buildJsonObject {
-                put("sampledAt", 1000)
+                put("sampledAt", sampledAt)
                 putJsonArray("processes") {
                     if (running)
                         addJsonObject {
@@ -506,6 +509,14 @@ class ConnectionsPageTest : ComputersFixture() {
                             put("bytes", 2000000)
                             put("stopToken", "ticket")
                         }
+                    addJsonObject {
+                        put("session", "s2")
+                        put("id", "8-1")
+                        put("name", "compiler")
+                        put("pid", 8)
+                        put("kind", "agent")
+                        put("processor", otherUse)
+                    }
                 }
             }
         }
@@ -529,12 +540,19 @@ class ConnectionsPageTest : ComputersFixture() {
         scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
         settle()
         assertTrue(reads() > paused)
+        fun top(id: String) = tag("process-$id").getUnclippedBoundsInRoot().top
         pressDevice("process-7-1")
+        assertTrue(top("7-1") < top("8-1"))
+        otherUse = 180
+        compose.mainClock.advanceTimeBy(1100)
+        settle()
+        assertTrue(top("8-1") < top("7-1"))
         compose.onNodeWithText("PID 7 · child").assertExists()
         pressDevice("interrupt-7-1")
         tag("cancel-process").assertExists()
-        systemBack()
+        dialogBack()
         settle()
+        tag("cancel-process").assertDoesNotExist()
         assertTrue(fake.calls.none { it.method == "computer.stopProcess" })
         pressDevice("force-7-1")
         compose.onNodeWithText("lose unfinished work", substring = true).assertExists()

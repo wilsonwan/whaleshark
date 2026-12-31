@@ -250,3 +250,71 @@ test("a late process reading cannot replace the one after the page becomes visib
   expect(screen.getByText("No running processes.")).toBeTruthy();
   view.unmount();
 });
+
+test("new programs keep measured totals and contribute their observed processor time", async () => {
+  vi.useFakeTimers();
+  let tick = 0;
+  show(features, async () => {
+    const n = tick++;
+    return ok({
+      sampledAt: 1000 * n,
+      processes: [
+        { ...worker, readBytes: n * 500, writtenBytes: 0, cpuMs: 90000 + n * 1400 },
+        { id: "build-" + n, pid: 8, name: "build" + n, kind: "child", cpuMs: 300 },
+      ],
+    });
+  });
+  const value = (name: string) =>
+    screen.getByText(name, { selector: "dt" }).nextElementSibling?.textContent;
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(value("Disk writes")).toBe("—");
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(value("Processor")).toBe("140%");
+  expect(value("Disk reads")).toBe("500 B/s");
+  expect(value("Disk writes")).toBe("0 B/s");
+  for (const label of ["Processor", "Disk activity"]) {
+    const chart = screen.getByRole("img", { name: label + " over time" });
+    expect(chart.lastElementChild?.getAttribute("style")).toContain("100%");
+  }
+  const history = within(screen.getByRole("table", { name: "Programs by processor time" }));
+  expect(history.getByRole("row", { name: /build1 · Finished/ }).textContent).toContain("0.30 s");
+  expect(history.getByRole("row", { name: /build0 · Finished/ }).textContent).not.toContain(
+    "0.30 s",
+  );
+  expect(history.getByText("2.80 s")).toBeTruthy();
+});
+
+test("a short-lived program between readings ranks even if it is already gone", async () => {
+  vi.useFakeTimers();
+  let tick = 0;
+  show(features, async () =>
+    ok({ sampledAt: tick * 1000, processes: tick++ === 1 ? [worker] : [] }),
+  );
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(screen.getByText("builder · Finished")).toBeTruthy();
+  expect(screen.getByText("0.10 s")).toBeTruthy();
+});
+
+test("a focused process action survives a change in the busiest branch", async () => {
+  vi.useFakeTimers();
+  let processor = 1;
+  show(features, async () =>
+    ok({
+      sampledAt: Date.now(),
+      processes: [
+        { id: "other", pid: 8, name: "other", kind: "terminal", processor },
+        { id: "shell", pid: 9, name: "shell", kind: "terminal", processor: 0 },
+        { ...worker, parent: "shell" },
+      ],
+    }),
+  );
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  const tree = within(screen.getByRole("table", { name: "Running processes" }));
+  const button = tree.getByText("Interrupt");
+  button.focus();
+  expect(tree.getAllByRole("row")[1]?.textContent).toContain("shell");
+  processor = 200;
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(tree.getAllByRole("row")[1]?.textContent).toContain("other");
+  expect(document.activeElement === button).toBe(true);
+});
