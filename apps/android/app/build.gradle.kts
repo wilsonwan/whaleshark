@@ -412,12 +412,31 @@ abstract class BundlePdf : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NAME_ONLY)
     abstract val modules: ConfigurableFileCollection
     @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+    @get:OutputDirectory abstract val sourceDirectory: DirectoryProperty
 
     @TaskAction
     fun bundle() {
         val folder = outputDirectory.dir("pdf").get().asFile
         folder.mkdirs()
-        modules.forEach { it.copyTo(folder.resolve(it.name), overwrite = true) }
+        val files = modules.files.sortedBy { it.name }
+        check(files.any { it.extension == "bcmap" })
+        files.forEach { it.copyTo(folder.resolve(it.name), overwrite = true) }
+        // The APK verifier cannot follow asset paths assembled from WebView requests.
+        val assetName = Regex("[A-Za-z0-9_.-]+")
+        val source = buildString {
+            appendLine("package io.github.wilsonwan.whaleshark")
+            appendLine("import android.content.res.AssetManager")
+            appendLine("import java.io.InputStream")
+            appendLine("internal fun AssetManager.openPdfAsset(name: String): InputStream? =")
+            appendLine("    when (name) {")
+            for (name in listOf("reader.html", "reader.js") + files.map { it.name }) {
+                check(assetName.matches(name)) { "Invalid PDF asset name: $name" }
+                appendLine("        \"$name\" -> open(\"pdf/$name\")")
+            }
+            appendLine("        else -> null")
+            appendLine("    }")
+        }
+        sourceDirectory.file("PdfAssets.kt").get().asFile.writeText(source)
     }
 }
 
@@ -544,6 +563,7 @@ androidComponents.onVariants { variant ->
             )
         }
     variant.sources.assets?.addGeneratedSourceDirectory(pdf, BundlePdf::outputDirectory)
+    variant.sources.kotlin?.addGeneratedSourceDirectory(pdf, BundlePdf::sourceDirectory)
     val guides =
         tasks.register<BundleGuides>(
             "bundle${variant.name.replaceFirstChar(Char::uppercase)}Guides"

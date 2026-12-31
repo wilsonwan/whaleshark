@@ -913,13 +913,24 @@ describe("on several computers", () => {
     const { user, office, laptop } = await open(customIcons, customIcons, { icon: "" });
     const actions = screen.getByRole("button", { name: "Actions for atlas" });
     await user.click(actions);
-    await user.click(await screen.findByRole("menuitem", { name: "Use automatic icon" }));
-    await user.click(actions);
-    expect(screen.queryByRole("menuitem", { name: "Change icon…" })).toBeNull();
+    const reset = await screen.findByRole("menuitem", { name: "Use automatic icon" });
+    reset.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(document.activeElement).toBe(actions));
     for (const computer of [office, laptop]) {
+      expect(actions.getAttribute("aria-disabled")).toBe("true");
+      await user.keyboard("{Enter}");
+      expect(screen.queryByRole("menu")).toBeNull();
+      await user.click(actions);
+      expect(screen.queryByRole("menuitem", { name: "Change icon…" })).toBeNull();
       expect(asked(computer, "projects.setChoices")).toHaveLength(1);
       await act(async () => computer.replyTo("projects.setChoices", result({})));
+      expect(document.activeElement).toBe(actions);
     }
+    await waitFor(() => expect(actions.getAttribute("aria-disabled")).toBe("false"));
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("menuitem", { name: "Change icon…" })).toBeTruthy();
+    await user.keyboard("{Escape}");
     await user.click(actions);
     expect(await screen.findByRole("menuitem", { name: "Change icon…" })).toBeTruthy();
   });

@@ -424,10 +424,12 @@ test("the first check after installation and a later fresh check see changed Win
     bash.mockRestore();
   }
   expect(await list()).toMatchObject([{ state: "ready", version: "2.6.0" }]);
-  expect(probes).toHaveBeenCalledExactlyOnceWith("D:\\New Tools\\opencode.EXE", ["--version"], {
-    HOME: home,
-    PATH: "D:/New Tools;D:\\old",
-  });
+  expect(probes).toHaveBeenCalledExactlyOnceWith(
+    "D:\\New Tools\\opencode.EXE",
+    ["--version"],
+    { HOME: home, PATH: "D:/New Tools;D:\\old" },
+    home,
+  );
   expect(read).toHaveBeenCalledTimes(2);
   writeFileSync(registryPath, "E:/Updated");
   clock.advance(10_000);

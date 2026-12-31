@@ -125,7 +125,6 @@ function Header({ entry }: { entry: JoinedProject }) {
   const changeAll = useChangeAll(entry);
   const machines = useSourceState()?.machines;
   const { targets, chooseAll } = useChooseAll(entry);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
   const reset = async () => {
@@ -183,17 +182,16 @@ function Header({ entry }: { entry: JoinedProject }) {
       >
         <Menu
           align="end"
-          open={menuOpen}
+          disabled={resetting}
           finalFocus={menuFocus.finalFocus}
           onOpenChange={(show) => {
-            if (show && resetting) return;
-            setMenuOpen(show);
             menuFocus.onOpenChange(show);
             if (show) setResetError(null);
           }}
           trigger={
             <IconButton
               ref={actions}
+              focusableWhenDisabled
               data-folder-actions=""
               label={`Actions for ${entry.name}`}
               icon={<Ellipsis />}
