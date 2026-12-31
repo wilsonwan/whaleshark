@@ -76,8 +76,9 @@ test.each(["containment", "resume", "limit"])(
   "a failure at %s releases a partial start without retry",
   async (step) => {
     const { jobs, clock, start } = setup();
+    const suspend = vi.spyOn(jobs, "suspend");
     if (step === "containment")
-      jobs.suspend = vi.fn(() => {
+      suspend.mockImplementation(() => {
         throw new Error("CreateProcessW failed with Windows error 5");
       });
     if (step === "limit")
@@ -97,9 +98,9 @@ test.each(["containment", "resume", "limit"])(
       expect(jobs.jobs.get(1n)?.size).toBe(0);
     } else {
       expect(start).toThrow(/Windows error 5/);
-      if (step === "containment") expect(jobs.suspend).toHaveBeenCalledTimes(1);
       expect(jobs.closed).toEqual([step === "limit" ? 1n : 2n]);
     }
+    expect(suspend).toHaveBeenCalledTimes(step === "limit" ? 0 : 1);
     expect(jobs.resumed).toEqual([]);
     expect(clock.pending).toBe(0);
   },
