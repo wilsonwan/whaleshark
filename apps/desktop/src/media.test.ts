@@ -1,6 +1,6 @@
 import { expect, test, vi, onTestFinished } from "vite-plus/test";
 import { safeFilename } from "./file-transfers";
-import { insideFolder, linuxShare } from "./original-file";
+import { insideFolder, linuxShare, originalFile } from "./original-file";
 import { linuxFormats, windowsDrop, publishFile } from "./file-clipboard";
 import { serverChannels } from "./server-channels";
 import { installMedia } from "./media";
@@ -229,6 +229,37 @@ test("a stopped clipboard transfer never publishes a partial file", async () => 
   expect(await run("copy")).toBe("stopped");
   expect(vi.mocked(publishFile).mock.calls.length).toBe(before);
   expect(await readdir(root)).toEqual([]);
+});
+
+test("a removed project stops original file lookup before any worktree or byte request", async () => {
+  const session = {
+    project: "p",
+    agent: "fake",
+    title: "Notes",
+    state: "idle",
+    created: 1,
+    lastActivity: 1,
+    request: null,
+    worktree: { branch: "notes", state: "ready" },
+  };
+  const request = vi.fn().mockResolvedValueOnce({
+    outcome: "result",
+    machine: "local",
+    connection: 3,
+    result: {
+      epoch: "test",
+      seq: 2,
+      reset: true,
+      entities: [
+        { kind: "session", id: "s", seq: 1, data: session },
+        { kind: "project", id: "p", seq: 2, data: { removed: true } },
+      ],
+    },
+  });
+  const server = { request } as unknown as MachineServers;
+  const source = { session: "s", path: "notes.txt" };
+  expect(await originalFile(server, 3, source, undefined)).toBeUndefined();
+  expect(request).toHaveBeenCalledExactlyOnceWith("directory.subscribe", {}, undefined, "local", 3);
 });
 
 test("a verified original stays inside the working folder and a Windows share uses the chosen system", async () => {

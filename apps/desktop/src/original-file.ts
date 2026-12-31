@@ -75,7 +75,7 @@ export async function originalFile(
   if (owner?.kind !== "session" || owner.data.archivedAt != null) return;
   const { project, worktree } = owner.data;
   const row = entities.find((item) => item.kind === "project" && item.id === project);
-  if (row?.kind !== "project") return;
+  if (row?.kind !== "project" || "removed" in row.data) return;
   let folder = row.data.path;
   if (worktree) {
     const details = methods["sessions.worktree"].result.parse(

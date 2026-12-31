@@ -137,6 +137,7 @@ export function useFileActions(file: TransferFile | undefined, openInFiles?: () 
       });
   }
 
+  const events: Partial<typeof popup.events> = file ? popup.events : {};
   const controls = file && (
     <>
       {popup.menu(
@@ -226,7 +227,7 @@ export function useFileActions(file: TransferFile | undefined, openInFiles?: () 
     </>
   );
   return {
-    events: file ? popup.events : {},
+    events,
     controls,
     button: file && popup.button(),
     save: owner && file ? () => start("save") : undefined,

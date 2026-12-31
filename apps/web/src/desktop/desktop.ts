@@ -1,5 +1,5 @@
 import { callable } from "./callable";
-import { readSignIn, type Bridge } from "../mcp/source";
+import type { Bridge } from "../mcp/source";
 import { readReleaseNotes, type DesktopReleaseNotes } from "../help/desktop";
 import { readUpdate, type DesktopUpdate } from "../update/desktop";
 import { readBrowser, type DesktopBrowser } from "../browser/desktop";
@@ -123,6 +123,16 @@ function readWindow(value: unknown): DesktopWindow | undefined {
       };
     },
   };
+}
+
+function readSignIn(value: unknown) {
+  const api = value as Partial<Bridge> | undefined;
+  if (
+    typeof api?.start === "function" &&
+    typeof api.cancel === "function" &&
+    typeof api.onProgress === "function"
+  )
+    return api as Bridge;
 }
 
 function readInstance(value: unknown): Desktop["instance"] {
