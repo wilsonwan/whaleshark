@@ -141,6 +141,18 @@ internal fun FilesRoute(
     }
 }
 
+@Composable
+internal fun PdfUploadPage(route: String, machine: MachineSessions, back: () -> Unit) {
+    val file = remember(route) { PdfUpload.of(route) }
+    Page(fileLabel(file.name).text, back, Modifier.testTag("pdf-upload")) {
+        Column(Modifier.padding(horizontal = filesSide).padding(top = cornerRoom())) {
+            if (machine.offersPdf())
+                PdfFile(machine, MediaSource.Upload(file.id), file.name, file.size)
+            else MessageLine("This file is not available.")
+        }
+    }
+}
+
 private val filesSide = 12.dp
 
 @Composable
@@ -258,6 +270,7 @@ private fun showsLines(files: SessionFiles, book: FileBook) =
     book.version != null &&
         book.kind == ContentKind.TEXT &&
         !isMedia(files, book) &&
+        !(isPdfName(book.path) && files.machine.offersPdf()) &&
         offeredView(files, book)?.let { book.isRaw(it) } != false
 
 @Composable
@@ -276,6 +289,18 @@ private fun FileLines(files: SessionFiles, book: FileBook, tries: Boolean) {
         Action(if (tries) "Try again" else "Reload", "file-reload") { files.reload() }
     }
     if (shown != null) LaunchedEffect(book) { files.stop() }
+    if (book.version != null && isPdfName(book.path) && files.machine.offersPdf()) {
+        if (!book.changed)
+            PdfFile(
+                files.machine,
+                MediaSource.File(files.session, book.path),
+                book.path.substringAfterLast('/'),
+                book.size,
+                book.version,
+                files::reload,
+            )
+        return
+    }
     if (isMedia(files, book)) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             MediaFile(

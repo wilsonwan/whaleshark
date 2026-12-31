@@ -229,6 +229,35 @@ class PageFrameTest {
     }
 
     @Test
+    fun thePdfReaderLoadsOnlyItsBundledPageAndModulesAndAllowsPinchZoom() {
+        PageCalls.finishes = false
+        val reader = PdfReading { _, _, _ -> error("No document yet") }
+        val client = PdfClient(activity, reader) { error("No message yet") }
+        frame.loadPdf(client) { reason = it }
+        place(View.MeasureSpec.EXACTLY)
+        val view = frame.getChildAt(0) as WebView
+        assertTrue(view.settings.blockNetworkLoads)
+        assertFalse(view.settings.allowFileAccess)
+        assertFalse(view.settings.allowContentAccess)
+        assertFalse(view.settings.domStorageEnabled)
+        assertTrue(view.settings.builtInZoomControls)
+        assertFalse(view.isSaveEnabled)
+        assertEquals(client.address, shadowOf(view).lastLoadedUrl)
+        for (name in listOf("reader.html", "reader.js", "pdf.min.mjs", "pdf.worker.min.mjs")) {
+            val response =
+                view.request(
+                    client.address.substringBeforeLast('/') + "/" + name,
+                    name == "reader.html",
+                )
+            assertTrue(response!!.data.use { it.read() >= 0 })
+        }
+        assertNull(view.request("https://example.org/reader.js", false)!!.data)
+        assertNull(view.request("file:///report.pdf")!!.data)
+        frame.release()
+        assertTrue(shadowOf(view).wasDestroyCalled())
+    }
+
+    @Test
     fun settingsAndClientsAreInPlaceBeforeLoading() {
         val view = load { RecordingView(it) { view -> checkSettings(view) } }!!
         assertNotNull(shadowOf(view).lastLoadedUrl)

@@ -302,6 +302,10 @@ function iconEntries(checkout: string): Licence[] {
 export function androidList(checkout: string, libraries: readonly Library[]): LicenceList {
   return {
     own: ownLicence(checkout),
-    entries: finishEntries([...libraryEntries(libraries), ...iconEntries(checkout)]),
+    entries: finishEntries([
+      ...libraryEntries(libraries),
+      ...iconEntries(checkout),
+      packageEntry(join(checkout, "apps/web/node_modules/pdfjs-dist"), []),
+    ]),
   };
 }

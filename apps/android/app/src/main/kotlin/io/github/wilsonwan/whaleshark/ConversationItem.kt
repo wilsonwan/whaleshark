@@ -402,6 +402,21 @@ internal fun UserText(
                 if (text.isNotEmpty() || files.isNotEmpty()) Spacer(Modifier.height(8.dp))
             }
             for ((index, file) in files.withIndex()) {
+                val folder = LocalSessionFolder.current
+                val machine = remember(folder) { folder.newFiles?.invoke()?.machine }
+                val pdf = folder.openPdf
+                if (
+                    machine != null &&
+                        pdf != null &&
+                        file.kind == AttachmentKind.FILE &&
+                        isPdfName(file.name) &&
+                        machine.offersPdf()
+                ) {
+                    Action(file.description(), "open-pdf-${file.id}") {
+                        pdf(PdfUpload(file.id, file.name, file.size))
+                    }
+                    continue
+                }
                 Box(
                     Modifier.clearAndSetSemantics {
                         if (index == 0 && text.isEmpty()) contentDescription = label
@@ -409,8 +424,6 @@ internal fun UserText(
                 ) {
                     Revealed(file.description())
                 }
-                val folder = LocalSessionFolder.current
-                val machine = remember(folder) { folder.newFiles?.invoke()?.machine }
                 if (machine != null && isMediaName(file.name))
                     MediaFile(machine, MediaSource.Upload(file.id), file.name)
             }

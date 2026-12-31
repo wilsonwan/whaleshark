@@ -88,6 +88,7 @@ internal class MachineSessions(
     /** Keeps the videos of proofs on this phone while the app runs. */
     lateinit var proofVideos: ProofVideos
 
+    var pdfSurface: @Composable (PdfReading) -> Unit = { PdfSurface(it) }
     var mediaFilms: (android.media.MediaDataSource) -> Film = { PhoneFilm(it) }
     var films: (File) -> Film = { PhoneFilm(it) }
 

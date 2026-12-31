@@ -786,7 +786,7 @@ internal fun ShellScreen(shell: Shell) {
                     val opened = if (machine != null) session else null
                     fun closeFiles() {
                         if (
-                            (over == FILES || isThreadFile(over)) &&
+                            (over == FILES || isThreadFile(over) || isPdfUpload(over)) &&
                                 place == Place.SESSIONS &&
                                 pages.isEmpty() &&
                                 session == opened &&
@@ -2260,6 +2260,12 @@ internal fun ShellScreen(shell: Shell) {
                                                                                             .SESSIONS,
                                                                                 ::closeFiles,
                                                                             )
+                                                                    isPdfUpload(route) ->
+                                                                        PdfUploadPage(
+                                                                            route,
+                                                                            current.sessions,
+                                                                            ::closeFiles,
+                                                                        )
                                                                     isThreadFile(route) ->
                                                                         if (opened != null)
                                                                             ThreadFileRoute(

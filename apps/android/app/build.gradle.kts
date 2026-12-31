@@ -407,6 +407,20 @@ abstract class BundleGuides : DefaultTask() {
     }
 }
 
+abstract class BundlePdf : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val modules: ConfigurableFileCollection
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun bundle() {
+        val folder = outputDirectory.dir("pdf").get().asFile
+        folder.mkdirs()
+        modules.forEach { it.copyTo(folder.resolve(it.name), overwrite = true) }
+    }
+}
+
 abstract class GenerateLicences : DefaultTask() {
     /** A JSON object for each library: its id and the notices in it. */
     @get:Input abstract val libraries: ListProperty<String>
@@ -518,6 +532,12 @@ val releaseLibraries = provider {
 }
 
 androidComponents.onVariants { variant ->
+    val pdf =
+        tasks.register<BundlePdf>("bundle${variant.name.replaceFirstChar(Char::uppercase)}Pdf") {
+            val library = repository.dir("apps/web/node_modules/pdfjs-dist/legacy/build")
+            modules.from(library.file("pdf.min.mjs"), library.file("pdf.worker.min.mjs"))
+        }
+    variant.sources.assets?.addGeneratedSourceDirectory(pdf, BundlePdf::outputDirectory)
     val guides =
         tasks.register<BundleGuides>(
             "bundle${variant.name.replaceFirstChar(Char::uppercase)}Guides"

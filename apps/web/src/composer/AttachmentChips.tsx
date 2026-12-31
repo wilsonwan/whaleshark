@@ -1,4 +1,5 @@
 import { mediaTypeFor } from "@whaleshark/protocol";
+import { isPdf, PdfAttachment } from "../files";
 import { MediaFile } from "../sessions";
 import { Button as BaseButton } from "@base-ui/react/button";
 import { Dialog } from "../ui/Dialog";
@@ -145,6 +146,12 @@ function AttachmentChip({
       )}
     </span>
   );
+  if (!remove && chip.state === "ready" && file.kind === "file" && !paste && isPdf(file.name))
+    return (
+      <PdfAttachment key={chip.file.id} id={chip.file.id} name={file.name} size={file.size}>
+        {regular}
+      </PdfAttachment>
+    );
   if (chip.state !== "ready" || file.kind !== "file" || paste || !mediaTypeFor(name))
     return regular;
   return (

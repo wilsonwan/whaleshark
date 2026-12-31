@@ -1,3 +1,5 @@
+export { PdfAttachment } from "./PdfReader";
+export { isPdf } from "./pdf";
 export { fileSize, OpenFile } from "./document";
 export { Lines } from "./Viewer";
 export { Shown, useFileView } from "./Shown";
