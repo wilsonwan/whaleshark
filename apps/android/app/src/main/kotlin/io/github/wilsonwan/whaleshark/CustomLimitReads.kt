@@ -54,7 +54,12 @@ internal class CustomLimitReads(private val clock: () -> Long) {
                                 is SessionResult.Success ->
                                     Entry(connection, result.value.source, pending = false)
                                 is SessionResult.Failure ->
-                                    Entry(connection, entries[machine]?.reading, result.message, false)
+                                    Entry(
+                                        connection,
+                                        entries[machine]?.reading,
+                                        result.message,
+                                        false,
+                                    )
                             }
                         entries[machine] = entry
                         delay(nextRead(entry.reading))

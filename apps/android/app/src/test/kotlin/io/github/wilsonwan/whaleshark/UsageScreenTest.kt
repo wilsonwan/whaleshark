@@ -634,11 +634,10 @@ class UsageScreenTest : ShellFixture() {
     @Test
     fun customLimitsLoadSeparatelyKeepFiguresOnFailureAndRecover() = runTest {
         var result = allowance()
-        val fake =
-            usage {
-                features += CUSTOM_LIMITS
-                answers("usage.customLimits") { result }
-            }
+        val fake = usage {
+            features += CUSTOM_LIMITS
+            answers("usage.customLimits") { result }
+        }
         val held = fake.hold("usage.customLimits")
         tap("usage-limits")
         settle()

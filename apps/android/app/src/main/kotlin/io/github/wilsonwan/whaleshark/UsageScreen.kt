@@ -906,12 +906,17 @@ private fun Limits(
                 continue
             }
             for (account in reading.accounts) {
-                val id = "custom/${computer.id}/${reading.name.length}/${reading.name}/${account.id}"
+                val id =
+                    "custom/${computer.id}/${reading.name.length}/${reading.name}/${account.id}"
                 item(id) {
                     Section(Modifier.testTag("usage-custom-${computer.id}-${account.id}")) {
                         CardTitle("${reading.name} · ${account.label}")
-                        for (window in account.windows)
-                            LimitPart("", window, now, MaterialTheme.colorScheme.primary)
+                        for (window in account.windows) LimitPart(
+                            "",
+                            window,
+                            now,
+                            MaterialTheme.colorScheme.primary,
+                        )
                         if (warning != null) {
                             val ago = reading.readAt?.let { timeLeft(now - it) }.orEmpty()
                             val age = if (ago.isEmpty()) "just now" else "$ago ago"
