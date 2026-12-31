@@ -10,6 +10,30 @@ import { connectLocalServer, listenWindows, localSystem } from "./local-server.t
 import { recordIdentity } from "./system.ts";
 import { standIn } from "./test-system.ts";
 
+const links = vi.hoisted(() => new Set<string>());
+vi.mock("node:fs", async (load) => {
+  const fs = await load<typeof import("node:fs")>();
+  return {
+    ...fs,
+    lstatSync(path: string, options: { bigint: true }) {
+      if (links.has(path)) return { isFile: () => false, isSymbolicLink: () => true };
+      return fs.lstatSync(path, options);
+    },
+  };
+});
+
+function linkRecord(file: string, link: string, platform: NodeJS.Platform, create = symlinkSync) {
+  try {
+    create(file, link);
+  } catch (error) {
+    if (platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+    links.add(link);
+    onTestFinished(() => {
+      links.delete(link);
+    });
+  }
+}
+
 const folder = "C:\\" + "a long path\\".repeat(12) + "data";
 const path = win32.join(folder, "server.pipe.json");
 const pipe = "\\\\.\\pipe\\whaleshark-server-" + "a".repeat(32);
@@ -198,6 +222,16 @@ test("a rename that inherits the previous record's creation time keeps the file 
   expect(recordIdentity(stat)).toBe(id);
 });
 
+test("the reader rejects a link even when the runner cannot create it", () => {
+  const denied = () => {
+    throw Object.assign(new Error("Cannot create link"), { code: "EPERM" });
+  };
+  const link = win32.join(folder, "link");
+  linkRecord(path, link, "win32", denied);
+  expect(() => localSystem("win32").files.read(link)).toThrow(/EINVAL/);
+  expect(() => linkRecord(path, link, "linux", denied)).toThrow(/Cannot create link/);
+});
+
 test("the file reader refuses directories, links and records over 512 bytes", () => {
   const real = mkdtempSync(join(tmpdir(), "records-"));
   onTestFinished(() => rmSync(real, { recursive: true, force: true }));
@@ -206,7 +240,7 @@ test("the file reader refuses directories, links and records over 512 bytes", ()
   const files = localSystem("win32").files;
   const id = files.write(file, JSON.stringify(record));
   expect(files.read(file)).toEqual({ id, text: JSON.stringify(record) });
-  symlinkSync(file, link);
+  linkRecord(file, link, process.platform);
   for (const item of [real, link]) expect(() => files.read(item)).toThrow(/EINVAL/);
   writeFileSync(file, JSON.stringify(record).padEnd(513));
   expect(() => files.read(file)).toThrow(/EINVAL/);

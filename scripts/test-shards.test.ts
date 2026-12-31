@@ -79,8 +79,19 @@ test("six jobs share the tests", () => {
   }
 });
 
+test("only Windows omits POSIX tests from ordinary discovery and its shards", () => {
+  const all = discoverTestFiles(process.cwd(), "linux");
+  expect(discoverTestFiles(process.cwd(), "darwin")).toEqual(all);
+  expect(all).toContain("apps/server/src/data-dir.posix.test.ts");
+  expect(all).toContain("apps/server/src/data-dir.test.ts");
+  const windows = discoverTestFiles(process.cwd(), "win32");
+  expect(windows).toEqual(all.filter((file) => !file.endsWith(".posix.test.ts")));
+  for (const files of [all, windows])
+    expect(assignShards(files, {}, testJobCount).flat().sort(comparePaths)).toEqual(files);
+});
+
 test("every test file runs in exactly one job or in the second group, also a new file in a new folder", () => {
-  const files = discoverTestFiles();
+  const files = discoverTestFiles(process.cwd(), "linux");
   const inRepository = globSync("**/*.test.{ts,tsx}", {
     exclude: ["**/node_modules/**", "**/dist/**", "scripts/lint/fixtures/**"],
   }).map((file) => normalizeTestPath(file));

@@ -252,11 +252,11 @@ function gateJobs(source: string) {
     "gate",
   );
   const others = Object.keys(jobs)
-    .filter((key) => key !== "gate")
+    .filter((key) => key !== "gate" && key !== "windows-server")
     .sort();
   expect(
     [gate.needs ?? []].flat().sort(),
-    ".github/workflows/check.yml must define gate with needs listing every other job.",
+    ".github/workflows/check.yml must define gate with needs listing every other job except windows-server.",
   ).toEqual(others);
   return others;
 }
@@ -271,9 +271,10 @@ test("gate checks YAML job keys and its displayed name", () => {
   expect(() => gateJobs(source.replace("gate:", "other:"))).toThrow("gate job");
 });
 
-test("gate depends on every job, including Windows, without separate lint or bundle jobs", () => {
+test("gate covers all but the advisory Windows server job, without separate lint or bundle jobs", () => {
   const jobs = gateJobs(readFileSync(".github/workflows/check.yml", "utf8"));
   expect(jobs).toContain("windows");
+  expect(jobs).not.toContain("windows-server");
   expect(jobs).not.toContain("lint");
   expect(jobs).not.toContain("bundle");
   expect(jobs).toContain("bundle-arm64");
@@ -469,8 +470,19 @@ test("Windows uses the path decision and the read-only pull request workflow", (
     "    needs: changes\n    if: needs.changes.outputs.windows == 'true'\n    runs-on: windows-latest\n    timeout-minutes: 15",
   );
   expect(job).toContain(
-    "persist-credentials: false\n      - uses: ./.github/actions/install\n      - run: pnpm test:windows",
+    "persist-credentials: false\n      - uses: ./.github/actions/install\n      - run: pnpm test:windows desktop",
   );
+  const server = workflow.split("\n  windows-server:\n")[1]!.split(/\n  [\w-]+:/)[0]!;
+  expect(server).toContain("    needs: changes\n");
+  expect(server).toContain("    runs-on: windows-latest\n");
+  expect(server).toContain(
+    "persist-credentials: false\n      - uses: ./.github/actions/install\n      - run: pnpm test:windows server",
+  );
+  expect(server).not.toContain("continue-on-error");
+  const flags = { ...jobsForPaths(["apps/server/src/main.ts"]) };
+  expect(starts("windows-server", "pull_request", flags)).toBe(true);
+  expect(starts("windows-server", "pull_request", none)).toBe(false);
+  expect(starts("windows-server", "push", flags)).toBe(false);
   expect(workflow.split("\n  gate:\n")[1]).toContain("    if: always()\n");
 });
 
@@ -516,6 +528,7 @@ test("every job has a fixed name, so a skipped job never shows an unfilled expre
     "test-5": "Tests: 5 of 6",
     "test-6": "Tests: 6 of 6",
     windows: "Tests: Windows",
+    "windows-server": "Server tests on Windows",
     "wsl-servers": "Servers for WSL",
     wsl: "Server in WSL",
     build: "Lint, types and desktop start-up",

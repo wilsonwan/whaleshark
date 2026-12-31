@@ -59,10 +59,17 @@ export function discoverDeepTestFiles(root = process.cwd()): string[] {
   return discover(deepTestPatterns, root);
 }
 
+export function platformExclusions(platform: NodeJS.Platform) {
+  return platform === "win32" ? ["**/*.posix.test.ts"] : [];
+}
+
 /** The test files that the checks on GitHub run. */
-export function discoverTestFiles(root = process.cwd()): string[] {
+export function discoverTestFiles(root = process.cwd(), platform = process.platform): string[] {
   const deep = new Set(discoverDeepTestFiles(root));
-  return discover(testFilePatterns, root).filter((file) => !deep.has(file));
+  const excluded = platformExclusions(platform);
+  return discover(testFilePatterns, root).filter(
+    (file) => !deep.has(file) && !excluded.some((pattern) => matchesGlob(file, pattern)),
+  );
 }
 
 export function parseShardSpec(spec: string): { index: number; count: number } {

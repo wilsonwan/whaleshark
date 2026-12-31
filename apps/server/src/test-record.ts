@@ -1,4 +1,3 @@
-import type { ChildProcess } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -50,7 +49,10 @@ function recordFiles(dataDir: string): RecordFile[] {
 }
 
 /** Remembers a server that a check starts, and what its record holds when it exits. */
-export function noteServer(child: ChildProcess, dataDir: string): void {
+export function noteServer(
+  child: { once(event: "exit", listener: () => void): void },
+  dataDir: string,
+): void {
   const ended = [...noted].filter(({ left }) => left);
   for (const server of ended.slice(0, -mostServers)) noted.delete(server);
   const server: NotedServer = { dataDir };

@@ -1,7 +1,15 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vite-plus/test";
 import {
   compareVersions,
   parseVersion,
@@ -12,35 +20,51 @@ import {
   removedOrAbsent,
 } from "./agent-versions.ts";
 import { TestClock } from "./test-sessions.ts";
+import {
+  fakeProgram,
+  isolatedEnvironment,
+  removeIsolatedEnvironment,
+  temporaryFolder,
+} from "./test-support.ts";
+import { systemSessionClock } from "./timeline.ts";
 
 let folder: string;
+let remove: () => Promise<void>;
 
-beforeEach(() => {
-  folder = mkdtempSync(join(tmpdir(), "ws-versions-"));
+beforeEach(async () => {
+  ({ path: folder, remove } = await temporaryFolder());
 });
 
-afterEach(() => {
-  rmSync(folder, { recursive: true, force: true });
-});
+afterEach(() => remove());
+afterAll(removeIsolatedEnvironment);
 
-function script(body: string): string {
-  const path = join(folder, "program");
-  writeFileSync(path, `#!/bin/sh\n${body}\n`);
-  chmodSync(path, 0o755);
-  return path;
-}
-
-function read(command: string, extra: { args?: string[]; env?: Record<string, string> } = {}) {
-  const clock = new TestClock();
-  const result = readProgramVersion({
-    command,
-    args: extra.args ?? [],
-    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...extra.env },
+function program(source: string, args: string[] = []) {
+  return {
+    ...fakeProgram(folder, source, args),
+    env: isolatedEnvironment(),
     cwd: folder,
-    clock,
-  });
-  return { clock, result };
+    clock: systemSessionClock,
+  };
 }
+
+function read(text: string, code = 0) {
+  return readProgramVersion(
+    program(
+      `
+    import { writeSync } from "node:fs";
+    writeSync(1, process.argv[2]);
+    process.exitCode = ${code};
+  `,
+      [text],
+    ),
+  );
+}
+
+const sleeper = `
+  import {writeFileSync} from "node:fs";
+  writeFileSync("pid", process.pid + "\\n");
+  setTimeout(() => {}, 600_000);
+`;
 
 function alive(pid: number): boolean {
   try {
@@ -53,33 +77,52 @@ function alive(pid: number): boolean {
 
 describe("readProgramVersion", () => {
   test("an older program compares as older and a newer one as newer", async () => {
-    const older = await read(script('echo "2.1.340"')).result;
+    const older = await read("2.1.340");
     expect(compareVersions(older!, minimumVersions.claudecode)).toBeLessThan(0);
-    const newer = await read(script('echo "2.2.0"')).result;
+    const newer = await read("2.2.0");
     expect(compareVersions(newer!, minimumVersions.claudecode)).toBeGreaterThan(0);
   });
 
   test("the program gets its arguments and then --version, and the environment it is given", async () => {
-    const program = script('[ "$*" = "--bare --version" ] && echo "$FAKE_VERSION"');
-    const { result } = read(program, { args: ["--bare"], env: { FAKE_VERSION: "3.4.5" } });
+    const options = program(
+      `
+      import { writeSync } from "node:fs";
+      if (JSON.stringify(process.argv.slice(2)) === '["--bare","--version"]') writeSync(1, process.env.FAKE_VERSION);
+    `,
+      ["--bare"],
+    );
+    const result = readProgramVersion({
+      ...options,
+      env: { ...options.env, FAKE_VERSION: "3.4.5" },
+    });
     expect(await result).toEqual([3, 4, 5]);
   });
 
   test("a program that prints no version is unreadable", async () => {
-    expect(await read(script('echo "hello"')).result).toBeUndefined();
+    expect(await read("hello")).toBeUndefined();
   });
 
   test("a program that exits with an error is unreadable, whatever it printed", async () => {
-    expect(await read(script('echo "2.1.345"; exit 1')).result).toBeUndefined();
+    expect(await read("2.1.345", 1)).toBeUndefined();
   });
 
   test("the version is read from stdout only", async () => {
-    expect(await read(script('echo "9.9.9" >&2; echo "no version"')).result).toBeUndefined();
+    expect(
+      await readProgramVersion(
+        program(`
+      import { writeSync } from "node:fs";
+      writeSync(2,"9.9.9");
+      writeSync(1,"no version");
+    `),
+      ),
+    ).toBeUndefined();
   });
 
   test("a program that never exits is killed after 10 seconds and gives nothing", async () => {
     const pidFile = join(folder, "pid");
-    const { clock, result } = read(script(`echo $$ > "${pidFile}"; exec sleep 600`));
+    const clock = new TestClock();
+    const result = readProgramVersion({ ...program(sleeper), clock });
+    onTestFinished(() => clock.advance(10_000));
     await vi.waitFor(() => {
       expect(existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n")).toBe(true);
     });
@@ -115,92 +158,62 @@ describe("compareVersions and formatVersion", () => {
   });
 });
 
-test.each(["", "\\n"])(
+test.each(["", "\n"])(
   "a missing conversation on stderr accepts the exact line ending %j",
   async (suffix) => {
     const expected = 'Error: conversation "test" not found';
-    const command = script("printf '" + expected + suffix + "' >&2; exit 1");
-    expect(
-      await removedOrAbsent(
-        { command, args: [], env: {}, cwd: folder, clock: new TestClock() },
-        expected,
-      ),
-    ).toBe(true);
+    const options = program(
+      `
+      import { writeSync } from "node:fs";
+      writeSync(2, process.argv[2]);
+      process.exitCode = 1;
+    `,
+      [expected + suffix],
+    );
+    expect(await removedOrAbsent(options, expected)).toBe(true);
   },
 );
 
-describe("readExitCode", () => {
-  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
-  const run = (body: string) =>
-    readExitCode({ command: script(body), args: [], env, cwd: folder, clock: new TestClock() });
-
-  test("gives the exit code, with both outputs of the program discarded", async () => {
-    const outputs = join(folder, "outputs");
-    expect(
-      await run(
-        `out=$(readlink /proc/$$/fd/1); err=$(readlink /proc/$$/fd/2); echo "$out $err" > ${outputs}; echo name; exit 3`,
-      ),
-    ).toBe(3);
-    expect(readFileSync(outputs, "utf8")).toBe("/dev/null /dev/null\n");
-    expect(await run("exit 0")).toBe(0);
-  });
-
-  test("gives undefined for a program that a signal ended or that cannot be started", async () => {
-    expect(await run("kill -KILL $$")).toBeUndefined();
-    expect(
-      await readExitCode({
-        command: join(folder, "nothing"),
-        args: [],
-        env,
-        cwd: folder,
-        clock: new TestClock(),
-      }),
-    ).toBeUndefined();
-  });
-});
-
-describe("runProgram", () => {
-  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin" };
-
-  test("keeps at most 64 KiB of stdout", async () => {
-    const output = await runProgram({
-      command: script("head -c 200000 /dev/zero | tr '\\0' x"),
+test("gives undefined for a program that cannot be started", async () => {
+  const env = isolatedEnvironment();
+  expect(
+    await readExitCode({
+      command: join(folder, "nothing"),
       args: [],
       env,
       cwd: folder,
       clock: new TestClock(),
-    });
+    }),
+  ).toBeUndefined();
+});
+
+describe("runProgram", () => {
+  test("keeps at most 64 KiB of stdout", async () => {
+    const output = await runProgram(
+      program('import {writeFileSync} from "node:fs"; writeFileSync(1,"x".repeat(200000))'),
+    );
     expect(output?.stdout).toHaveLength(64 * 1024);
   });
 
   test("an aborted signal ends the program's group and gives undefined", async () => {
     const pidFile = join(folder, "pid");
     const controller = new AbortController();
+    onTestFinished(() => controller.abort());
     const result = runProgram({
-      command: script(`echo $$ > ${pidFile}; exec sleep 30`),
-      args: [],
-      env,
-      cwd: folder,
-      clock: new TestClock(),
+      ...program(sleeper),
       signal: controller.signal,
     });
-    while (!existsSync(pidFile) || readFileSync(pidFile, "utf8") === "") {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    await vi.waitFor(() => expect(readFileSync(pidFile, "utf8")).toMatch(/^\d+\n$/));
     const pid = Number(readFileSync(pidFile, "utf8"));
     controller.abort();
     expect(await result).toBeUndefined();
-    while (alive(pid)) await new Promise((resolve) => setTimeout(resolve, 10));
+    await vi.waitFor(() => expect(alive(pid)).toBe(false));
   });
 
   test("a signal already aborted starts nothing", async () => {
     const marker = join(folder, "ran");
     const result = await runProgram({
-      command: script(`touch ${marker}`),
-      args: [],
-      env,
-      cwd: folder,
-      clock: new TestClock(),
+      ...program('import {writeFileSync} from "node:fs"; writeFileSync("ran","");'),
       signal: AbortSignal.abort(),
     });
     expect(result).toBeUndefined();

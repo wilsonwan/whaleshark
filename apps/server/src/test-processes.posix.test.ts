@@ -2,9 +2,47 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { expect, test } from "vite-plus/test";
+import { dirname } from "node:path";
+import { afterAll, expect, onTestFinished, test } from "vite-plus/test";
 import { endProcessesWith, processesWith } from "./test-processes.ts";
-import { temporaryFolder } from "./test-support.ts";
+import {
+  fakeProgram,
+  removeIsolatedEnvironment,
+  startProcess,
+  temporaryFolder,
+} from "./test-support.ts";
+
+afterAll(removeIsolatedEnvironment);
+
+test.each(["exit", "SIGTERM", "cleanup then exit"])(
+  "%s removes the isolated home while a child process group is still running",
+  async (mode) => {
+    const { path, remove } = await temporaryFolder();
+    onTestFinished(remove);
+    const support = new URL("./test-support.ts", import.meta.url).href;
+    const runner = fakeProgram(
+      path,
+      `
+      import { writeSync } from "node:fs";
+      import { isolatedEnvironment, removeIsolatedEnvironment, startProcess } from ${JSON.stringify(support)};
+      const { child } = startProcess(["-e", "setTimeout(() => {}, 30000)"]);
+      if (!child.pid) throw new Error("Child did not start");
+      writeSync(1, isolatedEnvironment().HOME);
+      if (process.argv[2] === "cleanup then exit") removeIsolatedEnvironment();
+      if (process.argv[2] === "SIGTERM") process.kill(process.pid, "SIGTERM");
+      else process.exit(0);
+    `,
+      [mode],
+    );
+    const parent = startProcess(runner.args, { env: { TMPDIR: path } });
+    expect(await parent.exited, parent.stderr()).toEqual(
+      mode === "SIGTERM" ? { code: null, signal: "SIGTERM" } : { code: 0, signal: null },
+    );
+    const root = dirname(parent.stdout());
+    expect(dirname(root)).toBe(path);
+    expect(existsSync(root)).toBe(false);
+  },
+);
 
 function sleeper(marker: string) {
   return spawn("sh", ["-c", "sleep 600 & echo started; wait"], {
