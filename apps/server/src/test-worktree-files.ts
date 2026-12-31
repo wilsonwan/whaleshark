@@ -1,11 +1,11 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
-import type { WorktreeEntry, WorktreeFiles } from "./windows-worktree-files.ts";
+import { worktreeShare, type WorktreeEntry, type WorktreeFiles } from "./windows-worktree-files.ts";
 
 export function testWorktreeFiles() {
   const removed: string[] = [];
   const opened: string[] = [];
-  const destinations = new Map<WorktreeEntry, string>();
+  const handles = new Map<WorktreeEntry, { path: string; share: number }>();
   const hooks = {
     probe: (_path: string) => {},
     listing: (_path: string) => {},
@@ -14,7 +14,7 @@ export function testWorktreeFiles() {
   };
   const open: WorktreeFiles["open"] = (path, access) => {
     if (access === "create") mkdirSync(path);
-    if (access === "remove") hooks.probe(path);
+    if (access === "remove" || access === "checkout") hooks.probe(path);
     opened.push(path);
     const info = lstatSync(path, { bigint: true });
     const identity = String(info.ino);
@@ -54,9 +54,15 @@ export function testWorktreeFiles() {
       move: (parent, name) => {
         hooks.remove(path);
         verify();
-        const target = join(destinations.get(parent)!, name);
+        const destination = handles.get(parent)!;
+        for (const [entry, handle] of handles) {
+          if (entry.identity === parent.identity && !(handle.share & 2))
+            throw Object.assign(new Error("Destination does not share writes"), { code: "EBUSY" });
+        }
+        const target = join(destination.path, name);
         renameSync(path, target);
         removed.push(path);
+        handles.get(result)!.path = target;
         path = target;
       },
       removeEmpty: () => {
@@ -66,11 +72,11 @@ export function testWorktreeFiles() {
         removed.push(path);
       },
       close: () => {
-        destinations.delete(result);
+        handles.delete(result);
       },
     };
-    destinations.set(result, path);
+    handles.set(result, { path, share: worktreeShare[access] });
     return result;
   };
-  return { open, removed, opened, hooks, handles: destinations };
+  return { open, removed, opened, hooks, handles };
 }

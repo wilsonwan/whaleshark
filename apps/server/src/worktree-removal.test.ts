@@ -79,6 +79,44 @@ test.each(["ignored/z.txt", ".git", "record"])(
   },
 );
 
+test("an open removal probe blocks a rename into the same directory through another handle", () => {
+  const { files, folder, dir } = scene();
+  const probe = files.open(folder, "remove");
+  const destination = files.open(folder, "inspect");
+  write(dir, "incoming", "safe");
+  const source = files.open(join(dir, "incoming"), "remove");
+  try {
+    expect(() => source.move(destination, "new")).toThrow(
+      expect.objectContaining({ code: "EBUSY" }),
+    );
+    expect(files.removed).toEqual([]);
+    probe.close();
+    source.move(destination, "new");
+    expect(readFileSync(join(folder, "new"), "utf8")).toBe("safe");
+  } finally {
+    source.close();
+    destination.close();
+    probe.close();
+  }
+});
+
+test("a held checkout root restores the original Git link before retry", async () => {
+  const { files, folder, link, record, remove, clock } = scene();
+  const original = readFileSync(link, "utf8");
+  files.hooks.remove = (path) => {
+    if (path === folder) hold();
+  };
+  await expect(remove()).rejects.toThrow(/Close the program/);
+  expect(clock.now()).toBe(1500);
+  expect(files.removed).toContain(link);
+  expect(readFileSync(link, "utf8")).toBe(original);
+  expect(readFileSync(join(record, "gitdir"), "utf8")).toBe(link + "\n");
+  expect(files.handles.size).toBe(0);
+  files.hooks.remove = vi.fn();
+  expect(await remove()).toBe(true);
+  expect(existsSync(folder) || existsSync(record)).toBe(false);
+});
+
 test("a short sharing violation clears and children precede parents, with .git last", async () => {
   const { dir, files, folder, link, record, remove, clock } = scene();
   let attempts = 0;

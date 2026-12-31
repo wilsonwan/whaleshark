@@ -1,6 +1,9 @@
 import { hostPathKind } from "@whaleshark/protocol";
 
-type Access = "inspect" | "read" | "remove" | "create";
+// FileRenameInformation opens the target directory for write access. Recovery directories
+// and the checkout root (for restoring .git) must share writes but need not share deletes.
+export const worktreeShare = { inspect: 7, read: 7, remove: 1, create: 3, checkout: 3 } as const;
+type Access = keyof typeof worktreeShare;
 
 export interface WorktreeEntry {
   readonly kind: "directory" | "file" | "link" | "unknown";
@@ -17,7 +20,8 @@ export interface WorktreeEntry {
 
 export interface WorktreeFiles {
   /** Each path component is opened relative to its parent without following a reparse point.
-   * "remove" requests DELETE and excludes writers and renames until close. */
+   * "remove" and "checkout" request DELETE and exclude renames until close.
+   * "remove" also excludes writers. */
   open(path: string, access: Access): WorktreeEntry;
 }
 
@@ -82,7 +86,7 @@ function openHandle(parent: bigint, name: string, access: Access) {
   attributes.writeBigUInt64LE(address + 64n, 56);
   bytes.copy(attributes, 64);
   const handle = Buffer.alloc(8);
-  const remove = access === "remove";
+  const remove = access === "remove" || access === "checkout";
   const create = access === "create";
   // SYNCHRONIZE | FILE_READ_ATTRIBUTES, DELETE for probes, FILE_OPEN_REPARSE_POINT
   // and FILE_SYNCHRONOUS_IO_NONALERT. FILE_CREATE never replaces an existing entry.
@@ -94,7 +98,7 @@ function openHandle(parent: bigint, name: string, access: Access) {
       Buffer.alloc(16),
       null,
       0,
-      remove || create ? 1 : 7,
+      worktreeShare[access],
       create ? 2 : 1,
       0x200020 | (create ? 1 : 0),
       null,

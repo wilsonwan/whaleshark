@@ -257,7 +257,7 @@ export class WindowsRemoval {
       return { entry, name, children };
     };
     const root = await walk(
-      await this.attempt(() => this.#system.files.open(path, "remove")),
+      await this.attempt(() => this.#system.files.open(path, admin ? "remove" : "checkout")),
       path,
       0,
     );
