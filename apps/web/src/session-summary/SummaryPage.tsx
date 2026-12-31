@@ -21,8 +21,8 @@ export function placeFor(width: number, room = cardRoom) {
 
 function usePlace(room: number) {
   const page = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<ReturnType<typeof placeFor>>(
-    typeof ResizeObserver === "undefined" ? "beside" : "over",
+  const [place, setPlace] = useState<ReturnType<typeof placeFor> | null>(
+    typeof ResizeObserver === "undefined" ? "beside" : null,
   );
   useLayoutEffect(() => {
     const element = page.current;
@@ -53,13 +53,15 @@ export function SummaryPage({ session, children }: { session: Session; children:
       >
         {children}
       </div>
-      <SessionSummary
-        key={session.id}
-        session={session}
-        beside={place !== "over"}
-        wanted={wanted}
-        setWanted={setWanted}
-      />
+      {place !== null && (
+        <SessionSummary
+          key={session.id}
+          session={session}
+          beside={place !== "over"}
+          wanted={wanted}
+          setWanted={setWanted}
+        />
+      )}
     </div>
   );
 }

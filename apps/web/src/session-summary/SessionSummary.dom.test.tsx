@@ -28,7 +28,7 @@ import { hour, project, session, T0, useFakeClock } from "../test/sessions";
 import { toolItem, userItem } from "../test/timeline";
 import { messageTime, type TimelineItem } from "../timeline";
 import { SourceProvider, failed, ok } from "../sessions";
-import { writeSavedSetting } from "../saved-settings";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { placeFor } from "./SummaryPage";
 
 const todoTool = (todos: { content: string; status: string }[]) =>
@@ -450,7 +450,7 @@ test("without go-on support a reported continuation is read-only and snooze make
   expect(card()!.textContent).not.toContain("goes on");
 });
 
-test("the header tracks the conversation when the summary needs room, including at 125% zoom", async () => {
+function stubResizeObserver() {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -459,6 +459,33 @@ test("the header tracks the conversation when the summary needs room, including 
       disconnect() {}
     },
   );
+}
+
+test.each([
+  { width: 1600, role: "complementary", saved: true },
+  { width: 700, role: "dialog", saved: false },
+])(
+  "sidebar Details opens the summary on a new session page at $width px",
+  async ({ width, role, saved }) => {
+    stubResizeObserver();
+    const size = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(width);
+    onTestFinished(() => {
+      size.mockRestore();
+      vi.unstubAllGlobals();
+    });
+    writeSavedSetting("session.summary", false);
+    const { user } = start();
+    expect(currentView(getHistory()).kind).not.toBe("session");
+    fireEvent.contextMenu(await screen.findByRole("button", { name: /^Alpha,/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Details" }));
+    expect(currentView(getHistory())).toEqual({ kind: "session", id: "s1" });
+    expect(await screen.findByRole(role, { name: "Session summary" })).toBeTruthy();
+    expect(readSavedSetting("session.summary")).toBe(saved);
+  },
+);
+
+test("the header tracks the conversation when the summary needs room, including at 125% zoom", async () => {
+  stubResizeObserver();
   const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1374);
   try {
     const { user } = start();
@@ -491,14 +518,7 @@ test("in a page with no room the button opens the same over the page, the menu h
     "beside, text moved",
     "beside",
   ]);
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  );
+  stubResizeObserver();
   try {
     const { user } = start();
     await openSession("s1");
