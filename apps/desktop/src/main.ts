@@ -137,7 +137,7 @@ function localConnection() {
   const socketPath = socketPathFor(dataDir);
   const shownSocket = displayPath(socketPath, home);
   return new ServerConnection({
-    openCarrier: socketCarrier(socketPath, shownSocket),
+    openCarrier: socketCarrier(dataDir, shownSocket),
     socket: shownSocket,
     app: { name: "whaleshark-desktop", version: app.getVersion() },
     log,

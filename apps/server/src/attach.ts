@@ -1,9 +1,8 @@
-import { connect, type Socket } from "node:net";
+import type { Socket } from "node:net";
 import type { Readable, Writable } from "node:stream";
-import { setTimeout } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { exitCode } from "./exit.ts";
-import { maxSocketPathBytes, resolveDataDir, socketPathFor } from "./paths.ts";
+import { connectForAttach, resolveDataDir, type LocalSystem } from "./paths.ts";
 
 export type Connection =
   | { kind: "ok"; socket: Socket }
@@ -39,20 +38,6 @@ export function failedConnection(error: unknown): Exclude<Connection, { kind: "o
   };
 }
 
-export function connectSocket(path: string): Promise<Connection> {
-  if (Buffer.byteLength(path) > maxSocketPathBytes) {
-    return Promise.resolve({ kind: "unusable", code: "ENAMETOOLONG" });
-  }
-  return new Promise((resolve) => {
-    const socket = connect(path);
-    socket.once("connect", () => {
-      socket.removeAllListeners("error");
-      resolve({ kind: "ok", socket });
-    });
-    socket.once("error", (error) => resolve(failedConnection(error)));
-  });
-}
-
 /** One line for standard error, without line breaks, cut to `maxErrorLineBytes` with its newline. */
 export function errorLine(text: string): string {
   let line = text.replace(/[\r\n]+/g, " ").slice(0, maxErrorLineBytes);
@@ -84,12 +69,23 @@ type ParsedArgs = { dataDir: string | undefined; wait: boolean } | { error: stri
 export const attachWaitMs = 8_000;
 const attachRetryMs = 200;
 
-export async function connectWaiting(path: string, waitMs: number): Promise<Connection> {
+export async function connectWaiting(
+  dataDir: string,
+  waitMs: number,
+  system?: LocalSystem,
+): Promise<Connection> {
   const until = performance.now() + waitMs;
   for (;;) {
-    const connection = await connectSocket(path);
-    if (connection.kind !== "not-running" || performance.now() >= until) return connection;
-    await setTimeout(attachRetryMs);
+    if (waitMs > 0 && performance.now() >= until) return { kind: "not-running" };
+    try {
+      const socket = await connectForAttach(dataDir, waitMs > 0 ? until : undefined, system);
+      return { kind: "ok", socket };
+    } catch (error) {
+      const result = failedConnection(error);
+      if (result.kind !== "not-running" || !waitMs) return result;
+      const delay = Math.min(attachRetryMs, Math.max(0, until - performance.now()));
+      await new Promise<void>((resolve) => setTimeout(resolve, delay));
+    }
   }
 }
 
@@ -128,7 +124,7 @@ export async function runAttach(args: readonly string[]): Promise<void> {
     return;
   }
   const connection = await connectWaiting(
-    socketPathFor(resolveDataDir(parsed.dataDir)),
+    resolveDataDir(parsed.dataDir),
     parsed.wait ? attachWaitMs : 0,
   );
   process.stdout.write(statusLine(connection));

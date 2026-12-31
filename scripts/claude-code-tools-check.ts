@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { UserMessages } from "../apps/server/src/claude-code-input.ts";
 import { installedClaudeCode } from "../apps/server/src/claude-code.ts";
 import { logsFolderName, rawLogFileName } from "../apps/server/src/raw-log.ts";
-import { socketPathFor } from "../apps/server/src/paths.ts";
 import type { ClientConnection, TimelineItem } from "../packages/protocol/src/index.ts";
 import {
   CheckView,
@@ -305,7 +304,7 @@ export async function runToolsCheck(): Promise<number> {
     const server = startServer(data, env, log);
     try {
       check(await waitUntilListening(server, log, () => view.aborted), "the server did not start");
-      const connection = await connectToServer(socketPathFor(data), view);
+      const connection = await connectToServer(data, view);
       try {
         await requireModel(connection.client, claudeCodeAgent, model);
         await toolTurns(

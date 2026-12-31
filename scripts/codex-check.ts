@@ -856,7 +856,10 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
     const project = join(tempRoot, "project");
     await mkdir(dataDir);
     await mkdir(project);
-    if (Buffer.byteLength(socketPathFor(dataDir)) > maxSocketPathBytes) {
+    if (
+      process.platform !== "win32" &&
+      Buffer.byteLength(socketPathFor(dataDir)) > maxSocketPathBytes
+    ) {
       if (summaryOnly) out("The socket path is too long. Run the check with a shorter TMPDIR.");
       else
         out(
@@ -879,7 +882,7 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
       const connect = async () => {
         const server = await startListening(dataDir);
         if (!server || interrupted) throw new Error("Cannot start the server");
-        connection = await connectToServer(socketPathFor(dataDir), view, "whaleshark-codex-check");
+        connection = await connectToServer(dataDir, view, "whaleshark-codex-check");
         return { client: connection.client, view };
       };
       const finish = async () => {
@@ -1013,7 +1016,7 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
     const first = await startListening(dataDir);
     if (interrupted) return interruptedCode();
     if (!first) return 1;
-    connection = await connectToServer(socketPathFor(dataDir), view, "whaleshark-codex-check");
+    connection = await connectToServer(dataDir, view, "whaleshark-codex-check");
     const [choice] = await checkModels(connection.client, env.CHECK_MODEL, (line) =>
       out("Running " + line),
     );
@@ -1060,7 +1063,7 @@ export async function runCodexCheck(options: CodexCheckOptions = {}): Promise<nu
     const second = await startListening(dataDir);
     if (interrupted) return interruptedCode();
     if (!second) return 1;
-    connection = await connectToServer(socketPathFor(dataDir), view, "whaleshark-codex-check");
+    connection = await connectToServer(dataDir, view, "whaleshark-codex-check");
     if (!run.results.at(-1)?.passed) out("Turn 5 resume unverified: the edit did not pass");
     else
       try {

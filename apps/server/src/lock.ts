@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:net";
-import { ExitError, exitCode, isSystemError } from "./exit.ts";
+import { hostPathKey } from "@whaleshark/protocol";
+import { localSystem } from "../../../packages/local-server/src/local-server.ts";
+import { ExitError, exitCode, isSystemError, unusable } from "./exit.ts";
 
 /**
  * The name of the lock for a data folder: a socket in Linux's abstract namespace, derived from the
@@ -15,7 +17,31 @@ export function lockName(uid: number, realDataDir: string): string {
  * Binds the lock and holds it for the life of the process. The operating system releases it when
  * the process ends, however it ends. Another server on the same data folder gives exit code 3.
  */
-export function acquireLock(uid: number, realDataDir: string): Promise<Server> {
+export async function acquireLock(
+  uid: number | undefined,
+  realDataDir: string,
+  system = localSystem(process.platform),
+): Promise<Server> {
+  if (system.platform === "win32") {
+    const hash = createHash("sha256").update(hostPathKey(realDataDir)).digest("hex");
+    try {
+      return await system.listen(`\\\\.\\pipe\\whaleshark-lock-${hash}`, (socket) =>
+        socket.destroy(),
+      );
+    } catch (error) {
+      if (isSystemError(error) && error.code === "EADDRINUSE")
+        throw new ExitError(
+          exitCode.locked,
+          `Another server is already running for the data folder ${realDataDir}`,
+        );
+      throw unusable(`Cannot lock the data folder ${realDataDir}`, error);
+    }
+  }
+  if (uid === undefined)
+    throw new ExitError(
+      exitCode.unusable,
+      `Cannot determine the user id for the data folder ${realDataDir}`,
+    );
   return new Promise((resolve, reject) => {
     const lock = createServer((connection) => connection.destroy());
     lock.once("error", (error) => {

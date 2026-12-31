@@ -12,15 +12,21 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { connect, createServer } from "node:net";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { encodeFrame } from "@whaleshark/protocol";
 import { afterAll, beforeAll, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { exitCode } from "./exit.ts";
 import * as lock from "./lock.ts";
+import * as logging from "./log.ts";
 import { maxSocketPathBytes } from "./paths.ts";
 import { record } from "./record/index.ts";
-import { start } from "./server.ts";
+import { start, serve } from "./server.ts";
+import {
+  connectLocalServer,
+  endpointPath,
+} from "../../../packages/local-server/src/local-server.ts";
+import { standIn } from "../../../packages/local-server/src/test-system.ts";
 import * as socket from "./socket.ts";
 import * as storage from "./storage.ts";
 import { measureRetention } from "./test-session-server.ts";
@@ -65,14 +71,13 @@ async function stop(server: ServerProcess) {
 }
 
 function connectionRefused(path: string): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    const socket = connect(path);
-    socket.once("connect", () => {
+  return connectClient(path).then(
+    (socket) => {
       socket.destroy();
-      resolve(undefined);
-    });
-    socket.once("error", (error: NodeJS.ErrnoException) => resolve(error.code));
-  });
+      return undefined;
+    },
+    (error: unknown) => (error as NodeJS.ErrnoException).code,
+  );
 }
 
 async function race(dataDir: string, count: number) {
@@ -144,7 +149,7 @@ describe("data folder", () => {
     { verified: false, reason: /belongs to another account/, steps: ["data_folder"] },
     {
       verified: true,
-      reason: /native Windows server cannot yet acquire its one-instance lock/,
+      reason: /native Windows server cannot yet verify private storage/,
       steps: ["data_folder", "lock"],
     },
   ])(
@@ -181,7 +186,14 @@ describe("data folder", () => {
       const acquire = vi.spyOn(lock, "acquireLock");
       const open = vi.spyOn(storage, "openStorage");
       const listen = vi.spyOn(socket, "listen");
-      const result = start(path, setup, () => undefined, { platform: "win32", getuid, windows });
+      const { system, listeners, records } = standIn();
+      const result = start(
+        path,
+        setup,
+        () => undefined,
+        { platform: "win32", getuid, windows },
+        system,
+      );
       await expect(result).rejects.toMatchObject({
         name: "ExitError",
         exitCode: exitCode.unusable,
@@ -191,7 +203,9 @@ describe("data folder", () => {
       expect(windows.read).toHaveBeenCalledExactlyOnceWith(path);
       expect(getuid).not.toHaveBeenCalled();
       if (nativeUid) expect(nativeUid).not.toHaveBeenCalled();
-      expect(acquire).not.toHaveBeenCalled();
+      expect(acquire).toHaveBeenCalledTimes(verified ? 1 : 0);
+      expect(listeners.size).toBe(0);
+      expect(records.size).toBe(0);
       expect(useFolder).not.toHaveBeenCalled();
       expect(open).not.toHaveBeenCalled();
       expect(listen).not.toHaveBeenCalled();
@@ -381,4 +395,130 @@ describe("socket removed", () => {
     expect(socketGone!.stderr()).toContain("Exiting with code 1");
     expect(folderExit.code).toBe(1);
   });
+});
+
+describe("Windows transport", () => {
+  const folder = {
+    path: "D:\\Private Folder",
+    identity: { kind: "windows", sid: "S-1-5-21-1001" },
+  } as const;
+  const path = endpointPath(folder.path, "win32");
+
+  test("only the winner opens storage, publishes after binding and holds the lock through shutdown", async () => {
+    const { system, records, listeners } = standIn();
+    const accept = vi.fn();
+    const finish = vi.fn(async () => {
+      expect(listeners.size).toBe(1);
+    });
+    const closed = vi.fn(() => {
+      expect(listeners.size).toBe(1);
+    });
+    const open = vi.fn(async (_path: string, onClose: (work: () => void) => void) => {
+      expect(listeners.size).toBe(1);
+      onClose(closed);
+      return { pool: { accept, stop: vi.fn() }, finish };
+    });
+    const rename = system.files.rename;
+    system.files.rename = (from, to) => {
+      expect(listeners.size).toBe(2);
+      expect(from.startsWith(path + ".")).toBe(true);
+      expect(to).toBe(path);
+      rename(from, to);
+    };
+    let exit!: (code: number) => void;
+    const ended = new Promise<number>((resolve) => {
+      exit = resolve;
+    });
+    const logs = vi.spyOn(logging, "log");
+    onTestFinished(() => {
+      logs.mockRestore();
+    });
+    const starts = await Promise.allSettled(
+      Array.from({ length: 5 }, () => serve(folder, system, open, exit)),
+    );
+    const winners = starts.filter((result) => result.status === "fulfilled");
+    expect(winners).toHaveLength(1);
+    for (const result of starts) {
+      if (result.status === "rejected")
+        expect(result.reason).toMatchObject({ exitCode: exitCode.locked });
+    }
+    const winner = winners[0].value;
+    const saved = system.files.read(path);
+    const published = JSON.parse(saved.text);
+    expect(logs).toHaveBeenCalledWith("Listening on " + path);
+    expect(logs.mock.calls.flat().join("\n")).not.toContain(published.token);
+    expect(logs.mock.calls.flat().join("\n")).not.toContain(published.pipe);
+    await expect(serve(folder, system, open, exit)).rejects.toMatchObject({
+      exitCode: exitCode.locked,
+    });
+    expect(system.files.read(path)).toEqual(saved);
+    expect(open).toHaveBeenCalledTimes(1);
+    const socket = await connectLocalServer(folder.path, system);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(accept).toHaveBeenCalledOnce();
+    socket.destroy();
+    winner.stop("SIGTERM");
+    expect(await ended).toBe(0);
+    expect(finish).toHaveBeenCalledBefore(closed);
+    expect(records.size).toBe(0);
+    expect(listeners.size).toBe(0);
+  });
+
+  test.each(["missing", "replaced", "identical copy", "replacement during stop"])(
+    "preserves the discovery path when %s",
+    async (how) => {
+      vi.useFakeTimers();
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const { system, records, listeners } = standIn();
+      const exit = vi.fn();
+      const running = await serve(
+        folder,
+        system,
+        async () => ({ pool: { accept: vi.fn(), stop: vi.fn() }, finish: async () => {} }),
+        exit,
+      );
+      const original = system.files.read(path);
+      records.delete(path);
+      if (how !== "missing")
+        system.files.write(path, how === "identical copy" ? original.text : "keep me");
+      const replacement = records.get(path);
+      if (how === "replacement during stop") running.stop("SIGINT");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(exit).toHaveBeenCalledExactlyOnceWith(how === "replacement during stop" ? 0 : 1);
+      expect(records.get(path)).toEqual(replacement);
+      expect(listeners.size).toBe(0);
+    },
+  );
+
+  test.each(["storage", "bind", "publish"])(
+    "failed %s releases the lock without disturbing an existing file",
+    async (step) => {
+      const { system, listeners, records } = standIn();
+      system.files.write(path, "keep me");
+      const bind = system.listen;
+      if (step === "bind")
+        system.listen = (name, accept) => {
+          if (name.includes("server-")) throw new Error(name);
+          return bind(name, accept);
+        };
+      const close = vi.fn();
+      const result = serve(folder, system, async (_path, onClose) => {
+        onClose(close);
+        if (step === "storage") throw new Error("storage failed");
+        return { pool: { accept: vi.fn(), stop: vi.fn() }, finish: async () => {} };
+      });
+      if (step === "storage") await expect(result).rejects.toThrow("storage failed");
+      else
+        await expect(result).rejects.toMatchObject({
+          exitCode: 4,
+          message: expect.not.stringContaining("whaleshark-server-"),
+        });
+      expect(close).toHaveBeenCalledOnce();
+      expect(listeners.size).toBe(0);
+      expect(records.size).toBe(1);
+      expect(system.files.read(path).text).toBe("keep me");
+    },
+  );
 });

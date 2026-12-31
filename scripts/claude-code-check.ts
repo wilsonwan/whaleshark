@@ -2,7 +2,7 @@ import { plainText } from "../apps/server/src/clean-text.ts";
 import { reportFailure } from "./check-failure.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { access, readFile } from "node:fs/promises";
-import { connect } from "node:net";
+import { connectLocalServer, localSystem } from "../packages/local-server/src/local-server.ts";
 import { DatabaseSync } from "node:sqlite";
 import { dollarMicros } from "../apps/server/src/claude-code-usage.ts";
 import { ClaudeCodeMapping } from "../apps/server/src/claude-code-mapping.ts";
@@ -1511,11 +1511,11 @@ export async function stopServer(server: RunningServer, name: string): Promise<C
  * folders are deleted also on failure and on SIGINT or SIGTERM.
  */
 export async function connectToServer(
-  socketPath: string,
+  dataDir: string,
   view: CheckView,
   appName = "whaleshark-claude-code-check",
 ): Promise<{ client: ClientConnection; close: () => void }> {
-  const socket = connect(socketPath);
+  const socket = await connectLocalServer(dataDir, localSystem(process.platform));
   const client = new ClientConnection({
     app: { name: appName, version: "0.0.0" },
     write: (bytes) => {

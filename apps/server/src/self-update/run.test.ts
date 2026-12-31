@@ -57,7 +57,7 @@ beforeEach(async () => {
   log = [];
   broken = [];
   installBundle(fake.context, makeBundle(join(root, "first"), { version: from, database: 1 }));
-  server = await listenFakeServer(join(root, "s"), 1, () =>
+  server = await listenFakeServer(join(root, "server.sock"), 1, () =>
     broken.includes(installed()) ? "0.0.0" : installed(),
   );
 });
@@ -86,7 +86,7 @@ function update(looks: (Work | (() => Work | Promise<Work>))[], version = to) {
     job: readJob(dir()),
     bundle,
     entry: join(stage, "lib", "main.js"),
-    socketPath: join(root, "s"),
+    dataDir: root,
     work: {
       look: () => {
         const next = looks[Math.min(looked++, looks.length - 1)]!;

@@ -4,7 +4,7 @@ import { errorLine } from "../attach.ts";
 import { findRunningBundle } from "../bundle/install.ts";
 import { exitCode } from "../exit.ts";
 import { log } from "../log.ts";
-import { defaultDataDir, entryPath, socketPathFor } from "../paths.ts";
+import { defaultDataDir, entryPath } from "../paths.ts";
 import { defaultServiceContext } from "../service.ts";
 import { readJob } from "./job.ts";
 import { runUpdate, updateTimes } from "./run.ts";
@@ -26,14 +26,14 @@ export async function runUpdateCommand(args: readonly string[]): Promise<void> {
     throw new Error(`This is server ${bundle.manifest.version}, not ${job.version}`);
   process.on("SIGTERM", () => process.exit(0));
   const context = { ...defaultServiceContext(), out: log, err: log };
-  const socketPath = socketPathFor(defaultDataDir(context.home));
+  const dataDir = defaultDataDir(context.home);
   await runUpdate({
     context,
     job,
     bundle,
     entry: entryPath,
-    socketPath,
-    work: new WorkWatch(socketPath),
+    dataDir,
+    work: new WorkWatch(dataDir),
     times: updateTimes,
     now: () => performance.now(),
     sleep: (ms) => sleep(ms),

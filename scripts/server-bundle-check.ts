@@ -42,7 +42,7 @@ import { HostConnection, type HostEvents } from "../apps/server/src/terminals/ho
 import { terminalsSocketName } from "../apps/server/src/terminals/host-protocol.ts";
 import { systemSessionClock } from "../apps/server/src/timeline.ts";
 import { quote } from "../apps/server/src/log.ts";
-import { programBeside, socketFileName } from "../apps/server/src/paths.ts";
+import { programBeside, socketPathFor } from "../apps/server/src/paths.ts";
 import { videoProgramFile } from "../apps/server/src/devices/video-program.ts";
 import { keptPackages } from "../apps/server/src/bundle/native.ts";
 import {
@@ -373,7 +373,7 @@ export async function checkServerBundle(options: {
   const copy = join(root, "bundle");
   const node = join(copy, "node");
   const dataDir = join(root, "data");
-  const socketPath = join(dataDir, socketFileName);
+  const socketPath = socketPathFor(dataDir);
   const launch = (file: string, args: string[], spawnOptions: SpawnOptions): Launched => {
     const child = spawn(file, args, { ...spawnOptions, stdio: ["ignore", "pipe", "pipe"] });
     return observe(child);
@@ -471,7 +471,7 @@ export async function checkServerBundle(options: {
       check();
     });
     await within(listening, startMs, "the server to listen");
-    const answer = await checkServer(socketPath, quickMs);
+    const answer = await checkServer(dataDir, quickMs);
     if (answer.kind !== "answers") {
       throw new Error(
         `The server did not answer a hello: ${answer.kind}, ${shown(server.stderr.text)}`,
@@ -498,7 +498,7 @@ export async function checkServerBundle(options: {
     }
     log("ok: status reports that the server answers");
 
-    await checkSearch(socketPath, quickMs);
+    await checkSearch(dataDir, quickMs);
     log("ok: the server finds words with SQLite's full text search");
 
     const launcherLink = join(root, "current");

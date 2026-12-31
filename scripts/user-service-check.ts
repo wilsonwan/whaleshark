@@ -46,7 +46,8 @@ export async function checkUserService(
     );
   }
 
-  const socketPath = socketPathFor(defaultDataDir(context.home));
+  const dataDir = defaultDataDir(context.home);
+  const socketPath = socketPathFor(dataDir);
   const cli = (...args: string[]) => {
     const [command, commandArgs] = bundle
       ? [
@@ -78,7 +79,7 @@ export async function checkUserService(
     step("install");
     installed = true;
     expectEqual(cli("install").code, 0, "the exit code of install");
-    await waitFor(() => socketAnswers(socketPath), 10_000, `a server to answer on ${socketPath}`);
+    await waitFor(() => socketAnswers(dataDir), 10_000, `a server to answer on ${socketPath}`);
     ok(`the server answers on ${socketPath}`);
 
     step("status");
@@ -106,7 +107,7 @@ export async function checkUserService(
     await waitFor(
       async () => {
         const pid = mainPid();
-        return pid > 0 && pid !== killed && (await socketAnswers(socketPath));
+        return pid > 0 && pid !== killed && (await socketAnswers(dataDir));
       },
       10_000,
       "the service to start a new server that answers",
@@ -137,14 +138,14 @@ export async function checkUserService(
 
     step("systemctl --user start");
     systemctl("start", unitName);
-    await waitFor(() => socketAnswers(socketPath), 10_000, `a server to answer on ${socketPath}`);
+    await waitFor(() => socketAnswers(dataDir), 10_000, `a server to answer on ${socketPath}`);
     ok("the server answers again");
 
     step("uninstall");
     expectEqual(cli("uninstall").code, 0, "the exit code of uninstall");
     installed = false;
     if (existsSync(path)) throw new Error(`${path} is still there after uninstall`);
-    if (await socketAnswers(socketPath)) throw new Error("A server still answers after uninstall");
+    if (await socketAnswers(dataDir)) throw new Error("A server still answers after uninstall");
     ok("the unit is removed and nothing answers");
   } finally {
     if (installed) {

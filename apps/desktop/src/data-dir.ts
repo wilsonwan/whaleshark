@@ -1,6 +1,5 @@
 import { join, resolve, sep } from "node:path";
-
-const socketFileName = "server.sock";
+import { endpointPath } from "../../../packages/local-server/src/local-server.ts";
 
 const dataDirSwitch = "--data-dir=";
 
@@ -22,7 +21,7 @@ export function dataDirFromArgs(argv: readonly string[], cwd: string, home: stri
 }
 
 export function socketPathFor(dataDir: string): string {
-  return join(dataDir, socketFileName);
+  return endpointPath(dataDir, process.platform);
 }
 
 /** A path for people, with the home folder shown as `~`. */

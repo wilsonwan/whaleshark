@@ -1,4 +1,10 @@
-import { connect, type Socket } from "node:net";
+import type { Socket } from "node:net";
+import {
+  connectLocalServer,
+  localSystem,
+  errorCode,
+  type LocalSystem,
+} from "../../../../packages/local-server/src/local-server.ts";
 import {
   CallError,
   ClientConnection,
@@ -27,7 +33,9 @@ const answerMs = 10_000;
 
 /** Asks the running server, of any version, whether something runs there that a restart ends. */
 export class WorkWatch {
-  #socketPath: string;
+  #dataDir: string;
+  #system: LocalSystem;
+  #opening?: AbortController;
   #socket?: Socket;
   #client?: ClientConnection;
   #cursor?: { epoch: string; seq: number };
@@ -36,11 +44,13 @@ export class WorkWatch {
   /** Some of what runs there could not be read, so nothing can be said about the rest. */
   #unreadable = false;
 
-  constructor(socketPath: string) {
-    this.#socketPath = socketPath;
+  constructor(dataDir: string, system = localSystem(process.platform)) {
+    this.#system = system;
+    this.#dataDir = dataDir;
   }
 
   close(): void {
+    this.#opening?.abort();
     this.#client?.close();
     this.#socket?.destroy();
     this.#client = undefined;
@@ -94,16 +104,21 @@ export class WorkWatch {
   }
 
   async #connect(): Promise<ClientConnection | undefined> {
-    const socket = connect(this.#socketPath);
-    const connected = await new Promise<boolean>((resolve, reject) => {
-      socket.once("connect", () => resolve(true));
-      socket.once("error", (error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT" || error.code === "ECONNREFUSED") resolve(false);
-        else reject(error);
+    const opening = new AbortController();
+    this.#opening = opening;
+    let socket: Socket;
+    try {
+      socket = await connectLocalServer(this.#dataDir, this.#system, {
+        timeoutMs: answerMs,
+        signal: opening.signal,
       });
-    });
+    } catch (error) {
+      if (["ENOENT", "ECONNREFUSED"].includes(errorCode(error))) return undefined;
+      throw error;
+    } finally {
+      this.#opening = undefined;
+    }
     socket.on("error", () => {});
-    if (!connected) return undefined;
     const client = new ClientConnection({
       app: { name: "whaleshark-update", version: serverApp.version },
       write: (bytes) => {

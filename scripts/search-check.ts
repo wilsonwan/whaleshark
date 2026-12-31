@@ -1,10 +1,13 @@
-import { connect } from "node:net";
+import { connectLocalServer, localSystem } from "../packages/local-server/src/local-server.ts";
 import { ClientConnection } from "../packages/protocol/src/index.ts";
 import { serverApp } from "../apps/server/src/app.ts";
 
 /** Throws unless the server finds words, which needs its search thread and SQLite's full text search. */
-export async function checkSearch(socketPath: string, ms: number): Promise<void> {
-  const socket = connect(socketPath);
+export async function checkSearch(dataDir: string, ms: number): Promise<void> {
+  const until = performance.now() + ms;
+  const socket = await connectLocalServer(dataDir, localSystem(process.platform), {
+    timeoutMs: ms,
+  });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const client = new ClientConnection({
@@ -15,13 +18,12 @@ export async function checkSearch(socketPath: string, ms: number): Promise<void>
       close: () => socket.end(),
     });
     const failed = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error(`The search gave no answer in ${ms} ms`)), ms);
+      timer = setTimeout(
+        () => reject(new Error(`The search gave no answer in ${ms} ms`)),
+        Math.max(0, until - performance.now()),
+      );
       socket.once("error", reject);
     });
-    await Promise.race([
-      failed,
-      new Promise<void>((resolve) => socket.once("connect", () => resolve())),
-    ]);
     socket.on("data", (chunk: Buffer) => client.receive(chunk));
     client.open();
     const { complete } = await Promise.race([

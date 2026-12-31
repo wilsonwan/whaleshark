@@ -22,6 +22,7 @@ import { backupName, recordMigration } from "./backup.ts";
 import { makeBundle, setUpFakeService, type FakeService } from "./bundle/test-bundle.ts";
 import { applicationId } from "./database.ts";
 import { exitCode } from "./exit.ts";
+import { standIn } from "../../../packages/local-server/src/test-system.ts";
 import { acquireLock } from "./lock.ts";
 import { runMigrations } from "./migrate.ts";
 import { migrations } from "./migrations.ts";
@@ -468,6 +469,33 @@ describe("a rollback", () => {
     ]);
     expect(markerOf(join(dataDir(), laterKept))).toBe("newer again");
     expect(markerOf(dbPath())).toBe("second at 2");
+  });
+
+  test("rollback contends for the same Windows lock before changing data", async () => {
+    migratedSetUp();
+    const before = snapshot();
+    const { system } = standIn();
+    system.realpath = () => "D:\\Private";
+    const held = await acquireLock(undefined, "d:/private", system);
+    try {
+      expect(
+        await runRollback(
+          entry(),
+          fake.context,
+          { dryRun: false, json: false },
+          {
+            local: system,
+            now: () => now,
+            beforeStep: () => {
+              throw new Error("changed data");
+            },
+          },
+        ),
+      ).toBe(exitCode.locked);
+      expect(snapshot()).toEqual(before);
+    } finally {
+      held.close();
+    }
   });
 
   test("a held lock ends it with 3, starts the service again and changes nothing", async () => {

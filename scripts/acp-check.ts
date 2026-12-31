@@ -43,7 +43,6 @@ import {
 } from "./grok-check.ts";
 import { copilot } from "../apps/server/src/copilot.ts";
 import { antigravity } from "../apps/server/src/antigravity.ts";
-import { socketPathFor } from "../apps/server/src/paths.ts";
 import { rawLogFileName, rotatedRawLogFileName } from "../apps/server/src/raw-log.ts";
 import { logsFolderName } from "../packages/server-release/src/release.ts";
 import type {
@@ -1149,7 +1148,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     const first = await startListening(dataDir);
     if (interrupted) return interruptedCode();
     if (!first) return 1;
-    connection = await connectToServer(socketPathFor(dataDir), view);
+    connection = await connectToServer(dataDir, view);
     let pinned: AgentModel | undefined;
     let switchModel: AgentModel | undefined;
     let models: AgentModel[] | undefined;
@@ -1406,7 +1405,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
         log = new ServerLog();
         const second = await startListening(dataDir);
         if (!second) return 1;
-        connection = await connectToServer(socketPathFor(dataDir), view);
+        connection = await connectToServer(dataDir, view);
         view.applyEntities((await connection.client.call("directory.subscribe", {})).entities);
         view.watch(main.id);
         view.applyItems(
@@ -1569,7 +1568,7 @@ export async function runAcpCheck(options: CheckOptions = {}): Promise<number> {
     const second = await startListening(dataDir);
     if (interrupted) return interruptedCode();
     if (!second) return 1;
-    connection = await connectToServer(socketPathFor(dataDir), view);
+    connection = await connectToServer(dataDir, view);
     try {
       const beforeResume = words.length
         ? ((await connection.client.call("timeline.fetch", { session })).items.at(-1)?.seq ?? 0)

@@ -7,7 +7,7 @@ import {
   root,
   start,
   stop,
-  socketPath,
+  dataDir,
   useSessionServers,
 } from "../apps/server/src/test-session-server.ts";
 import { CheckView, connectToServer } from "./claude-code-check.ts";
@@ -32,7 +32,7 @@ test("the six manual checks work through the test entry, including a server rest
     await close?.();
     const server = await start("pi");
     const view = new CheckView();
-    const connection = await connectToServer(socketPath, view, "pi-stand-in-check");
+    const connection = await connectToServer(dataDir, view, "pi-stand-in-check");
     close = async () => {
       connection.close();
       await stop(server);
@@ -115,7 +115,7 @@ test("resume fails on missing or repeated history and a missing word", () => {
 });
 
 async function connectCheck(view: CheckView, name: string) {
-  const connection = await connectToServer(socketPath, view, name);
+  const connection = await connectToServer(dataDir, view, name);
   view.applyEntities((await connection.client.call("directory.subscribe", {})).entities);
   return connection;
 }

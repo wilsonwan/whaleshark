@@ -23,7 +23,7 @@ export function devDataDir(checkout: string, home: string): string {
   const hash = createHash("sha256").update(real).digest("hex").slice(0, 12);
   const root = join(home, ".whaleshark-dev");
   const withName = Buffer.byteLength(join(root, `-${hash}`, socketFileName));
-  const room = maxSocketPathBytes - withName;
+  const room = process.platform === "win32" ? maxNameLength : maxSocketPathBytes - withName;
   const name = basename(real)
     .replace(/[^A-Za-z0-9._-]/g, "-")
     .slice(0, Math.min(maxNameLength, Math.max(room, 0)))
@@ -31,7 +31,7 @@ export function devDataDir(checkout: string, home: string): string {
   const dir = join(root, name ? `${name}-${hash}` : hash);
   const socket = join(dir, socketFileName);
   const length = Buffer.byteLength(socket);
-  if (length > maxSocketPathBytes) {
+  if (process.platform !== "win32" && length > maxSocketPathBytes) {
     throw new SocketPathTooLong(
       `The development server's socket would be ${quote(socket, 300)}, which is ${length} bytes, and Linux allows ${maxSocketPathBytes}. Use a shorter home folder.`,
     );
