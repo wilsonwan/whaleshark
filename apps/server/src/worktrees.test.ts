@@ -1672,17 +1672,25 @@ describe("Windows removal with real Git and simulated file handles", () => {
     const scene = windows();
     const made = await create(scene, { hint: "cleanup" });
     const check = await scene.worktrees.check(scene.project, made);
-    let eligible = true;
-    scene.windowsFiles.hooks.probe = () => {
-      eligible = false;
-    };
     const window = new CleanupWindow(systemSessionClock, 30000, new AbortController().signal);
+    const cleanup = {
+      window,
+      started: vi.fn(),
+      confirm: async () => true,
+      eligible: true,
+      ready() {
+        return this.eligible;
+      },
+    };
+    scene.windowsFiles.hooks.probe = () => {
+      cleanup.eligible = false;
+    };
     try {
       const result = await scene.worktrees.remove(scene.project, made, {
         fingerprint: check.fingerprint,
         deleteUnpushed: false,
         close: vi.fn(async () => {}),
-        cleanup: { window, started: vi.fn(), confirm: async () => true, ready: () => eligible },
+        cleanup,
       });
       expect(result).toEqual({ removed: false, check });
       expect(scene.windowsFiles.removed).toEqual([]);

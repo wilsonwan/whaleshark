@@ -1981,7 +1981,7 @@ export class Worktrees {
       const done = await this.#removal(budget, worktree.folder).remove(
         owned,
         verify,
-        cleanup?.ready,
+        cleanup ? () => cleanup.ready() : undefined,
       );
       return done ? null : current;
     }
