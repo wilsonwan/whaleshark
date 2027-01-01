@@ -11,6 +11,8 @@ import {
   markColour,
   presets,
   terminalColours,
+  syntaxKinds,
+  type Syntax,
   type ColourTheme,
 } from "./colours";
 import { followWindowZoom, windowZooms, zoomWindow } from "./zoom";
@@ -56,10 +58,22 @@ export const codeFontLabels: Record<CodeFont, string> = {
 
 const themePrefix = "colourTheme/";
 
+function savedSyntax(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const entries = value as Record<string, unknown>;
+  const syntax: Syntax = {};
+  for (const kind of syntaxKinds) {
+    const colour = entries[kind];
+    if (typeof colour === "string" && /^#[a-f0-9]{6}$/i.test(colour)) syntax[kind] = colour;
+  }
+  if (typeof entries.italicComments === "boolean") syntax.italicComments = entries.italicComments;
+  if (Object.keys(syntax).length) return syntax;
+}
+
 export function customThemes() {
   const own = new Map<string, ColourTheme>();
   for (const key of ownKept.names()) {
-    if (!key.startsWith(themePrefix)) continue;
+    if (!key.startsWith(themePrefix) || key.includes("/", themePrefix.length)) continue;
     const theme = colourThemeSchema.safeParse(ownKept.get(key)?.value);
     if (!theme.success) continue;
     const terminal = ownKept.get(key + "/terminal")?.value;
@@ -76,6 +90,8 @@ export function customThemes() {
       )
     )
       item.terminal = terminal;
+    const syntax = savedSyntax(ownKept.get(key + "/syntax")?.value);
+    if (syntax) item.syntax = syntax;
     own.set(key.slice(themePrefix.length), item);
   }
   return own;
@@ -83,9 +99,10 @@ export function customThemes() {
 
 export function saveCustomTheme(id: string, theme: ColourTheme | null) {
   const key = themePrefix + id;
-  const { terminal, selection, ...base } = theme ?? {};
+  const { terminal, selection, syntax, ...base } = theme ?? {};
   if (selection || ownKept.get(key + "/selection"))
     ownKept.change(key + "/selection", selection ?? null);
+  if (syntax || ownKept.get(key + "/syntax")) ownKept.change(key + "/syntax", syntax ?? null);
   if (terminal || ownKept.get(key + "/terminal"))
     ownKept.change(key + "/terminal", terminal ?? null);
   ownKept.change(key, theme ? base : null);

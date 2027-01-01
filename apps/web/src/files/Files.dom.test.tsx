@@ -27,6 +27,8 @@ import { workingPath } from "./git-path";
 import { hour, needing, session } from "../test/sessions";
 import type { SampleFolder } from "./mock-source";
 import { showToolsTab } from "../shell";
+import { writeSavedSetting } from "../saved-settings";
+import { initAppearance, presets, saveCustomTheme } from "../theme";
 import { flush, liveSource, result } from "../test/server";
 import { agentItem } from "../test/timeline";
 import { restoreRealTimers } from "../test/timers";
@@ -407,6 +409,30 @@ describe("viewing and searching", () => {
     act(async () => {
       fireEvent.scroll(code().parentElement!, { target: { scrollTop: top } });
     });
+
+  test("an open file uses the selected theme's comment token", async () => {
+    await start({ "tide.ts": { text: "const metres = 4; // height" } });
+    initAppearance();
+    await click(item(/^tide\.ts/));
+    const comment = () => line(1)?.querySelector(".text-syn-comment");
+    await waitFor(() => expect(comment()?.textContent).toContain("height"));
+    const mounted = comment();
+    const colour = () => document.documentElement.style.getPropertyValue("--syn-comment");
+    const before = colour();
+    act(() => {
+      saveCustomTheme("sea", {
+        ...presets.light[1]!,
+        name: "Sea",
+        syntax: { comment: "#133920", italicComments: true },
+      });
+      writeSavedSetting("theme.light", "sea");
+    });
+    expect(colour()).toContain("#133920");
+    expect(comment()).toBe(mounted);
+    act(() => writeSavedSetting("theme.light", "Original"));
+    expect(colour()).toBe(before);
+    expect(comment()).toBe(mounted);
+  });
 
   test("numbers and highlights code, preserves tabs, hides BOM and CRLF and copies the original path", async () => {
     const path = "bad\n\u202e.ts";

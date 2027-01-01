@@ -287,3 +287,45 @@ describe("how fast panels move", () => {
     expect(movement()).toBe(`${initial}ms`);
   });
 });
+
+test("syntax follows both theme choices and remote updates independently of the base and terminal", () => {
+  const base = { ...presets.light[1]!, name: "Fern" };
+  const syntax = { keyword: "#182935", comment: "#102340", italicComments: true };
+  const key = "colourTheme/fern";
+  const value = (token: string) => root.style.getPropertyValue(token);
+  const terminal = Array.from({ length: 16 }, (_, i) => (i === 2 ? "#428144" : null));
+  saveCustomTheme("fern", { ...base, terminal, syntax });
+  expect(ownKept.get(key)?.value).toEqual(colourThemeSchema.parse(base));
+  expect(ownKept.get(key + "/syntax")?.value).toEqual(syntax);
+  expect(ownKept.get(key + "/terminal")?.value).toEqual(terminal);
+  initAppearance();
+  writeSavedSetting("theme.light", "fern");
+  const muted = value("--text-muted");
+  expect(value("--syn-kw")).toBe("light-dark(#182935, #c4b5fd)");
+  expect(value("--syn-comment")).toBe("light-dark(#102340, #97a1b1)");
+  expect(value("--comment-light")).toBe("italic");
+  expect(value("--comment-dark")).toBe("");
+  const remote = "whaleshark.setting." + key + "/syntax";
+  localStorage.setItem(
+    remote,
+    JSON.stringify({ value: { comment: "#342204", keyword: "red", italicComments: "true" } }),
+  );
+  window.dispatchEvent(new StorageEvent("storage", { key: remote }));
+  expect(customThemes().get("fern")?.syntax).toEqual({ comment: "#342204" });
+  expect(value("--syn-comment")).toContain("#342204");
+  expect(value("--syn-kw")).not.toContain("#182935");
+  expect(value("--comment-light")).toBe("");
+  expect(value("--text-muted")).toBe(muted);
+  ownKept.change(key + "/syntax", ["invalid"]);
+  expect(customThemes().get("fern")).toEqual({ ...base, terminal });
+  expect(value("--syn-comment")).not.toContain("#342204");
+  saveCustomTheme("fern", null);
+  expect(ownKept.get(key + "/syntax")?.value).toBeNull();
+  expect(value("--syn-comment")).toBe("");
+});
+
+test("a malformed extra cannot masquerade as a saved theme", () => {
+  saveCustomTheme("sky", presets.dark[1]!);
+  ownKept.change("colourTheme/sky/syntax", presets.light[2]!);
+  expect([...customThemes()]).toEqual([["sky", presets.dark[1]]]);
+});

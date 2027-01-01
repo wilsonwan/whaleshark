@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import android.app.Application
 import io.github.wilsonwan.whaleshark.saved.Settings
+import io.github.wilsonwan.whaleshark.theme.color
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Runnable
@@ -154,6 +155,10 @@ class OrderedPreferencesTest {
                 "setting.colourTheme/bay/terminal",
                 """{"value":["#123456",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]}""",
             )
+            .putString(
+                "setting.colourTheme/bay/syntax",
+                """{"value":{"comment":"#341144","italicComments":true,"keyword":"#142434"}}""",
+            )
             .putString("setting.theme.light", """{"value":"bay"}""")
             .putString("setting.theme.dark", """{"value":"Ember"}""")
             .putString(
@@ -165,6 +170,10 @@ class OrderedPreferencesTest {
         phone.load()
         assertEquals("Gull Bay", phone.colours.chosen(false).name)
         assertEquals(0x123456, phone.colours[false].terminal.first())
+        assertEquals(0x142434.color(), Ink.KEYWORD.style(phone.colours[false]).color)
+        assertEquals(0x341144.color(), Ink.COMMENT.style(phone.colours[false]).color)
+        assertTrue(phone.colours[false].italicComments)
+        assertFalse(phone.colours[true].italicComments)
         assertEquals("Ember", phone.colours.chosen(true).name)
         assertFalse(phone.colours[false].original)
         assertFalse("bay" in phone.colours.choices(true))

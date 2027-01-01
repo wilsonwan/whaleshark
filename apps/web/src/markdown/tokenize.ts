@@ -35,7 +35,7 @@ const kinds = {
   "var(--syn-str)": "text-syn-str",
   "var(--syn-type)": "text-syn-type",
   "var(--syn-num)": "text-syn-num",
-  "var(--text-muted)": "text-muted",
+  "var(--syn-comment)": "text-syn-comment",
 } as const;
 
 type Placeholder = keyof typeof kinds;
@@ -115,7 +115,7 @@ const rules: Array<[Placeholder, string[]]> = [
       "punctuation.definition.deleted",
     ],
   ],
-  ["var(--text-muted)", ["comment", "punctuation.definition.comment", "string.quoted.docstring"]],
+  ["var(--syn-comment)", ["comment", "punctuation.definition.comment", "string.quoted.docstring"]],
 ];
 
 const theme: ThemeRegistrationRaw = {

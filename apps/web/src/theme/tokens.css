@@ -161,6 +161,7 @@
   --syn-str: light-dark(#0f766e, #6ee7b7);
   --syn-type: light-dark(#b45309, #fcd34d);
   --syn-num: light-dark(#be185d, #f9a8d4);
+  --syn-comment: light-dark(#5b6472, #97a1b1);
 
   /* light-dark() takes colours only, so the shadow switches its colour part. */
   --shadow-float: 0 12px 36px light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.5));

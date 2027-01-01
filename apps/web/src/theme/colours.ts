@@ -1,7 +1,22 @@
 import type { ColourTheme as SavedTheme, SavedSettingValue } from "@whaleshark/protocol";
 import css from "./tokens.css?raw";
 
-export type ColourTheme = SavedTheme & { terminal?: (string | null)[]; selection?: string };
+const syntaxTokens = {
+  keyword: "--syn-kw",
+  function: "--syn-fn",
+  string: "--syn-str",
+  type: "--syn-type",
+  number: "--syn-num",
+  comment: "--syn-comment",
+} as const;
+export type SyntaxKind = keyof typeof syntaxTokens;
+export const syntaxKinds = Object.keys(syntaxTokens) as SyntaxKind[];
+export type Syntax = Partial<Record<SyntaxKind, string>> & { italicComments?: boolean };
+export type ColourTheme = SavedTheme & {
+  terminal?: (string | null)[];
+  selection?: string;
+  syntax?: Syntax;
+};
 export type ChangeColours = SavedSettingValue<"changes.colours">;
 type Scheme = ColourTheme["scheme"];
 type Themes = Record<Scheme, string> & { own: Map<string, ColourTheme> };
@@ -156,6 +171,10 @@ export function derive(theme: ColourTheme, colours: ChangeColours = "red-green")
   const { scheme, border } = theme;
   const changes = changeTokens(scheme, colours);
   const base = { ...originals[scheme], ...changes };
+  for (const kind of syntaxKinds) {
+    const value = theme.syntax?.[kind];
+    if (value) base[syntaxTokens[kind]] = value;
+  }
   const dark = scheme === "dark";
   const ink = dark ? white : black;
   const paper = dark ? black : white;
@@ -257,9 +276,13 @@ export function derive(theme: ColourTheme, colours: ChangeColours = "red-green")
   }
   const adjusted = { ...theme, background, surface, text, accent };
   if (theme.selection) adjusted.selection = selection;
+  const syntaxAdjusted = syntaxKinds.some((kind) => {
+    const value = theme.syntax?.[kind];
+    return value !== undefined && value !== tokens[syntaxTokens[kind]];
+  });
   const changed =
     adjusted.selection !== theme.selection || fields.some((key) => adjusted[key] !== theme[key]);
-  return { tokens, adjusted, changed };
+  return { tokens, adjusted, syntaxAdjusted, changed };
 }
 
 const grounds = [
@@ -312,6 +335,9 @@ export function applyColours(
 ) {
   const values = (scheme: Scheme) => {
     const theme = chosen(themes, scheme);
+    const style = "--comment-" + scheme;
+    if (theme.syntax?.italicComments) root.style.setProperty(style, "italic");
+    else root.style.removeProperty(style);
     return theme === presets[scheme][0]
       ? changeTokens(scheme, colours)
       : derive(theme, colours).tokens;

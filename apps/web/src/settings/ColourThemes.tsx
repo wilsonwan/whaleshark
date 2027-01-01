@@ -1,12 +1,11 @@
 import { useThemeEditor } from "./ThemeEditor";
-import { useRef, useState } from "react";
+import { ThemeImport } from "./ThemeImport";
 import { useSavedSetting } from "../saved-settings";
 import {
   chosen,
   customThemes,
   type ColourTheme,
   exportTheme,
-  importTheme,
   presets,
   saveCustomTheme,
   useAppearance,
@@ -42,24 +41,6 @@ export function ColourThemes() {
   const themes = { light, dark, own };
   const save = { light: saveLight, dark: saveDark };
   const { begin, deleted } = useThemeEditor();
-  const [error, fail] = useState("");
-  const file = useRef<HTMLInputElement>(null);
-  async function load(input: HTMLInputElement) {
-    const selected = input.files?.[0];
-    input.value = "";
-    if (!selected) return;
-    try {
-      begin(importTheme(await selected.text()));
-      fail("");
-    } catch (reason) {
-      fail(reason instanceof Error ? reason.message : "Could not read the file.");
-    }
-  }
-  const warning = error && (
-    <p role="alert" className="text-small text-error">
-      {error}
-    </p>
-  );
   return (
     <div className="pb-1">
       {(["light", "dark"] as const).map((scheme) => {
@@ -137,19 +118,7 @@ export function ColourThemes() {
           />
         );
       })}
-      <div className="flex items-center gap-3 px-3.5">
-        <input
-          hidden
-          ref={file}
-          type="file"
-          accept=".json,.jsonc"
-          onChange={(e) => void load(e.target)}
-        />
-        <Button size="small" onClick={() => file.current?.click()}>
-          Import theme
-        </Button>
-        {warning}
-      </div>
+      <ThemeImport review={begin} />
     </div>
   );
 }

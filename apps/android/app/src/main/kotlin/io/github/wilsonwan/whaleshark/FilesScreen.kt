@@ -505,7 +505,7 @@ internal fun FileText(
                             val code = buildAnnotatedString {
                                 append(book.line(index))
                                 for ((start, end, ink) in inked) addStyle(
-                                    SpanStyle(palette[ink.token]),
+                                    ink.style(palette),
                                     start,
                                     end,
                                 )

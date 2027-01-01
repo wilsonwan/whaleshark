@@ -81,3 +81,154 @@ test("a sidebar selection survives export with or without terminal colours", () 
   for (const item of [theme, { ...theme, terminal }])
     expect(importTheme(exportTheme(item))).toEqual(item);
 });
+
+const coast = {
+  version: 1,
+  name: "  Coast  ",
+  appearance: "dark",
+  colors: {
+    background: "#def",
+    surface: "#eeeeeeff",
+    foreground: "#112F",
+    accent: "#235",
+    border: "#678",
+    unknown: "ignored",
+  },
+};
+
+test("version one honours appearance, trims the name and reads only the five solid colours", () => {
+  const theme = importTheme(JSON.stringify(coast));
+  expect(theme).toEqual({
+    scheme: "dark",
+    name: "Coast",
+    surface: "#eeeeee",
+    background: "#ddeeff",
+    text: "#111122",
+    accent: "#223355",
+    border: "#667788",
+  });
+  expect(JSON.parse(exportTheme(theme))).toEqual(theme);
+  const colors = {
+    ...coast.colors,
+    foreground: undefined,
+    text: "#112",
+    "editor.background": "#012",
+  };
+  expect(importTheme(JSON.stringify({ ...coast, colors }))).toEqual(theme);
+  expect(
+    importTheme(JSON.stringify({ ...coast, colors: { ...coast.colors, text: "#873" } })),
+  ).toEqual({
+    ...theme,
+    text: "#887733",
+  });
+});
+
+test("empty input, unknown versions and incomplete themes give reasons", () => {
+  expect(() => importTheme(" \n ")).toThrow("JSON");
+  for (const version of ["1", null, 2])
+    expect(() => importTheme(JSON.stringify({ ...coast, version }))).toThrow("version");
+  for (const appearance of [undefined, "blue"])
+    expect(() => importTheme(JSON.stringify({ ...coast, appearance }))).toThrow("appearance");
+  for (const name of [undefined, "  ", "x".repeat(65)])
+    expect(() => importTheme(JSON.stringify({ ...coast, name }))).toThrow("name");
+  for (const key of ["background", "surface", "foreground", "accent", "border"])
+    expect(() =>
+      importTheme(JSON.stringify({ ...coast, colors: { ...coast.colors, [key]: "#eeeeeeaa" } })),
+    ).toThrow("solid");
+});
+
+const editor = {
+  name: "Bramble",
+  appearance: "light",
+  colors: {
+    "editor.background": "#000",
+    "editor.foreground": "#fed",
+    "sideBar.background": "#011",
+    "panel.border": "#421",
+    focusBorder: "#97a",
+    "terminal.ansiBlue": "#428",
+    "terminal.ansiBrightWhite": "#ffe",
+  },
+};
+
+test("editor rules follow scope boundaries and the last applicable value for each property", () => {
+  const theme = importTheme(
+    JSON.stringify({
+      ...editor,
+      include: "./ignored.json",
+      tokenColors: [
+        { scope: "keyword, storage.type, string.quoted", settings: { foreground: "#a61" } },
+        {
+          scope: ["entity.name.function", "support.type.ts, comment"],
+          settings: { foreground: "#123456ff" },
+        },
+        { scope: "comment.line", settings: { fontStyle: "bold italic" } },
+        { scope: ["storage.modifier", "support.function.js"], settings: { foreground: "#b9f" } },
+        { scope: "keyword.control", settings: { foreground: "#422" } },
+        { scope: "constant.numeric.integer", settings: { foreground: "#146f" } },
+        { scope: "entity.name.class.ts", settings: { foreground: "#176" } },
+        { scope: "comment", settings: { foreground: "#383838" } },
+        {
+          scope: "commentary, keywordish, source.js string, string - variable",
+          settings: { foreground: "#efe", fontStyle: "" },
+        },
+        { scope: "keyword", settings: { foreground: "var(--accent)" } },
+        { scope: "comment", settings: { foreground: "#abcd" } },
+        { scope: ["keyword", 9], settings: null },
+        null,
+      ],
+    }),
+  );
+  expect(theme.scheme).toBe("light");
+  expect(theme.syntax).toEqual({
+    keyword: "#442222",
+    function: "#bb99ff",
+    string: "#aa6611",
+    type: "#117766",
+    number: "#114466",
+    comment: "#383838",
+    italicComments: true,
+  });
+  expect(theme.terminal?.[4]).toBe("#442288");
+  expect(theme.terminal?.[5]).toBeNull();
+  expect(theme.terminal?.[15]).toBe("#ffffee");
+  const saved = exportTheme(theme);
+  expect(JSON.parse(saved).tokenColors).toHaveLength(6);
+  expect(importTheme(saved)).toEqual(theme);
+});
+
+test("a style alone survives export and later comment styles can turn italics off", () => {
+  const colors = { "editor.background": "#ffe", foreground: "#213" };
+  for (const fontStyle of ["", "bold", "italic"]) {
+    const theme = importTheme(
+      JSON.stringify({
+        colors,
+        tokenColors: [
+          { scope: "comment", settings: { fontStyle: "italic" } },
+          { scope: "comment.block", settings: { fontStyle } },
+        ],
+      }),
+    );
+    expect(theme.syntax).toEqual({ italicComments: fontStyle === "italic" });
+    expect(importTheme(exportTheme(theme))).toEqual(theme);
+  }
+  expect(
+    importTheme(JSON.stringify({ colors, tokenColors: "./ignored.json" })).syntax,
+  ).toBeUndefined();
+});
+
+test.each(["1.0.0", 1, 2])("editor colours take precedence over file version %s", (version) => {
+  const theme = importTheme(
+    JSON.stringify({
+      version,
+      colors: { "editor.background": "#142", "editor.foreground": "#eef" },
+      tokenColors: [{ scope: "string", settings: { foreground: "#ffe" } }],
+    }),
+  );
+  expect(theme).toMatchObject({
+    scheme: "dark",
+    surface: "#114422",
+    text: "#eeeeff",
+    syntax: { string: "#ffffee" },
+  });
+});

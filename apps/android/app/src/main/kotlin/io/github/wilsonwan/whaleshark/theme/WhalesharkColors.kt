@@ -11,6 +11,7 @@ internal constructor(
     private val overrides: Map<ColorToken, Color> = emptyMap(),
     internal val terminal: List<Int?> = emptyList(),
     redAndGreen: WhalesharkColors? = null,
+    internal val italicComments: Boolean = false,
 ) {
     /**
      * The same theme with changes in red and green, for what is not a change and must keep its

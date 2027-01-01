@@ -2,7 +2,10 @@ import { handledShortcut } from "../test/keys";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
-import { highlight } from "../markdown";
+import { highlight, Markdown } from "../markdown";
+import { writeSavedSetting } from "../saved-settings";
+import { initAppearance, presets, saveCustomTheme } from "../theme";
+import { TooltipProvider } from "../ui/Tooltip";
 import { DiffView } from "./DiffView";
 import type { Hunk } from "./model";
 import { restoreRealTimers } from "../test/timers";
@@ -365,4 +368,50 @@ test("side by side pairs removed lines with the added lines after them, and a sc
   expect(old!.getAttribute("aria-hidden")).toBe("true");
   expect(next!.getAttribute("aria-hidden")).toBeNull();
   expect(old!.className).not.toContain("select-none");
+});
+
+test("a mounted message and diff follow a theme switch and back without retokenising", async () => {
+  writeSavedSetting("theme", "light");
+  writeSavedSetting("theme.light", "Paper");
+  initAppearance();
+  saveCustomTheme("kelp", {
+    ...presets.light[1]!,
+    name: "Kelp",
+    syntax: { keyword: "#023820", comment: "#341739", italicComments: true },
+  });
+  const line = "const level = 12; // depth";
+  await highlight("ts", line);
+  const { container } = render(
+    <TooltipProvider>
+      <Markdown text={["```ts", line, "```"].join("\n")} />
+      <DiffView path="sound.ts" hunks={[hunk(1, 1, ["-const level = 10; // depth", "+" + line])]} />
+    </TooltipProvider>,
+  );
+  await highlighted(container);
+  const code = container.querySelector("pre[data-highlighted]")!;
+  const added = rows(container)[1]!;
+  const spans = () =>
+    [code, added].flatMap((node) => [
+      node.querySelector(".text-syn-kw"),
+      node.querySelector(".text-syn-comment"),
+    ]);
+  const mounted = spans();
+  for (const span of mounted) expect(span).toBeTruthy();
+  const value = (name: string) => document.documentElement.style.getPropertyValue(name);
+  const palette = () => ["--syn-kw", "--syn-comment", "--comment-light"].map(value);
+  const before = palette();
+  act(() => writeSavedSetting("theme.light", "kelp"));
+  expect(palette()).toEqual([
+    "light-dark(#023820, #c4b5fd)",
+    "light-dark(#341739, #97a1b1)",
+    "italic",
+  ]);
+  expect(added.querySelector("[data-changed]")?.textContent).toBe("12");
+  expect(added.querySelector("[data-changed]")?.classList.contains("bg-diff-add-word")).toBe(true);
+  act(() => writeSavedSetting("theme.light", "Paper"));
+  expect(palette()).toEqual(before);
+  spans().forEach((span, i) => {
+    expect(span).toBe(mounted[i]);
+    expect(span?.isConnected).toBe(true);
+  });
 });

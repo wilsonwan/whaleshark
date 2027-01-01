@@ -95,6 +95,7 @@
   --color-syn-str: var(--syn-str);
   --color-syn-type: var(--syn-type);
   --color-syn-num: var(--syn-num);
+  --color-syn-comment: var(--syn-comment);
 
   --font-ui: var(--font-sans);
   --font-code: var(--font-mono);
@@ -591,4 +592,18 @@
 
 :root[data-inspect-theme] body :not([data-theme-editor], [data-theme-editor] *) {
   cursor: crosshair !important;
+}
+
+.text-syn-comment {
+  font-style: var(--comment-light, normal);
+}
+
+:root[data-mode="dark"] .text-syn-comment {
+  font-style: var(--comment-dark, normal);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-mode="system"] .text-syn-comment {
+    font-style: var(--comment-dark, normal);
+  }
 }
