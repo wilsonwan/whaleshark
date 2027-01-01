@@ -167,9 +167,10 @@ export function Pane({
   }
   const empty =
     websites && !onAgent && (!view || view.state === "empty") && !problem && !!connection;
-  useLayoutEffect(() => {
+  const focusOnOpen = useEffectEvent(() => {
     if (empty && !overlayOpen()) focus();
-  }, [empty]);
+  });
+  useLayoutEffect(() => focusOnOpen(), []);
   useLayoutEffect(() => {
     setPages([]);
     if (!pane) return;

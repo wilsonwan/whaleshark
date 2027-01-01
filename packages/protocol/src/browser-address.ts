@@ -26,12 +26,11 @@ export function websiteAddress(text: unknown, resource = false): URL | undefined
   if (
     typeof text !== "string" ||
     (!resource && !boundedBrowserAddress(text)) ||
-    /[\s\p{Cc}\\]/u.test(text) ||
-    /%(?![\da-f]{2})/i.test(text)
+    /[\s\p{Cc}]/u.test(text)
   )
     return;
   const authority = /^https?:\/\/([^/?#]+)/i.exec(text)?.[1];
-  if (!authority || /[@%]|:$/.test(authority)) return;
+  if (!authority || /[@%\\]|:$/.test(authority)) return;
   const url = URL.parse(text);
   if (
     !url ||
@@ -48,7 +47,7 @@ export function websiteAddress(text: unknown, resource = false): URL | undefined
     if (
       host.length > 253 ||
       !host.includes(".") ||
-      host.split(".").some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) ||
+      host.split(".").some((label) => !/^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/i.test(label)) ||
       /\.(?:local|localhost|internal|lan|home|localdomain|arpa)$/i.test(host)
     )
       return;

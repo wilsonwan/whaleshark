@@ -735,7 +735,7 @@ export function browsers(
       if (row.address) commit(row.address);
     });
     wc.on("dom-ready", () => {
-      if (row.choice.website) return;
+      if (row.choice.website) return finishLoad();
       const document = row.committed;
       keepDocument(wc, () => {
         if (!current(row) || document !== row.committed) return false;
@@ -743,9 +743,11 @@ export function browsers(
         return true;
       });
     });
-    wc.on("did-finish-load", () => {
+    wc.on("did-finish-load", finishLoad);
+    function finishLoad() {
       if (
         !current(row) ||
+        failed === row.load ||
         !row.pending ||
         row.committed !== row.load ||
         row.address !== wc.getURL()
@@ -756,7 +758,7 @@ export function browsers(
       clearTimeout(row.timer);
       if (row.state === "loading") row.state = "loaded";
       commit(wc.getURL());
-    });
+    }
     wc.on("did-fail-load", (_event, code, _message, url, main) => {
       if (!main || code === -3 || !current(row)) return;
       const refused = row.state === "blocked" && !allowed(row, url);

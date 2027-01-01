@@ -1761,6 +1761,17 @@ async function browse() {
 
 const visit = (url: string) => ({ ...views, action: "website", connection: 1, url });
 
+test("returning to an empty page leaves focus in the message draft", async () => {
+  const { field, emit } = await browse();
+  expect(document.activeElement).toBe(field);
+  render(<input aria-label="Message draft" />);
+  const draft = screen.getByLabelText("Message draft");
+  draft.focus();
+  emit(site);
+  emit({ ...empty, load: 4, state: "empty" });
+  expect(document.activeElement).toBe(draft);
+});
+
 test("the empty address bar opens a domain, searches on Enter and still opens a port", async () => {
   const { field, request, enter, emit, user } = await browse();
   expect(document.activeElement).toBe(field);

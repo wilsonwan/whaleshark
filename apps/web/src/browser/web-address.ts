@@ -33,6 +33,13 @@ export function validTemplate(text: string) {
   return !!(websiteAddress(probe) || local(probe)) && !!URL.parse(text)?.href.includes("%s");
 }
 
+function addressInPhrase(first: string) {
+  if (/^(?:javascript|data|file|mailto|ftp|ws|wss):/i.test(first)) return true;
+  if (first.slice(1).includes("@") || /:./.test(first.replaceAll("::", ""))) return true;
+  const host = first.split(/[:/?#]/, 1)[0]!;
+  return host.includes(".") && (first !== host || /^[\d.]+$/.test(host));
+}
+
 type Destination = { text: string; url?: never } | { url: string; text?: never };
 
 export function resolveAddress(
@@ -41,19 +48,24 @@ export function resolveAddress(
   custom: string,
 ): Destination | undefined {
   const text = input.trim();
-  if (!text || !boundedBrowserAddress(text) || /[\p{Cc}\p{Cs}\\]/u.test(text)) return;
+  if (!text || !boundedBrowserAddress(text) || /[\p{Cc}\p{Cs}]/u.test(text)) return;
   if (/^\d+$/.test(text))
     return text.length <= 5 && validBrowserPort(Number(text)) ? { text } : undefined;
   if (/^[+-]\d+$/.test(text)) return;
   if (local(text)) return { text };
   const explicit = /^https?:\/\//i.test(text);
   const first = text.split(/\s/, 1)[0]!;
-  if (explicit || /^[^/?#]*\./.test(first) || first.startsWith("[")) {
+  if (explicit || first.startsWith("[") || (first === text && /^[^/?#]*\./.test(first))) {
     const url = websiteAddress(explicit ? text : "https://" + text);
     if (url) return { url: url.href };
     return;
   }
-  if (/^(?:localhost(?:[:/?#]|$)|[/?#]|[^\s]*[:@]|https?\s*\/)/i.test(text) || /:\/\//.test(text))
+  if (
+    text.includes("\\") ||
+    text.includes("://") ||
+    /^(?:localhost(?:[:/?#]|$)|https?\s*[:/]|\/\/)/i.test(text) ||
+    (first === text ? /^[/?#]|[:@]/.test(first) : addressInPhrase(first))
+  )
     return;
   const template =
     engine === "custom" ? (validTemplate(custom) ? custom : engines.duckduckgo) : engines[engine];

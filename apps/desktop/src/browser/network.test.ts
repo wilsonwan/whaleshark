@@ -228,6 +228,9 @@ test("website redirects, frames, resources and sockets stay on public destinatio
   for (const [url, resourceType, ok] of [
     ["https://example.test/", "mainFrame", true],
     ["https://redirect.test/guide", "mainFrame", true],
+    ["https://t.example.com/p?x=100%&y=1", "mainFrame", true],
+    ["https://t.example.com/p?x=a\\b", "image", true],
+    ["https://a_b.example.com/x.js", "script", true],
     ["https://cdn.test/a.js", "script", true],
     ["https://cdn.test/image?" + "a".repeat(2500), "image", true],
     ["https://media.test/", "subFrame", true],

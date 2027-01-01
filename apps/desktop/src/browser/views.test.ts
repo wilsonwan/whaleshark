@@ -2294,6 +2294,31 @@ const visit = {
   connection: 1,
   url: "https://docs.example.test/start",
 };
+test("a committed website stays visible while a resource delays the load event", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const b = setup();
+  await b.request(visit);
+  await tick();
+  const site = contents[0]!;
+  site.emit("dom-ready");
+  expect(b.last().state).toBe("loading");
+  site.title = "Guide";
+  site.emit("did-navigate", {}, site.url);
+  site.emit("dom-ready");
+  expect(b.last()).toMatchObject({
+    state: "loaded",
+    website: true,
+    address: visit.url,
+    title: "Guide",
+  });
+  await b.command("place", { rect });
+  await vi.advanceTimersByTimeAsync(30000);
+  const native = b.win.contentView.addChildView.mock.calls[0]![0];
+  expect(native.setVisible).toHaveBeenLastCalledWith(true);
+  expect(site.dead).toBe(false);
+  expect(b.last().state).toBe("loaded");
+});
+
 test("a website ends a share before loading, follows public redirects and keeps storage apart", async () => {
   const { b, wc, withdraw } = await shown(true);
   const previous = b.last();

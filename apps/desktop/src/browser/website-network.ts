@@ -72,7 +72,7 @@ function accept(
     if (
       !port ||
       !host ||
-      (!isIP(host) && (!/^[a-z0-9.-]+$/i.test(host) || !websiteAddress("https://" + host)))
+      (!isIP(host) && (!/^[a-z0-9_.-]+$/i.test(host) || !websiteAddress("https://" + host)))
     )
       return void socket.destroy();
     void publicDestination(host)
