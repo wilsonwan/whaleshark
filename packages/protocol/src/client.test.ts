@@ -175,6 +175,7 @@ describe("client connection", () => {
           "background-requests",
           "shared-projects",
           "side-chats",
+          "side-chat-list",
           "quick-replies",
           "replace-side-chat",
           "side-chat-keys",

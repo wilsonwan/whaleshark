@@ -377,6 +377,12 @@ private fun ConversationBody(
                             val ring =
                                 if (pause?.holds == true) null
                                 else rememberUsageRing(sessions, row, openSession)
+                            val book = side?.book
+                            if (side != null && book != null && book.chats.isNotEmpty())
+                                Action("Side chats (${book.chats.size})", "side-chat-count") {
+                                    book.list()
+                                    side.sheet.show()
+                                }
                             Composer(
                                 controls,
                                 session,

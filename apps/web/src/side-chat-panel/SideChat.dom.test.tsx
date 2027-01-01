@@ -1,5 +1,5 @@
 import { showSummaryRows } from "../test/summary";
-import { Draft, draftFor, savedPlaces } from "../composer";
+import { Draft, draftFor, savedPlaces, sideChatDraft } from "../composer";
 import { writeSavedSetting } from "../saved-settings";
 import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { markWords } from "../test/selection";
@@ -39,22 +39,30 @@ const reply = {
 } as const;
 
 async function start({
+  legacy = false,
   capable = true,
   dictation,
   change,
 }: {
+  legacy?: boolean;
   capable?: boolean;
   dictation?: ReturnType<typeof createMockDictationSource>;
   change?: (source: MockSource) => void;
 } = {}) {
-  const source = createMockSource(
-    {
-      projects: [project("p1")],
-      sessions: [session("a"), session("b")],
-      timelines: { a: [reply] },
-    },
-    { agents: [agentWith("sample-ready", capable ? allCapabilities : noCapabilities)] },
-  );
+  const source = legacy
+    ? createAgentSource({
+        sessions: [session("a"), session("b")],
+        features: ["side-chats", "replace-side-chat"],
+        timelines: { a: [reply] },
+      })
+    : createMockSource(
+        {
+          projects: [project("p1")],
+          sessions: [session("a"), session("b")],
+          timelines: { a: [reply] },
+        },
+        { agents: [agentWith("sample-ready", capable ? allCapabilities : noCapabilities)] },
+      );
   change?.(source);
   const send = vi.spyOn(source, "send");
   const app = renderApp({ source, dictation });
@@ -75,6 +83,7 @@ const box = async () =>
 test("the shortcut opens a side chat that answers without a word to the session", async () => {
   const open = vi.fn();
   const { user, send } = await start({
+    legacy: true,
     change: (source) => vi.spyOn(source, "openSideChat").mockImplementation(open),
   });
   expect(open).not.toHaveBeenCalled();
@@ -232,7 +241,7 @@ test("an answer can be stopped, and nothing more is asked until then", async () 
 });
 
 test("a new and a deleted side chat can be undone", async () => {
-  const { user } = await start();
+  const { user } = await start({ legacy: true });
   await shortcut();
   const side = await panel();
   expect(within(side).queryByRole("button", { name: "Side chat menu" })).toBeNull();
@@ -301,7 +310,7 @@ test("a concurrent replacement opens the winning chat without Undo", async () =>
 });
 
 test("a rejected Undo keeps an answer that finished while waiting", async () => {
-  const { user, source } = await start();
+  const { user, source } = await start({ legacy: true });
   await shortcut();
   const side = await panel();
   await user.type(await box(), "Why?{Enter}");
@@ -357,7 +366,12 @@ test.each(["opening", "refresh"])(
     const side = await panel();
     const field = await box();
     await user.click(field);
-    expect(source.openSideChat).toHaveBeenCalledWith("a");
+    expect(source.openSideChat).toHaveBeenCalledWith(
+      "a",
+      undefined,
+      undefined,
+      stage === "opening" ? { create: true } : { chat: expect.any(String) },
+    );
     await user.type(field, "Why?{Enter}");
     expect(ask).not.toHaveBeenCalled();
     const send = within(side).getByRole<HTMLButtonElement>("button", { name: "Send" });
@@ -444,7 +458,7 @@ test("an archived session has no side chat", () => {
 });
 
 test("focusing a new side chat keeps Undo until its original deadline", async () => {
-  const { user, source } = await start();
+  const { user, source } = await start({ legacy: true });
   const open = vi.spyOn(source, "openSideChat");
   await shortcut();
   const side = await panel();
@@ -540,7 +554,9 @@ test.each(["pending", "finished"])(
     const { source, user, ask, field, side, tick } = await queueDictatedQuestion();
     const refresh = delayCostWarning(source);
     await user.click(field);
-    expect(source.openSideChat).toHaveBeenCalledWith("a");
+    expect(source.openSideChat).toHaveBeenCalledWith("a", undefined, undefined, {
+      chat: expect.any(String),
+    });
     if (stage === "finished") await act(async () => refresh.resolve());
     await act(async () => tick());
     expect(ask).not.toHaveBeenCalled();
@@ -564,7 +580,9 @@ test("a retry that costs more shows the warning alongside the conversation", asy
   expect(side.getByRole("button", { name: "Stop" })).toBeTruthy();
   expect(side.queryByText(/costs more/)).toBeNull();
   await act(() => vi.advanceTimersByTimeAsync(1000));
-  expect(side.getByText("Why?")).toBeTruthy();
+  expect(
+    within(side.getByRole("region", { name: "Side chat messages" })).getByText("Why?"),
+  ).toBeTruthy();
   expect(side.queryByText(/costs more/)).toBeTruthy();
 });
 
@@ -720,7 +738,7 @@ test("loading the first visible question from an earlier page keeps the reading 
 });
 
 test("a side chat restored on another device reappears while the panel stays open", async () => {
-  const { source, user } = await start();
+  const { source, user } = await start({ legacy: true });
   await shortcut();
   const side = await panel();
   await user.type(await box(), "Why?{Enter}");
@@ -847,3 +865,179 @@ test.each([true, false])(
     ]);
   },
 );
+
+test("new tabs keep drafts separate and archive only the named conversation", async () => {
+  const { user, source } = await start();
+  await shortcut();
+  await user.type(await box(), "First question{Enter}");
+  await within(await panel()).findByText(sideReply);
+  await user.type(await box(), "First follow-up");
+  await user.click(screen.getByRole("button", { name: "Open a tab" }));
+  await user.click(await screen.findByRole("menuitem", { name: /New side chat/ }));
+  expect((await box()).value).toBe("");
+  await user.type(await box(), "Second question{Enter}");
+  await within(await panel()).findByText(sideReply);
+  await user.type(await box(), "Second follow-up");
+  await user.click(screen.getByRole("tab", { name: "First question" }));
+  expect((await box()).value).toBe("First follow-up");
+  await user.click(within(await panel()).getByRole("button", { name: "Side chat menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Archive side chat" }));
+  const confirm = await screen.findByRole("dialog", { name: "Archive side chat?" });
+  expect(confirm.textContent).toContain("First question");
+  await user.click(within(confirm).getByRole("button", { name: "Archive side chat" }));
+  await within(await panel()).findByText("Side chat archived");
+  expect(await source.listSideChats("a")).toMatchObject({ value: [{ title: "Second question" }] });
+  await user.click(within(await panel()).getByRole("button", { name: "Undo" }));
+  expect((await box()).value).toBe("First follow-up");
+  await user.click(screen.getByRole("tab", { name: "Second question" }));
+  expect((await box()).value).toBe("Second follow-up");
+  await user.click(within(await panel()).getByRole("button", { name: "Side chat menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Archive side chat" }));
+  const second = await screen.findByRole("dialog", { name: "Archive side chat?" });
+  await user.click(within(second).getByRole("button", { name: "Archive side chat" }));
+  await within(await panel()).findByText("Side chat archived");
+  await user.click(screen.getByRole("tab", { name: "First question" }));
+  expect((await box()).value).toBe("First follow-up");
+  await user.click(screen.getByRole("tab", { name: "Side chat" }));
+  const archived = within(await panel());
+  await archived.findByText("Side chat archived");
+  expect(archived.getByRole("button", { name: "Undo" })).toBeTruthy();
+  expect(archived.queryByRole("textbox")).toBeNull();
+  await user.click(within(await panel()).getByRole("button", { name: "Side chats" }));
+  const list = await screen.findByRole("region", { name: "Side chats" });
+  await user.click(within(list).getByRole("button", { name: "Archived" }));
+  await user.click(await within(list).findByRole("button", { name: /Second question.*Restore/ }));
+  expect((await box()).value).toBe("Second follow-up");
+  expect(screen.getAllByRole("tab", { name: "Second question" })).toHaveLength(1);
+});
+
+test("a lost reply checks the same chat and key while another tab keeps its own draft", async () => {
+  const source = createAgentSource({
+    sessions: [session("a")],
+    features: ["side-chats", "side-chat-list", "side-chat-keys"],
+  });
+  const { user } = renderApp({ source });
+  await act(async () => showView({ kind: "session", id: "a" }));
+  await shortcut();
+  await user.type(await box(), "First{Enter}");
+  await within(await panel()).findByText(sideReply);
+  await user.type(await box(), "Unsaved words");
+  await user.click(screen.getByRole("button", { name: "Open a tab" }));
+  await user.click(await screen.findByRole("menuitem", { name: /New side chat/ }));
+  const open = vi.spyOn(source, "openSideChat");
+  const send = source.askSideChat;
+  const ask = vi.spyOn(source, "askSideChat").mockImplementationOnce(async (...args) => {
+    await send(...args);
+    source.disconnect();
+    return failed(appFailures.connection_lost);
+  });
+  await user.type(await box(), "Next{Enter}");
+  const [id, , , key] = ask.mock.calls[0]!;
+  expect(key).toBeTruthy();
+  await user.type(await box(), "Follow-up");
+  await act(async () => source.reconnect());
+  expect(open).toHaveBeenCalledWith("a", undefined, key, { chat: id });
+  expect((await box()).value).toBe("Follow-up");
+  await user.click(screen.getByRole("tab", { name: "First" }));
+  expect((await box()).value).toBe("Unsaved words");
+  await user.click(screen.getByRole("button", { name: "Close Next" }));
+  await user.click(screen.getByRole("button", { name: "Close First" }));
+  await shortcut();
+  expect((await box()).value).toBe("Unsaved words");
+  expect(ask).toHaveBeenCalledOnce();
+});
+
+test("asking about a selection opens a separate draft without sending either draft", async () => {
+  const { user, source } = await start();
+  const main = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  await user.type(main, "Main draft");
+  await shortcut();
+  await user.type(await box(), "Existing draft");
+  const original = screen.getByRole("tab", { name: "Side chat" });
+  markWords(await screen.findByText("The port is 4173."));
+  await user.click(await screen.findByRole("button", { name: "Ask in side chat" }));
+  expect((await box()).value).toBe("");
+  expect(within(await panel()).getByRole("group", { name: /Words from/ }).textContent).toContain(
+    "4173",
+  );
+  await user.click(original);
+  expect((await box()).value).toBe("Existing draft");
+  expect(main.value).toBe("Main draft");
+  expect(await source.listSideChats("a")).toEqual(ok([]));
+});
+
+test("a saved single-chat tab without a draft reopens the newest question on upgrade", async () => {
+  const source = createMockSource(
+    {
+      projects: [project("p1")],
+      sessions: [session("a")],
+    },
+    { agents: [agentWith("sample-ready", allCapabilities)] },
+  );
+  const first = await source.openSideChat("a");
+  if (!first.ok) throw new Error(first.failure.message);
+  await source.askSideChat(first.value.id, "Before the update");
+  await source.stopSideChat(first.value.id);
+  localStorage.setItem(
+    "whaleshark.toolTabs",
+    JSON.stringify({
+      "local:a": { tabs: ["side-chat"], selected: "side-chat" },
+    }),
+  );
+  const open = vi.spyOn(source, "openSideChat");
+  const ready = deferred<void>();
+  const list = source.listSideChats;
+  vi.spyOn(source, "listSideChats").mockImplementation(async (...args) => {
+    await ready.promise;
+    return list(...args);
+  });
+  const { user } = renderApp({ source });
+  await act(async () => showView({ kind: "session", id: "a" }));
+  await user.click(screen.getByRole("button", { name: "Tools pane" }));
+  expect(open).not.toHaveBeenCalled();
+  await act(async () => ready.resolve());
+  await within(await panel()).findByText("Before the update", { selector: "p" });
+  expect(open).toHaveBeenCalledWith("a", undefined, undefined, { chat: first.value.id });
+  await shortcut();
+  expect(screen.getAllByRole("tab", { name: "Before the update" })).toHaveLength(1);
+  expect(open).toHaveBeenCalledOnce();
+});
+
+test("the draft from a single-chat session stays with its original conversation on upgrade", async () => {
+  const { source, user } = await start();
+  const legacy = await source.openSideChat("a");
+  if (!legacy.ok) throw new Error(legacy.failure.message);
+  await act(async () => {
+    await source.askSideChat(legacy.value.id, "Older question");
+    await source.stopSideChat(legacy.value.id);
+    const newer = await source.openSideChat("a", undefined, undefined, { create: true });
+    if (!newer.ok) throw new Error(newer.failure.message);
+    await source.askSideChat(newer.value.id, "Newer question");
+    await source.stopSideChat(newer.value.id);
+    sideChatDraft(source, session("a")).update({ text: "Earlier draft" });
+  });
+  await shortcut();
+  expect((await box()).value).toBe("Earlier draft");
+  expect(await screen.findByRole("tab", { name: "Older question", selected: true })).toBeTruthy();
+  await user.click(within(await panel()).getByRole("button", { name: "Side chats" }));
+  const list = await screen.findByRole("region", { name: "Side chats" });
+  await user.click(within(list).getByText("Newer question"));
+  expect((await box()).value).toBe("");
+});
+
+test("closing an unused new chat leaves only the earlier question to resume", async () => {
+  const { user, source } = await start();
+  await shortcut();
+  await user.type(await box(), "Only question{Enter}");
+  await within(await panel()).findByText(sideReply);
+  await user.click(screen.getByRole("button", { name: "Close Only question" }));
+  await shortcut();
+  await user.click(screen.getByRole("button", { name: "Open a tab" }));
+  await user.click(await screen.findByRole("menuitem", { name: /New side chat/ }));
+  await box();
+  await user.click(screen.getByRole("button", { name: "Close Only question" }));
+  await user.click(screen.getByRole("button", { name: "Close Side chat" }));
+  await shortcut();
+  expect(await screen.findByRole("tab", { name: "Only question", selected: true })).toBeTruthy();
+  expect(await source.listSideChats("a")).toMatchObject({ value: [{ title: "Only question" }] });
+});

@@ -897,6 +897,10 @@ A client that loses the connection after a `sessions.send` cannot know whether t
 - A message that was taken off the queue stays gone when its key comes again, even after the server restarts. `sessions.restoreQueued` puts it back with the same id.
 - An older server ignores `key` and takes the message again.
 
+With `side-chat-list`, call `sideChats.list` with `session` for active chats or add `archived: true` for archived ones. Only chats with a question appear, in descending creation order with ascending ID as a tie-breaker. The parent timeline sends `sideChats.listChanged` with the session ID. Read the list again on that event and after reconnecting.
+
+Use `create: true` on `sideChats.open` for an independent chat or `chat` to reopen a specific one. Either accepts `check`. Neither combines with `fresh` or `replace`. Deleting a used chat archives it. Opening an archived chat by ID returns its state with `deleted: true` and leaves its agent stopped. Restoring it leaves other chats intact.
+
 With `side-chat-keys`, `sideChats.send` also takes an optional UUID `key`. It becomes the question's timeline id. A retry with the same key succeeds without asking again, even while the answer is underway. Pass the key as `check` to `sideChats.open` to get `chat.accepted`, which says whether any retained side chat of that session has the question. With the chat closed, `sideChats.received` takes `session` and `key` and returns `accepted` without opening a chat.
 
 ### Going back to a message

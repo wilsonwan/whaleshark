@@ -16,6 +16,7 @@ import {
   grownItemsFeature,
   quickRepliesFeature,
   worktreeRestoreFeature,
+  sideChatListFeature,
   restartAgentFeature,
   usageChoiceFeature,
   quickReplyDefault,
@@ -2356,12 +2357,14 @@ function serverHandlers(
       favorites.remove(params);
       return {};
     },
+    "sideChats.list": (params) => chats.list(params),
     "sideChats.open": (params) => chats.open(params),
     "sideChats.received": (params) => chats.received(params),
     "sideChats.send": (params) => chats.send(params),
     "sideChats.stop": (params) => chats.stop(params),
     "sideChats.delete": (params) => chats.delete(params),
-    "sideChats.restore": (params) => chats.restore(params),
+    "sideChats.restore": (params, call) =>
+      chats.restore(params, !!call.features?.includes(sideChatListFeature)),
     "timeline.fetch": (params) =>
       chats.has(params.session) ? chats.fetch(params) : sessions.fetch(params),
     "timeline.edits": (params) => sessions.edits(params),
@@ -2398,9 +2401,16 @@ function serverHandlers(
               call.sendEvent("quickReplies.changed", data),
             )
           : undefined;
+      const stopList =
+        !ofSideChat && call.features?.includes(sideChatListFeature)
+          ? chats.watchList(params.session, () =>
+              call.sendEvent("sideChats.listChanged", { session: params.session }),
+            )
+          : undefined;
       const leave = ofSideChat ? undefined : browser.apps.showing(params.session, call.requester);
       call.subscribe(stream, () => {
         leave?.();
+        stopList?.();
         stop?.();
         subscription.unsubscribe();
       });

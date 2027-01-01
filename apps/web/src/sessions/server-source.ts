@@ -54,6 +54,7 @@ import {
   changedVariablesFeature,
   replaceSideChatFeature,
   sideChatKeysFeature,
+  sideChatListFeature,
   replaceVariableFeature,
   conversationSearchFeature,
   maxFoundSessions,
@@ -609,6 +610,7 @@ export function createServerSource(
   }
 
   const follows = new Map<string, Follow>();
+  const chatLists = new Map<string, Set<() => void>>();
   const sideChats = new Map<string, Set<(chat: EventData<"sideChats.changed">) => void>>();
   const kept = new KeptTimelines();
 
@@ -1588,6 +1590,10 @@ export function createServerSource(
       }
       return;
     }
+    if (event.kind === "event" && event.name === "sideChats.listChanged") {
+      for (const listener of chatLists.get(event.data.session) ?? []) listener();
+      return;
+    }
     if (event.kind === "event" && event.name === "sideChats.changed") {
       for (const listener of sideChats.get(event.data.id) ?? []) listener(event.data);
       return;
@@ -2419,16 +2425,34 @@ export function createServerSource(
       call("sessions.undoGoBack", { session, ...files }, ({ lost }) => lost),
     copySession: (session, item) =>
       call("sessions.copy", { session, item }, (made) => made.session),
-    openSideChat: (session, replace, check) =>
-      replace && !announces(replaceSideChatFeature)
-        ? Promise.resolve(failed("Update the server to replace a side chat."))
-        : call(
-            "sideChats.open",
-            replace
-              ? { session, fresh: true, replace }
-              : { session, ...(check && announces(sideChatKeysFeature) && { check }) },
-            ({ chat }) => chat,
-          ),
+    listSideChats: (session, archived) =>
+      announces(sideChatListFeature)
+        ? call(
+            "sideChats.list",
+            { session, ...(archived && { archived: true }) },
+            ({ chats }) => chats,
+          )
+        : Promise.resolve(failed("Update the server to list side chats.")),
+    watchSideChatList(session, listener) {
+      const listeners = chatLists.get(session) ?? new Set();
+      chatLists.set(session, listeners.add(listener));
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size) chatLists.delete(session);
+      };
+    },
+    openSideChat: (session, replace, check, target) =>
+      target && !announces(sideChatListFeature)
+        ? Promise.resolve(failed("Update the server to choose a side chat."))
+        : replace && !announces(replaceSideChatFeature)
+          ? Promise.resolve(failed("Update the server to replace a side chat."))
+          : call(
+              "sideChats.open",
+              replace
+                ? { session, fresh: true, replace }
+                : { session, ...target, ...(check && announces(sideChatKeysFeature) && { check }) },
+              ({ chat }) => chat,
+            ),
     sideChatReceived: (session, key) =>
       call("sideChats.received", { session, key }, ({ accepted }) => accepted),
     askSideChat: (chat, text, quotes, key) =>

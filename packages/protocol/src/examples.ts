@@ -4139,10 +4139,29 @@ const quickReplies = [
 const sideChats = [sideChat, { ...sideChat, working: true, empty: false }];
 const ofSideChat = [{ chat: sideChat.id }];
 const sideChatExamples = {
+  "sideChats.list": {
+    params: [{ session: sessionId }, { session: sessionId, archived: true as const }],
+    result: [
+      {
+        chats: [
+          {
+            id: sideChat.id,
+            session: sessionId,
+            title: "Which file holds the limits?",
+            created: 1760000000000,
+            state: "done" as const,
+          },
+        ],
+      },
+      { chats: [] },
+    ],
+  },
   "sideChats.open": {
     params: [
       { session: sessionId },
       { session: sessionId, fresh: true as const, replace: sideChat.id },
+      { session: sessionId, create: true as const },
+      { session: sessionId, chat: sideChat.id },
     ],
     result: sideChats.map((chat) => ({ chat })),
   },
@@ -8391,6 +8410,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.archived", 1060, sessionsArchived.params),
     ...requests("sessions.get", 1070, sessionsGet.params),
     ...requests("sessions.search", 8300, sessionsSearch.params),
+    ...requests("sideChats.list", 8445, sideChatExamples["sideChats.list"].params),
     ...requests("sideChats.open", 8400, sideChatExamples["sideChats.open"].params),
     ...requests("sideChats.received", 8405, sideChatExamples["sideChats.received"].params),
     ...requests("sideChats.send", 8410, sideChatExamples["sideChats.send"].params),
@@ -8891,6 +8911,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...notificationsSent.map((data) => ({ type: "event", name: "notifications.sent", data })),
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
     ...quickReplies.map((data) => ({ type: "event", name: "quickReplies.changed", data })),
+    { type: "event", name: "sideChats.listChanged", data: { session: sessionId } },
     ...sideChats.map((data) => ({ type: "event", name: "sideChats.changed", data })),
     ...wordListChanged.map((data) => ({ type: "event", name: "dictation.wordListChanged", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
@@ -10043,6 +10064,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,
   "quickReplies.changed": quickReplies,
+  "sideChats.listChanged": [{ session: sessionId }],
   "sideChats.changed": sideChats,
   "dictation.wordListChanged": wordListChanged,
   "dictation.changed": dictationStates,

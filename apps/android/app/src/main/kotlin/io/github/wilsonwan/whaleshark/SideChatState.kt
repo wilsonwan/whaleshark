@@ -28,9 +28,15 @@ internal fun Connected.offersSideChat(session: EntityData.Session, agent: Agent?
     SIDE_CHATS in features && agent?.sideChat == true && session.archivedAt == null
 
 /** The side chat of a [session] and its message box, which keeps what is written in it. */
-internal class SideChatState(override val machine: MachineSessions, val session: String) :
-    Dictated {
-    private val key = DraftKey(machine.machineId, SIDE_CHAT_PREFIX + session)
+internal class SideChatState(
+    override val machine: MachineSessions,
+    val session: String,
+    private val exact: String? = null,
+) : Dictated {
+    private val key =
+        DraftKey(machine.machineId, SIDE_CHAT_PREFIX + session + (exact?.let { "\n$it" } ?: ""))
+
+    var reading: Pair<Int, Int>? = null
 
     var wanted by mutableStateOf<QuoteLink?>(null)
 
@@ -98,21 +104,28 @@ internal class SideChatState(override val machine: MachineSessions, val session:
     private var openedAt: TimeMark? = null
 
     /** Shows the chat, and readies its agent now and after each new connection. */
-    fun show(connection: Connected?) {
+    fun show(connection: Connected?, initial: SideChat? = null) {
+        if (initial != null) {
+            openedAt = machine.clock.markNow()
+            chat = initial
+            failure = null
+        }
         if (!open) {
             open = true
             machine.composer?.let(machine.dictation::leave)
             place?.let { machine.drafts.belongsTo(key, Origin(it.project)) }
             follow()
-            if (connection == null || chat?.deleted == true) chat?.let { launch { read(it.id) } }
+            if (connection == null || chat?.deleted == true || initial != null)
+                chat?.let { launch { read(it.id) } }
         }
-        if (connection != null && chat?.deleted != true) ready(connection)
+        if (connection != null && initial == null && (exact != null || chat?.deleted != true))
+            ready(connection)
     }
 
     fun hide() {
         if (!open) return
         machine.dictation.leave(this)
-        input.focus(false)
+        input.leave()
         open = false
         wantsFocus = false
         changes?.cancel()
@@ -177,7 +190,9 @@ internal class SideChatState(override val machine: MachineSessions, val session:
         openedAt = machine.clock.markNow()
         val drafts = machine.drafts
         val check = if (submitting) null else drafts.questionId(key)
-        val opened = take { machine.actions.sideChats.open(connection, session, check = check) }
+        val opened = take {
+            machine.actions.sideChats.open(connection, session, check = check, chat = exact)
+        }
         if (opened != null && check != null && check == drafts.questionId(key)) {
             drafts.finishQuestion(key, opened.accepted == true)
             drafts.saveCurrent(key)
@@ -238,7 +253,8 @@ internal class SideChatState(override val machine: MachineSessions, val session:
     fun send(): Boolean {
         val connection = machine.connection ?: return false
         val written = draft
-        if (sending || reserved || working || !written.sendable) return false
+        if (sending || reserved || working || (exact != null && taking) || !written.sendable)
+            return false
         submitting = true
         failure = null
         val drafts = machine.drafts
@@ -255,6 +271,7 @@ internal class SideChatState(override val machine: MachineSessions, val session:
                 val target = chat?.takeUnless { it.deleted } ?: open(connection)
                 val sent = target?.let {
                     wanted = null
+                    reading = null
                     timeline?.returnToLatest()
                     machine.actions.sideChats.send(
                         connection,

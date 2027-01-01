@@ -42,6 +42,7 @@ import { joinExcerpts, pickedCommand, sameExcerpt, type Excerpt } from "./excerp
 import { readUnsent, unsentPlaces, writeUnsent } from "./unsent-store";
 
 export const sideChatPrefix = "side-chat:";
+export const sideChatParent = (key: string) => key.slice(sideChatPrefix.length).split("\n")[0]!;
 
 /** The key the New session composer registers under, which no session's id can equal. */
 export const newSessionKey = "";
@@ -1043,9 +1044,7 @@ export function draftSessions(machine: string) {
   }
   sessions.delete(newSessionKey);
   return new Set(
-    [...sessions].map((key) =>
-      key.startsWith(sideChatPrefix) ? key.slice(sideChatPrefix.length) : key,
-    ),
+    [...sessions].map((key) => (key.startsWith(sideChatPrefix) ? sideChatParent(key) : key)),
   );
 }
 
@@ -1201,7 +1200,14 @@ function savedOn(machine: string) {
 export function dropSessionDrafts(machine: string, session: string) {
   clearAnswers({ machine, session });
   dropDraft({ machine, session });
-  dropDraft({ machine, session: sideChatPrefix + session });
+  const prefix = sideChatPrefix + session;
+  const known = new Set([
+    prefix,
+    ...(drafts.get(machine)?.keys() ?? []),
+    ...savedOn(machine).map((place) => place.session),
+  ]);
+  for (const key of known)
+    if (key === prefix || key.startsWith(prefix + "\n")) dropDraft({ machine, session: key });
   writeUnsent({ machine, session }, []);
 }
 

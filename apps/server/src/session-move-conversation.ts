@@ -34,6 +34,7 @@ import {
 } from "./session-move-pack.ts";
 import { check, type Writer } from "./session-move-stream.ts";
 import { movedSchedule, SessionStore, type SessionRecord } from "./session-store.ts";
+import { activeSideChat } from "./side-chats/store.ts";
 import { maxSessions } from "./sessions.ts";
 
 const messages = {
@@ -110,7 +111,7 @@ export function stays(options: MovePackingOptions, records: SessionRecord[]) {
     automations: 0,
   };
   const rows = options.db.prepare(`SELECT
-  (SELECT count(*) FROM side_chats WHERE session_id=? AND deleted_at IS NULL) chats,
+  (SELECT count(*) FROM side_chats WHERE session_id=? AND asked=1 AND ${activeSideChat}) chats,
   (SELECT count(*) FROM guest_links WHERE session=? AND until>? AND loan IS NULL) + (SELECT count(*) FROM guest_loans WHERE session=? AND until>? AND over=0) guests,
   (SELECT count(*) FROM schedules WHERE json_extract(definition,'$.target.kind')='self' AND json_extract(definition,'$.target.session')=?) automations`);
   for (const { id } of records) {

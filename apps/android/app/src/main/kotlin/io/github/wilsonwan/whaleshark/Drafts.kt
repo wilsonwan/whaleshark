@@ -419,10 +419,15 @@ internal class Drafts(
             it.machine == machine
         }
 
+    fun sideQuestions(machine: String) =
+        questions.keys.filter {
+            it.machine == machine && it.session?.startsWith(SIDE_CHAT_PREFIX) == true
+        }
+
     fun waitingSessions(machine: String) =
         messagePlaces(machine)
             .filter { it.request == null }
-            .mapNotNull { it.session?.removePrefix(SIDE_CHAT_PREFIX) }
+            .mapNotNull { it.session?.removePrefix(SIDE_CHAT_PREFIX)?.substringBefore('\n') }
             .distinct()
 
     fun unsentText(key: DraftKey) = ordinary(key).text.takeIf { it.isNotBlank() }
@@ -800,7 +805,8 @@ internal class Drafts(
                 (it.data as? EntityData.Machine)?.deletedSession
             }
         for (key in entries.keys + questions.keys + asides.keys + later.keys) {
-            val session = key.session?.removePrefix(SIDE_CHAT_PREFIX) ?: continue
+            val session =
+                key.session?.removePrefix(SIDE_CHAT_PREFIX)?.substringBefore('\n') ?: continue
             val project = origins[key]?.project
             if (key.machine != machine || protected(key) || directory.session(session) != null)
                 continue

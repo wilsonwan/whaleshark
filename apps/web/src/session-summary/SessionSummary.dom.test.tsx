@@ -859,3 +859,55 @@ test("folder commands use the existing terminal and remain running after hiding 
   expect(input.isConnected).toBe(true);
   expect(terminal.isConnected).toBe(true);
 });
+
+test("Side chats shows the newest three questions and opens the rest in the pane", async () => {
+  const { source, user } = start();
+  await openSession("s1");
+  expect(card()!.textContent).not.toContain("Side chats");
+  for (const text of ["One", "Two", "Three", "Four"]) {
+    await act(async () => {
+      const chat = await source.openSideChat("s1", undefined, undefined, { create: true });
+      if (!chat.ok) throw new Error(chat.failure.message);
+      await source.askSideChat(chat.value.id, text);
+      await source.stopSideChat(chat.value.id);
+    });
+  }
+  await within(card()!).findByText("Side chats");
+  expect(card()!.textContent).toMatch(/Four StoppedThree StoppedTwo Stopped1 more/);
+  await user.click(within(card()!).getByText("1 more"));
+  const list = await screen.findByRole("region", { name: "Side chats" });
+  await user.click(within(list).getByText("One"));
+  expect(await screen.findByRole("tab", { name: "One", selected: true })).toBeTruthy();
+});
+
+test("the summary popover can reopen a side conversation", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  try {
+    const { source, user } = start();
+    await openSession("s1");
+    await act(async () => {
+      const chat = await source.openSideChat("s1", undefined, undefined, { create: true });
+      if (!chat.ok) throw new Error(chat.failure.message);
+      await source.askSideChat(chat.value.id, "Where is the guide?");
+      await source.stopSideChat(chat.value.id);
+    });
+    await user.click(toggle());
+    const popup = await screen.findByRole("dialog", { name: "Session summary" });
+    await user.click(await within(popup).findByText("Where is the guide?"));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Session summary" })).toBeNull(),
+    );
+    expect(
+      await screen.findByRole("tab", { name: "Where is the guide?", selected: true }),
+    ).toBeTruthy();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

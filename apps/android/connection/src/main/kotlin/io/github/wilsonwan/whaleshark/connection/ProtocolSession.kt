@@ -152,6 +152,7 @@ import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_KEYS
+import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_LIST
 import io.github.wilsonwan.whaleshark.protocol.SKILLS
 import io.github.wilsonwan.whaleshark.protocol.SKILL_TEXT
 import io.github.wilsonwan.whaleshark.protocol.SPEECH_RECOMMENDATION
@@ -301,6 +302,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         SAY_INSTEAD,
         BACKGROUND_REQUESTS,
         SIDE_CHATS,
+        SIDE_CHAT_LIST,
         QUICK_REPLIES,
         REPLACE_SIDE_CHAT,
         SIDE_CHAT_KEYS,

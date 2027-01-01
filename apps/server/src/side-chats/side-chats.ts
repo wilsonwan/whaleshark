@@ -103,6 +103,7 @@ const reasonOf = (error: unknown) => (error instanceof Error ? error.message : S
 export class SideChats {
   readonly quick: QuickReplies;
   #options: SideChatsOptions;
+  #lists = new Map<string, Set<() => void>>();
   #live = new Map<string, Live>();
   #closing = new Set<Promise<void>>();
   #closed = false;
@@ -110,7 +111,7 @@ export class SideChats {
   constructor(options: SideChatsOptions) {
     this.#options = options;
     this.quick = new QuickReplies(options);
-    this.#forgetDeleted(options.clock.now());
+    for (const chat of options.store.interrupted()) this.#recovered(chat);
   }
 
   working(session: string) {
@@ -150,26 +151,49 @@ export class SideChats {
     return this.#live.has(id) || this.#options.store.chat(id) !== undefined;
   }
 
+  list({ session, archived }: ParsedParams<"sideChats.list">): Result<"sideChats.list"> {
+    this.#usable(session);
+    return { chats: this.#options.store.list(session, !!archived) };
+  }
+
+  watchList(session: string, changed: () => void) {
+    const listeners = this.#lists.get(session) ?? new Set();
+    this.#lists.set(session, listeners.add(changed));
+    return () => {
+      listeners.delete(changed);
+      if (!listeners.size) this.#lists.delete(session);
+    };
+  }
+
   open({
     session,
+    create,
+    chat,
     fresh,
     replace,
     check,
   }: ParsedParams<"sideChats.open">): Result<"sideChats.open"> {
     const source = this.#usable(session);
     const { store, clock } = this.#options;
-    const current = store.ofSession(session);
+    if ((create && chat) || ((create || chat) && (fresh || replace)))
+      throw new MethodError(errorCode.invalidParams, "Choose one way to open the side chat.");
+    const current = create ? undefined : chat ? store.chat(chat) : store.ofSession(session);
+    if (chat && current?.session !== session) throw gone();
     const receipt = check ? { accepted: store.received(session, check) } : {};
     if (fresh && replace && current?.id !== replace)
       throw new MethodError(errorCode.conflict, "The side chat has changed.");
     if (current && !fresh) {
       const live = this.#get(current.id);
-      this.#ready(live);
+      if (current.deletedAt === null) this.#ready(live);
       return { chat: { ...this.#shown(live), ...receipt } };
     }
     this.#checkStart(source);
-    if (current) this.#remove(this.#get(current.id));
+    if (current) {
+      if (replace) this.#remove(this.#get(current.id));
+      else this.#save(this.#get(current.id), { independent: true });
+    }
     const record: SideChatRecord = {
+      independent: !!create,
       id: randomUUID(),
       session,
       agent: source.session.agent,
@@ -249,18 +273,20 @@ export class SideChats {
     return {};
   }
 
-  restore({ chat }: ParsedParams<"sideChats.restore">): Result<"sideChats.restore"> {
+  restore(
+    { chat }: ParsedParams<"sideChats.restore">,
+    multiple: boolean,
+  ): Result<"sideChats.restore"> {
     const live = this.#get(chat);
     const { store } = this.#options;
     this.#usable(live.record.session);
     if (live.record.deletedAt !== null) {
-      const now = this.#options.clock.now();
-      if (live.record.deletedAt < now - restoreMs) throw gone();
+      if (!multiple && live.record.deletedAt < this.#options.clock.now() - restoreMs) throw gone();
       const current = store.ofSession(live.record.session);
-      if (current?.asked)
+      if (!multiple && current?.asked)
         throw new MethodError(errorCode.conflict, "The newer side chat already has a question.");
-      if (current) this.#remove(this.#get(current.id), now);
-      this.#save(live, { deletedAt: null });
+      if (!multiple && current) this.#remove(this.#get(current.id));
+      this.#save(live, { deletedAt: null, independent: multiple });
       this.#changed(live);
       this.#ready(live);
     }
@@ -451,6 +477,8 @@ export class SideChats {
   }
 
   #changed(live: Live): void {
+    if (live.record.asked)
+      for (const changed of this.#lists.get(live.record.session) ?? []) changed();
     if (live.listeners.size === 0) return;
     const chat = this.#shown(live);
     for (const listener of live.listeners) listener(chat);
@@ -708,12 +736,7 @@ export class SideChats {
     this.#save(live, { deletedAt: now });
     this.#changed(live);
     if (!live.record.asked) this.#forget(live.record.id);
-    this.#forgetDeleted(now - restoreMs);
     this.#options.log(`Deleted the side chat ${live.record.id}`);
-  }
-
-  #forgetDeleted(before: number): void {
-    for (const id of this.#options.store.deletedBefore(before)) this.#forget(id);
   }
 
   #forget(id: string): void {

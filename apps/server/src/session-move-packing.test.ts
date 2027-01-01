@@ -922,13 +922,17 @@ test("a folder outside Git takes only the conversation and never creates a workt
 });
 
 test("counts what stays and refuses oversized new files before copying", async () => {
-  a.db.exec(`INSERT INTO side_chats(id,session_id,agent,created) VALUES('side','first','fake',1);
+  a.db.exec(`INSERT INTO side_chats(id,session_id,agent,created,asked,deleted_at) VALUES
+      ('side','first','fake',1,1,NULL),
+      ('another','first','fake',2,1,${Number.MAX_SAFE_INTEGER}),
+      ('archived','first','fake',3,1,${Number.MAX_SAFE_INTEGER - 1}),
+      ('blank','first','fake',4,0,${Number.MAX_SAFE_INTEGER});
     INSERT INTO guest_links(id,session,name,scope,after,lasts,suggest,made,until,secret) VALUES('guest','first','G','all',1,'hour',0,1,9000000000000,'secret');
     INSERT INTO schedules(id,definition,enabled,updated_at) VALUES('job','{"target":{"kind":"self","session":"first"}}',1,2)`);
   write(source, "big", "");
   truncateSync(join(source, "big"), 1_000_000_010);
   expect(await sender.look(session)).toMatchObject({
-    stays: { sideChats: 1, guestLinks: 1, automations: 1 },
+    stays: { sideChats: 2, guestLinks: 1, automations: 1 },
   });
   await expect(sender.pack(session, true, [])).rejects.toMatchObject({
     name: "MoveProblem",

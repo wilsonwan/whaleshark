@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -26,6 +27,7 @@ internal class KeptPlaces(
 ) {
     private class Kept(val at: Long, val seq: Long)
 
+    val sideChats = context?.let { OrderedPreferences("last-side-chats", scope, it, io) }
     private val store = OrderedPreferences("seen-places", scope, context, io)
     private val all = LinkedHashMap<String, Kept>()
     private val loaded = CompletableDeferred<Unit>().apply { if (context == null) complete(Unit) }
@@ -66,6 +68,12 @@ internal class KeptPlaces(
     }
 
     fun forget(machine: String) {
+        scope?.launch {
+            val keys = sideChats?.read {
+                it.all.keys.filter { name -> name.startsWith("$machine\n") }
+            }
+            sideChats?.save { keys?.forEach { remove(it) } }
+        }
         val gone = all.keys.filter { it.startsWith(key(machine, "")) }
         gone.forEach(all::remove)
         store.save { gone.forEach(::remove) }

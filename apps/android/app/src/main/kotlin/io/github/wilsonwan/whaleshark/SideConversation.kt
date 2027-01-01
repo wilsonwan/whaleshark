@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -52,7 +53,16 @@ internal fun SideConversation(
     var lastRevealed by remember(store) { mutableStateOf<String?>(null) }
     val revealed = wanted?.item ?: lastRevealed
     val mode = LocalReading.current.mode
-    val list = rememberLazyListState()
+    val position = remember(store) { chat.reading }
+    val list = rememberLazyListState(position?.first ?: 0, position?.second ?: 0)
+    DisposableEffect(store, list) {
+        onDispose {
+            chat.reading =
+                if (chat.chat?.let { it.id == store.session && !it.deleted } == true)
+                    list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
+                else null
+        }
+    }
     val scope = rememberCoroutineScope()
     val near = with(LocalDensity.current) { 48.dp.roundToPx() }
     var page by remember(store) { mutableStateOf(ConversationPage(TimelineSnapshot())) }
@@ -74,7 +84,7 @@ internal fun SideConversation(
                     wanted == null &&
                         page.snapshot.newerUntil == null &&
                         !next.snapshot.detached &&
-                        (atEnd() || asked > newest)
+                        (atEnd() || asked > newest && (newest != 0L || position == null))
                 )
                     list.requestScrollToItem(0)
                 page = next

@@ -60,10 +60,12 @@ internal class UnsentMessages(private val machine: MachineSessions) {
                     if (connection !== checked) {
                         checked = connection
                         if (connection != null && SIDE_CHAT_KEYS in connection.features) {
-                            for (session in machine.drafts.waitingSessions(machine.machineId)) {
-                                val key = place(SIDE_CHAT_PREFIX + session)
-                                if (machine.drafts.questionId(key) != null)
-                                    machine.sideChat(session).recover(connection)
+                            for (key in machine.drafts.sideQuestions(machine.machineId)) {
+                                val address = key.session!!.removePrefix(SIDE_CHAT_PREFIX)
+                                val session = address.substringBefore('\n')
+                                val chat = address.substringAfter('\n', "")
+                                if (chat.isEmpty()) machine.sideChat(session).recover(connection)
+                                else machine.chatBook(session).state(chat).recover(connection)
                             }
                         }
                     }
