@@ -1,9 +1,9 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
-import { resolveAddress, validTemplate } from "../browser/web-address";
-import { readDesktop } from "../desktop/desktop";
+import { resolveAddress, validTemplate } from "../browser";
+import { readDesktop } from "../desktop";
 import { readSavedSetting, resetSavedSettings } from "../saved-settings";
-import { openSettings } from "../shell/overlays";
+import { openSettings } from "../shell";
 import { renderApp } from "../test/app";
 import { findSettings } from "./search";
 

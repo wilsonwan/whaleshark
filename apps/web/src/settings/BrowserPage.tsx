@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { validTemplate } from "../browser/web-address";
+import { validTemplate } from "../browser";
 import { useSavedSetting } from "../saved-settings";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
