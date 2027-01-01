@@ -194,6 +194,7 @@ describe("compatibility", () => {
       "start-anew",
       "restart-agent",
       "computer-use",
+      "computer-processes",
       "agent-updates",
       "archive-after-merge",
       "reset-id",

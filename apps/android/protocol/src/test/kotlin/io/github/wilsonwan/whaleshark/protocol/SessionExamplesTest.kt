@@ -1212,6 +1212,8 @@ class SessionExamplesTest {
             "usage.sources" -> usageSources()
             "usage.limits" -> usageLimits(p["refresh"]?.jsonPrimitive?.boolean == true)
             "computer.use" -> computerUse()
+            "computer.processes" -> computerProcesses()
+            "computer.stopProcess" -> stopProcess(session(), p.str("stopToken"), p.str("action"))
             "record.report" ->
                 diagnosticsReport(
                     ReportRange.entries.single { it.wire == p.str("range") },
@@ -1549,6 +1551,8 @@ class SessionExamplesTest {
                 "usage.sources",
                 "usage.spendReset",
                 "computer.use",
+                "computer.processes",
+                "computer.stopProcess",
                 "record.report",
                 "record.export",
                 "favorites.add",
@@ -1697,6 +1701,30 @@ class SessionExamplesTest {
                     is ExportedRecord -> {
                         assertEquals(raw.str("text"), result.text)
                         assertEquals(raw["hours"]?.jsonPrimitive?.double, result.hours)
+                    }
+                    is ComputerProcesses -> {
+                        assertEquals(raw.num("sampledAt"), result.sampledAt)
+                        assertEquals(raw.num("speedLimit"), result.speedLimit)
+                        val rows = raw.objects("processes")
+                        assertEquals(rows.size, result.processes.size)
+                        result.processes.forEachIndexed { index, row ->
+                            val item = rows[index]
+                            assertEquals(item.str("id"), row.id)
+                            assertEquals(item.str("name"), row.name)
+                            assertEquals(item.str("kind"), row.kind)
+                            assertEquals(item.num("pid"), row.pid)
+                            assertEquals(item["parent"]?.jsonPrimitive?.content, row.parent)
+                            assertEquals(item["session"]?.jsonPrimitive?.content, row.session)
+                            assertEquals(item["stopToken"]?.jsonPrimitive?.content, row.stopToken)
+                            assertEquals(item["processor"]?.jsonPrimitive?.long, row.processor)
+                            assertEquals(item["cpuMs"]?.jsonPrimitive?.long, row.cpuMs)
+                            assertEquals(item["bytes"]?.jsonPrimitive?.long, row.bytes)
+                            assertEquals(item["readBytes"]?.jsonPrimitive?.long, row.readBytes)
+                            assertEquals(
+                                item["writtenBytes"]?.jsonPrimitive?.long,
+                                row.writtenBytes,
+                            )
+                        }
                     }
                     is ComputerUse -> {
                         assertEquals(raw.num("processor"), result.processor)

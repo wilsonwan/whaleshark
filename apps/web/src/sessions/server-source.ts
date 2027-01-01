@@ -38,6 +38,7 @@ import type {
   TimelineChanged,
 } from "@whaleshark/protocol";
 import {
+  computerProcessesFeature,
   checkedSessionActionsFeature,
   checkedReadsFeature,
   worktreeSetupFeature,
@@ -2739,6 +2740,14 @@ export function createServerSource(
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
       return call("projects.rename", { id, name: checked.name }, () => undefined);
     },
+    computerProcesses: () =>
+      announces(computerProcessesFeature)
+        ? call("computer.processes", {}, (result) => result)
+        : Promise.resolve(failed("Update the server to see processes.")),
+    stopProcess: (params) =>
+      announces(computerProcessesFeature)
+        ? call("computer.stopProcess", params, () => undefined)
+        : Promise.resolve(failed("Update the server to stop processes.")),
     computerUse: () => call("computer.use", {}, (result) => result),
     diagnostics: (params) => call("record.report", params, (result) => result, 90_000),
     exportRecord: (hours) => call("record.export", { hours }, (result) => result, 90_000),

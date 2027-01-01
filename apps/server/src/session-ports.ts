@@ -315,16 +315,14 @@ function stillOwns(proc: string, launches: PortLaunches, target: Target) {
   }
 }
 
-async function ended(proc: string, { owner, start }: Target) {
+export async function confirmProcessEnded(proc: string, pid: number, start: string) {
   const deadline = performance.now() + 1200;
   while (performance.now() < deadline) {
-    const stat = await readFile(join(proc, String(owner.pid), "stat"), "utf8").catch(
-      (error: unknown) => {
-        if (isSystemError(error) && (error.code === "ENOENT" || error.code === "ESRCH"))
-          return undefined;
-        throw new MethodError(errorCode.internal, "Could not confirm that the program stopped.");
-      },
-    );
+    const stat = await readFile(join(proc, String(pid), "stat"), "utf8").catch((error: unknown) => {
+      if (isSystemError(error) && (error.code === "ENOENT" || error.code === "ESRCH"))
+        return undefined;
+      throw new MethodError(errorCode.internal, "Could not confirm that the program stopped.");
+    });
     if (stat === undefined) return;
     const current = parseProcessStat(stat);
     if (!current)
@@ -478,7 +476,7 @@ export class SessionServers {
           if (isSystemError(error) && error.code === "ESRCH") throw stale();
           throw new MethodError(errorCode.notAllowed, "Could not ask this program to stop.");
         }
-        await ended(this.#proc, target);
+        await confirmProcessEnded(this.#proc, target.owner.pid, target.start);
         return {};
       } finally {
         if (processKey) this.#stopping.delete(processKey);
