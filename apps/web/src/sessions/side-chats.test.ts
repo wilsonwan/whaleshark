@@ -150,6 +150,9 @@ test("undo in a sample session leaves a newer question alone", async () => {
   const second = await source.openSideChat("s1", first.value.id);
   if (!second.ok) throw new Error(second.failure.message);
   await source.askSideChat(second.value.id, "When?");
+  expect(await source.findChats("WH")).toEqual(
+    ok({ chats: [{ id: second.value.id, session: "s1", title: "When?" }] }),
+  );
   expect(await source.openSideChat("s1", first.value.id)).toMatchObject({
     ok: false,
     failure: { code: "conflict" },

@@ -46,7 +46,18 @@ describe("files.find in a private folder", () => {
         complete: true,
       });
     }
-    write(join(privateRoot(dataDir), project), "docs/plan.md", "Friday");
+    const path = join(privateRoot(dataDir), project);
+    for (let i = 0; i < 51; i++) write(path, "shop" + i, "x");
+    write(path, "shops/Shop/front.txt", "x");
+    const target = { project };
+    const plain = await server.call("files.find", { target, query: "shop", refresh: true });
+    expect(plain.paths).toHaveLength(50);
+    expect(plain).not.toHaveProperty("folders");
+    expect(await server.call("files.find", { target, query: "SHOP", folders: true })).toEqual({
+      ...plain,
+      folders: ["shops", "shops/Shop"],
+    });
+    write(path, "docs/plan.md", "Friday");
     for (const target of targets) {
       expect(await server.call("files.find", { target, query: "plan", refresh: true })).toEqual({
         paths: ["docs/plan.md"],

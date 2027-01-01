@@ -190,6 +190,7 @@ describe("client connection", () => {
           "subagent-steps",
           "background-requests",
           "shared-projects",
+          "composer-references",
           "side-chats",
           "side-chat-list",
           "quick-replies",

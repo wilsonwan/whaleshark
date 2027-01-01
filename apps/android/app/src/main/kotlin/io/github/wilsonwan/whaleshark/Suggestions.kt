@@ -18,6 +18,13 @@ internal data class SuggestionTarget(
 )
 
 internal enum class SuggestionKind {
+    ACTION,
+    SESSION,
+    SIDE,
+    PROJECT,
+    MODEL,
+    PULL,
+    FOLDER,
     SKILL,
     PROMPT,
     COMMAND,
@@ -31,6 +38,7 @@ internal data class Suggestion(
     val insertion: String,
     val about: String? = null,
     val textSkill: String? = null,
+    val conversation: ConversationSource? = null,
 )
 
 internal class Suggestions(
@@ -38,13 +46,15 @@ internal class Suggestions(
     val rows: List<Suggestion> = emptyList(),
     val message: String? = null,
     val incomplete: Boolean = false,
-    /** Whether an answer is still awaited. The rows are then what is left of the one before. */
+    /** Whether any source is still answering. Visible rows can already be picked. */
     val loading: Boolean = false,
     val failure: String? = null,
     val insertOnly: Boolean = false,
+    val warning: String? = null,
 ) {
-    var active by mutableIntStateOf(0)
-        private set
+    private var movedTo by mutableIntStateOf(-1)
+    val active
+        get() = movedTo.coerceAtLeast(0)
 
     /** Nothing is there to show, and nothing has to be told. */
     val isEmpty
@@ -52,13 +62,18 @@ internal class Suggestions(
 
     /** Keeps the row that was chosen in the list [before] this one. */
     fun after(before: Suggestions?) = apply {
-        val chosen = before?.rows?.getOrNull(before.active)
-        active = rows.indexOfFirst { it.insertion == chosen?.insertion }.coerceAtLeast(0)
+        val chosen = before?.rows?.getOrNull(before.movedTo) ?: return@apply
+        movedTo = rows.indexOfFirst {
+            it.kind == chosen.kind &&
+                it.insertion == chosen.insertion &&
+                it.conversation == chosen.conversation
+        }
     }
 
     fun move(step: Int): Boolean {
         if (rows.isEmpty()) return false
-        active = (active + step).coerceIn(rows.indices)
+        val next = (active + step).coerceIn(rows.indices)
+        if (next != active) movedTo = next
         return true
     }
 }
@@ -73,7 +88,7 @@ internal fun Char.space() = this in '\t'..'\r' || Character.isSpaceChar(this) ||
 /** The word at the caret that opens a list. */
 internal data class Word(val start: Int, val end: Int, val query: String, val sign: Char) {
     val listsNames
-        get() = sign != '@'
+        get() = sign == '/' || sign == ':'
 }
 
 internal fun TextFieldValue.word(): Word? {
@@ -85,7 +100,8 @@ internal fun TextFieldValue.word(): Word? {
     while (start > 0 && !text[start - 1].space()) start--
     if (start == caret) return null
     val sign = text[start]
-    if (sign == '@') return Word(start, caret, text.substring(start + 1, caret), sign)
+    if (sign == '@' || sign == '#')
+        return Word(start, caret, text.substring(start + 1, caret), sign)
     if (sign != '/' && sign != ':') return null
     var end = caret
     while (end < text.length && !text[end].space()) end++
@@ -168,14 +184,15 @@ internal data class KnownNames(
 }
 
 internal fun FoundFiles.matches(): Suggestions {
-    val rows = paths.map { path ->
+    fun row(path: String, kind: SuggestionKind) =
         Suggestion(
-            SuggestionKind.FILE,
+            kind,
             path.substringAfterLast('/'),
             mention(path),
             path.substringBeforeLast('/', "").ifEmpty { null },
         )
-    }
+    val rows =
+        folders.map { row(it, SuggestionKind.FOLDER) } + paths.map { row(it, SuggestionKind.FILE) }
     return Suggestions(
         FILES_TITLE,
         rows,
@@ -189,7 +206,10 @@ internal fun Suggestions?.narrowed(query: String): Suggestions {
     val needle = query.foldCase()
     val left =
         this?.rows
-            ?.filter { it.kind == SuggestionKind.FILE && needle in it.insertion.foldCase() }
+            ?.filter {
+                (it.kind == SuggestionKind.FILE || it.kind == SuggestionKind.FOLDER) &&
+                    needle in it.insertion.foldCase()
+            }
             .orEmpty()
     return Suggestions(FILES_TITLE, left, incomplete = this?.incomplete == true, loading = true)
 }

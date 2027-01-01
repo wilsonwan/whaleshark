@@ -306,6 +306,7 @@ internal class MessageInput(
         var known: KnownNames? = null
         var fromMenu = false
         var inserting: String? = null
+        var attaching: Suggestion? = null
         /** What the list has of the files, below the threads. */
         var files: Suggestions? = null
     }
@@ -314,8 +315,19 @@ internal class MessageInput(
     var suggestions by mutableStateOf<Suggestions?>(null)
         private set
 
+    val preparingConversation
+        get() = open?.attaching != null
+
+    var appActions: Map<String, () -> Unit> = emptyMap()
+        set(value) {
+            val changed = field.keys != value.keys
+            field = value
+            if (changed) open?.takeIf { it.word.sign == '/' }?.let(::showCommands)
+        }
+
     private var commandJob: Job? = null
     private var fileJob: Job? = null
+    private var referenceJob: Job? = null
     @Volatile private var nextStart = machine.clock.markNow()
 
     /** A sign that waits for the focus, without which nothing is listed. */
@@ -409,11 +421,12 @@ internal class MessageInput(
         browsing = false
         open = null
         suggestions = null
+        referenceJob?.cancel()
         commandJob?.cancel()
     }
 
     private fun dismissChoice() {
-        if (open?.inserting != null) dismiss()
+        if (open?.inserting != null || open?.attaching != null) dismiss()
     }
 
     private fun live(connection: Connected, word: Word): SuggestionTarget? {
@@ -430,7 +443,10 @@ internal class MessageInput(
             ':' -> current.takeIf { it.agent != null && SKILL_TEXT in connection.features }
             '/' ->
                 current.takeIf {
-                    prompts.isNotEmpty() || hasSkills(connection, it) || canOfferSecret(word)
+                    appActions.isNotEmpty() ||
+                        prompts.isNotEmpty() ||
+                        hasSkills(connection, it) ||
+                        canOfferSecret(word)
                 }
             else -> current
         }
@@ -822,11 +838,12 @@ internal class MessageInput(
             browsing = files
         }
         val before = suggestions
+        referenceJob?.cancel()
         val read = Opening(connection, target, project(), word, draft)
         open = read
         if (word.listsNames) {
             loadCommands(read)
-        } else if (threads != null) {
+        } else if (threads != null && word.sign == '@') {
             val isLong =
                 word.query.codePointCount(0, word.query.length) >
                     ProtocolLimits.MAX_FIND_QUERY_LENGTH
@@ -837,9 +854,16 @@ internal class MessageInput(
         } else if (
             word.query.codePointCount(0, word.query.length) > ProtocolLimits.MAX_FIND_QUERY_LENGTH
         ) {
-            suggestions = Suggestions(FILES_TITLE, message = "No file matches.")
+            suggestions =
+                if (word.sign == '#') Suggestions(PULLS_TITLE, message = "No pull request matches.")
+                else Suggestions(FILES_TITLE, message = "No file matches.")
         } else {
-            suggestions = before.narrowed(word.query)
+            suggestions =
+                when {
+                    word.sign == '#' -> Suggestions(PULLS_TITLE, loading = true)
+                    ':' in word.query -> Suggestions(FILES_TITLE, loading = true)
+                    else -> before.narrowed(word.query)
+                }
             if (fileJob?.isActive != true) fileJob = machine.scope.launch { search() }
         }
     }
@@ -865,7 +889,7 @@ internal class MessageInput(
     private fun showFiles(read: Opening, files: Suggestions) {
         val before = suggestions
         if (before?.title != THREADS_TITLE) {
-            suggestions = files
+            suggestions = files.after(before)
             return
         }
         read.files = files
@@ -900,7 +924,7 @@ internal class MessageInput(
 
     private fun showCommands(read: Opening) {
         val known = read.known
-        suggestions =
+        val names =
             when {
                 known != null ->
                     known.matches(prompts, read.word, showSkillsInSlash || read.fromMenu)
@@ -910,6 +934,17 @@ internal class MessageInput(
                     Suggestions(SKILLS_TITLE, loading = true)
                 else -> null
             }
+        val actions =
+            if (read.word.sign == '/') actionRows(appActions.keys, read.word.query) else emptyList()
+        suggestions =
+            if (actions.isEmpty()) names
+            else
+                Suggestions(
+                    SKILLS_TITLE,
+                    actions + names?.rows.orEmpty(),
+                    loading = known == null,
+                    failure = names?.failure,
+                )
         if (canOfferSecret(read.word)) {
             val add = Suggestion(SuggestionKind.COMMAND, "/secret", "", "Add secret")
             suggestions =
@@ -981,35 +1016,98 @@ internal class MessageInput(
             delay(-nextStart.elapsedNow())
             val read = open ?: return
             if (!current(read) || read.word.listsNames || suggestions?.loading != true) return
-            val files = read.target.files ?: return
+            val query = read.word.query
+            if (read.word.sign == '#' || ':' in query) {
+                nextStart = machine.clock.markNow() + 150.milliseconds
+                referenceJob =
+                    machine.scope.launch {
+                        if (read.word.sign == '#') {
+                            val result = machine.pullRows(read.connection, read.target.files, query)
+                            if (current(read)) showFiles(read, result)
+                        } else
+                            machine.modelRows(read.connection, query) {
+                                if (current(read)) showFiles(read, it)
+                            }
+                    }
+                return
+            }
+            var paths = suggestions.narrowed(query)
+            var extra = Suggestions(FILES_TITLE, loading = true)
+            fun update() {
+                if (!current(read) || read.attaching != null) return
+                val loading = paths.loading || extra.loading
+                val rows = extra.rows + paths.rows
+                val failure = paths.failure ?: extra.failure
+                val message = if (rows.isEmpty() && !loading) failure ?: "No matches." else null
+                showFiles(
+                    read,
+                    Suggestions(
+                        FILES_TITLE,
+                        rows,
+                        message,
+                        incomplete = paths.incomplete,
+                        loading = loading,
+                        failure = failure,
+                    ),
+                )
+            }
+            if (query.isNotEmpty()) {
+                referenceJob =
+                    machine.scope.launch {
+                        machine.referenceRows(
+                            read.connection,
+                            read.target.files,
+                            read.project,
+                            mission(),
+                            query,
+                        ) {
+                            extra = it
+                            update()
+                        }
+                    }
+            }
             val result =
-                machine.actions.files(read.connection, files, read.word.query) {
+                machine.actions.files(
+                    read.connection,
+                    read.target.files,
+                    query,
+                    folders = COMPOSER_REFERENCES in read.connection.features,
+                ) {
                     if (open !== read || !nextStart.hasPassedNow()) return@files false
                     nextStart = machine.clock.markNow() + 150.milliseconds
                     true
-                } ?: continue
-            if (current(read)) {
-                showFiles(
-                    read,
-                    when (result) {
-                        is SessionResult.Failure ->
-                            Suggestions(
-                                FILES_TITLE,
-                                message = result.message,
-                                failure = result.message,
-                            )
-                        is SessionResult.Success -> result.value.matches()
-                    },
-                )
-                return
-            }
-            if (open === read) return
+                }
+            if (open !== read) continue
+            if (result == null || !current(read) || read.attaching != null) return
+            paths =
+                when (result) {
+                    is SessionResult.Failure ->
+                        Suggestions(FILES_TITLE, message = result.message, failure = result.message)
+                    is SessionResult.Success -> result.value.matches()
+                }
+            if (query.isEmpty()) showFiles(read, paths) else update()
+            return
         }
     }
 
     fun pick(shown: Suggestions, row: Suggestion, asText: Boolean = shown.insertOnly) {
         val read = open ?: return
         if (shown !== suggestions || row !in shown.rows || !current(read)) return
+        val conversation = row.conversation
+        if (conversation != null) {
+            if (!conversation.current(machine))
+                return referenceFailed("The connection changed. Search again.")
+            if (conversation.attach) return attachConversation(read, row, conversation)
+        }
+        if (row.kind == SuggestionKind.ACTION) {
+            val action = appActions[row.label] ?: return dismiss()
+            val next = draft.text.with(read.word, row)
+            dismiss()
+            change(next)
+            dismiss()
+            if (draft.text == next.text) action()
+            return
+        }
         if (asText) {
             val name = row.textSkill ?: return
             return readSkill(read, name)
@@ -1031,15 +1129,61 @@ internal class MessageInput(
 
     fun retry(shown: Suggestions) {
         val read = open ?: return
-        if (
-            shown !== suggestions ||
-                shown.failure == null ||
-                !read.word.listsNames ||
-                !current(read)
-        )
+        if (shown !== suggestions || shown.failure == null || !current(read)) return
+        if (!read.word.listsNames) {
+            val row = read.attaching
+            if (row?.conversation != null) return attachConversation(read, row, row.conversation)
+            referenceJob?.cancel()
+            showFiles(read, Suggestions(shown.title, loading = true))
+            fileJob?.cancel()
+            fileJob = machine.scope.launch { search() }
             return
+        }
         val name = read.inserting
         if (name == null) loadCommands(read) else readSkill(read, name)
+    }
+
+    private fun referenceFailed(reason: String) {
+        suggestions = Suggestions(FILES_TITLE, message = reason, failure = reason)
+    }
+
+    private fun attachConversation(
+        read: Opening,
+        row: Suggestion,
+        source: ConversationSource,
+    ) {
+        referenceJob?.cancel()
+        read.attaching = row
+        val target = attachmentTarget()
+        if (target == null || !target.agent.files)
+            return referenceFailed("The agent cannot take a file now.")
+        if (machine.closing()) return referenceFailed(CLOSING)
+        val next = draft.text.with(read.word, row)
+        val range = TextRange(read.word.start, read.word.end)
+        val edited = draft.edit(next.text, limit, replaced = range)
+        if (edited.attempted != null || edited.overfull)
+            return referenceFailed("The message would be too long.")
+        val waiting = Suggestions(FILES_TITLE, message = "Attaching conversation…", loading = true)
+        suggestions = waiting
+        commandJob =
+            machine.scope.launch {
+                fun eligible() = suggestions === waiting && current(read) && current(target)
+                val result = source.uploadTo(machine, target, row, ::eligible)
+                if (!eligible()) return@launch
+                if (!source.current(machine))
+                    return@launch referenceFailed("The connection changed. Try again.")
+                when (result) {
+                    is SessionResult.Failure -> referenceFailed(result.message)
+                    is SessionResult.Success -> {
+                        val after = edited.withChips(edited.chips + UploadChip(result.value))
+                        replaceDraft(after, range)
+                        if (draft !== after) return@launch referenceFailed("The draft is busy.")
+                        invalidatePicker()
+                        dismiss()
+                        moveCaret(next.selection.end)
+                    }
+                }
+            }
     }
 
     private fun readSkill(read: Opening, name: String) {

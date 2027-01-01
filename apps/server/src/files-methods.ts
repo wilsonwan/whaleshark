@@ -11,7 +11,7 @@ import {
 import { isSystemError } from "./exit.ts";
 import { Abandoned, FileCall, filesTimeLimitMs, privateDataPath } from "./files-call.ts";
 import { type FileListing, FileListings } from "./files-find.ts";
-import { bestMatches } from "./files-find-match.ts";
+import { bestMatches, parentFolders } from "./files-find-match.ts";
 import { readLinkedFile } from "./files-linked.ts";
 import { locate } from "./files-locate.ts";
 import { readImageFile, type ImagePage, type ImageStart } from "./images.ts";
@@ -306,6 +306,7 @@ export class Files {
       params.target,
       ({ paths, complete }) => ({
         paths: bestMatches(paths, params.query),
+        ...(params.folders && { folders: bestMatches(parentFolders(paths), params.query) }),
         complete,
       }),
       params.refresh,

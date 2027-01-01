@@ -4,10 +4,12 @@ import {
   maxMessageAttachmentBytes,
   maxMessageLength,
   maxFileBytes,
+  type ComputerLinks,
   type Attachment,
   errorCode,
   type SessionsCommandsResult,
   savedSettingsFeature,
+  composerReferencesFeature,
   queueEditsFeature,
   quotePlacesFeature,
   skillsFeature,
@@ -18,6 +20,7 @@ import {
 } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { writeSavedSetting } from "../saved-settings";
+import { directoryOffers } from "./reference-search";
 import { useFastClock } from "../test/fast-clock";
 import {
   type Agent,
@@ -43,7 +46,7 @@ import {
 } from "../test/agents";
 import { newSessionView, renderApp } from "../test/app";
 import { approvalRequest, requestOf } from "../test/requests";
-import { needing, openItem, project, session } from "../test/sessions";
+import { onComputer, needing, openItem, project, session } from "../test/sessions";
 import { agentItem, turnEndItem, userItem } from "../test/timeline";
 import { hoverForTooltip } from "../test/tooltip";
 import { removePrompt, savedPrompts, savePrompt } from "./saved-prompts";
@@ -2510,6 +2513,318 @@ describe("suggestions", () => {
     expect(screen.queryByText("Cannot list commands")).toBeNull();
   });
 
+  test("a single word finds conversations, folders, models and files in order", async () => {
+    const { source, user } = startApp({
+      sessions: [
+        session("a", { title: "Shop now" }),
+        session("old", { title: "Shop", lastActivity: 1 }),
+        session("new", { title: "Shop", lastActivity: 2 }),
+        session("other", { title: "My shop", lastActivity: 9 }),
+      ],
+      features: [composerReferencesFeature],
+      models: {
+        "sample-ready": [
+          {
+            id: "shop-id",
+            name: "Shop",
+            description: null,
+            isDefault: false,
+            levels: [],
+            provider: "Harbour",
+          },
+        ],
+      },
+    });
+    act(() =>
+      source.put({
+        projects: [
+          project("p2", "shop", "/one/shop"),
+          project("p3", "shop", "/two work/shop"),
+          { ...project("p4", "shop"), folderMissing: true },
+        ],
+      }),
+    );
+    const find = vi
+      .spyOn(source, "findFiles")
+      .mockResolvedValue(ok({ paths: ["shop.ts"], folders: ["shop docs"], complete: true }));
+    vi.spyOn(source, "findChats").mockResolvedValue(
+      ok({ chats: [{ id: "side", session: "old", title: "Shop hours?" }] }),
+    );
+    await openSession();
+    typeInto("Read @sHoP now", 10);
+    await screen.findByRole("option", { name: /shop.ts/ });
+    expect(names()).toEqual([
+      "Shop",
+      "Shop",
+      "My shop",
+      "Shop hours?",
+      "shop",
+      "shop",
+      "Shop",
+      "shop docs",
+      "shop.ts",
+    ]);
+    expect(selected()?.textContent).toContain("new");
+    expect(find).toHaveBeenCalledWith({ session: "a" }, "sHoP", true);
+    await user.keyboard("{Tab}");
+    expect(messageField().value).toBe('Read Shop (session_read {"session":"new"})  now');
+    expect(messageField().selectionStart).toBe(messageField().value.indexOf("  now") + 1);
+    typeInto("@shop");
+    await user.click(await screen.findByRole("option", { name: /\/two work\/shop/ }));
+    expect(messageField().value).toBe('@"/two work/shop" ');
+    typeInto("@shop:SAMPLE");
+    await user.click(await screen.findByRole("option", { name: /Harbour/ }));
+    expect(messageField().value).toBe(
+      'Shop (subagent_start {"agent":"sample-ready","model":"shop-id"}) ',
+    );
+    expect(find).not.toHaveBeenCalledWith({ session: "a" }, "shop:SAMPLE", true);
+    expect(source.setModel).not.toHaveBeenCalled();
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("project chats and threads omit sessions belonging to other projects", () => {
+    const state = createMockSource({
+      projects: [project("p1")],
+      sessions: [
+        session("chat", { title: "Work plan", mission: { id: "one" } }),
+        session("thread", { mission: { id: "one", part: "work" } }),
+        session("elsewhere", { title: "Work chat", mission: { id: "two" } }),
+        session("other-thread", { title: "Work thread", mission: { id: "two", part: "work" } }),
+        session("child", { title: "Work helper", parent: "other-thread" }),
+        session("regular", { title: "Work log" }),
+      ],
+    }).getState()!;
+    const names = (id: string) =>
+      directoryOffers(state, "local", "p1", id, "work").sessions.map((row) => row.name);
+    expect(names("chat")).toEqual(["Work log"]);
+    expect(names("thread").sort()).toEqual(["Work log", "Work plan"]);
+    expect(names("regular")).toContain("Work chat");
+  });
+
+  test("a linked session uses the original id and an unlinked one offers a transcript", () => {
+    const here = "fbb9ea12-bd31-4780-83dc-82b9e5d11910";
+    const there = "bc78bc6e-c0d7-4aa3-bbba-9d2b154cd731";
+    const machine = "123456789abc";
+    const id = machine + "/original";
+    const state = onComputer(
+      createMockSource({
+        sessions: [session(id, { machine, title: "Workshop" })],
+        projects: [project("p1")],
+      }),
+    ).getState()!;
+    const local = state.machines[0]!;
+    const machines = [
+      { ...local, serverId: here },
+      { ...local, id: machine, name: "Desk", serverId: there },
+    ];
+    const states = new Map<string, ComputerLinks>();
+    const choices = () =>
+      directoryOffers({ ...state, machines }, "local", "p1", undefined, "work", { states })
+        .sessions;
+    expect(choices()).toMatchObject([
+      { about: expect.stringContaining("Desk"), transcript: { machine, id } },
+    ]);
+    const base = { hub: here, uses: true, takes: true, to: [], from: [], out: [] };
+    const key = "a".repeat(64);
+    states.set(here, { ...base, to: [{ computer: there, key, name: "Desk", state: "open" }] });
+    states.set(there, { ...base, from: [{ computer: here, key, name: "Home", lastAt: null }] });
+    expect(choices()[0]?.insertion).toBe(
+      'Workshop (session_read {"session":"away-for:' + there + ':original"}) ',
+    );
+    expect(choices()[0]?.transcript).toBeUndefined();
+  });
+
+  test("a conversation cannot start an upload if the current agent does not accept files", async () => {
+    const { source, user } = startApp({
+      sessions: [session("a")],
+      agents: [agentWith("sample-ready", { ...allCapabilities, files: false })],
+      features: [composerReferencesFeature],
+    });
+    await openSession();
+    vi.spyOn(source, "findChats").mockResolvedValue(
+      ok({ chats: [{ id: "aside", session: "a", title: "Ask about tea" }] }),
+    );
+    const upload = vi.spyOn(source, "upload");
+    typeInto("Read @ask");
+    await user.click(await screen.findByRole("option", { name: /Attach Side chat/ }));
+    await screen.findByText("The agent does not take files.");
+    expect(messageField().value).toBe("Read @ask");
+    expect(upload).not.toHaveBeenCalled();
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("a side chat is attached only after a complete upload, even after cancellation and retry", async () => {
+    const { source, user } = startApp({
+      sessions: [session("a")],
+      features: [composerReferencesFeature],
+    });
+    await openSession();
+    vi.spyOn(source, "findChats").mockResolvedValue(
+      ok({ chats: [{ id: "aside", session: "a", title: "Ask about tea" }] }),
+    );
+    vi.spyOn(source, "findFiles").mockResolvedValue(files());
+    const fetch = vi.spyOn(source, "fetchTimeline").mockImplementation(async (_id, before) =>
+      before === undefined
+        ? {
+            items: [
+              agentItem(3, "Green", { author: "Guide" }),
+              userItem(4, "Check the price", { from: { session: "planner" } }),
+              userItem(5, "Include tax", { from: { session: "planner" }, forwarded: {} }),
+              agentItem(6, "Five", { author: "Guide" }),
+              userItem(7, "Check the price again", { automatic: "schedule" }),
+              agentItem(8, "Still five", { author: "Guide" }),
+            ],
+            hasOlder: true,
+          }
+        : {
+            items: [
+              userItem(1, "Tea?"),
+              { ...userItem(2), kind: "thinking" as const, streaming: false, text: "omit" },
+            ],
+            hasOlder: false,
+          },
+    );
+    const gate = deferred<Outcome<Attachment>>();
+    const upload = vi
+      .spyOn(source, "upload")
+      .mockReturnValueOnce(gate.promise)
+      .mockResolvedValueOnce(failure("Upload interrupted"))
+      .mockResolvedValue(
+        ok({ id: "file", name: "Side chat.txt", size: 42, kind: "file", mediaType: null }),
+      );
+    const select = async () =>
+      user.click(await screen.findByRole("option", { name: /Attach Side chat.*Ask about tea/ }));
+    typeInto("Read @ask");
+    await select();
+    await waitFor(() => expect(upload).toHaveBeenCalledOnce());
+    await user.keyboard("{Enter}{Escape}");
+    expect(upload.mock.calls[0]![2]?.aborted).toBe(true);
+    await act(async () => gate.resolve(failure("Cancelled")));
+    expect(messageField().value).toBe("Read @ask");
+    typeInto("Read @askz");
+    typeInto("Read @ask");
+    await select();
+    await screen.findByText("Upload interrupted");
+    expect(messageField().value).toBe("Read @ask");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(messageField().value).toBe("Read Ask about tea "));
+    expect(fetch).toHaveBeenCalledWith("aside", 3);
+    expect(upload.mock.calls[2]![1]).toEqual(
+      new TextEncoder().encode(
+        "Ask about tea\n\nUser:\nTea?\n\nGuide:\nGreen" +
+          "\n\nSession planner:\nCheck the price\n\nUser:\nInclude tax\n\nGuide:\nFive" +
+          "\n\nAutomation:\nCheck the price again\n\nGuide:\nStill five",
+      ),
+    );
+    expect(sessionDraft(source, "a").read().chips).toMatchObject([
+      { state: "ready", file: { id: "file" } },
+    ]);
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("an issue number is a nonmatching pull request and Enter sends the message", async () => {
+    const { source, user } = startTwo();
+    const exact = vi
+      .spyOn(source.forge("p1"), "pullRequest")
+      .mockResolvedValue(failed("#42 is an issue.", errorCode.notFound));
+    await openSession();
+    typeInto("Please fix #42");
+    await screen.findByText("No pull request matches.");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    await user.keyboard("{Enter}");
+    expect(source.send).toHaveBeenCalledWith("a", "Please fix #42", "start");
+    expect(exact).toHaveBeenCalledOnce();
+  });
+
+  test.each(["#todo", "@zebra", "#missing"])(
+    "Enter sends after a failed lookup for %s",
+    async (word) => {
+      const { source, user } = startTwo();
+      const missing = word === "#missing";
+      vi.spyOn(source.forge("p1"), "pullRequests").mockResolvedValue(
+        missing
+          ? failed("No remote", errorCode.notOnForge)
+          : failed("Service busy", errorCode.forgeBusy),
+      );
+      vi.spyOn(source, "findFiles").mockResolvedValue(failure("Service busy"));
+      await openSession();
+      typeInto("Check " + word);
+      await screen.findByRole("button", { name: "Retry" });
+      expect(
+        screen.getByText(missing ? /supported repository.*No remote/ : "Service busy"),
+      ).toBeTruthy();
+      await user.keyboard("{Enter}");
+      expect(source.send).toHaveBeenCalledWith("a", "Check " + word, "start");
+    },
+  );
+
+  test("pull requests use exact numbers or the updated search across states and stay in the draft", async () => {
+    const { source, user } = startTwo();
+    const forge = source.forge("p1");
+    const exact = vi.spyOn(forge, "pullRequest");
+    const search = vi.spyOn(forge, "pullRequests");
+    await openSession();
+    typeInto("https://example.org/page#104");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    typeInto("See #104");
+    await screen.findByRole("option", { name: /#104.*merged/ });
+    expect(exact).toHaveBeenCalledWith({ number: 104 });
+    await user.keyboard("{Enter}");
+    expect(messageField().value).toMatch(/^See https:.*\/pull\/104 $/u);
+    typeInto("#sidebar");
+    await screen.findAllByRole("option");
+    expect(search).toHaveBeenCalledWith({
+      filter: { query: "sidebar", state: "all", sort: "updated" },
+    });
+    await user.keyboard("{Escape}");
+    search.mockResolvedValueOnce(failed("No remote", errorCode.noRemote));
+    typeInto("#");
+    await screen.findByText(/supported repository.*No remote/);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(selected()?.textContent).toContain("#100"));
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("late results after an edit do not replace a partial result from an older server", async () => {
+    const { source, user } = startTwo();
+    const first = deferred<Outcome<FilesFindResult>>();
+    const find = vi
+      .spyOn(source, "findFiles")
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(failure("Folder busy"));
+    const chats = vi.spyOn(source, "findChats");
+    await openSession();
+    typeInto("@old");
+    await waitFor(() => expect(find).toHaveBeenCalledWith({ session: "a" }, "old"));
+    typeInto("@small");
+    await screen.findByText("Folder busy");
+    await act(async () => first.resolve(files("obsolete")));
+    expect(names()).toEqual(["Small model"]);
+    expect(chats).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(messageField().value).toContain("subagent_start");
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("reconnecting drops the old lookup and keeps the draft when no new result matches", async () => {
+    const { source, user } = startTwo();
+    await openSession();
+    const gate = deferred<Outcome<FilesFindResult>>();
+    const find = vi
+      .spyOn(source, "findFiles")
+      .mockReturnValueOnce(gate.promise)
+      .mockResolvedValue(files());
+    typeInto("Read @zebra");
+    await waitFor(() => expect(find).toHaveBeenCalledOnce());
+    act(() => source.reconnect());
+    await screen.findByText("No matches.");
+    await act(async () => gate.resolve(files("zebra.txt")));
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    await user.keyboard("{Escape}");
+    expect(messageField().value).toBe("Read @zebra");
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
   test("Enter waits for file suggestions before picking a mention", async () => {
     const { source, user } = startTwo();
     const result = deferred<Outcome<FilesFindResult>>();
@@ -2536,7 +2851,7 @@ describe("suggestions", () => {
     await openSession();
     typeInto("@a");
     await screen.findAllByRole("option");
-    expect(names()).toEqual(["apple.ts", "banana.ts"]);
+    expect(names()).toEqual(["Small model", "Large model", "apple.ts", "banana.ts"]);
     typeInto("@ap");
     typeInto("@app");
     expect(names()).toEqual(["apple.ts"]);

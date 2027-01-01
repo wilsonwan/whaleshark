@@ -254,6 +254,106 @@ class SuggestionListTest : ConversationFixture() {
     }
 
     @Test
+    fun enterSendsAfterAFinishedFileLookupFailsAndRetryRemainsAnExplicitChoice() = runTest {
+        val fake = open(0) { failNext("files.find", "files_busy", "Folder busy") }
+        message.performClick().performTextInput("Check @zebra")
+        settle()
+        text("Retry").assertExists()
+        message.performKeyInput { pressKey(Key.Enter) }
+        settle()
+        assertEquals(JsonPrimitive("Check @zebra"), fake.params("sessions.send").single()["text"])
+        assertEquals(1, fake.params("files.find").size)
+    }
+
+    @Test
+    fun enterPicksAReferenceAndCannotSendWhileTheSearchIsPending() = runTest {
+        val fake = open(0) { foundFiles = fileReply("notes") }
+        val gate = fake.hold("files.find")
+        message.performClick().performTextInput("Read @notes")
+        settle()
+        message.performKeyInput { pressKey(Key.Enter) }
+        message.assertTextContains("Read @notes")
+        gate.complete(Unit)
+        settle()
+        checkList("Files")
+        first.assertTextContains("File")
+        message.performKeyInput { pressKey(Key.Enter) }
+        message.assertIsFocused().assertTextContains("Read @notes ")
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun bothProjectPathsAreReadableAndTabInsertsTheChosenOne() = runTest {
+        val fake =
+            open(0) {
+                change(FakeMachine.project("one", "shop", "/north/shop"))
+                change(FakeMachine.project("two", "shop", "/south/shop"))
+            }
+        message.performClick().performTextInput("@shop")
+        settle()
+        checkList("Files")
+        first.assertTextContains("Project folder").assertTextContains("/north/shop")
+        tag("suggestion-1").assertTextContains("/south/shop")
+        message.performKeyInput {
+            pressKey(Key.DirectionDown)
+            pressKey(Key.Tab)
+        }
+        message.assertIsFocused().assertTextContains("@/south/shop ")
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun sideActionOpensTheSameSheetAsTheMenu() = runTest {
+        val fake =
+            open(0) {
+                drop()
+                haveSideChats()
+                connect()
+            }
+        message.performClick().performTextInput("Keep /side")
+        settle()
+        first.assertTextContains("/side").performClick()
+        repeat(3) { settle() }
+        tag("side-chat").assertIsDisplayed()
+        assertEquals("Keep ", sessions.composer!!.draft.text)
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun compactActionLeavesTheDecisionInDetails() = runTest {
+        val fake =
+            open(0) {
+                capabilities("compact")
+                change(conversation())
+            }
+        message.performClick().performTextInput("Keep /compact")
+        settle()
+        first.assertTextContains("/compact").performClick()
+        repeat(3) { settle() }
+        tag("compact").assertIsEnabled()
+        assertEquals("Keep ", sessions.composer!!.draft.text)
+        assertTrue(fake.params("sessions.compact").isEmpty())
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun modelActionOpensTheChooserAndKeepsTheDraft() = runTest {
+        val fake =
+            open(0) {
+                capabilities("models")
+                models["fake"] = fullList
+            }
+        message.performClick().performTextInput("Keep /model")
+        settle()
+        checkList("Skills")
+        first.assertTextContains("/model").performClick()
+        settle()
+        assertTrue(sessions.composer!!.modelSheet.open)
+        assertEquals("Keep ", sessions.composer!!.draft.text)
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
     fun tabPicksTheActiveFileAfterMovingDownAndUp() = runTest {
         val fake = open(0) { foundFiles = fileReply("first", "two words", "third") }
         message.performClick().performTextInput("@")
@@ -301,7 +401,7 @@ class SuggestionListTest : ConversationFixture() {
         message.performClick().performTextInput("@f")
         settle()
         checkList("Files")
-        first.assertTextEquals("file")
+        first.assertTextEquals("File", "file")
         tag("back").performClick()
         tag("suggestions").assertDoesNotExist()
         message.assertTextContains("@f")
@@ -560,12 +660,13 @@ class NewSessionSuggestionsTest : ShellFixture() {
         val message = tag("message")
         message.performClick().performTextInput("First /")
         testScheduler.runCurrent()
-        awaitTag("suggestion-1")
+        awaitTag("suggestion-2")
+        tag("suggestion-0").assertTextContains("/model")
         assertEquals(
             buildJsonObject { put("project", "p") },
             fake.params("skills.list").single()["target"],
         )
-        tag("suggestion-1").assertTextContains("About plan").performClick()
+        tag("suggestion-2").assertTextContains("About plan").performClick()
         message.assertTextContains("First /plan ")
         assertTrue(fake.params("sessions.commands").isEmpty())
         message.performTextReplacement("@n")

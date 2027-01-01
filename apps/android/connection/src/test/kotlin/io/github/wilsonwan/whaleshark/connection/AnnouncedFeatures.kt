@@ -94,6 +94,7 @@ internal val announcedFeatures =
         "say-instead",
         "subagent-steps",
         "background-requests",
+        "composer-references",
         "side-chats",
         "side-chat-list",
         "quick-replies",

@@ -2789,6 +2789,7 @@ function serverHandlers(
       return {};
     },
     "sideChats.list": (params) => chats.list(params),
+    "sideChats.find": ({ query }) => chats.find(query),
     "sideChats.open": (params) => chats.open(params),
     "sideChats.received": (params) => chats.received(params),
     "sideChats.send": (params) => chats.send(params),

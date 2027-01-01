@@ -1,5 +1,19 @@
 import { maxFindPaths } from "@whaleshark/protocol";
 
+export function parentFolders(paths: readonly string[]) {
+  const folders = new Set<string>();
+  for (const path of paths) {
+    let at = path.lastIndexOf("/");
+    while (at > 0) {
+      const parent = path.slice(0, at);
+      if (folders.has(parent)) break;
+      folders.add(parent);
+      at = parent.lastIndexOf("/");
+    }
+  }
+  return [...folders];
+}
+
 const tier = { nameStart: 0, inName: 1, inPath: 2 } as const;
 
 type Tier = (typeof tier)[keyof typeof tier];

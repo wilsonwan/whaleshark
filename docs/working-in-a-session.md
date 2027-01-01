@@ -134,8 +134,28 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   On the web and desktop, they go before your unfinished draft. Files can be attached
   only while the computer is connected. On the phone, a message goes out in the background only while
   the app stays connected there. Otherwise it goes out when you open the app again.
-- Type `@` to name a file from the folder. In the chat of a project, `@` also names a
-  [thread](projects.md#threads-in-the-chat).
+- Start a word with `@` to find files and folders where the session works. In a project chat,
+  you can also name a [thread](projects.md#threads-in-the-chat), including a title with spaces.
+  Type a few letters to see matching conversations, other project folders on this computer,
+  models and paths. Check the full path when two folders have the same name. Naming a folder
+  leaves the agent’s permissions unchanged.
+- Pick a session to add its title and the ID the agent can use to read it. **Attach** means
+  a text copy of the conversation will go with your message. This is how you share a side
+  chat or a session on a connected computer that isn’t linked to this one. The file includes
+  questions and answers, leaving out thinking, tool records and attachment contents. Dismiss
+  the list to cancel while the file is being prepared.
+- To ask your agent to delegate, type a model name after `@`. Add a colon and part of the
+  agent’s name to narrow the list, as in `@swift:helper`. Picking a model puts its name and
+  both IDs in your message. Your own agent, model and thinking level stay the same.
+- Type `#` for recent pull requests in this repository, with linked ones first. Try `#42`
+  for a number, including a closed or merged request, or `#sidebar` to search by text.
+  Pick a row to insert a link or the repository and number.
+- In a new or existing session, tap or click a reference, or use Up and Down and press Enter
+  or Tab. Escape or Android Back closes the list. You can edit the result before sending.
+  Older servers can still find files, sessions, models, project folders and pull requests.
+- On Android, available actions come first under `/`. Use `/model` for the model chooser,
+  `/side` for a side chat, `/fork` for a new session from the latest answer you can copy, and
+  `/compact` to see the compaction control. Only the command word leaves your draft.
 - Type `/` at the start of a word to list skills, your saved prompts and the agent's commands.
   Keep typing to narrow the list. Some agents list their commands only after the first answer.
   When you pick a command, it goes first. Any quotes follow it, above the rest of your message.
@@ -152,7 +172,7 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   works on the web and desktop. Escape closes the list. Enter never sends while the list or
   instructions are loading. If the instructions cannot be inserted, retry or dismiss the message.
 - In **Settings → Sessions → Messages**, turn off **Show skills in slash suggestions** to keep
-  only saved prompts and agent commands in the `/` list on this device. Skills stay available
+  saved prompts, agent commands and available app actions in the `/` list on this device. Skills stay available
   through **+ → Skills** and `:`.
 - Press **+**, then **Attach files or images** to add a picture or a file.
   A message can have up to 100 attachments and 100 MiB in total. A file, including a video,

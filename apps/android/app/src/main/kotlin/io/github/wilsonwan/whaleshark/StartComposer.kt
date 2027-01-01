@@ -261,6 +261,7 @@ internal fun StartComposer(
             chooseOther = { form.chooseModelOf(it.agent, it.model) },
             preferences = agentPreferences,
         )
+    ComposerActions(form.input, agentChoices, form.modelSheet)
     Column(
         Modifier.fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceBright)

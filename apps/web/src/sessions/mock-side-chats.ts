@@ -1,5 +1,6 @@
 import {
   errorCode,
+  maxFindPaths,
   sideChatTitle,
   type SideChatSummary,
   type SideChat,
@@ -22,6 +23,7 @@ type SideChatSource = Pick<
   SessionSource,
   | "listSideChats"
   | "watchSideChatList"
+  | "findChats"
   | "openSideChat"
   | "sideChatReceived"
   | "askSideChat"
@@ -43,6 +45,7 @@ export function mockSideChats(
   const summaries = new Map<string, SideChatSummary>();
   const independent = new Set<string>();
   const created = new Map<string, number>();
+  const titles = new Map<string, string>();
   const questions = new Map<string, string>();
   const chats = new Map<string, SideChat>();
   const answers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -107,6 +110,18 @@ export function mockSideChats(
         listeners.delete(listener);
       };
     },
+    async findChats(query) {
+      const needle = query.toLowerCase();
+      const rows = [...titles].flatMap(([id, title]) => {
+        const chat = kept(id);
+        return chat && title.toLowerCase().includes(needle)
+          ? [{ id, session: chat.session, title }]
+          : [];
+      });
+      const prefix = (title: string) => Number(title.toLowerCase().startsWith(needle));
+      rows.sort((a, b) => prefix(b.title) - prefix(a.title));
+      return ok({ chats: rows.slice(0, maxFindPaths) });
+    },
     openSideChat(session, replace, check, target) {
       const refused = refusal(session);
       if (refused) return Promise.resolve(failed(refused, errorCode.notAllowed));
@@ -145,6 +160,8 @@ export function mockSideChats(
       if (chat.working)
         return Promise.resolve(failed("The side chat is still answering.", errorCode.sessionBusy));
       if (key) questions.set(key, chat.session);
+      if (chat.empty)
+        titles.set(id, Array.from(text.trim().replace(/\s+/gu, " ")).slice(0, 120).join(""));
       write(id, {
         id: key ?? `question-${++made}`,
         kind: "user",

@@ -471,10 +471,12 @@ class SessionActions(
         target: FileTarget,
         query: String,
         refresh: Boolean = false,
+        folders: Boolean = false,
         beforeCall: () -> Boolean = { true },
     ) =
         withContext(dispatcher) {
-            if (beforeCall()) client.call(findFiles(target, query, refresh), writeOn = connection)
+            if (beforeCall())
+                client.call(findFiles(target, query, refresh, folders), writeOn = connection)
             else null
         }
 

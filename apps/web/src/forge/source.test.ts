@@ -171,6 +171,15 @@ test.each(Object.keys(requests) as (Read | Write)[])(
   },
 );
 
+test("a composer in a session asks for pull requests in its working folder", async () => {
+  const fake = fakeServer();
+  const forge = createForgeServerSource(fake.server, project, undefined, "session/1");
+  const pending = forge.pullRequest({ number: 42 });
+  expect(fake.requests[0]?.params).toEqual({ target: { session: "session/1" }, number: 42 });
+  fake.reply({ outcome: "error", code: "not_found", message: "No repository" });
+  expect(await pending).toMatchObject({ ok: false, failure: { message: "No repository" } });
+});
+
 test("only servers that support check reruns get the pull request number", async () => {
   for (const supported of [true, false]) {
     const fake = fakeServer(connectedState(1));
@@ -263,6 +272,10 @@ test("routes opaque projects and linked ids once, rejecting malformed and retire
   expect((await read(machine + "/" + "😀".repeat(200)).account({})).ok).toBe(true);
   const view = read(machine + "/" + project);
   expect(forge).toHaveBeenLastCalledWith(project);
+  routeForge(machine + "/" + project, () => part, machine + "/local/a/b");
+  expect(forge).toHaveBeenLastCalledWith(project, "local/a/b");
+  const mixed = routeForge(machine + "/" + project, () => part, "local/elsewhere");
+  expect((await mixed.pullRequests({})).ok).toBe(false);
   const sessions = [machine + "/local/a/b"];
   expect(await view.pullRequests({ limit: 1 })).toMatchObject({ value: { items: [{ sessions }] } });
   expect(await view.pullRequest({ number: 100 })).toMatchObject({

@@ -176,6 +176,7 @@ internal class ComposerState(
             }
         }
 
+    var copyPoint by mutableStateOf<String?>(null)
     val modelSheet = AgentSheetState()
     var expansion by mutableStateOf<State<Float>?>(null)
 

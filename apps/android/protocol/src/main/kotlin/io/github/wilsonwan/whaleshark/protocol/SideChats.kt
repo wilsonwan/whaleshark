@@ -7,6 +7,7 @@ import kotlinx.serialization.json.put
 const val QUICK_REPLIES = "quick-replies"
 const val SIDE_CHAT_KEYS = "side-chat-keys"
 const val SIDE_CHAT_LIST = "side-chat-list"
+const val COMPOSER_REFERENCES = "composer-references"
 const val SIDE_CHATS = "side-chats"
 const val REPLACE_SIDE_CHAT = "replace-side-chat"
 
@@ -62,6 +63,8 @@ private fun readSideChat(f: Fields) =
 fun readSideChatEvent(event: Event) =
     if (event.name == "sideChats.changed") readSideChat(Fields(event.data, "data")) else null
 
+data class FoundChat(val id: String, val session: String, val title: String)
+
 data class SideChatSummary(
     val id: String,
     val session: String,
@@ -91,6 +94,22 @@ object SideChats {
             }
         }
 
+    private val found =
+        SessionMethod("sideChats.find") { result ->
+            result.list("chats", max = Limits.MAX_FIND_PATHS) { row ->
+                FoundChat(
+                    row.text("id", Limits.MAX_ENTITY_ID_LENGTH),
+                    row.text("session", Limits.MAX_ENTITY_ID_LENGTH),
+                    row.text("title", 240),
+                )
+            }
+        }
+
+    fun find(query: String): SessionCall<List<FoundChat>> {
+        require(query.codePointCount(0, query.length) <= Limits.MAX_FIND_QUERY_LENGTH)
+        return SessionCall(found, buildJsonObject { put("query", query) })
+    }
+
     private val opened = SessionMethod("sideChats.open") { readSideChat(it.fields("chat")) }
     private val receipt = SessionMethod("sideChats.received") { it.boolean("accepted") }
     private val sent = SessionMethod("sideChats.send") { Unit }
@@ -98,7 +117,7 @@ object SideChats {
     private val deleted = SessionMethod("sideChats.delete") { Unit }
     private val restored = SessionMethod("sideChats.restore") { readSideChat(it.fields("chat")) }
 
-    internal val methods = listOf(listed, opened, receipt, sent, stopped, deleted, restored)
+    internal val methods = listOf(listed, found, opened, receipt, sent, stopped, deleted, restored)
 
     fun list(session: String, archived: Boolean = false) =
         SessionCall(

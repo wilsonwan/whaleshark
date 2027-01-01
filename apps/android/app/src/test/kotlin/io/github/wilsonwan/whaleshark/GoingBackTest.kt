@@ -1036,6 +1036,19 @@ class GoingBackTest : ConversationFixture() {
     }
 
     @Test
+    fun forkUsesTheLatestCopyPointAndKeepsTheOriginalDraft() = runTest {
+        val fake = show()
+        box.performClick().performTextInput("Keep /fork")
+        settle()
+        tag("suggestion-0").assertTextContains("/fork")
+        choose("suggestion-0")
+        assertEquals("u4", fake.params("sessions.copy").single()["item"]!!.jsonPrimitive.content)
+        assertTrue(openedSessions.single().startsWith("copy-"))
+        assertEquals("Keep ", controls.draft.text)
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
     fun aNewSessionOpensFromTheMessage() = runTest {
         val fake = show()
         hold("message 3")

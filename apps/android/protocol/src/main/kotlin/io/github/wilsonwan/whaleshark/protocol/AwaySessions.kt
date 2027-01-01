@@ -7,6 +7,8 @@ internal const val MAX_AWAY_SESSION_LENGTH = 128
 
 /** A session of another computer, by the server id of that computer and its id there. */
 data class AwaySession(val computer: String, val session: String) {
+    fun awaySessionId() = "$WORKER$computer:$session"
+
     companion object {
         /** Reads what `startedBy` holds. Null for a session of the server itself. */
         fun ofStarter(id: String): AwaySession? = read(id, STARTER)

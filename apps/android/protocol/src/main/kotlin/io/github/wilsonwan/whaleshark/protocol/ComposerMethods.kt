@@ -31,7 +31,11 @@ const val FILE_NAMES = "file-names"
 
 const val FILE_VIEWS = "file-views"
 
-data class FoundFiles(val paths: List<String>, val complete: Boolean)
+data class FoundFiles(
+    val paths: List<String>,
+    val complete: Boolean,
+    val folders: List<String> = emptyList(),
+)
 
 sealed interface FileTarget {
     data class Session(val id: String) : FileTarget
@@ -81,15 +85,21 @@ private fun readCommandList(f: Fields, field: String): List<AgentCommand> =
     }
 
 internal fun readFoundFiles(f: Fields): FoundFiles {
-    val paths = f.array("paths")
-    if (paths.size > Limits.MAX_FIND_PATHS) invalid(f.at("paths"), "too many paths")
-    val files = paths.mapIndexed { index, value ->
-        val at = "${f.at("paths")}[$index]"
-        val path = readText(value, at, Limits.MAX_PATH_LENGTH)
-        if (!validFilePath(path)) invalid(at, "expected a relative path inside the repository")
-        path
+    fun read(field: String): List<String> {
+        val paths = f.array(field)
+        if (paths.size > Limits.MAX_FIND_PATHS) invalid(f.at(field), "too many paths")
+        return paths.mapIndexed { index, value ->
+            val at = "${f.at(field)}[$index]"
+            val path = readText(value, at, Limits.MAX_PATH_LENGTH)
+            if (!validFilePath(path)) invalid(at, "expected a relative path inside the repository")
+            path
+        }
     }
-    return FoundFiles(files, f.boolean("complete"))
+    return FoundFiles(
+        read("paths"),
+        f.boolean("complete"),
+        if ("folders" in f.json) read("folders") else emptyList(),
+    )
 }
 
 /** Null where a name means no file. */
@@ -145,13 +155,19 @@ fun readSkill(agent: String, target: FileTarget, name: String) =
         },
     )
 
-fun findFiles(target: FileTarget, query: String, refresh: Boolean = false) =
+fun findFiles(
+    target: FileTarget,
+    query: String,
+    refresh: Boolean = false,
+    folders: Boolean = false,
+) =
     SessionCall(
         SessionMethods.findFiles,
         buildJsonObject {
             require(query.codePointCount(0, query.length) <= Limits.MAX_FIND_QUERY_LENGTH)
             fileTarget(target)
             if (refresh) put("refresh", true)
+            if (folders) put("folders", true)
             put("query", query)
         },
     )

@@ -180,6 +180,7 @@ export function MessageField({
     readOnly || offline ? null : target,
     agent,
     capabilities.commands,
+    capabilities.files,
     skilled,
     threads,
     readOnly

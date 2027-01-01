@@ -415,6 +415,7 @@ private fun ConversationBody(
                                     )
                                 else null,
                                 ring,
+                                details = { menu = MenuStep.DETAILS },
                             ) {
                                 store?.snapshot?.value?.items?.lastOrNull()?.seq ?: 0
                             }

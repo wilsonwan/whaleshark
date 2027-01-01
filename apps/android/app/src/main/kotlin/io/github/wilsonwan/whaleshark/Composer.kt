@@ -52,6 +52,7 @@ internal fun Composer(
     line: (@Composable () -> Unit)? = null,
     ask: Ask? = null,
     ring: UsageRing? = null,
+    details: (() -> Unit)? = null,
     after: () -> Long = { 0 },
 ) {
     val connection = state as? Connected
@@ -127,6 +128,22 @@ internal fun Composer(
     val off = folder != null && controls.machine.blocksMessages(session.project, session.agent)
     val offReason = "${agents.name(session.agent)} is turned off for this folder."
     val choices = controls.agentChoices(session, connection)
+    val side = LocalSideChat.current
+    val fork = controls.copyPoint?.takeUnless { goesBack || sending || editing || reserved }
+    ComposerActions(
+        controls.input,
+        choices,
+        choosing,
+        side = side?.sheet?.let { it::show },
+        fork = fork?.let { { controls.machine.goingBack(controls.id).copy(it) } },
+        compact =
+            details?.takeIf {
+                connection != null &&
+                    agent?.compact == true &&
+                    session.canCompact &&
+                    !controls.busy(Operation.COMPACT)
+            },
+    )
     val talk = rememberTalk(controls)
     val writable = !rests && session.archivedAt == null
     val speech = connection?.takeIf { writable && controls.machine.dictation.available(it) }

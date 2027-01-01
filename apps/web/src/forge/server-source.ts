@@ -18,8 +18,9 @@ export function createForgeServerSource(
   server: DesktopServer,
   project: string,
   announces: (feature: string) => boolean = () => false,
+  session?: string,
 ): RoutedForge {
-  const target = { project };
+  const target = session ? { session } : { project };
   async function request<M extends `forge.${Read | Write | Stack}`>(
     method: M,
     params: Params<M>,

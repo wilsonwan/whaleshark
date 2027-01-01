@@ -375,6 +375,7 @@ class FakeMachine(
         for (entity in added) entries[EntityKey("mission", entity.string("id"))] = entity
     }
 
+    var foundChats = JsonArray(emptyList())
     val sideChats = ScriptedSideChats()
 
     /** Gives the server the `side-chats` feature, and every agent the ability to have one. */
@@ -1159,6 +1160,7 @@ class FakeMachine(
                 Reply.Failure(call.id, ReplyError(e.code, e.message.orEmpty()))
             }
         }
+        if (call.method == "sideChats.find") return ok(buildJsonObject { put("chats", foundChats) })
         if (call.method.startsWith("sideChats."))
             return if (SIDE_CHATS in features) ok(aside(call, params))
             else refused("unknown_method")

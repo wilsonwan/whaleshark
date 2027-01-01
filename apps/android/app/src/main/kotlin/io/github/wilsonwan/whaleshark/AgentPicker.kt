@@ -153,12 +153,7 @@ internal fun ModelButton(
     val colors = MaterialTheme.colorScheme
     val running = Running(choices)
     val agent = choices.agent
-    val enabled =
-        if (choices.starting) !choices.busy && choices.agents.isNotEmpty()
-        else
-            choices.connection != null &&
-                agent != null &&
-                (agent.models || choices.offers.isNotEmpty() || choices.acp != null)
+    val enabled = choices.canChoose
     val rows = choices.comparison?.rows
     val name =
         if (rows == null) running.name ?: "No agent"

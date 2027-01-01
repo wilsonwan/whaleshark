@@ -1,15 +1,24 @@
 import {
-  maxFindPaths,
   maxFindQueryLength,
   skillsFeature,
   messageSecretsFeature,
   type AgentCommand,
-  type FilesFindResult,
   type GitTarget,
 } from "@whaleshark/protocol";
-import { BookBookmark, File, MessageSquare, SquareSlash, WandSparkles } from "lucide-react";
 import {
-  useEffect,
+  BookBookmark,
+  Bot,
+  File,
+  Folder,
+  FolderOpen,
+  GitPullRequest,
+  LoaderCircle,
+  Paperclip,
+  MessageSquare,
+  SquareSlash,
+  WandSparkles,
+} from "lucide-react";
+import {
   useId,
   useLayoutEffect,
   useRef,
@@ -20,18 +29,15 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  agoText,
-  hasFeature,
-  useFromSource,
-  useConnection,
-  useSource,
-  type Outcome,
-} from "../sessions";
+import { agoText, hasFeature, useConnection, useFromSource, useSource } from "../sessions";
 import { useSavedSetting } from "../saved-settings";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
-import type { Draft } from "./drafts";
+import { readyFiles, uploaded, type Draft } from "./drafts";
+import { withNotes } from "./excerpts";
+import { tooLong as lengthProblem } from "./length";
+import { conversationFile } from "./conversation-file";
+import { useReferenceSearch } from "./reference-search";
 import { offersOf, put, wordAt, type Offer } from "./offers";
 import { useSavedPrompts } from "./saved-prompts";
 import { useSkillText } from "./skill-text";
@@ -43,10 +49,17 @@ const icons: Record<Offer["kind"], ReactNode> = {
   command: <SquareSlash />,
   thread: <MessageSquare />,
   file: <File />,
+  folder: <Folder />,
+  project: <FolderOpen />,
+  model: <Bot />,
+  session: <MessageSquare />,
+  side: <Paperclip />,
+  pull: <GitPullRequest />,
 };
 
 function wordsOf(offer: Offer): [name: string, about: string] {
-  if (offer.kind === "file") {
+  if ("insertion" in offer) return [offer.name, offer.about];
+  if ("path" in offer) {
     const split = offer.path.lastIndexOf("/") + 1;
     return [offer.path.slice(split), offer.path.slice(0, split).replace(/\/$/u, "")];
   }
@@ -57,23 +70,71 @@ function wordsOf(offer: Offer): [name: string, about: string] {
   return [offer.kind === "prompt" ? offer.name : `/${offer.name}`, offer.about];
 }
 
-const keyOf = (offer: Offer) =>
-  `${offer.kind} ${"id" in offer ? offer.id : offer.kind === "file" ? offer.path : offer.name}`;
+function keyOf(offer: Offer) {
+  const key =
+    "path" in offer
+      ? offer.path
+      : "insertion" in offer
+        ? (offer.transcript?.id ?? offer.insertion)
+        : "id" in offer
+          ? offer.id
+          : offer.name;
+  return offer.kind + "/" + key;
+}
+
+const kinds = {
+  project: "Project folder",
+  model: "Model",
+  session: "Session",
+  side: "Side chat",
+  pull: "Pull request",
+  folder: "Folder",
+  file: "File",
+  thread: "Thread",
+  skill: "Skill",
+  command: "Command",
+  prompt: "Prompt",
+};
 
 function Row({ offer, text }: { offer: Offer; text: boolean }) {
   const [name, about] = wordsOf(offer);
   return (
     <>
       <span aria-hidden className="flex shrink-0 text-muted [&_svg]:size-4">
-        {icons[offer.kind]}
+        {"transcript" in offer && offer.transcript ? <Paperclip /> : icons[offer.kind]}
       </span>
-      {offer.kind === "thread" && <span className="sr-only">Thread </span>}
-      <span className="flex min-w-0 flex-1 items-center gap-2">
-        <span data-testid="offer-name" className="max-w-[60%] shrink-0 truncate">
+      {offer.kind === "file" && (
+        <span aria-hidden className="text-small text-muted">
+          File{" "}
+        </span>
+      )}
+      {offer.kind === "thread" && <span className="text-small text-muted">Thread </span>}
+      {("insertion" in offer || offer.kind === "folder") && (
+        <span className="shrink-0 text-small text-muted">
+          {"transcript" in offer && offer.transcript ? "Attach " : ""}
+          {kinds[offer.kind]}
+        </span>
+      )}
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
+        <span
+          data-testid="offer-name"
+          className={
+            "insertion" in offer || offer.kind === "folder"
+              ? "min-w-0 wrap-anywhere"
+              : "max-w-[60%] shrink-0 truncate"
+          }
+        >
           <Revealed text={text && offer.kind === "skill" ? offer.name : name} />
         </span>
         {about && (
-          <span title={about} className="min-w-0 truncate text-small text-muted">
+          <span
+            title={about}
+            className={
+              "insertion" in offer || offer.kind === "folder"
+                ? "min-w-0 text-small text-muted wrap-anywhere"
+                : "min-w-0 truncate text-small text-muted"
+            }
+          >
             <Revealed text={about} />
           </span>
         )}
@@ -179,50 +240,6 @@ function useCommands(
   return known;
 }
 
-/** How long typing pauses before the next search, in milliseconds. */
-const searchDelay = 120;
-
-type Found = { query: string; reply: Outcome<FilesFindResult> };
-
-/** The files for `query`. While a search runs, what is left of the files found before. */
-function useFiles(target: GitTarget | null, query: string | undefined) {
-  const source = useSource();
-  const [found, setFound] = useState<Found>();
-  const session = target?.session;
-  const folder = useFromSource(
-    (state) => session && state?.sessions.find((row) => row.id === session)?.project,
-  );
-  const project = target?.project ?? folder;
-  const searching = useRef(false);
-  const open = query !== undefined;
-  useLayoutEffect(() => {
-    if (!open) return;
-    return () => {
-      searching.current = false;
-      setFound(undefined);
-    };
-  }, [source, session, project, open]);
-  useEffect(() => {
-    if (query === undefined || (!session && !project)) return;
-    let current = true;
-    const search = () =>
-      void source.findFiles(session ? { session } : { project: project! }, query).then((reply) => {
-        if (current) setFound({ query, reply });
-      });
-    const wait = setTimeout(search, searching.current ? searchDelay : 0);
-    searching.current = true;
-    return () => {
-      current = false;
-      clearTimeout(wait);
-    };
-  }, [source, session, project, query]);
-  if (!found || query === undefined || found.query === query) return found?.reply;
-  if (!found.reply.ok) return undefined;
-  const needle = query.toLowerCase();
-  const paths = found.reply.value.paths.filter((path) => path.toLowerCase().includes(needle));
-  return paths.length ? { ok: true as const, value: { ...found.reply.value, paths } } : undefined;
-}
-
 const noThreads: readonly NamedByTitle[] = [];
 const nothing = () => () => {};
 
@@ -235,6 +252,7 @@ export function useSuggestions(
   agent: string | undefined,
   /** Whether the agent reports commands of its own. */
   reports: boolean,
+  takesFiles: boolean,
   /** Whether there can be skills or commands to list. */
   skilled: boolean,
   /** The threads that a message can name, in the chat of a project. */
@@ -245,7 +263,15 @@ export function useSuggestions(
   defaults = false,
 ) {
   const id = useId();
+  const source = useSource();
   const connection = useConnection();
+  const pending = useRef<AbortController | null>(null);
+  const [preparation, setPreparation] = useState<{ offer: Offer; failure?: string }>();
+  const cancel = () => {
+    pending.current?.abort();
+    pending.current = null;
+    setPreparation(undefined);
+  };
   const prompts = useSavedPrompts();
   const [showSkills] = useSavedSetting("composer.showSkillsInSlash");
   const [attempt, setAttempt] = useState(0);
@@ -282,29 +308,40 @@ export function useSuggestions(
   const text = word?.sign === ":";
   const names = slash || text;
   const { choice } = skillText;
-  const query = word?.sign === "@" ? word.query : undefined;
+  const query = word?.sign === "@" || word?.sign === "#" ? word.query : undefined;
   const isTitle = query !== undefined && /\s/u.test(query);
   const tooLong = query !== undefined && Array.from(query).length > maxFindQueryLength;
   const noFiles = tooLong || isTitle;
   const known = useCommands(names, attempt, { agent, target, reports }, offerName, offerModel);
-  const files = useFiles(target, noFiles ? undefined : query);
-  const loading = choice
-    ? !choice.failure
-    : names
-      ? !!target && !known
-      : !noFiles && !files && !toName;
-  const warning =
-    names || !files
-      ? null
-      : files.ok
-        ? files.value.complete
-          ? null
-          : "Not every file was searched."
-        : files.failure.message;
+  const search = useReferenceSearch(
+    target,
+    !noFiles && !names && word ? word : undefined,
+    attempt,
+    draft,
+  );
+  const loading = preparation
+    ? !preparation.failure
+    : choice
+      ? !choice.failure
+      : names
+        ? !known
+        : !noFiles && (search?.loading ?? true);
+  const warning = names || preparation ? undefined : search?.warning;
+  const revision = draft.revision;
+  useLayoutEffect(() => {
+    setPreparation(undefined);
+    return () => {
+      pending.current?.abort();
+      pending.current = null;
+    };
+  }, [source, connection, draft, revision, value, caret, target?.project, target?.session, agent]);
   const rows: Offer[] = [];
   let message: string | undefined;
   let retry: (() => void) | undefined;
-  if (choice && word) {
+  if (preparation) {
+    message = preparation.failure ?? "Attaching conversation…";
+    if (preparation.failure) retry = () => pick(preparation.offer);
+  } else if (choice && word) {
     message = choice.failure ?? "Reading skill…";
     if (choice.failure) retry = () => void skillText.read(choice.name, word);
   } else if (names) {
@@ -336,17 +373,20 @@ export function useSuggestions(
       if (failure) retry = () => setAttempt((number) => number + 1);
     }
   } else if (word) {
-    if (toName) rows.push(...threadOffers(threads, word.query, ages));
-    if (files?.ok)
-      rows.push(
-        ...files.value.paths.slice(0, maxFindPaths).map((path): Offer => ({ kind: "file", path })),
-      );
-    const none = toName ? "Nothing fits." : "No file matches.";
-    if (!rows.length) {
-      if (noFiles) message = none;
-      else if (files) message = warning ?? none;
-      else if (!toName) message = "Loading…";
-    }
+    if (toName && word.sign === "@") rows.push(...threadOffers(threads, word.query, ages));
+    if (!noFiles && search) rows.push(...search.rows);
+    const none =
+      word.sign === "#"
+        ? "No pull request matches."
+        : toName
+          ? "Nothing fits."
+          : word.query
+            ? "No matches."
+            : "No file matches.";
+    if (search?.failure && !noFiles) {
+      message = search.failure;
+      retry = () => setAttempt((number) => number + 1);
+    } else if (!rows.length) message = loading ? "Loading…" : (warning ?? none);
   }
   const shown = !!word && (rows.length > 0 || message !== undefined);
   const active = Math.max(
@@ -365,6 +405,7 @@ export function useSuggestions(
     field.current?.setSelectionRange(position, position);
   });
   function close() {
+    cancel();
     skillText.cancel();
     fromMenu.current = null;
     setCaret(null);
@@ -378,8 +419,41 @@ export function useSuggestions(
       return;
     }
     const next = put(value, word, offer);
+    if ("insertion" in offer && offer.transcript) {
+      const { excerpts, chips, command } = draft.read();
+      const failure = lengthProblem(next.text, withNotes(excerpts, readyFiles(chips)), command);
+      if (failure) return setPreparation({ offer, failure });
+      if (!takesFiles) return setPreparation({ offer, failure: "The agent does not take files." });
+      const controller = new AbortController();
+      pending.current = controller;
+      setPreparation({ offer });
+      void conversationFile(source, draft, offer, controller.signal).then(
+        (file) => {
+          if (
+            controller.signal.aborted ||
+            draft.revision !== revision ||
+            source.getConnection() !== connection
+          )
+            return;
+          close();
+          afterPick.current = next.caret;
+          change(next.text);
+          draft.update({ chips: [...draft.read().chips, ...uploaded([file])] });
+          field.current?.focus();
+        },
+        (error: unknown) => {
+          if (!controller.signal.aborted)
+            setPreparation({
+              offer,
+              failure:
+                error instanceof Error ? error.message : "Could not attach the conversation.",
+            });
+        },
+      );
+      return;
+    }
+    if (field.current && next.text.length > field.current.maxLength) return close();
     close();
-    if (field.current && next.text.length > field.current.maxLength) return;
     afterPick.current = next.caret;
     change(next.text, offer.kind === "command" ? "/" + offer.name : undefined);
     field.current?.focus();
@@ -398,9 +472,15 @@ export function useSuggestions(
     change(before + written + (/^\S/u.test(after) ? " " : "") + after);
   };
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (shown && event.key === "Enter" && (loading || retry) && !rows.length) {
+    if (
+      shown &&
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      (loading || (retry && (names || preparation))) &&
+      (!rows.length || event.ctrlKey || event.metaKey || event.altKey)
+    ) {
       event.preventDefault();
-      if (retry && !event.repeat) retry();
+      if (retry && !loading && !event.repeat) retry();
       return true;
     }
     if (!shown || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
@@ -456,11 +536,22 @@ export function useSuggestions(
       <div
         role="listbox"
         id={id}
-        aria-label={names ? "Skills" : toName ? "Threads and files" : "Files"}
+        aria-label={
+          names
+            ? "Skills"
+            : word.sign === "#"
+              ? "Pull requests"
+              : toName
+                ? "Threads and files"
+                : "Files"
+        }
         aria-busy={loading}
         className="-mx-1.5 min-h-9 max-h-72 overflow-y-auto border-b border-line px-1.5 pb-1.5 text-ui"
         onMouseDown={(event) => event.preventDefault()}
       >
+        {loading && rows.length > 0 && (
+          <LoaderCircle aria-label="Loading" className="mx-2 size-4 animate-spin text-muted" />
+        )}
         {message && (
           <div className="flex items-center gap-1 px-2 py-1.5 text-small">
             <span
@@ -474,7 +565,7 @@ export function useSuggestions(
                 Retry
               </Button>
             )}
-            {(choice || retry) && (
+            {(choice || retry || preparation) && (
               <Button size="small" variant="quiet" onClick={close}>
                 Dismiss
               </Button>
@@ -484,6 +575,7 @@ export function useSuggestions(
         {rows.map((offer, i) => (
           <div
             role="option"
+            aria-description={kinds[offer.kind]}
             key={i}
             id={`${id}-${i}`}
             aria-selected={i === active}

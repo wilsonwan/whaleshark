@@ -89,6 +89,17 @@ test("moving a session checks both folders on its computer and translates its ne
   expect(localMove).not.toHaveBeenCalled();
 });
 
+test("a side chat and its parent keep their computer when they appear in suggestions", async () => {
+  const { source, parts } = await mock();
+  const find = vi
+    .spyOn(parts[1]!, "findChats")
+    .mockResolvedValue(ok({ chats: [{ id: "aside", session: raw, title: "Tea?" }] }));
+  expect(await source.forMachine(forgeId).findChats("tea")).toEqual(
+    ok({ chats: [{ id: forgeId + "/aside", session: key, title: "Tea?" }] }),
+  );
+  expect(find).toHaveBeenCalledExactlyOnceWith("tea");
+});
+
 test("a missing folder and the session leaving it must belong to the same computer", async () => {
   const { source, parts } = await mock();
   const localMove = vi.spyOn(parts[0]!, "continueWithoutFolder");
