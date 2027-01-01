@@ -3,7 +3,7 @@ import { nodeForPi, nodeForPiWords } from "./agent-setup/pi-node.ts";
 import { piSkills } from "./skills/folders.ts";
 import { piProviders } from "./agent-setup/pi-providers.ts";
 import { piBranchName, piTitle } from "./pi-title.ts";
-import { extensionExists, giveTools, piExtension } from "./pi-grant.ts";
+import { extensionExists, giveTools, piExtension, speedControl } from "./pi-grant.ts";
 import { PiOutput } from "./pi-output.ts";
 import { listPiModels, piDefaults } from "./pi-models.ts";
 import {
@@ -146,7 +146,7 @@ async function startPi(
   const ended = new Promise<void>((resolve) => {
     end = resolve;
   });
-  const extension = tools && extensionExists(piExtension) ? piExtension : undefined;
+  const extension = extensionExists(piExtension) ? piExtension : undefined;
   const output = tools && new PiOutput(tools.token, open.report);
   const lines = new PiLines(
     (line) => conversation.line(line),
@@ -164,7 +164,9 @@ async function startPi(
     clock,
     command: program.command,
     args: [...program.args, ...piArguments(open), ...(extension ? ["--extension", extension] : [])],
+    env: { ...open.env, WHALESHARK_PI_SPEED: extension ? "1" : "0" },
     extraPipe: !!extension,
+    controlPipe: !!extension,
     rawLog: (line) => {
       if (output && line.startsWith("stderr: ")) {
         for (const part of output.stderr(line.slice("stderr: ".length))) stderr(part);
@@ -180,6 +182,7 @@ async function startPi(
       end();
     },
   });
+  if (!tools) process.extraPipe?.end();
   let closing: Promise<void> | undefined;
   const controller = new AbortController();
   const handover =
@@ -204,7 +207,11 @@ async function startPi(
         )
       : Promise.resolve(false);
   const conversation = new PiConversation(
-    { ...open, report: output ? (event) => output.report(event) : open.report },
+    {
+      ...open,
+      speed: speedControl(process.controlPipe, clock),
+      report: output ? (event) => output.report(event) : open.report,
+    },
     process.stdin,
     clock,
     () => void close(),
@@ -258,7 +265,7 @@ async function startPi(
     answer: (key, answer) => conversation.answer(key, answer),
     compact: () => conversation.compact(),
     setMode: async () => ({ outcome: "switched" }),
-    setModel: (model, level) => conversation.setModel(model, level),
+    setModel: (model, level, _ultracode, fast) => conversation.setModel(model, level, fast),
     close,
   };
 }

@@ -721,6 +721,7 @@ export const entityKinds = {
         /** The chosen level, or null for the model's default. Absent from older servers. */
         thinkingLevel: thinkingLevelIdSchema.nullable().optional(),
         fast: z.boolean().optional(),
+        piStatus: z.array(boundedText(160)).max(8).optional(),
         ultracode: z.boolean().optional(),
         /** As the agent last reported it, or null before its first report. Absent from older servers. */
         context: sessionContextSchema.nullable().optional(),

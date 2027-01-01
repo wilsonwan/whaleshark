@@ -392,6 +392,8 @@ export const supportedFeatures: readonly string[] = [
   scheduleDeliveryFeature,
   gitTextRulesFeature,
   sessionTitleInstructionsFeature,
+  "pi-extension-ui",
+  "pi-fast",
   browserOpenFeature,
 ];
 
@@ -838,6 +840,8 @@ export const serverFeatures: readonly string[] = [
   scheduleDeliveryFeature,
   gitTextRulesFeature,
   sessionTitleInstructionsFeature,
+  "pi-extension-ui",
+  "pi-fast",
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

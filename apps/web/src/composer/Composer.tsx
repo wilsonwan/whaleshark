@@ -778,6 +778,22 @@ export function Composer({
         />
       )}
       {replaces && <EditingSent draft={draft} onStopped={() => field.current?.focus()} />}
+      {!!session.piStatus?.length && session.request?.kind !== "question" && (
+        <div
+          role="status"
+          aria-label="Pi status"
+          className="flex max-h-36 items-start gap-2 overflow-y-auto px-2 text-small leading-6 text-muted"
+        >
+          <span className="text-meta font-medium leading-6">Pi</span>
+          <ul className="min-w-0 wrap-anywhere">
+            {session.piStatus.map((line, index) => (
+              <li key={index}>
+                <Revealed text={line} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <MessageField
         key={machine}
         draft={draft}

@@ -22,6 +22,8 @@ export const itemEvents: ReadonlySet<AdapterEvent["type"]> = new Set([
 export function besideTheTurn(event: AdapterEvent): boolean {
   switch (event.type) {
     case "background-files":
+    case "pi-fast-refused":
+    case "pi-status":
     case "commands":
     case "context":
     case "limits":

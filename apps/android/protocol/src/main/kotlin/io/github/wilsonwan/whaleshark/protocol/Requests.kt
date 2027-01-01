@@ -68,6 +68,8 @@ data class ChosenApproval(val label: String, val allows: Boolean)
 
 data class QuestionOption(val label: String, val description: String?)
 
+data class PiDialog(val method: String, val titleLength: Int, val placeholder: String?)
+
 data class Question(
     val text: String,
     val header: String?,
@@ -76,7 +78,14 @@ data class Question(
     val written: Boolean,
     val minItems: Long? = null,
     val maxItems: Long? = null,
-)
+    val piDialog: PiDialog? = null,
+) {
+    val title
+        get() = piDialog?.let { text.take(it.titleLength) } ?: text
+
+    val body
+        get() = piDialog?.let { text.drop(it.titleLength + 1) }.orEmpty()
+}
 
 data class QuestionAnswer(
     val chosen: List<String>,
@@ -161,14 +170,35 @@ private fun readQuestion(f: Fields): Question {
         invalid(f.at("options"), "expected unique labels")
     val written = f.boolean("written")
     if (options.isEmpty() && !written) invalid(f.at("written"), "expected a written answer")
+    val text = f.text("text", Limits.MAX_QUESTION_TEXT_LENGTH)
+    val dialog =
+        f.optional("piDialog") { _, path ->
+            val d = f.fields("piDialog")
+            val method = d.string("method")
+            val length = d.count("titleLength")
+            if (
+                method !in setOf("confirm", "select", "input", "editor") ||
+                    length !in 1L..text.length.toLong() ||
+                    (length.toInt() != text.length && text[length.toInt()] != '\n')
+            )
+                invalid(path, "invalid Pi question")
+            PiDialog(
+                method,
+                length.toInt(),
+                d.optional("placeholder") { value, at ->
+                    readText(value, at, Limits.MAX_QUESTION_TEXT_LENGTH)
+                },
+            )
+        }
     return Question(
-        f.text("text", Limits.MAX_QUESTION_TEXT_LENGTH),
+        text,
         f.nullableText("header", Limits.MAX_QUESTION_HEADER_LENGTH),
         options,
         f.boolean("multiple"),
         written,
         f.optional("minItems", ::readCount),
         f.optional("maxItems", ::readCount),
+        dialog,
     )
 }
 

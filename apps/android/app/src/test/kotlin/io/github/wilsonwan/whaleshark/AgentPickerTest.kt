@@ -682,7 +682,33 @@ class AgentPickerTest : ConversationFixture() {
     }
 
     @Test
-    fun onlyClaudeCodeChangesItsSpeedInARunningSession() = runTest {
+    fun piOffersFastBesideEffortAndKeepsItWhenEffortChanges() = runTest {
+        val fake =
+            open(0) {
+                agents = catalogue(capable("pi", "models"))
+                models["pi"] = listing(quick("a", "low", "high", default = true), model("b"))
+                change(conversation("pi"))
+            }
+        tap("message")
+        tap("model")
+        text("Faster answers may cost more").assertExists()
+        tag("fast").assertIsOff().performClick()
+        settle()
+        level(0)
+        settle()
+        tag("fast").assertIsOn()
+        assertEquals(
+            listOf(setModel("s", "a", "high", true).params, setModel("s", "a", "low").params),
+            fake.params("sessions.setModel"),
+        )
+        tap("short-pi-b")
+        settle()
+        tap("model")
+        tag("fast").assertDoesNotExist()
+    }
+
+    @Test
+    fun claudeCodeCanChangeSpeedInARunningSessionAndCodexCannot() = runTest {
         val fake =
             open(0) {
                 agents = catalogue(capable("claudecode", "models"), capable("codex", "models"))

@@ -451,6 +451,88 @@ class RequestPanelTest : ConversationFixture() {
         assertEquals("report.pdf", answer.attachments.single().name)
     }
 
+    private fun piQuestion(
+        method: String,
+        title: String,
+        body: String = "",
+        vararg options: String,
+    ) =
+        details(44).changed {
+            putJsonArray("questions") {
+                addJsonObject {
+                    put("text", if (body.isEmpty()) title else "$title\n$body")
+                    put("header", JsonNull)
+                    put("written", method == "editor" || method == "input")
+                    put("multiple", false)
+                    putJsonArray("options") {
+                        for (option in options) addJsonObject {
+                            put("label", option)
+                            put("description", JsonNull)
+                        }
+                    }
+                    putJsonObject("piDialog") {
+                        put("method", method)
+                        put("titleLength", title.length)
+                        if (method == "input") put("placeholder", "A new name")
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun piEditorKeepsDraftAndReturnsLineBreaks() = runTest {
+        val machine = open(0)
+        machine.showRequest(1, piQuestion("editor", "🦈 Notes", "First\ndraft"))
+        settle()
+        panelText("🦈 Notes").assertExists()
+        tag("written-0").assertTextContains("First\ndraft").performTextReplacement("My\nedit")
+        compose.collapseRequest()
+        tag("request-line").performClick()
+        settle()
+        tag("written-0").assertTextContains("My\nedit")
+        send.reach().performClick()
+        settle()
+        assertEquals(
+            "My\nedit",
+            machine
+                .answers()
+                .single()
+                .getValue("answers")
+                .jsonArray
+                .single()
+                .jsonObject
+                .field("written"),
+        )
+    }
+
+    @Test
+    fun piOffersEmptyInputAndOrderedChoicesByTouch() = runTest {
+        val machine = open(0)
+        val cases =
+            listOf(
+                piQuestion("input", "Name", "", "Send empty answer") to "Send empty answer",
+                piQuestion("confirm", "Continue?", "Check the colour.", "Yes", "No") to "No",
+                piQuestion("select", "Colour", "", "Blue", "Green") to "Green",
+            )
+        for ((i, pair) in cases.withIndex()) {
+            machine.showRequest(2 * i + 1, pair.first)
+            settle()
+            if (i == 0) panelText("A new name").assertExists()
+            if (i == 1) {
+                panelText("Continue?").assertExists()
+                panelText("Check the colour.").assertExists()
+            }
+            tag("option-0-" + (if (i == 0) 0 else 1)).reach().performClick()
+            send.reach().performClick()
+            settle()
+            val answer = machine.answers().last().getValue("answers").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive(pair.second), answer.getValue("chosen").jsonArray.single())
+            assertEquals(JsonNull, answer["written"])
+            val title = listOf("Name", "Continue?", "Colour")[i]
+            await(hasText("$title · ${pair.second}"))
+        }
+    }
+
     @Test
     fun questionsKeepOriginalLabelsAndRejectOverlongWrittenAnswers() = runTest {
         val machine = open(0)

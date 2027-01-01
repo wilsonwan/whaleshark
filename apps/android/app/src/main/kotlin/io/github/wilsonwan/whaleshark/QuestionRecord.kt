@@ -92,7 +92,12 @@ internal fun QuestionRecord(
         question.header?.let {
             Text(it, color = colors.onSurfaceVariant, style = type.labelMedium)
         }
-        Text(question.text, Modifier.semantics { heading() }, style = type.titleMedium)
+        Text(
+            question.title,
+            Modifier.semantics { heading() },
+            style = type.titleMedium,
+            color = if (question.piDialog != null) colors.onSurfaceVariant else colors.onSurface,
+        )
         if (answer != null)
             Column(
                 Modifier.fillMaxWidth()

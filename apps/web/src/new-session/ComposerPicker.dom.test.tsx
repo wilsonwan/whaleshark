@@ -248,6 +248,34 @@ function claudeApp(models: Model[], stored?: Pick<Session, "model" | "thinkingLe
   };
 }
 
+test.each([false, true])(
+  "Pi exposes speed independently of effort only when offered (%s)",
+  async (fast) => {
+    const source = createMockSource(
+      {
+        projects: [project("p1")],
+        sessions: [session("a", { agent: "pi", model: "large", thinkingLevel: "high" })],
+      },
+      {
+        agents: [{ ...claude, id: "pi", name: "Pi" }],
+        models: { pi: [{ ...opus, id: "large", name: "Large", fast }] },
+      },
+    );
+    const change = vi.spyOn(source, "setModel");
+    const { user } = renderApp({ source });
+    act(() => showView({ kind: "session", id: "a" }));
+    await user.click(await screen.findByRole("button", { name: "Effort, High" }));
+    const button = screen.queryByRole("button", { name: "Fast mode" });
+    expect(!!button).toBe(fast);
+    if (!fast) return;
+    expect(screen.getByText("Faster answers may cost more.")).toBeTruthy();
+    await user.click(button!);
+    expect(change).toHaveBeenCalledWith("a", "large", "high", undefined, true);
+    await user.click(screen.getByRole("button", { name: "Low" }));
+    expect(change).toHaveBeenLastCalledWith("a", "large", "low");
+  },
+);
+
 const modelRows = () =>
   within(screen.getByRole("dialog", { name: "Agent and model" }))
     .getAllByRole("button", { name: /^(Agent's default|Opus|Sonnet|default)( Default)?$/ })

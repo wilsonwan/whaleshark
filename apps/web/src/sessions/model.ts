@@ -140,6 +140,7 @@ interface SessionFields {
   thinkingLevel: string | null;
   ultracode?: boolean;
   fast?: boolean;
+  piStatus?: readonly string[];
   /** Null until the agent reports it, and when the source does not say. */
   context: ContextFigure | null;
   /** The agent's latest plan. Absent while it has reported none, and from older servers. */

@@ -12,6 +12,7 @@ export interface SavedAnswer {
   questions: string | null;
   chosen: ReadonlyArray<readonly number[]>;
   fields: readonly string[];
+  prefilled?: boolean;
   files?: ReadonlyArray<readonly AnswerFile[]>;
 }
 
@@ -38,10 +39,8 @@ export function answerFiles(values: readonly unknown[]): AnswerFile[] {
 
 function answerOf(value: unknown): SavedAnswer[] {
   if (!value || typeof value !== "object") return [];
-  const { id, seq, version, project, questions, chosen, fields, files } = value as Record<
-    string,
-    unknown
-  >;
+  const { id, seq, version, project, questions, chosen, fields, files, prefilled } =
+    value as Record<string, unknown>;
   if (
     typeof id !== "string" ||
     typeof seq !== "number" ||
@@ -61,6 +60,7 @@ function answerOf(value: unknown): SavedAnswer[] {
       questions,
       chosen: chosen as number[][],
       fields: fields as string[],
+      ...(prefilled === true && { prefilled }),
       ...(questions !== null &&
         Array.isArray(files) && {
           files: files.map((row) => (Array.isArray(row) ? answerFiles(row) : [])),

@@ -78,6 +78,24 @@ function start(
   return { ...renderApp({ source }), source };
 }
 
+test("Pi status stays immediately above the box, yielding to a docked question until answered", async () => {
+  const { source } = start([session("a", { agent: "pi", piStatus: ["Reading", "Waiting"] })]);
+  await openSession();
+  const status = () => screen.queryByRole("status", { name: "Pi status" });
+  expect(status()?.textContent).toBe("PiReadingWaiting");
+  expect(status()?.nextElementSibling?.contains(field())).toBe(true);
+  act(() =>
+    source.put({
+      sessions: [needing("a", "question", undefined, { agent: "pi", piStatus: ["New"] })],
+    }),
+  );
+  expect(status()).toBeNull();
+  act(() => source.put({ sessions: [session("a", { agent: "pi", piStatus: ["New"] })] }));
+  expect(status()?.textContent).toBe("PiNew");
+  act(() => source.put({ sessions: [session("a", { agent: "pi" })] }));
+  expect(status()).toBeNull();
+});
+
 const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 const button = (name: string) => screen.queryByRole("button", { name });
 const messageField = () => screen.getByLabelText<HTMLTextAreaElement>("Message");

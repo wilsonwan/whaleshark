@@ -1762,7 +1762,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           model,
           thinkingLevel,
           ...(ultracode && { ultracode }),
-          ...(fast && agentId === "claudecode" && { fast }),
+          ...(fast && (agentId === "claudecode" || agentId === "pi") && { fast }),
           context: null,
           hold: null,
           worktree: created?.value ?? null,

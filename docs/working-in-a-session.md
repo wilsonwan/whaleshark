@@ -379,6 +379,23 @@ On the phone, press **Read aloud** below an answer, beside **Copy** and **Share*
 - A phone update waits for the reading to finish. If it is paused, resume it or press **Stop reading**.
 - Code is left out, unless you turn off **Skip code blocks** in the settings.
 
+## Work with Pi extensions
+
+Pi can show short progress messages just above the message box. A question in that space
+takes priority. The latest progress returns when the question closes. These messages last
+only while Pi is running.
+
+For a confirmation, read the message and choose **Yes** or **No**. For a list, choose an
+option. On the desktop, focus the question and press **Alt+1** through **Alt+9** to select
+by position. For a text field, type your answer or choose **Send empty answer**. **Dismiss**
+cancels the question. In an editor you can change the supplied text, including line breaks.
+Answer on either device and the question closes on both.
+
+On the desktop, open **Effort** to turn on **Fast mode** when Pi offers it. On the phone,
+open the model picker and look beside the thinking setting.
+Faster answers may cost more. Normal speed is the default. Changing effort keeps your
+speed choice. Switching to a model without Fast mode turns it off.
+
 ## Answer the agent
 
 Sometimes a session needs you. It waits until you answer. On the desktop the request is a card in the

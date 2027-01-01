@@ -9,8 +9,8 @@ export function fixture(
   reference?: string,
   includeCommands = false,
   choice?: Partial<
-    Pick<AdapterOpenOptions, "model" | "thinkingLevel" | "imported" | "onModelFallback">
-  >,
+    Pick<AdapterOpenOptions, "model" | "thinkingLevel" | "imported" | "onModelFallback" | "fast">
+  > & { speed?: (fast: boolean) => Promise<boolean> },
   usageSoFar?: UsageSoFar,
   copyOf?: AdapterOpenOptions["copyOf"],
 ) {

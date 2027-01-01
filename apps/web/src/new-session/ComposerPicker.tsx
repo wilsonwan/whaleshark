@@ -230,7 +230,8 @@ export function ComposerPicker({
   sessionControls: controls,
 }: Props) {
   const source = useSource();
-  const canChangeSpeed = selectedFast !== undefined && (!controls || agent?.id === "claudecode");
+  const canChangeSpeed =
+    selectedFast !== undefined && (!controls || agent?.id === "claudecode" || agent?.id === "pi");
   const fast = canChangeSpeed && !!selectedFast;
   const {
     favorites,
@@ -1039,6 +1040,9 @@ export function ComposerPicker({
                 />{" "}
                 Fast mode
               </button>
+            )}
+            {speed && agent?.id === "pi" && (
+              <p className="px-2 pb-1 text-small text-muted">Faster answers may cost more.</p>
             )}
             {ultraButton}
           </Choices>

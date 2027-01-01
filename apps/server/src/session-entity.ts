@@ -29,7 +29,8 @@ export function session(
       mode: record.mode,
       model: record.model,
       thinkingLevel: record.thinkingLevel,
-      ...(record.agent === "claudecode" && record.fast && { fast: true }),
+      ...((record.agent === "claudecode" || record.agent === "pi") &&
+        record.fast && { fast: true }),
       ...(record.ultracode && { ultracode: true }),
       context: record.context,
       ...(record.plan && { plan: [...record.plan] }),

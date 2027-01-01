@@ -1221,10 +1221,14 @@ export class Sessions implements ToolSessions {
     const adapter = this.adapter(params.agent);
     if (params.ultracode !== undefined && adapter.id !== "claudecode")
       throw new MethodError(errorCode.invalidParams, "Ultracode requires Claude Code");
-    if (params.fast && ((adapter.id !== "codex" && adapter.id !== "claudecode") || !params.model))
+    if (
+      params.fast &&
+      ((adapter.id !== "codex" && adapter.id !== "claudecode" && adapter.id !== "pi") ||
+        !params.model)
+    )
       throw new MethodError(
         errorCode.invalidParams,
-        "Fast mode needs a supported Codex or Claude Code model",
+        "Fast mode needs a supported Codex, Claude Code or Pi model",
       );
     if (params.thinkingLevel !== undefined && params.model === undefined) {
       throw new MethodError(errorCode.invalidParams, "A thinking level needs a model");
@@ -1749,14 +1753,14 @@ export class Sessions implements ToolSessions {
       throw new MethodError(errorCode.invalidParams, "Ultracode requires Claude Code");
     if (
       params.fast !== undefined &&
-      (adapter.id !== "claudecode" || (params.fast && !params.model))
+      ((adapter.id !== "claudecode" && adapter.id !== "pi") || (params.fast && !params.model))
     )
       throw new MethodError(
         errorCode.invalidParams,
-        "Changing fast mode requires a supported Claude Code model",
+        "Changing fast mode requires a supported Claude Code or Pi model",
       );
     const fast =
-      adapter.id === "claudecode"
+      adapter.id === "claudecode" || adapter.id === "pi"
         ? (params.fast ?? (params.model === live.record.model ? live.record.fast : false))
         : undefined;
     const ultracode = params.ultracode ?? live.record.ultracode;
@@ -5386,7 +5390,9 @@ export class Sessions implements ToolSessions {
           );
           if (refresh) refreshed.add(agent);
           const fast =
-            wanted.fast && offered?.fast && (agent === "codex" || agent === "claudecode");
+            wanted.fast &&
+            offered?.fast &&
+            (agent === "codex" || agent === "claudecode" || agent === "pi");
           return { ...choice, model, thinkingLevel: level, ...(fast && { fast: true }) };
         } catch (error) {
           if (!(error instanceof MethodError && error.code === errorCode.modelUnavailable))
@@ -5992,6 +5998,7 @@ export class Sessions implements ToolSessions {
     const next = {
       ...live.record,
       model: keepModel ? live.record.model : null,
+      ...(!keepModel && live.record.agent === "pi" && { fast: false }),
       thinkingLevel: null,
     };
     inTransaction(this.#options.db, () => this.#store.setModel(next, true));
@@ -6297,7 +6304,9 @@ export class Sessions implements ToolSessions {
               movedFrom: this.#movedFrom(live.record.project),
               mode: live.record.mode,
               ...(live.record.fast &&
-                (live.record.agent === "claudecode" || !live.record.reference) && { fast: true }),
+                (live.record.agent === "claudecode" ||
+                  live.record.agent === "pi" ||
+                  !live.record.reference) && { fast: true }),
               model: live.record.model,
               thinkingLevel: live.record.thinkingLevel,
               ...(live.record.ultracode && { ultracode: true }),
@@ -6632,6 +6641,20 @@ export class Sessions implements ToolSessions {
         return this.#reportPlan(live, event.steps);
       case "prompt-suggestion":
         return this.#suggest(live, event.text);
+      case "pi-fast-refused":
+        if (live.record.agent === "pi" && live.record.fast) {
+          const next = { ...live.record, fast: false };
+          inTransaction(this.#options.db, () => this.#store.setModel(next));
+          live.record = next;
+          this.#put(live);
+        }
+        return;
+      case "pi-status":
+        if (live.record.agent === "pi") {
+          live.piStatus = event.entries.length ? event.entries : undefined;
+          this.#put(live);
+        }
+        return;
       case "commands": {
         if (live.closeAfterTurn !== undefined) return;
         if (!this.adapter(live.record.agent).capabilities.commands) {
@@ -7496,6 +7519,10 @@ export class Sessions implements ToolSessions {
     this.#keepBackground(live);
     live.adapter = undefined;
     live.generation++;
+    if (live.piStatus) {
+      live.piStatus = undefined;
+      this.#put(live);
+    }
     for (const cancel of live.stoppingSubagents.values()) cancel();
     live.stoppingSubagents.clear();
     this.#guard(() => live.timeline.forgetSubagents(this.#clock.now()));
@@ -9195,6 +9222,7 @@ export class Sessions implements ToolSessions {
     const { entries } = live.background;
     if (entries.length && live.record.archivedAt === null) data.background = entries;
     if (this.#hasRunningSubagents(live)) data.hasRunningSubagents = true;
+    if (live.piStatus && live.record.agent === "pi") data.piStatus = live.piStatus;
     if (live.unconfirmedCommands) data.unconfirmedCommands = true;
     const { wentBack } = live.record;
     if (wentBack && !wentBack.sent)

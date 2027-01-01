@@ -287,6 +287,8 @@ describe("client connection", () => {
           "schedule-delivery",
           "git-text-rules",
           "session-title-instructions",
+          "pi-extension-ui",
+          "pi-fast",
           ...(preview
             ? [
                 "browserOpen",

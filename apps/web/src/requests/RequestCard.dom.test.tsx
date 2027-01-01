@@ -674,6 +674,104 @@ describe("hidden characters", () => {
 });
 
 describe("a question", () => {
+  test("Pi confirmation keeps the message separate and Alt+2 chooses No only inside the card", async () => {
+    const entry = asking({
+      id: "r1",
+      kind: "question",
+      questions: [
+        {
+          header: null,
+          text: "Proceed?\nFirst line\nSecond line",
+          piDialog: { method: "confirm", titleLength: 8 },
+          written: false,
+          multiple: false,
+          options: [
+            { label: "Yes", description: null },
+            { label: "No", description: null },
+          ],
+        },
+      ],
+    });
+    const { user, source } = start([entry]);
+    const send = vi.spyOn(source, "answer");
+    await open();
+    const region = within(queryCard()!);
+    expect(region.getByText("Proceed?")).toBeTruthy();
+    expect(region.getByText(/First line/).textContent).toBe("First line\nSecond line");
+    const no = region.getByRole("radio", { name: /No/ });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), { key: "2", altKey: true });
+    expect(no.getAttribute("aria-checked")).toBe("false");
+    queryCard()!.focus();
+    fireEvent.keyDown(queryCard()!, { key: "2", altKey: true });
+    expect(no.getAttribute("aria-checked")).toBe("true");
+    await user.click(region.getByRole("button", { name: "Send answer" }));
+    expect(send).toHaveBeenCalledWith("a", "r1", {
+      kind: "question",
+      answers: [{ chosen: ["No"], written: null }],
+    });
+    await waitFor(() => expect(queryCard()).toBeNull());
+    expect(await screen.findByText(/Proceed\? · No/)).toBeTruthy();
+  });
+
+  test("Pi editor starts with the prefill, preserves edits on refresh and sends line breaks", async () => {
+    const entry = asking({
+      id: "r1",
+      kind: "question",
+      questions: [
+        {
+          header: null,
+          text: "🦈 Notes\nFirst\r\n\tdraft",
+          piDialog: { method: "editor", titleLength: 8 },
+          written: true,
+          multiple: false,
+          options: [],
+        },
+      ],
+    });
+    const { source, user } = start([entry]);
+    const send = vi.spyOn(source, "answer");
+    await open();
+    const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Your answer" });
+    expect(screen.getByText("🦈 Notes")).toBeTruthy();
+    expect(field().value).toBe("First\n\tdraft");
+    fireEvent.change(field(), { target: { value: "My\n\tdraft" } });
+    act(() => source.put({ sessions: [{ ...entry, piStatus: ["Reading"] }] }));
+    expect(field().value).toBe("My\n\tdraft");
+    await user.click(screen.getByRole("button", { name: "Send answer" }));
+    expect(send).toHaveBeenCalledWith("a", "r1", {
+      kind: "question",
+      answers: [{ chosen: [], written: "My\r\n\tdraft" }],
+    });
+  });
+
+  test("Pi input uses its hint only as a placeholder and can send an explicit empty answer", async () => {
+    const entry = asking({
+      id: "r1",
+      kind: "question",
+      questions: [
+        {
+          header: null,
+          text: "Name",
+          piDialog: { method: "input", titleLength: 4, placeholder: "Your name" },
+          written: true,
+          multiple: false,
+          options: [{ label: "Send empty answer", description: null }],
+        },
+      ],
+    });
+    const { source, user } = start([entry]);
+    const send = vi.spyOn(source, "answer");
+    await open();
+    expect(screen.getByPlaceholderText<HTMLTextAreaElement>("Your name").value).toBe("");
+    await user.click(screen.getByRole("radio", { name: /Send empty answer/ }));
+    await user.click(screen.getByRole("button", { name: "Send answer" }));
+    expect(send).toHaveBeenCalledWith("a", "r1", {
+      kind: "question",
+      answers: [{ chosen: ["Send empty answer"], written: null }],
+    });
+    expect(await screen.findByText("Name · Send empty answer")).toBeTruthy();
+  });
+
   test("shows each question with its text and options, and its header as a tooltip, named by its text, and Dismiss sends a dismissal", async () => {
     const { user, source } = start([asking(questionRequest())]);
     const answer = vi.spyOn(source, "answer");
@@ -858,7 +956,9 @@ describe("a question", () => {
     },
   );
 
-  function answerWindow({ id, questions } = questionRequest()) {
+  function answerWindow(
+    { id, questions }: Extract<Request, { kind: "question" }> = questionRequest(),
+  ) {
     const box = new Draft();
     const answer = new Answering(
       "cellar",
@@ -874,6 +974,61 @@ describe("a question", () => {
     const upload = () => field.update({ chips: [{ state: "ready", file, since: Date.now() }] });
     return { answer, field, box, upload };
   }
+
+  test("an untouched or undone Pi prefill never becomes unsent writing when another device answers", () => {
+    const editor: Request = {
+      id: "r1",
+      kind: "question",
+      questions: [
+        {
+          header: null,
+          text: "Notes\nFirst\r\ndraft",
+          piDialog: { method: "editor", titleLength: 5 },
+          multiple: false,
+          written: true,
+          options: [],
+        },
+      ],
+    };
+    const { answer, field, box } = answerWindow(editor);
+    expect(answer.hasUnsentWriting).toBe(false);
+    field.update({ text: "changed" });
+    expect(answer.hasUnsentWriting).toBe(true);
+    field.update({ text: "First\ndraft" });
+    expect(answer.hasUnsentWriting).toBe(false);
+    answer.close();
+    expect(box.read().text).toBe("");
+    const edited = answerWindow(editor);
+    edited.field.update({ text: "Keep mine" });
+    edited.answer.close();
+    expect(edited.box.read().text).toBe("Keep mine");
+    const other = answerWindow(editor);
+    answerWindow(editor).upload();
+    other.answer.close();
+    expect(other.box.read().text).toBe("");
+    expect(other.box.read().chips).toHaveLength(1);
+  });
+
+  test("reopening a cleared Pi editor leaves the draft empty", () => {
+    const request: Request = {
+      id: "r1",
+      kind: "question",
+      questions: [
+        {
+          header: null,
+          text: "Notes\nPrefill",
+          piDialog: { method: "editor", titleLength: 5 },
+          multiple: false,
+          written: true,
+          options: [],
+        },
+      ],
+    };
+    const { field } = answerWindow(request);
+    expect(field.read().text).toBe("Prefill");
+    field.update({ text: "" });
+    expect(answerWindow(request).field.read().text).toBe("");
+  });
 
   test("different questions edited in two windows survive reopening", () => {
     const first = answerWindow();

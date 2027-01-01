@@ -100,6 +100,7 @@ internal const val ULTRACODE_LINE = "For big tasks: more agents at once"
 internal fun fastModeLine(agent: String?) =
     when (agent) {
         "claudecode" -> "Quicker answers, paid from usage credits"
+        "pi" -> "Faster answers may cost more"
         "codex" -> "Quicker answers, uses more of your limit"
         else -> "Quicker answers, costs more"
     }

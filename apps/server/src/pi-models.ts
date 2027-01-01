@@ -14,6 +14,8 @@ import {
 import type { CheckOptions, ModelSwitch } from "./adapter.ts";
 import { startAgentProcess, type AgentProcess } from "./agent-process.ts";
 import type { TextCleaner } from "./clean-text.ts";
+import { supportsPriority } from "./pi-extension.ts";
+import { extensionExists, piExtension, speedControl, type SetSpeed } from "./pi-grant.ts";
 import type { PiProgram } from "./pi-program.ts";
 import { dialog, fields, PiLines, PiRpc, type Fields } from "./pi-rpc.ts";
 import { piError } from "./pi-turn.ts";
@@ -51,7 +53,12 @@ function identity(value: unknown, clean: TextCleaner) {
   if (!id || !fields(value)) return;
   const name =
     typeof value.name === "string" && value.name ? clean.line(value.name, maxModelNameLength) : id;
-  return { id, name, images: Array.isArray(value.input) && value.input.includes("image") };
+  return {
+    id,
+    name,
+    priority: supportsPriority(value),
+    images: Array.isArray(value.input) && value.input.includes("image"),
+  };
 }
 
 export function selection(data: unknown, clean: TextCleaner, drop?: (reason: string) => void) {
@@ -59,7 +66,7 @@ export function selection(data: unknown, clean: TextCleaner, drop?: (reason: str
   const model = identity(data.model, clean);
   if (data.model != null && !model) drop?.("an invalid Pi usage model");
   const level = thinkingLevelIdSchema.safeParse(data.thinkingLevel).data;
-  if (model && level) return { ...model, level };
+  if (model && level) return { ...model, level, fast: false };
 }
 export type Selection = NonNullable<ReturnType<typeof selection>>;
 
@@ -107,6 +114,7 @@ export function piModels(
       description: `Provider: ${id.slice(0, id.indexOf("/"))}`,
       provider: providerName(id.slice(0, id.indexOf("/"))),
       default: initial,
+      ...(model.priority && { fast: true }),
       thinkingLevels: levels,
       defaultThinkingLevel: !row.reasoning
         ? "off"
@@ -138,7 +146,8 @@ async function probe<T>(
   { env, signal }: CheckOptions,
   clock: SessionClock,
   model: string | null,
-  inspect: (rpc: PiRpc, state: Fields) => Promise<T>,
+  inspect: (rpc: PiRpc, state: Fields, speed: SetSpeed) => Promise<T>,
+  checkSpeed = false,
 ) {
   signal.throwIfAborted();
   const folder = mkdtempSync(join(tmpdir(), "whaleshark-pi-"));
@@ -174,9 +183,11 @@ async function probe<T>(
         "--no-mcp",
         "--no-context-files",
         ...(model === null ? [] : ["--model", model]),
+        ...(checkSpeed ? ["--extension", piExtension] : []),
       ],
       folder,
-      env,
+      env: checkSpeed ? { ...env, WHALESHARK_PI_SPEED: "1" } : env,
+      controlPipe: checkSpeed,
       sessionId: "the Pi model listing",
       clock,
       processes: {
@@ -194,7 +205,7 @@ async function probe<T>(
     signal.throwIfAborted();
     const result = await rpc.request("get_state");
     if (!result.success || !fields(result.data)) throw new Error("Pi could not report its model.");
-    return await inspect(rpc, result.data);
+    return await inspect(rpc, result.data, speedControl(agent.controlPipe, clock));
   } finally {
     signal.removeEventListener("abort", abort);
     rpc?.close();
@@ -255,6 +266,35 @@ async function readStartingLevels(rpc: PiRpc, models: readonly AgentModel[], cle
   return starting;
 }
 
+async function checkPriority(
+  program: PiProgram,
+  options: CheckOptions,
+  clock: SessionClock,
+  candidates: AgentModel[],
+) {
+  const accepted = new Set<string>();
+  if (!extensionExists(piExtension)) return accepted;
+  try {
+    await probe(
+      program,
+      options,
+      clock,
+      null,
+      async (rpc, _, speed) => {
+        for (const { id } of candidates) {
+          const model = await rpc.request("set_model", modelParts(id));
+          if (model.success && piModelId(model.data) === id && (await speed(true)))
+            accepted.add(id);
+        }
+      },
+      true,
+    );
+  } catch {
+    options.signal.throwIfAborted();
+  }
+  return accepted;
+}
+
 export function listPiModels(program: PiProgram, options: CheckOptions, clock: SessionClock) {
   return probe(program, options, clock, null, async (rpc, state) => {
     const rows = await available(rpc);
@@ -266,6 +306,11 @@ export function listPiModels(program: PiProgram, options: CheckOptions, clock: S
       offered = levels.data.levels;
     }
     const models = piModels(rows, state, offered, options.clean);
+    const candidates = models.filter((model) => model.fast);
+    if (candidates.length) {
+      const accepted = await checkPriority(program, options, clock, candidates);
+      for (const model of candidates) if (!accepted.has(model.id)) delete model.fast;
+    }
     const starting = await readStartingLevels(rpc, models, options.clean);
     return models.map((model) => {
       const level = starting.get(model.id);
@@ -296,7 +341,7 @@ const mismatch = "Pi could not use the requested model and thinking level.";
 /** How Pi begins its answer to `set_model` for a model that the process does not have. */
 const unlistedPrefix = "Model not found: ";
 
-type Pair = Pick<Selection, "id" | "level">;
+type Pair = Pick<Selection, "id" | "level"> & { fast?: boolean };
 interface Change {
   previous?: Selection;
   changed: boolean;
@@ -305,10 +350,13 @@ interface Change {
 export class PiSelection {
   current?: Selection;
   #change?: Change;
+  #speed?: SetSpeed;
+  #fast = false;
   #rpc: PiRpc;
   #clean: TextCleaner;
   #failed: (error: string) => void;
-  constructor(rpc: PiRpc, clean: TextCleaner, failed: (error: string) => void) {
+  constructor(rpc: PiRpc, clean: TextCleaner, failed: (error: string) => void, speed?: SetSpeed) {
+    this.#speed = speed;
     this.#clean = clean;
     this.#rpc = rpc;
     this.#failed = failed;
@@ -318,12 +366,21 @@ export class PiSelection {
     return this.#change !== undefined;
   }
 
+  async speed(fast: boolean) {
+    const current = this.current;
+    if (!current || (fast && !current.priority))
+      return "Fast mode is unavailable for this Pi model.";
+    if (!(await this.#speed?.(fast))) return "Pi did not accept the requested service tier.";
+    current.fast = fast;
+    this.#fast = fast;
+  }
+
   async #apply(pair: Pair, change: Change) {
     const model = await this.#rpc.request("set_model", modelParts(pair.id), (record) => {
       if (!record.success || change !== this.#change) return;
       change.changed = true;
       const actual = identity(record.data, this.#clean);
-      this.current = actual && { ...actual, level: pair.level };
+      this.current = actual && { ...actual, level: pair.level, fast: false };
     });
     if (!model.success) return piError(model.error, this.#clean, mismatch);
     if (change !== this.#change || this.current?.id !== pair.id) return mismatch;
@@ -338,6 +395,7 @@ export class PiSelection {
       confirmed = selected?.id === pair.id && selected.level === pair.level;
     });
     if (!confirmed) return mismatch;
+    if (pair.fast || this.#fast) return this.speed(!!pair.fast);
   }
 
   async switch(target: Pair | Promise<Selection>): Promise<ModelSwitch> {
@@ -366,7 +424,9 @@ export class PiSelection {
       return {
         outcome: "refused",
         text: this.#clean.cut(refusal, maxAgentTextLength),
-        ...(refusal.startsWith(unlistedPrefix) && { unlisted: true as const }),
+        ...(!pair.fast &&
+          !previous?.fast &&
+          refusal.startsWith(unlistedPrefix) && { unlisted: true as const }),
       };
     } catch {
       return { outcome: "failed", text: "Pi stopped answering during the model switch." };

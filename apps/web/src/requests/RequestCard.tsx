@@ -93,6 +93,8 @@ import {
   arrivalWords,
   carefulFirst,
   choiceLabel,
+  questionBody,
+  questionTitle,
   requestGist,
   requestTitle,
   shownHunks,
@@ -725,11 +727,18 @@ function QuestionView({
   return (
     <div data-question="" className="flex min-w-0 flex-col gap-2.5">
       <p className="font-medium wrap-anywhere" title={question.header || undefined}>
-        <span id={textId}>{question.text}</span>
+        <span id={textId} className="whitespace-pre-wrap">
+          {questionTitle(question)}
+        </span>
         {question.multiple && question.minItems === undefined && question.maxItems === undefined ? (
           <span className="font-normal text-muted"> Choose any</span>
         ) : null}
       </p>
+      {question.piDialog?.method === "confirm" && questionBody(question) && (
+        <p className="whitespace-pre-wrap wrap-anywhere">
+          <Revealed text={questionBody(question)} />
+        </p>
+      )}
       {options.length === 0 ? null : question.multiple ? (
         <CheckboxGroup
           aria-labelledby={textId}
@@ -764,7 +773,10 @@ function QuestionView({
           capabilities={capabilities}
           label="Your answer"
           describedBy={textId}
-          placeholder={options.length ? "Or write your own answer" : "Your answer"}
+          placeholder={
+            question.piDialog?.placeholder ??
+            (options.length && !question.piDialog ? "Or write your own answer" : "Your answer")
+          }
           disabled={disabled}
           onEnter={onEnter}
           onOpen={onOpen}
@@ -801,8 +813,10 @@ function PressToAnswer({
   const keep = useKeepInPlace();
   const box = useRef<HTMLDivElement>(null);
   const [isOpened, setOpened] = useState(false);
-  const { options, written, text, header } = question;
-  const writes = written && (isOpened || field.occupied || options.length === 0);
+  const { options, written, header } = question;
+  const text = questionTitle(question);
+  const writes =
+    written && (isOpened || field.occupied || options.length === 0 || !!question.piDialog);
   useLayoutEffect(() => {
     if (isOpened) box.current?.querySelector("textarea")?.focus({ preventScroll: true });
   }, [isOpened]);
@@ -813,6 +827,11 @@ function PressToAnswer({
       <p id={textId} className="font-medium wrap-anywhere" title={header || undefined}>
         <Revealed text={text} />
       </p>
+      {question.piDialog?.method === "confirm" && questionBody(question) && (
+        <p className="whitespace-pre-wrap wrap-anywhere">
+          <Revealed text={questionBody(question)} />
+        </p>
+      )}
       {options.length > 0 && (
         <ChoiceRows
           choices={options}
@@ -861,7 +880,7 @@ function PressToAnswer({
           capabilities={capabilities}
           label="Your answer"
           describedBy={textId}
-          placeholder="Your answer"
+          placeholder={question.piDialog?.placeholder ?? "Your answer"}
           disabled={reply.busy}
           onEnter={send}
           onOpen={() => answering.update({ open: true })}
@@ -869,6 +888,15 @@ function PressToAnswer({
       </div>
     ),
   );
+}
+
+function writtenAnswer(question: Question, text: string) {
+  if (!text.trim()) return null;
+  if (question.piDialog?.method !== "editor") return text;
+  const endings = questionBody(question).match(/\r\n?|\n/g);
+  if (!endings) return text;
+  let line = 0;
+  return text.replace(/\r\n?|\n/g, () => endings[line++] ?? endings[0]!);
 }
 
 function QuestionAsk({
@@ -913,7 +941,7 @@ function QuestionAsk({
         return {
           chosen: (chosen[index] ?? []).map((option) => question.options[option]!.label),
           ...(attachments.length && { attachments }),
-          written: text.trim() === "" ? null : text,
+          written: writtenAnswer(question, text),
         };
       });
       reply.send("send", { kind: "question", answers });
@@ -1555,7 +1583,6 @@ export function RequestCard({
       details?.kind !== "question" ||
       event.defaultPrevented ||
       event.nativeEvent.isComposing ||
-      event.altKey ||
       event.ctrlKey ||
       event.metaKey ||
       event.shiftKey ||
@@ -1565,7 +1592,8 @@ export function RequestCard({
     const target = event.target;
     if (
       !(target instanceof HTMLElement) ||
-      target.closest("input, textarea, select, [contenteditable], [role=textbox]")
+      (!event.altKey &&
+        target.closest("input, textarea, select, [contenteditable], [role=textbox]"))
     )
       return;
     const section = target.closest("[data-question]");
@@ -1574,8 +1602,16 @@ export function RequestCard({
       : details.questions.findIndex(numbered);
     const question = details.questions[index];
     const option = Number(event.key) - 1;
-    if (!question || !numbered(question) || !question.options[option]) return;
+    if (
+      !question ||
+      !question.options[option] ||
+      (event.altKey
+        ? !question.piDialog || !event.currentTarget.contains(target)
+        : !numbered(question))
+    )
+      return;
     event.preventDefault();
+    event.stopPropagation();
     answering.choose(question, index, [option]);
   };
   const keys = chat?.keys;
@@ -1657,7 +1693,31 @@ export function RequestCard({
       besideTitle={nextRequest}
       onKeyDown={(event) => {
         if (!pressAnswers) chooseByKey(event);
-        else if (open) markChoice(event, event.currentTarget);
+        else if (
+          open &&
+          !reply.busy &&
+          !event.defaultPrevented &&
+          event.target instanceof HTMLElement &&
+          event.currentTarget.contains(event.target) &&
+          details?.kind === "question" &&
+          details.questions[0].piDialog &&
+          event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey &&
+          !event.nativeEvent.isComposing &&
+          /^[1-9]$/.test(event.key)
+        ) {
+          const choice =
+            event.currentTarget.querySelectorAll<HTMLElement>("[data-choice]")[
+              Number(event.key) - 1
+            ];
+          if (choice) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) choice.click();
+          }
+        } else if (open) markChoice(event, event.currentTarget);
       }}
       icon={icon}
       title={shownTitle}

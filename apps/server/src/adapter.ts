@@ -657,6 +657,8 @@ export type AdapterEvent =
    * whose capabilities have `commands` reports it, at any time its agent's process is open, in a
    * turn or not.
    */
+  | { type: "pi-fast-refused" }
+  | { type: "pi-status"; entries: string[] }
   | { type: "commands"; commands: readonly ReportedCommand[] }
   /**
    * The prompt the agent predicts the user sends next: of the running turn, or between turns of

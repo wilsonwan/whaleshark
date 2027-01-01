@@ -1,4 +1,67 @@
 import { closeSync, fstatSync, readSync, writeSync } from "node:fs";
+import { Socket } from "node:net";
+import type { Duplex } from "node:stream";
+
+interface Model {
+  provider: string;
+  id: string;
+  api: string;
+}
+interface Context {
+  model?: Model;
+}
+interface SpeedHooks {
+  on(event: "session_start", handler: (event: unknown, context: Context) => void): void;
+  on(
+    event: "before_provider_request",
+    handler: (event: { payload: unknown }, context: Context) => unknown,
+  ): void;
+}
+
+export function supportsPriority(model: { provider?: unknown; api?: unknown }) {
+  return (
+    (model.provider === "openai" && model.api === "openai-responses") ||
+    (model.provider === "openai-codex" && model.api === "openai-codex-responses")
+  );
+}
+
+export function speedChannel(pipe: Duplex) {
+  let selected: Model | undefined;
+  let context: Context | undefined;
+  pipe.on("data", (chunk: Buffer) => {
+    for (const byte of chunk) {
+      let model: Model | undefined;
+      if (byte === 1) {
+        try {
+          model = context?.model;
+        } catch {
+          context = undefined;
+        }
+      }
+      const accepted = byte === 0 || (model !== undefined && supportsPriority(model));
+      if (accepted) selected = model;
+      pipe.write(Buffer.from([Number(accepted)]));
+    }
+  });
+  return (pi: SpeedHooks) => {
+    pi.on("session_start", (_, ctx) => {
+      context = ctx;
+    });
+    pi.on("before_provider_request", ({ payload }, { model }) => {
+      if (
+        !selected ||
+        !model ||
+        model.provider !== selected.provider ||
+        model.id !== selected.id ||
+        !supportsPriority(model) ||
+        !payload ||
+        typeof payload !== "object"
+      )
+        return;
+      return { ...payload, service_tier: "priority" };
+    });
+  };
+}
 
 interface Pi {
   getActiveTools(): string[];
@@ -108,11 +171,35 @@ export function holdTo(
   setTimeout(look, 0);
 }
 
+// Pi can reuse the factory or reload the module while keeping the same speed pipe.
+const speedKey = Symbol.for("whaleshark.pi.speed");
+const host = process as NodeJS.Process & { [speedKey]?: ReturnType<typeof speedChannel> };
+
+function connectSpeed(pi: SpeedHooks) {
+  let pipe: Socket | undefined;
+  try {
+    pipe = new Socket({ fd: 4, readable: true, writable: true });
+    pipe.on("error", () => pipe?.destroy());
+    pipe.unref();
+    const attach = speedChannel(pipe);
+    attach(pi);
+    host[speedKey] = attach;
+    pipe.once("close", () => {
+      delete host[speedKey];
+    });
+  } catch {
+    pipe?.destroy();
+  }
+}
+
 let loaded = false;
 
-export default function register(pi: Pi) {
+export default function register(pi: Pi & SpeedHooks) {
+  const attach = host[speedKey];
+  if (attach) return attach(pi);
   if (loaded) return;
   loaded = true;
+  if (process.env.WHALESHARK_PI_SPEED === "1") connectSpeed(pi);
   try {
     if (!fstatSync(3).isSocket()) return;
   } catch {

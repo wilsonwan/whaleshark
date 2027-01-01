@@ -83,6 +83,22 @@ function scene(db?: ReturnType<typeof setup>["db"], dataDir?: string) {
   return { ...h, record, other, start, change, prefix, send, second };
 }
 
+test("switching away from Pi drops its progress and ignores late updates", async () => {
+  const pi = testAdapter("pi", everyMode);
+  const { sessions, data } = setup({ others: [pi.adapter] });
+  const { id: session } = sessions.start({ project: projectId, agent: "pi" }).session;
+  sessions.send({ session, text: "Hello" });
+  await tick();
+  const { report } = pi.last().options;
+  report({ type: "pi-status", entries: ["Waiting"] });
+  report(done);
+  expect(data(session)?.piStatus).toEqual(["Waiting"]);
+  await sessions.switchAgent({ session, agent: "test" }, available);
+  expect(data(session)?.piStatus).toBeUndefined();
+  report({ type: "pi-status", entries: ["Late"] });
+  expect(data(session)?.piStatus).toBeUndefined();
+});
+
 test("closing revokes the old grant and commits one switch before the directory change, retaining independent changes", async () => {
   const h = scene();
   const { sessions, other, clock } = h;

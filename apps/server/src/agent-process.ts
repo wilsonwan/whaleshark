@@ -57,6 +57,7 @@ export interface AgentProcessOptions {
   /** Clock for kill grace waits. Defaults to real time. */
   clock?: SessionClock;
   extraPipe?: boolean;
+  controlPipe?: boolean;
   onStderr?: (line: string) => void;
   /** Each piece of text the process writes to stdout, in order, decoded as UTF-8. */
   onOutput: (text: string) => void;
@@ -104,7 +105,11 @@ export function spawnAgentProcess(options: AgentProcessOptions, system = program
         detached: true,
         env,
         shell: false,
-        stdio: options.extraPipe ? ["pipe", "pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe"],
+        stdio: options.controlPipe
+          ? ["pipe", "pipe", "pipe", options.extraPipe ? "pipe" : "ignore", "pipe"]
+          : options.extraPipe
+            ? ["pipe", "pipe", "pipe", "pipe"]
+            : ["pipe", "pipe", "pipe"],
       },
       { clock: options.clock, log: options.log, onExit: "stop" },
     );
@@ -132,6 +137,7 @@ export type AgentWriteCallback = (result: "written" | "skipped" | "failed") => v
 export class AgentProcess {
   /** When requested, a duplex channel to file descriptor 3 of the child. */
   readonly extraPipe?: Duplex;
+  readonly controlPipe?: Duplex;
   /** The process's id, or undefined when it could not be started. */
   readonly pid: number | undefined;
   /** Resolves once the process runs, and rejects with a message for people when it cannot start. */
@@ -158,6 +164,12 @@ export class AgentProcess {
       this.extraPipe.on("error", () => {});
       child.once("exit", () => this.extraPipe?.destroy());
       child.once("error", () => this.extraPipe?.destroy());
+    }
+    if (options.controlPipe && child.stdio?.[4]) {
+      this.controlPipe = child.stdio[4] as Duplex;
+      this.controlPipe.on("error", () => this.controlPipe?.destroy());
+      child.once("exit", () => this.controlPipe?.destroy());
+      child.once("error", () => this.controlPipe?.destroy());
     }
     this.#options = options;
     this.pid = child.pid;
@@ -308,6 +320,7 @@ export class AgentProcess {
   async #close(): Promise<void> {
     if (this.pid === undefined) return;
     this.extraPipe?.destroy();
+    this.controlPipe?.destroy();
     if (this.#tree.windows) {
       await this.#tree.stop();
       await this.#ended;
