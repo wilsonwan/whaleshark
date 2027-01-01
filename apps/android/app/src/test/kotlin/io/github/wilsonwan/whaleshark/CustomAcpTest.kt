@@ -23,7 +23,10 @@ class CustomAcpTest : ComputersFixture() {
             """{"agents":[{"id":"acp123","name":"Orchid","state":"signed-out","version":"1.2","message":null,"acp":{"program":{"command":"orchid","args":["--run"],"variables":["MODE"]},"auth":[{"id":"browser","name":"Browser"},{"id":"device","name":"Login with Orchid"}]}}]}"""
         )
 
-    private suspend fun TestScope.open(downloads: Boolean = false): FakeMachine {
+    private suspend fun TestScope.open(
+        downloads: Boolean = false,
+        offers: Boolean = false,
+    ): FakeMachine {
         val fake =
             FakeMachine(
                 backgroundScope,
@@ -35,6 +38,7 @@ class CustomAcpTest : ComputersFixture() {
             )
         fake.features += "custom-acp"
         if (downloads) fake.features += "acp-downloads"
+        if (offers) fake.features += "acp-offers"
         fake.answers(method) { params ->
             if (params["action"] == JsonPrimitive("registry"))
                 json(
@@ -275,6 +279,34 @@ class CustomAcpTest : ComputersFixture() {
         tag("agent-page").assertExists()
         val download = fake.params(method).single { it["action"] == JsonPrimitive("download") }
         assertEquals(JsonPrimitive("acp123"), download["update"])
+    }
+
+    @Test
+    fun privateTerminalAcceptsAnAnswer() = runTest {
+        val fake = open(offers = true)
+        fake.agents = installed
+        fake.setupStart = setupRun(agent = "acp123")
+        fake.answers("agents.acpOffers") {
+            json(
+                """{"commands":[],"known":false,"options":[],"auth":[{"id":"term","name":"Account","kind":"terminal"}]}"""
+            )
+        }
+        tap("agents-refresh")
+        flush()
+        tap("agent-acp123")
+        flush()
+        tap("acp-sign-0")
+        tap("acp-confirm-sign")
+        flush()
+        assertEquals(JsonPrimitive("term"), fake.params("agents.setupStart").single()["acpMethod"])
+        fake.output("Account code?")
+        flush()
+        tag("setup-output").assertTextContains("Account code?", substring = true)
+        tag("setup-input").performTextInput("1234")
+        tap("setup-send")
+        flush()
+        assertEquals(JsonPrimitive("1234"), fake.params("agents.setupInput").single()["text"])
+        assertTrue(fake.params("sessions.send").isEmpty())
     }
 
     @Test

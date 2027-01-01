@@ -47,6 +47,19 @@ export const acpAuthentication = z.object({
   id: field.min(1).max(1024),
   name: field.min(1).max(128),
 });
+export const acpOptionsSchema = z
+  .array(
+    z.object({
+      id: acpAuthentication.shape.id,
+      value: field.min(1),
+    }),
+  )
+  .max(128)
+  .refine(
+    (rows) => new Set(rows.map((row) => row.id)).size === rows.length,
+    "Choose each ACP option only once",
+  );
+export type AcpSelection = z.output<typeof acpOptionsSchema>;
 export const customAcpMethods = {
   "agents.acp": {
     params: z.discriminatedUnion("action", [

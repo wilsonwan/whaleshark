@@ -1,3 +1,11 @@
+import {
+  confirmedMode,
+  invalidChoice,
+  selections,
+  legacyMode,
+  type Options as OfferedOptions,
+} from "./acp-offers.ts";
+import type { AcpSelection } from "@whaleshark/protocol";
 import { conversationHeld } from "./failure-words.ts";
 import { cliProgram } from "./cli-processes.ts";
 import { homedir } from "node:os";
@@ -40,7 +48,7 @@ import {
 import { AcpOpening, advertised, authentication, launchSession } from "./acp-opening.ts";
 import { AcpModes, currentMode, offeredModes } from "./acp-modes.ts";
 import { AcpRequests } from "./acp-requests.ts";
-import { isObject } from "./acp-updates.ts";
+import { isObject, type Fields } from "./acp-updates.ts";
 import { AcpMapping, promptAnswerEnd, toolId } from "./acp-mapping.ts";
 import {
   PromptTooLarge,
@@ -373,6 +381,7 @@ class AcpFailure extends Error {}
 export function initializeParams(hooks: AcpHooks, promptSuggestions = false) {
   const capabilities: UnstableClientCapabilities = {
     ...clientCapabilities,
+    ...(hooks.custom && { auth: { terminal: true } }),
     ...(promptSuggestions && {
       session: { ...clientCapabilities.session, promptSuggestions: {} },
     }),
@@ -502,6 +511,7 @@ class AcpSession implements AdapterSession {
         preAllowed: (call) =>
           !hooks.opening &&
           this.#modes.verified &&
+          !this.#modes.customMode &&
           this.#modes.mode !== "full-access" &&
           this.#tools.allows(call, this.#modes.mode),
       },
@@ -567,6 +577,14 @@ class AcpSession implements AdapterSession {
       );
       while (this.#switching || this.#restoring || this.#changing)
         await (this.#switching ?? this.#restoring ?? this.#changing);
+      const acp = this.#open.acp;
+      if (acp?.choices.length) {
+        const kept = await this.#applyOptions(acp.choices);
+        if (kept.length !== acp.choices.length) {
+          acp.choices = kept;
+          acp.report(this.#offered, kept);
+        }
+      }
     } finally {
       this.#preparing = false;
     }
@@ -641,18 +659,150 @@ class AcpSession implements AdapterSession {
     this.#requests.answer(key, answer);
   }
 
+  #offered: OfferedOptions = [];
+  #modeReport?: unknown;
+  #modeOption?: string;
+  #observeOptions(answer: unknown) {
+    if (!this.#open.acp || !isObject(answer)) return;
+    if (Array.isArray(answer.configOptions) || isObject(answer.modes)) {
+      const next = selections(answer, this.#open.clean);
+      if (Array.isArray(answer.configOptions)) {
+        const selector: unknown = answer.configOptions.find(
+          (row: unknown) => isObject(row) && row.category === "mode",
+        );
+        this.#modeOption = isObject(selector) ? readId(selector.id) : undefined;
+      }
+      if (!answer.modes) next.push(...this.#offered.filter((item) => item.id === legacyMode));
+      this.#offered = next;
+    }
+    if (typeof answer.currentModeId === "string") {
+      const mode = this.#offered.find((item) => item.id === (this.#modeOption ?? legacyMode));
+      if (mode) mode.currentValue = answer.currentModeId;
+    }
+    this.#open.acp.report(this.#offered);
+  }
+
+  #updateOptions(update: Fields) {
+    const mode = this.#modeOption ?? legacyMode;
+    this.#observeOptions(update);
+    if (update.sessionUpdate === "config_option_update") this.#models.observe(update);
+    const acp = this.#open.acp;
+    if (
+      !acp?.choices.length ||
+      !this.#prompted ||
+      this.#preparing ||
+      this.#switching ||
+      this.#changing ||
+      this.#restoring
+    )
+      return this.#modes.update(update);
+    const choices = acp.choices.flatMap((item) => {
+      const row = this.#offered.find((option) => option.id === item.id);
+      if (
+        !row ||
+        row.currentValue === item.value ||
+        !row.choices.some((choice) => choice.value === row.currentValue)
+      )
+        return [item];
+      const now = { id: item.id, value: row.currentValue };
+      // A mode that Permissions set is not the person's own choice of mode.
+      return this.#permissionChoice(now) ? [] : [now];
+    });
+    if (
+      choices.length === acp.choices.length &&
+      choices.every((item, i) => item === acp.choices[i])
+    )
+      return this.#modes.update(update);
+    this.#modes.choices = choices;
+    const restore = this.#modes.update(update);
+    if (!restore && this.#modes.verified) {
+      acp.choices = choices.filter(
+        (item) => item.id === mode || this.#offered.some((option) => option.id === item.id),
+      );
+      acp.report(this.#offered, acp.choices);
+    }
+    this.#modes.choices = acp.choices;
+    return restore;
+  }
+
+  /** Whether this choice names a mode that only Permissions may set. */
+  #permissionChoice(item: AcpSelection[number]) {
+    return item.id === (this.#modeOption ?? legacyMode) && this.#modes.ownsMode(item.value);
+  }
+
+  /** Applies the choices and returns the ones kept: a mode of Permissions is never applied. */
+  async #applyOptions(given: AcpSelection) {
+    const link = this.#link;
+    const sessionId = this.#sessionId;
+    if (!link || !sessionId || !this.#modes.verified)
+      throw new AcpFailure(acpTexts.modeUnavailable(this.#hooks.name));
+    const choices = given.filter((item) => !this.#permissionChoice(item));
+    this.#modes.choices = choices;
+    for (const item of choices) {
+      const invalid = invalidChoice(this.#offered, [item]);
+      if (invalid) throw new AcpFailure(invalid);
+      const row = this.#offered.find((option) => option.id === item.id)!;
+      if (row.currentValue === item.value) continue;
+      const failure = new AcpFailure("The agent refused the choice for " + row.name + ".");
+      const before = this.#models.selection;
+      try {
+        if (item.id === legacyMode) {
+          this.#modeReport = undefined;
+          const reply = await link.request(
+            "session/set_mode",
+            { sessionId, modeId: item.value },
+            9000,
+          );
+          if (!confirmedMode(reply, item.value, this.#modeReport)) throw failure;
+          const currentModeId = item.value;
+          this.#observeOptions({ currentModeId });
+          this.#modes.update({ sessionUpdate: "current_mode_update", currentModeId });
+        } else {
+          await link.request(
+            "session/set_config_option",
+            { sessionId, configId: item.id, value: item.value },
+            9000,
+            (answer) => {
+              if (!isObject(answer) || !Array.isArray(answer.configOptions)) return;
+              this.#observeOptions(answer);
+              this.#models.observe(answer);
+              this.#modes.update({ ...answer, sessionUpdate: "config_option_update" });
+            },
+          );
+        }
+        await link.settled();
+        if (
+          !this.#modes.verified ||
+          before?.model !== this.#models.selection?.model ||
+          before?.level !== this.#models.selection?.level
+        )
+          throw failure;
+      } catch {
+        throw failure;
+      }
+    }
+    for (const item of choices) {
+      const row = this.#offered.find((option) => option.id === item.id);
+      if (row?.currentValue !== item.value)
+        throw new AcpFailure("The agent did not confirm " + (row?.name ?? item.id) + ".");
+    }
+    return choices;
+  }
+
   async setModel(
     model: string | null,
     level: string | null,
-    _ultracode?: boolean,
+    _ultra?: boolean,
     _fast?: boolean,
     contextTier?: string,
+    choices?: AcpSelection,
   ): Promise<ModelSwitch> {
-    if (!this.#hooks.models)
+    if (!this.#hooks.models && !choices)
       return { outcome: "refused", text: acpTexts.modelSwitch(this.#hooks.name) };
     const failed = { outcome: "failed", text: acpTexts.modelRefused(this.#hooks.name) } as const;
     if (this.#changing) return failed;
     if (this.#phase.type === "idle") {
+      if (choices && this.#open.acp) this.#open.acp.choices = choices;
       this.#open = {
         ...this.#open,
         model,
@@ -675,7 +825,30 @@ class AcpSession implements AdapterSession {
         await this.#opening;
         await previous;
         await this.#restoring;
-        return this.#change(model, level, contextTier);
+        for (const item of choices ?? []) {
+          const row = this.#offered.find((option) => option.id === item.id);
+          if (!this.#permissionChoice(item) || row?.currentValue === item.value) continue;
+          const name = row?.choices.find((choice) => choice.value === item.value)?.name;
+          return {
+            outcome: "refused" as const,
+            text: `Choose ${name ?? item.value} in Permissions. It is not a separate mode.`,
+          };
+        }
+        const switched = this.#hooks.models
+          ? await this.#change(model, level, contextTier)
+          : { outcome: "switched" as const };
+        if (switched.outcome === "switched" && this.#open.acp) {
+          let kept;
+          try {
+            kept = await this.#applyOptions(choices ?? this.#open.acp.choices);
+          } catch (error) {
+            const text = error instanceof AcpFailure ? error.message : failed.text;
+            this.#fail(text);
+            return { outcome: "failed" as const, text };
+          }
+          if (choices) this.#open.acp.choices = kept;
+        }
+        return switched;
       })();
       return await Promise.race([this.#changing, timeout]);
     } catch {
@@ -701,13 +874,17 @@ class AcpSession implements AdapterSession {
       level,
       this.#link,
       this.#sessionId,
-      (answer) =>
-        (!this.#hooks.sessionModelDefaults ||
-          this.#hooks.custom ||
-          !!this.#hooks.opening ||
-          currentMode(answer) !== undefined) &&
-        !this.#modes.update({ ...answer, sessionUpdate: "config_option_update" }) &&
-        this.#modes.verified,
+      (answer) => {
+        this.#observeOptions(answer);
+        return (
+          (!this.#hooks.sessionModelDefaults ||
+            this.#hooks.custom ||
+            !!this.#hooks.opening ||
+            currentMode(answer) !== undefined) &&
+          !this.#modes.update({ ...answer, sessionUpdate: "config_option_update" }) &&
+          this.#modes.verified
+        );
+      },
       () => this.#fail(text),
       contextTier,
     );
@@ -772,9 +949,10 @@ class AcpSession implements AdapterSession {
     if (!link || !this.#sessionId || this.#ended())
       return { outcome: "failed", text: acpTexts.didNotStart(this.#hooks.name) };
     const prior = this.#hooks.sessionModelDefaults && this.#models.selection;
-    const result = await this.#modes.select(mode, link, this.#sessionId, limit, (answer) =>
-      this.#models.observe(answer),
-    );
+    const result = await this.#modes.select(mode, link, this.#sessionId, limit, (answer) => {
+      this.#observeOptions(answer);
+      this.#models.observe(answer);
+    });
     if (this.#ended()) return { outcome: "failed", text: acpTexts.didNotStart(this.#hooks.name) };
     if (
       prior &&
@@ -933,6 +1111,7 @@ class AcpSession implements AdapterSession {
       if (event) link.writeRaw(event);
     }
     const fresh = this.#open.reference === undefined;
+    this.#observeOptions(answer);
     this.#models.observe(answer, fresh, !fresh && this.#facts.resume);
     if (this.#open.modelDefaultsFile && this.#sessionId) {
       try {
@@ -1141,6 +1320,10 @@ class AcpSession implements AdapterSession {
         );
       }
       this.#sessionId = sessionId;
+      if (this.#earlyCommands) {
+        this.#update(this.#earlyCommands);
+        this.#earlyCommands = undefined;
+      }
       this.#mapping.setSession(sessionId);
       if (!this.#evidence && !this.#hooks.referenceOnPrompt)
         this.#open.report({ type: "reference", reference: sessionId });
@@ -1178,17 +1361,27 @@ class AcpSession implements AdapterSession {
     return answered.result;
   }
 
+  #earlyCommands?: unknown;
   #update(params: unknown) {
     if (this.#ended() || !isObject(params)) return;
     const { sessionId, update } = params;
+    if (
+      !this.#sessionId &&
+      this.#open.acp &&
+      isObject(update) &&
+      update.sessionUpdate === "available_commands_update"
+    ) {
+      this.#earlyCommands = params;
+      return;
+    }
     if (sessionId && sessionId === this.#sessionId && isObject(update)) {
       if (
         update.sessionUpdate === "current_mode_update" ||
         update.sessionUpdate === "config_option_update"
       ) {
-        if (update.sessionUpdate === "config_option_update") this.#models.observe(update);
+        if (update.sessionUpdate === "current_mode_update") this.#modeReport = update.currentModeId;
         if (
-          this.#modes.update(update) &&
+          this.#updateOptions(update) &&
           (this.#modes.selectingSettings || (this.#opened && !this.#restoring && !this.#changing))
         ) {
           const text = acpTexts.modeChanged(this.#hooks.name);

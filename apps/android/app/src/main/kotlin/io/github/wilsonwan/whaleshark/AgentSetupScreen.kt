@@ -158,6 +158,15 @@ internal fun AgentSetupScreen(
                     run != null -> RunDetails(machine, target, run, connection, agent, name)
                     target.starting -> Text("Starting…")
                     target.action == INSTALL -> Unit
+                    review?.acpMethod != null -> {
+                        if (connection != null) {
+                            val current = machine.agents.agent(connection, target.agent)
+                            if (current != null)
+                                Action("Try again", "setup-retry-acp") {
+                                    setups.signIn(connection, current, review.acpMethod)
+                                }
+                        }
+                    }
                     review != null &&
                         review.valid &&
                         review.guided &&
@@ -225,7 +234,7 @@ private fun RunDetails(
                 Text(
                     "Every device connected to $name sees the output, including anything the installer echoes back. Never enter a secret here."
                 )
-            SetupInput(setups, target, run.id, agent)
+            if (target.review?.acpMethod?.kind != "agent") SetupInput(setups, target, run.id, agent)
             Action(
                 if (setups.stopping(run.id)) "Stopping…" else "Stop" + LocalSetupComputer.current,
                 "setup-stop",
@@ -339,7 +348,7 @@ internal fun SetupInput(
         inputTransformation = keeping(::validSetupInput) { refused = it },
     )
     if (refused) Text(INVALID_ENTRY)
-    if (guided)
+    if (guided || target.review?.acpMethod != null)
         SwitchRow("Press Enter after it", "setup-with-enter", enter, side = 0.dp) { enter = it }
     Action(if (visible) "Hide" else "Show", "setup-show") { visible = !visible }
     Action(
@@ -355,7 +364,8 @@ internal fun SetupInput(
         setups.send(target, id, line, raw = !enter)
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (key in if (guided) SetupKey.entries else oldKeys) {
+        val allKeys = guided || target.review?.acpMethod != null
+        for (key in if (allKeys) SetupKey.entries else oldKeys) {
             Action(
                 key.wire.replaceFirstChar { it.uppercase() } + LocalSetupComputer.current,
                 "setup-${key.wire}",
@@ -413,6 +423,15 @@ private fun SetupResult(
         null -> Text("Refreshing agents…")
         is SessionResult.Success -> {
             val agent = machine.agents.agent(connection, run.agent) ?: return
+            val acpMethod = machine.setups.view?.review?.acpMethod
+            if (acpMethod != null && run.state != SetupState.SUCCEEDED)
+                Action(
+                    "Try again",
+                    "setup-again",
+                    enabled = machine.setups.canBegin(connection, agent, SIGN_IN),
+                ) {
+                    machine.setups.signIn(connection, agent, acpMethod)
+                }
             if (!guided) {
                 agent.version?.let { Text(it.oneLine()) }
                 agent.message?.let { Text(it.oneLine()) }

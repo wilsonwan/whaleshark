@@ -146,6 +146,8 @@ export async function isolatedAcp<T>(
   work:
     | ((session: TemporarySession) => Promise<T>)
     | {
+        cwd?: string;
+        stderr?: (text: string) => void;
         onUpdate?: (params: unknown) => void;
         initialized: (
           reply: unknown,
@@ -230,10 +232,11 @@ export async function isolatedAcp<T>(
       command: program.command,
       args: [...program.args, ...hooks.args, ...(title?.setup.args ?? [])],
       env,
-      folder,
+      folder: typeof work === "function" ? folder : (work.cwd ?? folder),
       sessionId: title ? "the ACP title" : "the ACP model listing",
       log: () => {},
       rawLog: () => {},
+      onStderr: typeof work === "function" ? undefined : work.stderr,
       clock,
       processes: title?.processes ?? {
         needsTree: true,
@@ -254,7 +257,7 @@ export async function isolatedAcp<T>(
     if (typeof work !== "function") {
       await link.settled();
       if (decision || signal.aborted) throw new Error(failed);
-      return await work.initialized(reply, ask, folder, facts);
+      return await work.initialized(reply, ask, work.cwd ?? folder, facts);
     }
     const deletion = (!title || hooks.titleDelete) && facts.sessionCapabilities.includes("delete");
     const forget = title && hooks.titleDelete ? undefined : hooks.forget;
@@ -352,7 +355,8 @@ export async function isolatedAcp<T>(
         throw new Error(failed);
     }
   } catch (error) {
-    if (error instanceof MethodError && error.code === errorCode.conflict) throw error;
+    if (error instanceof MethodError && (hooks.custom || error.code === errorCode.conflict))
+      throw error;
     throw new Error(failed);
   } finally {
     signal.removeEventListener("abort", end);

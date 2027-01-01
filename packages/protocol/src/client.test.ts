@@ -290,6 +290,7 @@ describe("client connection", () => {
           "computer-use",
           "computer-processes",
           "agent-updates",
+          "acp-offers",
           "custom-acp",
           "acp-downloads",
           "acp-details",

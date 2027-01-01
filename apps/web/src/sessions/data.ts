@@ -497,6 +497,7 @@ export interface StartRequest {
   contextTier?: string;
   copilotAgent?: string;
   secrets?: { name: string; value: string }[];
+  acpOptions?: import("@whaleshark/protocol").AcpSelection;
   ultracode?: boolean;
   fast?: boolean;
   worktree?: { base: Base; branch?: string };
@@ -817,6 +818,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     ultracode?: boolean,
     fast?: boolean,
     contextTier?: string | null,
+    acpOptions?: import("@whaleshark/protocol").AcpSelection,
   ) => Promise<Outcome<void>>;
   /** Starts a turn that compacts the session's conversation. Resolves once it has started. */
   compact: (session: string) => Promise<Outcome<void>>;
@@ -1036,6 +1038,9 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     Neither changes the source's sessions itself: the new session
     reaches the UI through a change, as every change does.
   */
+  acpOffers: (
+    ...args: [...T, params: Params<"agents.acpOffers">]
+  ) => Promise<Outcome<Result<"agents.acpOffers">>>;
   changeAcp: (...args: [...T, AcpChange]) => Promise<Outcome<AcpResult>>;
   listAgents: (...args: [...T, fresh?: boolean]) => Promise<Outcome<readonly Agent[]>>;
   startComparison: (request: ComparisonRequest) => Promise<Outcome<ComparisonResult>>;

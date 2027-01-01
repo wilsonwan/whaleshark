@@ -1,4 +1,6 @@
 import { checkedTier, discoverCopilot } from "./copilot-agents.ts";
+import { acpOptionsSchema, type AcpSelection } from "@whaleshark/protocol";
+import type { Options as AcpOptions } from "./acp-offers.ts";
 import type { ProgramTree } from "./program-tree.ts";
 import { activeSideChat } from "./side-chats/store.ts";
 import { z } from "zod";
@@ -929,6 +931,24 @@ export class Sessions implements ToolSessions {
     return cut ? clean.slice(0, clean.length - secrets.heldTail(clean)) : clean;
   }
 
+  #reported = new Map<string, { agent: string; options: AcpOptions }>();
+  acpState(session: string, agent: string) {
+    const row = this.#options.db
+      .prepare("SELECT choices FROM session_acp_choices WHERE session=? AND agent=?")
+      .get(session, agent);
+    const choices = row ? acpOptionsSchema.parse(JSON.parse(String(row.choices))) : [];
+    const live = this.#reported.get(session);
+    return {
+      choices,
+      options: live?.agent === agent ? live.options : undefined,
+      commands: this.#commands.get(session),
+    };
+  }
+  #saveAcp(session: string, agent: string, choices: AcpSelection) {
+    this.#options.db
+      .prepare("INSERT OR REPLACE INTO session_acp_choices(session,agent,choices) VALUES (?,?,?)")
+      .run(session, agent, JSON.stringify(choices));
+  }
   scheduleTarget(id: string) {
     const record = this.#store.session(id);
     if (!record) throw new MethodError(errorCode.notFound, "No such session");
@@ -968,6 +988,9 @@ export class Sessions implements ToolSessions {
   constructor(options: SessionsOptions) {
     this.#options = options;
     this.#store = new SessionStore(options.db);
+    options.db.exec(
+      "CREATE TABLE IF NOT EXISTS session_acp_choices(session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, agent TEXT NOT NULL, choices TEXT NOT NULL, PRIMARY KEY(session,agent)) STRICT",
+    );
     this.#points = new PointStore(options.db);
     this.#cutOff = new CutOffStore(options.db);
     this.#starterTurns = new StarterTurns(options.db);
@@ -1397,6 +1420,7 @@ export class Sessions implements ToolSessions {
         this.#store.updateSession(record);
       }
       if (params.from) this.#store.setForgeItem(record.id, params.from, now);
+      if (params.acpOptions) this.#saveAcp(record.id, record.agent, params.acpOptions);
       schedule?.created(record.id);
       if (worktree !== undefined) this.#store.attachWorktree(record.id, worktree.id);
       linkOf(params)?.created(record.id);
@@ -1810,7 +1834,7 @@ export class Sessions implements ToolSessions {
       live.record.model !== null &&
       params.model === null &&
       params.thinkingLevel === null;
-    if (!reset) this.#checkModels(adapter);
+    if (!reset && !(params.acpOptions && params.model === null)) this.#checkModels(adapter);
     if (params.ultracode !== undefined && adapter.id !== "claudecode")
       throw new MethodError(errorCode.invalidParams, "Ultracode requires Claude Code");
     if (
@@ -1848,8 +1872,9 @@ export class Sessions implements ToolSessions {
             ? "another model"
             : `${model ?? "default"} at ${thinkingLevel ?? "default"}`,
           target: source ? "another model" : modelTarget(model, thinkingLevel),
-          run: (opened) => opened.setModel(model, thinkingLevel, ultracode, fast, contextTier),
-          store: () =>
+          run: (opened) =>
+            opened.setModel(model, thinkingLevel, ultracode, fast, contextTier, params.acpOptions),
+          store: () => {
             this.#storeModel(
               live,
               model,
@@ -1859,7 +1884,10 @@ export class Sessions implements ToolSessions {
               storedFast,
               offered,
               contextTier,
-            ),
+            );
+            if (params.acpOptions) this.#saveAcp(params.session, adapter.id, params.acpOptions);
+            if (!live.adapter) this.#reported.delete(params.session);
+          },
           refused: (text) => new MethodError(errorCode.modelUnavailable, text),
         },
         params,
@@ -4111,6 +4139,8 @@ export class Sessions implements ToolSessions {
   ): void {
     for (const live of this.#sessions.values()) {
       if (!matches(live.record, live.adapter)) continue;
+      if (this.#reported.delete(live.record.id))
+        this.#commands.clearWhere((id) => id === live.record.id);
       if (live.adapter === undefined && live.opening === undefined) continue;
       void this.#reopen(live, reason);
     }
@@ -6662,6 +6692,19 @@ export class Sessions implements ToolSessions {
                   !live.record.reference) && { fast: true }),
               model: live.record.model,
               thinkingLevel: live.record.thinkingLevel,
+              ...(adapter.id.startsWith("acp") && {
+                acp: {
+                  choices: this.acpState(id, adapter.id).choices,
+                  report: (options: AcpOptions, choices?: AcpSelection) => {
+                    if (this.#closed || generation !== live.generation) return;
+                    if (choices) this.#saveAcp(id, adapter.id, choices);
+                    this.#reported.delete(id);
+                    if (this.#reported.size >= 500)
+                      this.#reported.delete(this.#reported.keys().next().value!);
+                    this.#reported.set(id, { agent: adapter.id, options });
+                  },
+                },
+              }),
               ...(live.record.ultracode && { ultracode: true }),
               ...(this.#suggestsIn(live) && { promptSuggestions: true }),
               trusted:

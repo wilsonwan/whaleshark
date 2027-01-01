@@ -103,7 +103,7 @@ internal fun AgentSheet(
             }
             else -> return
         }
-        close()
+        if (choices.acp == null) close()
     }
     fun back() {
         state.page = if (page == SheetPage.SWITCH) state.askedOn else SheetPage.MODEL
@@ -149,6 +149,10 @@ internal fun AgentSheet(
                     SheetPage.MODEL -> {
                         SheetHeader(title, LineIcons.x, "Close", "close-sheet", close)
                         BusyLine(busy)
+                        if (choices.acp != null)
+                            Action("Agent options", "acp-options") {
+                                state.page = SheetPage.OPTIONS
+                            }
                         ModelPage(
                             choices,
                             running,
@@ -183,6 +187,16 @@ internal fun AgentSheet(
                             { pick(it) },
                             close,
                         )
+                    }
+                    SheetPage.OPTIONS -> {
+                        SheetHeader(
+                            "Agent options",
+                            LineIcons.arrowLeft,
+                            "Back",
+                            "acp-options-back",
+                            { back() },
+                        )
+                        choices.acp?.let { AcpOptionPage(it, choices) }
                     }
                     SheetPage.PERMISSIONS -> {
                         SheetHeader(

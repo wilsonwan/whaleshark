@@ -3,6 +3,7 @@ import {
   maxAgentTextLength,
   permissionModes,
   type PermissionMode,
+  type AcpSelection,
   type OfferedMode,
 } from "@whaleshark/protocol";
 import type { ModeSwitch } from "./adapter.ts";
@@ -10,6 +11,7 @@ import type { TextCleaner } from "./clean-text.ts";
 import { chooseMode, readId, type ModeTarget } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import type { AcpLink } from "./acp-stream.ts";
+import { legacyMode } from "./acp-offers.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { isObject, type Fields } from "./acp-updates.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -141,6 +143,7 @@ export class AcpModes {
   #selection?: Selection;
   #openingMode: string | null | undefined;
   #verified = false;
+  choices: AcpSelection = [];
 
   constructor(
     hooks: AcpHooks,
@@ -165,8 +168,24 @@ export class AcpModes {
   get verified() {
     return this.#verified;
   }
+  get customMode() {
+    if (!this.#hooks.custom) return;
+    const target = this.#targets.get(this.#target(this.#mode) ?? "");
+    const selector = target?.type === "config" ? target.configId : legacyMode;
+    if (!target) return;
+    const value = this.choices.find((item) => item.id === selector)?.value;
+    return permissionModes.some((mode) => mode === value) ? undefined : value;
+  }
+  /** Whether a value of the mode selector belongs to Permissions, which alone may set it. */
+  ownsMode(value: string) {
+    return (
+      permissionModes.some((mode) => mode === value) ||
+      offeredModes(this.#hooks).some(({ mode }) => this.#target(mode) === value)
+    );
+  }
   canAdvance(child: boolean) {
     return (
+      !this.customMode &&
       (!child || !this.#requiresPolicy(this.#mode)) &&
       this.#mode === "full-access" &&
       (!this.#hooks.modes ||
@@ -329,9 +348,8 @@ export class AcpModes {
       return false;
     }
     if (
-      id === this.#target(this.#mode) &&
-      id &&
-      this.#targets.has(id) &&
+      ((id === this.#target(this.#mode) && id && this.#targets.has(id)) ||
+        (id && this.#verified && id === this.customMode)) &&
       !this.#blocked.has(this.#mode)
     )
       return false;

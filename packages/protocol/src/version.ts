@@ -131,6 +131,7 @@ export const worktreeSetupWaitFeature = "worktree-setup-wait";
 export const agentUpdatesFeature = "agent-updates";
 export const acpDetailsFeature = "acp-details";
 export const acpDownloadsFeature = "acp-downloads";
+export const acpOffersFeature = "acp-offers";
 export const customAcpFeature = "custom-acp";
 export const acpUpdateTargetFeature = "acp-update-target";
 export const cancelUploadFeature = "cancel-upload";
@@ -411,6 +412,7 @@ export const supportedFeatures: readonly string[] = [
   computerUseFeature,
   computerProcessesFeature,
   agentUpdatesFeature,
+  acpOffersFeature,
   customAcpFeature,
   acpDownloadsFeature,
   acpDetailsFeature,
@@ -677,6 +679,7 @@ export const androidAppName = "whaleshark-android";
  * with `browser.open` and release control of it with `browser.release`.
  */
 export const serverFeatures: readonly string[] = [
+  acpOffersFeature,
   customAcpFeature,
   acpDownloadsFeature,
   acpDetailsFeature,

@@ -2303,6 +2303,33 @@ describe("the queue, models, compaction and the session's new fields", () => {
     expect(await result).toEqual({ ok: false, failure: { code: "agent_unavailable", message } });
   });
 
+  test("a connection without ACP offers cannot silently drop a selected mode", async () => {
+    const { source, fake } = await liveSource();
+    const options = [{ id: "mode", value: "plan" }];
+    expect(
+      await source.setModel("s1", null, null, undefined, undefined, undefined, options),
+    ).toMatchObject({
+      ok: false,
+      failure: { code: "unsupported" },
+    });
+    expect(fake.requests.some((item) => item.method === "sessions.setModel")).toBe(false);
+    const current = await liveSource({ state: connectedState(1, "1", ["acp-offers"]) });
+    const pending = current.source.setModel(
+      "s1",
+      null,
+      null,
+      undefined,
+      undefined,
+      undefined,
+      options,
+    );
+    expect(
+      current.fake.requests.find((item) => item.method === "sessions.setModel")?.params,
+    ).toMatchObject({ acpOptions: options });
+    reply(current.fake);
+    expect(await pending).toMatchObject({ ok: true });
+  });
+
   test("set model sends both values, null for a default, with the slow-call timeout", async () => {
     const chosen = await call((source) => source.setModel("s1", "fake-large", "high"));
     expect(chosen.fake.requests[0]).toMatchObject({

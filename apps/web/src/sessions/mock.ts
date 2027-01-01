@@ -2702,6 +2702,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ),
     ...mockSetup(agents),
     forgeSignIn: () => options.forgeSignIn ?? null,
+    acpOffers: async () => failed("Connect to a computer to inspect options."),
     changeAcp: async () => failed("Connect to a computer to add an agent."),
     listAgents: () => Promise.resolve(ok(listedAgents())),
     startComparison: async () => failed("Connect to a computer to compare models."),

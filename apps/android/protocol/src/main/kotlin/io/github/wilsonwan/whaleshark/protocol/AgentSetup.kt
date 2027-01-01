@@ -403,13 +403,23 @@ fun setupProviders(agent: String) =
 
 fun setupRuns() = SessionCall(SessionMethods.setupRuns, buildJsonObject {})
 
-fun setupStart(agent: String, action: SetupAction, provider: String?, apiKey: Boolean = false) =
+fun setupStart(
+    agent: String,
+    action: SetupAction,
+    provider: String?,
+    apiKey: Boolean = false,
+    acpMethod: String? = null,
+) =
     SessionCall(
         SessionMethods.setupStart,
         buildJsonObject {
             require(agent.length in 1..Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
             put("agent", agent)
             put("action", action.wire)
+            if (acpMethod != null) {
+                require(action == SetupAction.SIGN_IN && provider == null && !apiKey)
+                put("acpMethod", acpMethod)
+            }
             if (apiKey) {
                 require(provider != null && action == SetupAction.SIGN_IN)
                 put("apiKey", true)

@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.connection.Upload
+import io.github.wilsonwan.whaleshark.protocol.ACP_OFFERS
 import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
 import io.github.wilsonwan.whaleshark.protocol.Answer
 import io.github.wilsonwan.whaleshark.protocol.AppOperation
@@ -723,6 +724,7 @@ class SessionActions(
         from: StartedFrom? = null,
         key: String? = null,
         secrets: List<MessageSecret> = emptyList(),
+        acpOptions: Map<String, String> = emptyMap(),
         onCreated: (String) -> Unit = {},
         projectCurrent: (String) -> Boolean = { true },
         eligible: () -> Boolean = { true },
@@ -737,7 +739,7 @@ class SessionActions(
             try {
                 if (connection == null || connection !== client.online)
                     return@withContext StartResult.Refused(client.disconnected())
-                if (!eligible())
+                if (!eligible() || (acpOptions.isNotEmpty() && ACP_OFFERS !in connection.features))
                     return@withContext StartResult.Refused(
                         Failure("Check the session choices and try again.")
                     )
@@ -756,6 +758,7 @@ class SessionActions(
                                 from,
                                 contextTier.takeIf { COPILOT_OPTIONS in connection.features },
                                 copilotAgent.takeIf { COPILOT_OPTIONS in connection.features },
+                                acpOptions,
                             ),
                             writeOn = connection,
                         )

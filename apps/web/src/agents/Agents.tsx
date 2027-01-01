@@ -201,7 +201,7 @@ function AgentList({
           />
           <InstallNote agent={shown} setups={setups} />
           <LookRows key={`look ${shown.id}`} agent={shown} agents={agents} targets={targets} />
-          <CustomActions agent={shown} />
+          <CustomActions agent={shown} setups={setups} select={select} />
           {here && <RemoveAgent copy={{ ...here, agent: shown }} />}
           <AgentDetail key={shown.id} agent={shown} preferences={preferences} />
         </div>

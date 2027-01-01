@@ -164,6 +164,54 @@ class ModelSheetTest : ConversationFixture() {
         Offset(width * (index + 0.5f) / of, centerY)
 
     @Test
+    fun profileIsChosenSeparatelyFromModelAndThinking() = runTest {
+        val fake =
+            open(0) {
+                features += listOf("custom-acp", "acp-offers")
+                agents =
+                    catalogue(
+                        capable("acpink", "models").changed {
+                            putJsonObject("acp") { putJsonArray("auth") {} }
+                        }
+                    )
+                models["acpink"] = listing(model("a", "high", default = true))
+                answers("agents.acpOffers") {
+                    Json.parseToJsonElement(
+                            """{"auth":[],"known":false,"commands":[],"options":[{"id":"profile","name":"Profile","currentValue":"one","choices":[{"value":"one","name":"Reader"},{"value":"two","name":"Poet","group":"Roles"}]}]}"""
+                        )
+                        .jsonObject
+                }
+                change(conversation("acpink"))
+                drop()
+                connect()
+            }
+        settle()
+        tap("message")
+        tap("model")
+        settle()
+        tap("acp-options")
+        settle()
+        tap("acp-profile-two")
+        settle()
+        assertEquals(
+            setModel("s", "a", "high", acpOptions = mapOf("profile" to "two")).params,
+            fake.sent().single(),
+        )
+        tag("acp-options-back").assertExists()
+        fake.answers("agents.acpOffers") {
+            Json.parseToJsonElement("""{"auth":[],"known":true,"commands":[],"options":[]}""")
+                .jsonObject
+        }
+        tap("acp-options-back")
+        settle()
+        tap("acp-options")
+        settle()
+        tap("acp-forget")
+        settle()
+        assertEquals(JsonArray(emptyList()), fake.sent().last()["acpOptions"])
+    }
+
+    @Test
     fun aTapOnAStopChoosesThatLevel() = runTest {
         val fake = levels("low", "medium", "high", "max")
         slider.assert(state("Think high")).performTouchInput { click(stop(0, 4)) }

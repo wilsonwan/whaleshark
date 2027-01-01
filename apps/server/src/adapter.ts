@@ -249,6 +249,13 @@ export async function prepareCopy(
 
 export interface AdapterOpenOptions {
   offerFolder?: OfferFolder;
+  acp?: {
+    choices: import("@whaleshark/protocol").AcpSelection;
+    report: (
+      options: import("./acp-offers.ts").Options,
+      choices?: import("@whaleshark/protocol").AcpSelection,
+    ) => void;
+  };
   knownSkills?: ReadonlySet<string>;
   openingSignal?: AbortSignal;
   modelDefaultsFile?: string;
@@ -474,6 +481,7 @@ export interface AdapterSession {
     ultracode?: boolean,
     fast?: boolean,
     contextTier?: string,
+    acpOptions?: import("@whaleshark/protocol").AcpSelection,
   ): Promise<ModelSwitch>;
   /**
    * Ends the agent's process and frees what the session holds. It can be called at any time and

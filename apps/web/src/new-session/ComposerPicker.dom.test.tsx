@@ -967,3 +967,118 @@ test("the larger equal-price window shown for the default model reaches the star
   await user.click(screen.getByRole("button", { name: "Send" }));
   expect(start.mock.lastCall?.[0]).toMatchObject({ model: "opus", contextTier: "big" });
 });
+
+test("Ctrl and a visible row number select a model and leave added-agent choices open", async () => {
+  const model = {
+    id: "day",
+    name: "Same beginning, different ending Day",
+    description: null,
+    isDefault: true,
+    levels: [],
+  };
+  const source = createMockSource(
+    { projects: [project("p1", "alpha")], sessions: [] },
+    {
+      agents: [
+        {
+          id: "acpink",
+          modes: [],
+          name: "Ink",
+          state: "ready",
+          version: null,
+          message: null,
+          capabilities: { ...noCapabilities, models: true },
+          acp: { auth: [] },
+        },
+      ],
+      models: {
+        acpink: [
+          model,
+          {
+            ...model,
+            id: "night",
+            name: "Same beginning, different ending Night",
+            isDefault: false,
+          },
+        ],
+      },
+    },
+  );
+  vi.spyOn(source, "acpOffers").mockImplementation(async ({ model }) =>
+    ok({
+      known: true,
+      commands: [],
+      auth: [],
+      options: [
+        ...(model === "night"
+          ? []
+          : [
+              {
+                id: "ink",
+                name: "Ink",
+                currentValue: "blue",
+                choices: [
+                  { value: "blue", name: "Blue" },
+                  { value: "green", name: "Green" },
+                ],
+              },
+            ]),
+        {
+          id: "profile",
+          name: "Profile",
+          currentValue: "day",
+          choices: [
+            { value: "day", name: "Reader" },
+            { value: "night", name: "Writer" },
+          ],
+        },
+      ],
+    }),
+  );
+  const start = vi.spyOn(source, "startSession");
+  const { user } = renderApp({ source });
+  await user.click(await screen.findByRole("button", { name: /Agent and model/ }));
+  const writer = await screen.findByRole("button", { name: "Writer" });
+  await user.click(writer);
+  await user.click(screen.getByRole("button", { name: "Green" }));
+  expect(writer.getAttribute("aria-pressed")).toBe("true");
+  await user.keyboard("{Control>}2{/Control}");
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: /^Same .*Night/ }).getAttribute("aria-pressed")).toBe(
+      "true",
+    ),
+  );
+  expect(screen.getByRole("button", { name: "Writer" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByRole("button", { name: "Green" })).toBeNull();
+  await user.keyboard("{Escape}");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  expect(start).toHaveBeenCalledWith(
+    expect.objectContaining({ model: "night", acpOptions: [{ id: "profile", value: "night" }] }),
+  );
+});
+
+test("when the last option disappears the session can forget unavailable choices", async () => {
+  const source = createMockSource(
+    {
+      projects: [project("p1")],
+      sessions: [
+        session("a", { state: "done", agent: "acpink", model: null, thinkingLevel: null }),
+      ],
+    },
+    {
+      agents: [
+        { ...claude, id: "acpink", name: "Ink", capabilities: noCapabilities, acp: { auth: [] } },
+      ],
+    },
+  );
+  vi.spyOn(source, "acpOffers").mockResolvedValue(
+    ok({ options: [], commands: [], known: true, auth: [] }),
+  );
+  const change = vi.spyOn(source, "setModel").mockResolvedValue(ok(undefined));
+  const { user } = renderApp({ source });
+  act(() => showView({ kind: "session", id: "a" }));
+  await user.click(await screen.findByRole("button", { name: /Agent and model/ }));
+  await user.click(await screen.findByRole("button", { name: "Forget unavailable choices" }));
+  expect(change).toHaveBeenCalledWith("a", null, null, undefined, undefined, []);
+});

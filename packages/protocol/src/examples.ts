@@ -10092,6 +10092,10 @@ export const methodExamples: Record<
     ],
     result: [{}],
   },
+  "agents.acpOffers": {
+    params: [{ agent: "pebble" }],
+    result: [{ options: [], auth: [], known: false, commands: [] }],
+  },
   "agents.acp": { params: [{ action: "registry" }], result: [{ entries: [], cached: false }] },
   "agents.setSecret": {
     params: [

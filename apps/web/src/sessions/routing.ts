@@ -534,6 +534,18 @@ export function routed(
         return Promise.resolve(staleReset);
       return call(machine, (source) => source.spendReset(params));
     },
+    acpOffers: (machine, params) => {
+      const { target } = params;
+      if (target?.session)
+        return entity(target.session, (s, session) =>
+          s.acpOffers({ ...params, target: { session } }),
+        );
+      if (target?.project)
+        return entity(target.project, (s, project) =>
+          s.acpOffers({ ...params, target: { project } }),
+        );
+      return call(machine, (s) => s.acpOffers(params));
+    },
     changeAcp: (machine, change) => call(machine, (s) => s.changeAcp(change)),
     listAgents: (machine, fresh) => call(machine, (s) => s.listAgents(fresh)),
     listModels: (machine, ...args) => call(machine, (s) => s.listModels(...args)),
@@ -684,6 +696,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     customLimits: (params) => source.customLimits(machine, params),
     usageLimits: (params) => source.usageLimits(machine, params),
     spendReset: (params) => source.spendReset(machine, params),
+    acpOffers: (params) => source.acpOffers(machine, params),
     changeAcp: (change) => source.changeAcp(machine, change),
     listAgents: (fresh) => source.listAgents(machine, fresh),
     listModels: (...args) => source.listModels(machine, ...args),

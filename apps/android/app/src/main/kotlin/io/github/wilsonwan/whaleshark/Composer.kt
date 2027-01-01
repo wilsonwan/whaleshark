@@ -467,6 +467,10 @@ internal fun ComposerState.agentChoices(
         agents = machine.agents.cached,
         customTarget = FileTarget.Session(id),
         customId = session.copilotAgent,
+        acp =
+            acpControlsFor(machine, agent, connection, FileTarget.Session(id)) { options ->
+                if (connection != null) changeModel(connection, session, session.choice, options)
+            },
         removedName = machine.agents.removedName(session.agent),
         preferences = machine.agentPreferences.current,
         stars = machine.stars.on(connection),

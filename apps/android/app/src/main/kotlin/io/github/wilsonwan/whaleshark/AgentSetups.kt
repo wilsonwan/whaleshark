@@ -21,7 +21,12 @@ internal fun Agent.offers(action: SetupAction): Boolean =
 internal val Agent.unattended
     get() = setup?.install?.unattended == true
 
-internal class SetupReview(val connection: Connected, val agent: Agent, val action: SetupAction) {
+internal class SetupReview(
+    val connection: Connected,
+    val agent: Agent,
+    val action: SetupAction,
+    val acpMethod: AcpMethod? = null,
+) {
     val provider = action == SIGN_IN && agent.setup?.signIn?.provider == true
     val signIn = agent.setup?.signIn?.takeIf { action == SIGN_IN }
 
@@ -39,7 +44,7 @@ internal class SetupReview(val connection: Connected, val agent: Agent, val acti
 
     fun accepts(value: String) =
         (if (provider) validProvider(value) else value.isEmpty()) &&
-            command(value)?.let(::validSetupCommand) == true
+            (acpMethod != null || command(value)?.let(::validSetupCommand) == true)
 
     var valid by mutableStateOf(true)
 
@@ -497,6 +502,19 @@ internal class AgentSetups(private val machine: MachineSessions) {
         if (review.guided && !review.provider) start(opened, "") { true }
     }
 
+    fun signIn(source: Connected, agent: Agent, method: AcpMethod) {
+        if (
+            ACP_OFFERS !in source.features ||
+                source !== connection ||
+                !canBegin(source, agent, SIGN_IN)
+        )
+            return
+        leave()
+        val opened = SetupView(agent.id, SIGN_IN, SetupReview(source, agent, SIGN_IN, method))
+        view = opened
+        start(opened, "") { true }
+    }
+
     fun readProviders(review: SetupReview) {
         review.providers = null
         machine.scope.launch {
@@ -602,6 +620,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
                         target.action,
                         provider.takeIf { review.provider },
                         apiKey,
+                        review.acpMethod?.id,
                     ),
                     ::eligible,
                 )

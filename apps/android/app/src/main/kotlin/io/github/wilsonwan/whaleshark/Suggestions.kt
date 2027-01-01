@@ -10,7 +10,12 @@ import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.FoundFiles
 import io.github.wilsonwan.whaleshark.saved.SavedPrompt
 
-internal data class SuggestionTarget(val files: FileTarget, val agent: String?, val epoch: String)
+internal data class SuggestionTarget(
+    val files: FileTarget?,
+    val agent: String?,
+    val epoch: String,
+    val model: String? = null,
+)
 
 internal enum class SuggestionKind {
     SKILL,

@@ -1,4 +1,5 @@
 import { folderApprovalMethods } from "./folder-approvals.ts";
+import { acpAuthentication, acpOptionsSchema } from "./custom-acp.ts";
 import { customAcpMethods } from "./custom-acp.ts";
 import { webhookMethods } from "./webhooks.ts";
 import { sessionMoveMethods } from "./session-move-methods.ts";
@@ -25,7 +26,7 @@ import { forgeMethods } from "./forge.ts";
 import { favoritesMethods } from "./favorites.ts";
 import { readAloudEvents, readAloudMethods } from "./read-aloud.ts";
 import { speechRecommendationMethods } from "./speech-recommendation.ts";
-import { mcpMethods } from "./mcp.ts";
+import { envNameSchema, mcpMethods } from "./mcp.ts";
 import { agentVariableMethods } from "./agent-variables.ts";
 import { accessEvents, accessMethods } from "./access.ts";
 import { computersEvents, computersMethods } from "./computers.ts";
@@ -44,7 +45,7 @@ import { sideChatEvents, sideChatMethods } from "./side-chats.ts";
 import { serverActivityMethods } from "./server-activity.ts";
 import { missionMethods } from "./missions.ts";
 import { scheduleMethods } from "./schedules.ts";
-import { agentIdSchema, entityIdSchema } from "./directory.ts";
+import { agentIdSchema, entityIdSchema, modelIdSchema } from "./directory.ts";
 import { realPathSchema } from "./paths.ts";
 import { z } from "zod";
 import {
@@ -143,12 +144,12 @@ import {
   gitCreateBranchParamsSchema,
   gitStartBranchParamsSchema,
   gitStartBranchResultSchema,
+  gitTargetSchema,
   gitTargetParamsSchema,
   gitStopParamsSchema,
   gitWriteMessageParamsSchema,
   gitWriteMessageResultSchema,
   gitWriteResultSchema,
-  gitTargetSchema,
 } from "./git.ts";
 import {
   pagesListParamsSchema,
@@ -334,6 +335,35 @@ export const methods = {
   ...agentVariableMethods,
   ...folderApprovalMethods,
   ...customAcpMethods,
+  "agents.acpOffers": {
+    params: z.strictObject({
+      agent: agentIdSchema,
+      target: gitTargetSchema.optional(),
+      model: modelIdSchema.nullable().optional(),
+    }),
+    result: sessionsCommandsResultSchema.extend({
+      options: z.array(
+        acpAuthentication.extend({
+          description: z.string().optional(),
+          currentValue: acpOptionsSchema.element.shape.value,
+          choices: z.array(
+            z.object({
+              value: acpOptionsSchema.element.shape.value,
+              name: z.string(),
+              description: z.string().optional(),
+              group: z.string().optional(),
+            }),
+          ),
+        }),
+      ),
+      auth: z.array(
+        acpAuthentication.extend({
+          kind: z.enum(["agent", "terminal", "environment"]),
+          variables: z.array(envNameSchema).optional(),
+        }),
+      ),
+    }),
+  },
   ...projectVariableMethods,
   ...projectRemovalMethods,
   ...favoritesMethods,

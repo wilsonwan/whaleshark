@@ -23,7 +23,19 @@ import { z } from "zod";
 import { chooseMode, readSessionId } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { inspectLevels, isolatedAcp } from "./acp-listing.ts";
-import { advertised } from "./acp-opening.ts";
+import {
+  confirmedMode,
+  invalidChoice,
+  legacyMode,
+  methodsOffered,
+  combinedChoices,
+  mergedChoices,
+  type ChoiceCheck,
+  selections,
+  type Offers,
+} from "./acp-offers.ts";
+import { SessionCommands } from "./agent-commands.ts";
+import { acpCommands } from "./acp-input.ts";
 import { modelOptions } from "./acp-models.ts";
 import type { Call } from "./methods.ts";
 import type { Transfers } from "./connection.ts";
@@ -55,7 +67,14 @@ const definition = acpCommand.extend({
   modes: z.partialRecord(z.enum(permissionModes), z.string()).default({ auto: "initial" }),
 });
 const resume = Symbol("resume");
-type Definition = z.output<typeof definition> & { [resume]?: boolean };
+const discovery = Symbol("discovery");
+const rebuild = Symbol("rebuild");
+type Discovery = { defaults: Offers; unknown: boolean; targets: Map<string, Promise<Offers>> };
+type Definition = z.output<typeof definition> & {
+  [resume]?: boolean;
+  [discovery]?: Discovery;
+  [rebuild]?: () => void;
+};
 function refuse(text: string): never {
   throw new MethodError(errorCode.invalidParams, text);
 }
@@ -75,6 +94,7 @@ function hooks(row: Definition): AcpHooks {
   const initial = row.models.find((model) => model.default);
   return {
     custom: true,
+    commands: true,
     id: row.id,
     name: row.name,
     program: { file: row.command },
@@ -115,6 +135,9 @@ function adapter(row: Definition, save: (row: Definition, copy: Definition) => v
       locate: (env) => program(row, env),
     });
   let base = create();
+  row[rebuild] = () => {
+    base = create();
+  };
   return {
     ...base,
     get canResumeInAnotherFolder() {
@@ -152,7 +175,14 @@ function adapter(row: Definition, save: (row: Definition, copy: Definition) => v
           version: row.version ?? null,
           message: "Sign in to start a session.",
         };
-      return { state: "ready", version: row.version ?? null };
+      return {
+        state: "ready",
+        version: row.version ?? null,
+        ...((row[discovery]?.unknown ?? !!row.auth.length) && {
+          signInUnknown: true as const,
+          message: "The agent could not confirm whether you are signed in. You can still sign in.",
+        }),
+      };
     },
     async listModels(options, refresh) {
       if (refresh) {
@@ -160,7 +190,7 @@ function adapter(row: Definition, save: (row: Definition, copy: Definition) => v
         await inspect(copy, options);
         options.signal.throwIfAborted();
         save(row, copy);
-        base = create();
+
         if (copy.signedOut) refuse("Sign in to refresh models.");
       }
       return row.models;
@@ -174,10 +204,23 @@ async function inspect(
   row: Definition,
   options: CheckOptions,
   authMethod?: string | typeof resume,
+  request?: {
+    cwd?: string;
+    model?: string | null;
+    output?: (text: string) => void;
+    validate?: ChoiceCheck;
+    resolve?: (methods: ReturnType<typeof methodsOffered>) => void;
+  },
 ) {
   const run = { ...options, env: { ...row.defaults, ...options.env } };
   const file = program(row, run.env);
   const config = hooks(row);
+  const offers: Offers = { commands: [], known: false, auth: [], options: [] };
+  const commands = new SessionCommands(() => false);
+  let unknown = false;
+  let session: string | undefined;
+  let latest: unknown;
+  let reportedMode: unknown;
   try {
     await isolatedAcp(
       config,
@@ -187,28 +230,69 @@ async function inspect(
       initializeParams(config),
       (reply) => validateInitialize(config, reply),
       {
+        cwd: request?.cwd,
+        stderr: (line) => {
+          if (request?.output && line.includes("https://"))
+            request.output(run.clean.line(line) + "\n");
+        },
+        onUpdate(params) {
+          if (!isObject(params) || !isObject(params.update) || typeof params.sessionId !== "string")
+            return;
+          const update = params.update;
+          if (update.sessionUpdate === "available_commands_update") {
+            const list = acpCommands(config, update.availableCommands, () => {});
+            if (list)
+              commands.report(
+                params.sessionId,
+                list,
+                () => {},
+                (text) => run.clean.whole(text),
+              );
+          }
+          if (update.sessionUpdate === "current_mode_update" && params.sessionId === session)
+            reportedMode = update.currentModeId;
+          if (update.sessionUpdate === "config_option_update" && params.sessionId === session)
+            latest = update;
+          if (
+            request?.output &&
+            isObject(update.content) &&
+            typeof update.content.text === "string"
+          )
+            request.output(run.clean.whole(update.content.text) + "\n");
+        },
         initialized: async (reply, ask, folder, facts) => {
           row[resume] = facts.load || facts.resume;
           if (authMethod === resume) return;
           row.images = facts.prompt.image;
-          row.auth =
-            isObject(reply) && Array.isArray(reply.authMethods)
-              ? reply.authMethods
-                  .flatMap((method: unknown) => {
-                    if (!isObject(method) || method.type === "terminal") return [];
-                    const option = acpAuthentication.safeParse(method).data;
-                    return option &&
-                      advertised(reply, option.id) &&
-                      run.clean.line(option.id) === option.id
-                      ? [{ ...option, name: run.clean.line(option.name) }]
-                      : [];
-                  })
-                  .slice(0, 16)
-              : [];
-          if (authMethod) {
-            if (!row.auth.some((item) => item.id === authMethod)) throw new Error("Unknown method");
-            await ask("authenticate", { methodId: authMethod });
+          const methods = methodsOffered(reply, run.clean);
+          offers.auth = methods.auth;
+          row.auth = offers.auth
+            .filter((item) => item.kind === "agent")
+            .slice(0, 16)
+            .map(({ id, name }) => ({ id, name }));
+          if (request?.resolve) {
+            request.resolve(methods);
             return;
+          }
+          if (authMethod) {
+            if (!offers.auth.some((item) => item.kind === "agent" && item.id === authMethod))
+              throw new Error("Unknown method");
+            const answer = await ask("authenticate", { methodId: authMethod });
+            if (isObject(answer) && typeof answer.url === "string")
+              request?.output?.(run.clean.whole(answer.url) + "\n");
+            return;
+          }
+          const caps = isObject(reply) ? reply.agentCapabilities : undefined;
+          if (isObject(caps) && isObject(caps.auth) && isObject(caps.auth.status)) {
+            const status = await ask("auth/status", {}).catch(() => null);
+            if (isObject(status) && status.state === "unauthenticated") {
+              row.signedOut = true;
+              row.models = [];
+              return;
+            }
+            unknown =
+              !isObject(status) ||
+              !["authenticated", "not_required"].includes(String(status.state));
           }
           let result: unknown;
           try {
@@ -223,9 +307,72 @@ async function inspect(
           }
           const sessionId = readSessionId(result);
           if (!sessionId) throw new Error("Missing session");
+          session = sessionId;
           row.signedOut = false;
           const state = modelOptions(result, run.clean, true);
-          if (state) await inspectLevels(state, sessionId, ask, run.clean);
+          if (request?.model && state?.current?.id !== request.model) {
+            if (!state?.models.some((item) => item.id === request.model))
+              refuse("That model is no longer available.");
+            if (state.modelId === null)
+              await ask("session/set_model", { sessionId, modelId: request.model });
+            else {
+              result = await ask("session/set_config_option", {
+                sessionId,
+                configId: state.modelId,
+                value: request.model,
+              });
+              if (modelOptions(result, run.clean)?.current?.id !== request.model)
+                refuse("The agent refused that model.");
+            }
+          }
+          const wait = request && !request.validate && !commands.get(sessionId).known ? 500 : 80;
+          await new Promise<void>((resolve) => setTimeout(resolve, wait));
+          offers.options = selections(latest ?? result, run.clean);
+          Object.assign(offers, commands.get(sessionId));
+          if (request?.validate) {
+            const choices = combinedChoices(request.validate);
+            let current = offers.options;
+            for (const item of choices) {
+              const error = invalidChoice(current, [item]);
+              if (error) {
+                if (request.validate.requested.some(({ id }) => id === item.id)) refuse(error);
+                continue;
+              }
+              const option = current.find((entry) => entry.id === item.id)!;
+              if (option.currentValue === item.value) continue;
+              const failure = "The agent did not confirm " + option.name + ".";
+              if (item.id === legacyMode) {
+                reportedMode = undefined;
+                const changed = await ask("session/set_mode", {
+                  sessionId,
+                  modeId: item.value,
+                }).catch(() => refuse(failure));
+                if (!confirmedMode(changed, item.value, reportedMode)) refuse(failure);
+                current = current.map((row) =>
+                  row.id === legacyMode ? { ...row, currentValue: item.value } : row,
+                );
+              } else {
+                const changed = await ask("session/set_config_option", {
+                  sessionId,
+                  configId: item.id,
+                  value: item.value,
+                }).catch(() => refuse(failure));
+                current = [
+                  ...selections(changed, run.clean),
+                  ...current.filter((row) => row.id === legacyMode),
+                ];
+                if (current.find((row) => row.id === item.id)?.currentValue !== item.value)
+                  refuse(failure);
+              }
+            }
+            offers.options = current;
+            for (const item of mergedChoices(current, request.validate)) {
+              const row = current.find((option) => option.id === item.id);
+              if (row?.currentValue !== item.value)
+                refuse("The agent did not confirm " + (row?.name ?? item.id) + ".");
+            }
+          }
+          if (state && !request) await inspectLevels(state, sessionId, ask, run.clean);
           row.models =
             state?.models.filter(
               (model) =>
@@ -242,7 +389,10 @@ async function inspect(
         },
       },
     );
-  } catch {
+    if (authMethod !== resume) row[discovery] = { defaults: offers, unknown, targets: new Map() };
+    return offers;
+  } catch (error) {
+    if (error instanceof MethodError) throw error;
     refuse(
       typeof authMethod === "string"
         ? `Could not sign in with ${row.command}.`
@@ -357,6 +507,7 @@ export class CustomAcp {
     this.#save(this.#rows.map((item) => (item === row ? copy : item)));
     const modelsChanged = !isDeepStrictEqual(modelChoices(row), modelChoices(copy));
     Object.assign(row, copy);
+    row[rebuild]?.();
     this.#inspected(row.id, modelsChanged);
   };
   #save(rows: Definition[]) {
@@ -370,6 +521,82 @@ export class CustomAcp {
   }
   close() {
     this.#stop.abort();
+  }
+  invalidate(agent?: string) {
+    for (const row of this.#rows) if (!agent || row.id === agent) delete row[discovery];
+  }
+  #row(agent: string) {
+    const row = this.#rows.find((item) => item.id === agent);
+    if (!row) refuse("Choose an added agent.");
+    return row;
+  }
+  async offers(
+    agent: string,
+    options: CheckOptions,
+    key: string,
+    cwd?: string,
+    model?: string | null,
+    validate?: ChoiceCheck,
+    defaults?: () => Promise<CheckOptions>,
+    saved?: ChoiceCheck["saved"],
+  ) {
+    const row = this.#row(agent);
+    if (validate) return inspect({ ...row }, options, undefined, { cwd, model, validate });
+    if (!row[discovery]) {
+      const copy = { ...row };
+      await inspect(copy, defaults ? await defaults() : options);
+      this.#saveInspection(row, copy);
+    }
+    const cache = row[discovery]!;
+    if ((!cwd && !model && !saved?.length) || row.signedOut) return cache.defaults;
+    const found = cache.targets.get(key);
+    if (found) return found;
+    const pending = inspect({ ...row }, options, undefined, {
+      cwd,
+      model,
+      validate: saved?.length ? { saved, requested: [] } : undefined,
+    });
+    if (cache.targets.size >= 100) cache.targets.delete(cache.targets.keys().next().value!);
+    cache.targets.set(key, pending);
+    try {
+      return await pending;
+    } catch (error) {
+      if (cache.targets.get(key) === pending) cache.targets.delete(key);
+      throw error;
+    }
+  }
+  async setup(agent: string, id: string, options: CheckOptions) {
+    const row = this.#row(agent);
+    let methods: ReturnType<typeof methodsOffered> | undefined;
+    await inspect({ ...row }, options, undefined, {
+      resolve: (value) => {
+        methods = value;
+      },
+    });
+    const method = methods?.auth.find((item) => item.id === id);
+    if (!method || method.kind === "environment") refuse("Choose an available sign-in method.");
+    const extra = methods?.terminals.get(id);
+    const env = { ...row.defaults, ...options.env, ...extra?.env };
+    const file = program(row, env);
+    return {
+      command: file.command,
+      args: [...row.args, ...(extra?.args ?? [])],
+      env,
+      authenticate: extra
+        ? undefined
+        : async (signal: AbortSignal, output: (text: string) => void) => {
+            await inspect({ ...row }, { ...options, signal }, id, { output });
+          },
+      verify: async () => {
+        const copy = { ...row };
+        await inspect(copy, {
+          ...options,
+          signal: AbortSignal.any([this.#stop.signal, AbortSignal.timeout(120000)]),
+        });
+        this.#saveInspection(row, copy);
+        return !copy.signedOut && !copy[discovery]?.unknown;
+      },
+    };
   }
   has(id: string) {
     return this.#rows.some((row) => row.id === id);
@@ -539,7 +766,7 @@ export class CustomAcp {
           };
           if (change.action === "signIn") await inspect(row, options, change.method);
           await inspect(row, options);
-          if (change.action === "signIn" && row.signedOut)
+          if (change.action === "signIn" && (row.signedOut || row[discovery]?.unknown))
             refuse(`Could not sign in with ${row.command}.`);
           signal.throwIfAborted();
           checkRelease?.();

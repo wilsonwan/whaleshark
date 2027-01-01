@@ -171,7 +171,7 @@ internal class ComposerState(
         ) { connection ->
             epoch?.let { epoch ->
                 live(connection)?.let {
-                    SuggestionTarget(FileTarget.Session(id), it.agent, epoch)
+                    SuggestionTarget(FileTarget.Session(id), it.agent, epoch, it.choice.model)
                 }
             }
         }
@@ -700,14 +700,16 @@ internal class ComposerState(
         connection: Connected,
         shown: EntityData.Session,
         choice: ModelChoice,
+        acpOptions: Map<String, String>? = null,
         settled: ((SessionResult<Unit>?) -> Unit)? = null,
     ) {
-        if (choice == shown.choice) {
+        if (choice == shown.choice && acpOptions == null) {
             settled?.invoke(SessionResult.Success(Unit))
             return
         }
         fun offered(session: EntityData.Session): Boolean {
             if (session.agent != shown.agent || session.choice != shown.choice) return false
+            if (acpOptions != null) return ACP_OFFERS in connection.features
             val models = machine.models.offered(connection, session.agent) ?: return false
             return choice.offeredBy(models)
         }
@@ -723,6 +725,7 @@ internal class ComposerState(
                     choice.contextTier.takeIf {
                         it != shown.contextTier || choice.model != shown.model
                     },
+                    acpOptions = acpOptions,
                 )
             }
         if (!accepted) settled?.invoke(null)
