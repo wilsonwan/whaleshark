@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.saved
 
 import io.github.wilsonwan.whaleshark.protocol.ForgeTab
 import io.github.wilsonwan.whaleshark.protocol.Hub
+import io.github.wilsonwan.whaleshark.protocol.MAX_SAFE_INTEGER
 import java.time.LocalTime
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -79,6 +80,7 @@ private fun order(
     names: List<String>,
     count: Int = MAX_NAMES,
     length: Int = MAX_NAME_LENGTH,
+    accepts: (String) -> Boolean = { true },
 ) =
     Setting(
         name,
@@ -87,7 +89,7 @@ private fun order(
             (json as? JsonArray)
                 ?.takeIf { it.size <= count }
                 ?.map { (it as? JsonPrimitive)?.takeIf { text -> text.isString }?.content }
-                ?.takeIf { all -> all.all { it != null && it.length <= length } }
+                ?.takeIf { all -> all.all { it != null && it.length <= length && accepts(it) } }
                 ?.let { Known((it.filterNotNull() + names).distinct()) }
         },
         { order -> JsonArray(order.map(::JsonPrimitive)) },
@@ -155,6 +157,17 @@ object Settings {
     /** Reads as every name that is stored, also one unknown here, and then the names missing. */
     val sidebarOrder = order("sidebar.order", listOf("forge", "bots", "automations"))
     val folderOrderMode = word("sidebar.folderOrderMode", "automatic", "automatic", "manual")
+    val sessionPinOrder =
+        order("sidebar.sessionPinOrder", emptyList(), 1024, 512) { key ->
+            val parts = key.split('/', limit = 3)
+            val time = parts.getOrNull(1)?.toLongOrNull()
+            parts.size == 3 &&
+                Hub.isComputer(parts[0]) &&
+                time != null &&
+                time in 0..MAX_SAFE_INTEGER &&
+                time.toString() == parts[1] &&
+                parts[2].isNotEmpty()
+        }
     val folderOrder = order("sidebar.folderOrder", emptyList(), 1024, 512)
     val pinnedFolders = order("sidebar.pinnedFolders", emptyList(), 1024, 512)
 
@@ -164,6 +177,8 @@ object Settings {
     }
 
     fun canPin(pins: List<String>) = fits(pinnedFolders, pins)
+
+    fun canOrderSessions(keys: List<String>) = fits(sessionPinOrder, keys)
 
     fun canOrder(keys: List<String>) = fits(folderOrder, keys)
 
@@ -284,6 +299,7 @@ object Settings {
                 pinnedFolders,
                 folderOrderMode,
                 folderOrder,
+                sessionPinOrder,
                 sidebarForge,
                 sidebarBots,
                 sidebarAutomations,

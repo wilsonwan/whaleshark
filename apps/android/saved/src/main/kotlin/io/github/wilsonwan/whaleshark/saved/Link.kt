@@ -89,8 +89,13 @@ internal class Link(
         get() = connection?.features?.contains(SavedSettings.FEATURE) == true
 
     private fun supports(name: String) =
-        (name != Settings.folderOrder.name && name != Settings.folderOrderMode.name) ||
-            connection?.features?.contains(FOLDER_ORDER) == true
+        when (name) {
+            Settings.sessionPinOrder.name ->
+                connection?.features?.contains(SavedSettings.SESSION_PIN_ORDER) == true
+            Settings.folderOrder.name,
+            Settings.folderOrderMode.name -> connection?.features?.contains(FOLDER_ORDER) == true
+            else -> true
+        }
 
     val inStep: InStep
         get() {

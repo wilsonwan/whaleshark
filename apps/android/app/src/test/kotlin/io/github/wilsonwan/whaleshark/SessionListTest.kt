@@ -50,6 +50,40 @@ class SessionListTest {
     }
 
     @Test
+    fun pinsUseServerIdentityAndKeepHiddenSlotsThroughMovesUnpinAndUndo() {
+        val desk = "10000000-0000-4000-8000-000000000001"
+        val away = "20000000-0000-4000-8000-000000000002"
+        val computers = mapOf("m" to desk, "n" to away)
+        fun row(machine: String, id: String, time: Long?, last: Long = 1) =
+            HomeRow(machine, SessionRow(id, session(DONE, last).copy(pinnedAt = time), "Notes"))
+        val a = row("m", "same/id", 30)
+        val b = row("m", "b", 20)
+        val c = row("n", "same/id", 10)
+        val all = listOf(b, c, a)
+        val original = SessionPinOrder(computers)
+        assertEquals(listOf(a, b, c), homeList(all, 100, pins = original).recent)
+        val moved = original.move(all, listOf(a, b, c), c, 1)!!
+        assertEquals(listOf("$desk/30/same/id", "$away/10/same/id", "$desk/20/b"), moved)
+        val saved = listOf(moved[0], "$away/1/hidden", moved[1], moved[2])
+        val order = SessionPinOrder(computers, saved)
+        val busy = row("m", "b", 20, 98)
+        fun shown(middle: HomeRow) = homeList(listOf(busy, middle, a), 100, pins = order).recent
+        val unpinned = row("n", "same/id", null)
+        assertEquals(listOf(a, busy, unpinned), shown(unpinned))
+        assertEquals(listOf(a, c, busy), shown(c))
+        val fresh = row("n", "same/id", 40)
+        assertEquals(listOf(fresh, a, busy), shown(fresh))
+        assertEquals(
+            listOf(moved[2], saved[1], moved[1], moved[0]),
+            order.move(all, listOf(a, b), b, 0),
+        )
+        assertEquals(
+            listOf(moved[0], "$away/40/same/id", "$away/1/hidden", moved[2]),
+            order.move(listOf(a, b, fresh), listOf(fresh, a, b), fresh, 1),
+        )
+    }
+
+    @Test
     fun selectionKeepsMatchingIdsOnDifferentComputersSeparate() {
         val selection = SessionSelection()
         val row = SessionRow("same", session(DONE, 10), "Harbor")

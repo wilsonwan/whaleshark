@@ -375,6 +375,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         FOLDER_ORDER,
         FOLDER_ARCHIVE,
         SavedSettings.FEATURE,
+        SavedSettings.SESSION_PIN_ORDER,
         SavedSettings.KEPT_FILTERS,
         Hub.FEATURE,
         HubMcp.FEATURE,

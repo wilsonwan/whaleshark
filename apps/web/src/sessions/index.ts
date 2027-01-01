@@ -128,6 +128,7 @@ export {
   type Session,
   type SessionState,
 } from "./model";
+export { sessionPins } from "./session-pins";
 export { showDetails, useAskedDetails } from "./details";
 export {
   Dot,

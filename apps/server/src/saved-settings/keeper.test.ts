@@ -7,7 +7,7 @@ import {
   type SavedSetting,
 } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
-import { memoryDatabase, setupConnection } from "../test-connection.ts";
+import { memoryDatabase, setupConnection, setupHandlers } from "../test-connection.ts";
 import { SavedSettingsKeeper } from "./keeper.ts";
 
 const day = 24 * 60 * 60 * 1000;
@@ -147,4 +147,36 @@ test("a value of this server from a clock that was years ahead gives way to an o
   const offered = setting("list/coral", "new", 0, 5, "server-a");
   expect(keeper.offer("list/coral", "new", offered.stamp)).toEqual([offered]);
   expect(keeper.list()).toEqual([offered]);
+});
+
+test("an older client's pin changes leave the shared order intact across restarts", async () => {
+  const db = memoryDatabase();
+  db.exec(`
+    INSERT INTO projects(id, name, path) VALUES ('p', 'Notes', '/notes');
+    INSERT INTO sessions(id, project_id, agent, title, state, created, last_activity, seq, pinned_at)
+      VALUES ('a', 'p', 'fake', 'Plan', 'idle', 1, 1, 0, 2),
+             ('b', 'p', 'fake', 'Draft', 'idle', 1, 1, 0, 3);
+  `);
+  const server = String(db.prepare("SELECT id FROM server").get()!.id);
+  const restart = () => setupConnection({ handlers: setupHandlers({ db }) });
+  const first = restart();
+  expect(first.sent[0]).toMatchObject({
+    features: expect.arrayContaining(["session-pin-order", "saved-settings"]) as unknown,
+  });
+  first.hello(["saved-settings", "session-pin-order"]);
+  const order = setting("sidebar.sessionPinOrder", [server + "/2/a", server + "/3/b"], Date.now());
+  first.request(1, "savedSettings.put", { settings: [order] });
+  expect(await first.reply(1)).toMatchObject({ result: { refused: [] } });
+  const old = restart();
+  old.hello(["saved-settings"]);
+  for (const pinned of [false, true]) {
+    const id = pinned ? 2 : 1;
+    old.request(id, "sessions.pin", { session: "a", pinned });
+    expect(await old.reply(id)).toMatchObject({ result: {} });
+  }
+  expect(db.prepare("SELECT pinned_at FROM sessions WHERE id='a'").get()?.pinned_at).not.toBe(2);
+  const next = restart();
+  next.hello(["saved-settings", "session-pin-order"]);
+  next.request(1, "savedSettings.subscribe", {});
+  expect(await next.reply(1)).toMatchObject({ result: { settings: [order] } });
 });

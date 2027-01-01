@@ -94,13 +94,13 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
     return newest === "neither" && !sameValue(mine, theirs) ? "mine" : newest;
   }
 
-  function save(key: string, next: string): boolean {
+  function save(key: string, next: string, keepOnFailure = true): boolean {
     try {
       storage().setItem(key, next);
       unsaved.delete(key);
       return true;
     } catch {
-      unsaved.set(key, next);
+      if (keepOnFailure) unsaved.set(key, next);
       return false;
     }
   }
@@ -191,6 +191,13 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
     change(name: string, value: unknown) {
       const before = kept.get(name);
       if (!before || !sameValue(before.value, value)) kept.stamp(name, value);
+    },
+
+    tryChange(name: string, value: unknown) {
+      const stamp = isOfDevice(name) ? undefined : nextStamp(kept.get(name)?.stamp, now(), by());
+      if (!save(storageKey(name), JSON.stringify({ value, stamp }), false)) return false;
+      announce(name);
+      return true;
     },
 
     stamp(name: string, value: unknown) {

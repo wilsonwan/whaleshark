@@ -1103,6 +1103,22 @@ Each session has one read mark, on the server, which every client sees: `unread`
 - With `restore-pin`, Undo sends `pinned` `true` and `restore` equal to the previous `pinnedAt`. The server restores only the last pin removed from that session. A new pin or server restart invalidates the saved time. A mismatch fails with `session_busy`.
 - Pinning an archived session fails with `session_archived`. Unpinning one succeeds and changes nothing.
 
+When both sides announce `session-pin-order` and `saved-settings`, the apps exchange
+`sidebar.sessionPinOrder` with the usual setting stamps and sharing preference. This
+`everywhere` setting starts as `[]`. It holds up to 1,024 unique strings of up to 512
+characters each, first position first, within the 32 KiB saved value limit. Keep the first
+occurrence of a repeated key. Each key is `serverId/pinnedAt/sessionId`, using the stable
+server UUID, decimal milliseconds and the original session id. Split at the first two
+slashes only. Neither a local connection id nor a merged row id belongs here.
+
+Only `pinnedAt` makes a pin. Unlisted pins precede listed pins, newest first, breaking ties
+by key. Moving a pin changes the visible positions in the full sequence and preserves hidden
+and unavailable entries. A drop that pins waits for the directory’s confirmed time. Unpin
+keeps the entry for Undo. A fresh pin ignores the previous time’s entry. If a move would
+exceed the limit, the app drops obsolete entries from connected computers with a current
+directory, keeping live pins and positions covered by Undo. Peers without the two features
+keep timestamp ordering and do not participate in exchanging this setting.
+
 ### Sessions of automations
 
 - A session that a run of an automation started has the automation's id as `schedule`. An app shows it with that automation and not among the person's sessions, for as long as the directory has the `schedule`. A session that an automation only continues has no `schedule` of it.

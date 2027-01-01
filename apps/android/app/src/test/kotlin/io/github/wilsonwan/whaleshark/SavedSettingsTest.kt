@@ -138,6 +138,7 @@ private val stateNames =
                 "pinnedFolders" to setOf("sidebar.pinnedFolders"),
                 "folderOrderMode" to setOf("sidebar.folderOrderMode"),
                 "folderOrder" to setOf("sidebar.folderOrder"),
+                "sessionPinOrder" to setOf("sidebar.sessionPinOrder"),
                 "order" to setOf("sidebar.order"),
                 "hidden" to setOf("sidebar.forge", "sidebar.bots", "sidebar.automations"),
             ),
@@ -254,7 +255,14 @@ class SavedSettingsTest {
         }
         assertEquals(
             "The settings compared one by one",
-            here - "sidebar.order" - "sidebar.pinnedFolders" - "sidebar.folderOrder" - freeOfValues,
+            here -
+                setOf(
+                    "sidebar.order",
+                    "sidebar.pinnedFolders",
+                    "sidebar.folderOrder",
+                    "sidebar.sessionPinOrder",
+                ) -
+                freeOfValues,
             settings.keys,
         )
     }
@@ -322,6 +330,10 @@ class SavedSettingsTest {
 
     @Test
     fun thePlacesComeInTheSameOrder() {
+        assertEquals(
+            shared("sidebar.sessionPinOrder")["names"]?.jsonArray?.toList(),
+            reading.sessionPinOrder.map(::JsonPrimitive),
+        )
         assertEquals(
             shared("sidebar.pinnedFolders")["names"]?.jsonArray?.toList(),
             reading.pinnedFolders.map(::JsonPrimitive),

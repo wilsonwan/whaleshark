@@ -60,8 +60,9 @@ function oldestRequest({ members }: Family) {
   return Math.min(...members.map((row) => row.request?.at ?? Infinity));
 }
 
-function requestOrder(a: Family, b: Family) {
+function requestOrder(a: Family, b: Family, orderedPins: boolean) {
   const pinned = Number(b.root?.pinnedAt != null) - Number(a.root?.pinnedAt != null);
+  if (orderedPins && a.root?.pinnedAt != null && b.root?.pinnedAt != null) return 0;
   return pinned || oldestRequest(a) - oldestRequest(b);
 }
 
@@ -100,6 +101,7 @@ export function arrangeList(
     openId,
     unfolded,
     folderRanks,
+    orderedPins = false,
     projectOf = (id) => id,
   }: {
     grouping: Grouping;
@@ -110,6 +112,7 @@ export function arrangeList(
     unfolded: ReadonlySet<string>;
     /** The group of a project's sessions, the same for the project on every computer. */
     folderRanks?: ReadonlyMap<string, number>;
+    orderedPins?: boolean;
     projectOf?: (id: string) => string;
   },
 ): ArrangedList {
@@ -140,7 +143,10 @@ export function arrangeList(
   };
   if (waiting.length) {
     entries.push({ kind: "heading", group: needsYouGroup });
-    rows(needsYouGroup, waiting.sort(requestOrder));
+    rows(
+      needsYouGroup,
+      waiting.sort((a, b) => requestOrder(a, b, orderedPins)),
+    );
   }
   const inOrder = [...groups];
   if (grouping === "project")

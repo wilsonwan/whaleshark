@@ -169,6 +169,8 @@ internal class ListResult(
 ) {
     val order = nextDone()
     val undoable = changes.isNotEmpty() && action != RowAction.UNREAD
+    val restorablePins
+        get() = changes.map { HomeRow(it.selected.at.connection, it.selected.target.row) }
 
     val text = buildString {
         val what =

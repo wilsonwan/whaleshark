@@ -39,6 +39,21 @@ describe("a value that is not allowed", () => {
   });
 });
 
+test("session pin positions follow the person and keep only the first occurrence", () => {
+  const order = savedSettings["sidebar.sessionPinOrder"];
+  expect([order.belongs, order.initial]).toEqual(["everywhere", []]);
+  const a = "ab000000-0000-0000-0000-000000000000/100/a/b";
+  const b = a.replace("/100/", "/123/");
+  expect(order.read([a, b, a])).toEqual([a, b]);
+  const full = Array.from({ length: 1024 }, (_, i) => a + i);
+  expect(order.read(full)).toEqual(full);
+  expect(order.read([...full, b])).toBeUndefined();
+  expect(order.read([a.padEnd(512)])).toEqual([a.padEnd(512)]);
+  expect(order.read([a.padEnd(513)])).toBeUndefined();
+  for (const invalid of [1, "local/1/s", a.replace("/100/", "/-1/"), a.slice(0, -3)])
+    expect(order.read([invalid])).toBeUndefined();
+});
+
 test("the folder order and mode follow the person independently of pins", () => {
   const mode = savedSettings["sidebar.folderOrderMode"];
   expect([mode.belongs, mode.initial, mode.read("manual")]).toEqual([

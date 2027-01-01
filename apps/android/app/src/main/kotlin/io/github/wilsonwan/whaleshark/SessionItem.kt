@@ -170,6 +170,12 @@ internal fun rowMenu(
     openPlace: (String, SessionRow, SessionView) -> Unit,
 ): MutableState<RowMenu?> {
     val menu = retain { mutableStateOf<RowMenu?>(null) }
+    var arranging by remember { mutableStateOf<RowMenu?>(null) }
+    arranging?.let {
+        ArrangeSessions(sources, now ?: sessionClock(sources), it.selection?.result) {
+            arranging = null
+        }
+    }
     val active = menu.value ?: return menu
     val source = sources.find { it.id == active.computer }
     val directory = source?.directory
@@ -208,6 +214,10 @@ internal fun rowMenu(
             active.step,
             { active.step = it },
             start = active.start,
+            arrange =
+                if (source.id in sources.pinOrder(emptyList()).servers && target != null)
+                    ({ arranging = active })
+                else null,
             select =
                 active.selection?.let { selection ->
                     { selection.toggle(SessionAt(source.id, row.id), target) }

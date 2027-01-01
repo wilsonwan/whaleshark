@@ -244,9 +244,11 @@ internal fun HomePane(
     val across = sources.across()
     val extended =
         sources.filter { SESSION_SEARCH in it.connected?.features.orEmpty() }.map { it.id }.toSet()
+    val saved = LocalReading.current.sessionPinOrder
+    val pins = remember(sources, saved) { sources.pinOrder(saved) }
     val list =
-        remember(rows, now, search, across, extended) {
-            homeList(rows, now, search.orEmpty(), across, extended)
+        remember(rows, now, search, across, extended, pins) {
+            homeList(rows, now, search.orEmpty(), across, extended, pins)
         }
     val words = search?.let(::searchWords).orEmpty()
     val further = rememberWordSearch(words, shown, filter)

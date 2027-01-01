@@ -266,6 +266,7 @@ export interface SessionRowProps {
   selected?: boolean;
   preview?: boolean;
   dragging?: boolean;
+  startPinDrag?: React.DragEventHandler<HTMLButtonElement>;
   /** The one row of the lists in the tab order. */
   tabbable: boolean;
   onOpen: () => void;
@@ -345,6 +346,7 @@ export function SessionRow({
   selected = false,
   preview = false,
   dragging = false,
+  startPinDrag,
   tabbable,
   onOpen,
   onRequest,
@@ -432,6 +434,8 @@ export function SessionRow({
       <button
         type="button"
         data-row-id={session.id}
+        draggable={startPinDrag ? true : undefined}
+        onDragStart={startPinDrag}
         aria-label={
           rowName(session, project) +
           (missing ? ", Folder missing" : "") +

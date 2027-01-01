@@ -912,6 +912,7 @@ internal fun ShellScreen(shell: Shell) {
                             ::compose,
                         )
                     val sources = all.map { key(it.entry.id) { it.source() } }
+                    val reading = LocalReading.current
                     val connection = only?.takeIf { id -> sources.any { it.id == id } }
                     val folder = shownOnly.filter.project?.resolve(sources, connection)
                     val homeFilter = HomeFilter(connection, folder)
@@ -1901,6 +1902,9 @@ internal fun ShellScreen(shell: Shell) {
                                                         shell.openAfterSend(
                                                             currentMachine,
                                                             opened,
+                                                            sources.pinOrder(
+                                                                reading.sessionPinOrder
+                                                            ),
                                                             ::openSession,
                                                         )
                                                 }
