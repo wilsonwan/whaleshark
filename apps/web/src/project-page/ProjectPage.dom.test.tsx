@@ -6,6 +6,7 @@ import {
   letterIcon,
   folderArchiveFeature,
   folderPinsFeature,
+  gitAutoPullFeature,
   gitTextRulesFeature,
   projectChoicesFeature,
   sessionTitleInstructionsFeature,
@@ -87,6 +88,20 @@ describe("a page for a project", () => {
     expect(page.queryByText(/Invalid JSON/)).toBeNull();
   });
 
+  test("the folder can stay off when the computer changes and return to inheritance", async () => {
+    const { source, pick, page, saved } = await start();
+    const name = "Keep the default branch up to date";
+    const row = () => page.getByRole("combobox", { name });
+    expect(row().textContent).toBe("Use computer setting (Off)");
+    await pick(name, "Off");
+    await act(async () => void source.updateSettings({ gitAutoPull: true }));
+    expect(saved().gitAutoPull).toBe(false);
+    expect(row().textContent).toBe("Off");
+    await pick(name, "Use computer setting (On)");
+    expect(saved().gitAutoPull).toBeUndefined();
+    expect(row().textContent).toBe("Use computer setting (On)");
+  });
+
   test("a plain folder on an older server has no Git action", async () => {
     const source = createMockSource({
       projects: [project("p1")],
@@ -107,6 +122,7 @@ describe("a page for a project", () => {
     expect(screen.queryByRole("button", { name: "Archive folder" })).toBeNull();
     expect(screen.getByRole("button", { name: "New session here" })).toBeTruthy();
     expect(screen.queryByText("Start Git here")).toBeNull();
+    expect(screen.queryByText(/Keep the default branch/)).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Title instructions" })).toBeNull();
   });
   test("start Git in the project and replace the action with the first commit hint", async () => {
@@ -1154,6 +1170,31 @@ describe("on several computers", () => {
     await user.tab();
     expect(asked(office, "projects.setChoices")).toEqual([]);
     expect(asked(laptop, "projects.setChoices")).toEqual([{ project: "b", titleInstructions: "" }]);
+  });
+
+  test("automatic updates and live results belong to each checkout", async () => {
+    const features = [...offered, gitAutoPullFeature];
+    const { user, office, laptop, page } = await open(features, features);
+    const name = "Keep the default branch up to date on ";
+    expect(page.getByRole("combobox", { name: name + "office" })).toBeTruthy();
+    await user.click(page.getByRole("combobox", { name: name + "laptop" }));
+    await user.click(await screen.findByRole("option", { name: "On" }));
+    expect(asked(office, "projects.setChoices")).toEqual([]);
+    expect(asked(laptop, "projects.setChoices")).toEqual([{ project: "b", gitAutoPull: true }]);
+    const update = (seq: number, gitAutoPullStatus: object) =>
+      laptop.changed(1, "e", seq - 1, seq, [
+        { ...entity("b", { gitAutoPull: true, gitAutoPullStatus }), seq },
+      ]);
+    await act(async () => {
+      update(2, { state: "skipped", behind: 2, reason: "untracked" });
+      laptop.replyTo("projects.setChoices", result({}));
+    });
+    await page.findByText("2 commits behind · A new file is not tracked by Git");
+    await act(async () => update(3, { state: "failed", reason: "authentication" }));
+    await page.findByText("Git could not sign in to the remote");
+    await act(async () => update(4, { state: "updated", branch: "trunk" }));
+    await page.findByText("trunk was advanced");
+    expect(page.queryByText(/could not sign in/)).toBeNull();
   });
 
   test("a style goes to each computer that offers it, and one that refuses is named", async () => {

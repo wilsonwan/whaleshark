@@ -86,6 +86,23 @@ class SessionChangesTest : ShellFixture() {
         repeat(3) { settle() }
     }
 
+    @Test
+    fun anAutomaticAdvanceRefreshesTheOpenChanges() = runTest {
+        val fake = oneFile()
+        openFiles()
+        val before = fake.params("git.status").size
+        fake.change(
+            FakeMachine.project().sessionData {
+                putJsonObject("gitAutoPullStatus") {
+                    put("state", "updated")
+                    put("branch", "trunk")
+                }
+            }
+        )
+        repeat(4) { settle() }
+        assertEquals(before + 1, fake.params("git.status").size)
+    }
+
     @Test fun refreshingDropsCommitsThatReachedTheBase() = runTest { refreshCommits(false) }
 
     @Test fun refreshingDropsOlderPagesWhenTheOverlapChanged() = runTest { refreshCommits(true) }

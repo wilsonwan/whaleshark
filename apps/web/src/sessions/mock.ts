@@ -347,6 +347,7 @@ export const sampleSettings: MachineSettings = {
   gitTextRules: "",
   pullRequestTemplate: true,
   dropAgentCredit: false,
+  gitAutoPull: false,
   worktreeIdleDays: 14,
   worktreeSweep: false,
   continueAfterLimit: false,
@@ -2534,7 +2535,16 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     },
     setProjectChoices(
       id,
-      { startAgent, startMode, icon, folderMark, commands, gitText, titleInstructions },
+      {
+        startAgent,
+        startMode,
+        icon,
+        folderMark,
+        commands,
+        gitText,
+        gitAutoPull,
+        titleInstructions,
+      },
     ) {
       const project = state.projects.find((candidate) => candidate.id === id);
       if (!project)
@@ -2551,6 +2561,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           ...(setup && waitForSetup && { waitForSetup }),
           ...(page && { page }),
         }));
+      if (gitAutoPull === null) delete next.gitAutoPull;
+      else if (gitAutoPull !== undefined) next.gitAutoPull = gitAutoPull;
       if (gitText) next.gitText = gitText;
       if (titleInstructions !== undefined) {
         const error = machineSettingsError({ titleInstructions });

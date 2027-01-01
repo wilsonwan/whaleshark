@@ -86,6 +86,7 @@ export type SettingsValues = {
   gitTextRules?: string;
   pullRequestTemplate?: boolean;
   dropAgentCredit?: boolean;
+  gitAutoPull?: boolean;
   /** Absent or empty while the machine goes by its host name. */
   displayName?: string;
   /** Absent or empty while the machine has its detected icon. */
@@ -175,6 +176,7 @@ export const settingsUpdateParamsSchema = z
     gitTextRules: gitTextRulesSchema.optional(),
     pullRequestTemplate: z.boolean().optional(),
     dropAgentCredit: z.boolean().optional(),
+    gitAutoPull: z.boolean().optional(),
     /** Empty restores the host name. */
     displayName: displayNameSchema.optional(),
     /** Empty restores the detected icon. */
@@ -246,6 +248,7 @@ export const settingsUpdateParamsSchema = z
       params.gitTextRules !== undefined ||
       params.pullRequestTemplate !== undefined ||
       params.dropAgentCredit !== undefined ||
+      params.gitAutoPull !== undefined ||
       params.displayName !== undefined ||
       params.displayIcon !== undefined ||
       params.windowsShell !== undefined ||

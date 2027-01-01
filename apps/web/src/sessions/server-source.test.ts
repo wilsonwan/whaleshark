@@ -1669,6 +1669,17 @@ describe("answering and the other actions", () => {
     }
   });
 
+  test("automatic updates cannot be enabled or reset on an older connection", async () => {
+    const { fake, source } = await liveSource({ state: connectedState(1, "0.0.0", []) });
+    for (const outcome of [
+      source.updateSettings({ gitAutoPull: true }),
+      source.setProjectChoices("p1", { gitAutoPull: null }),
+    ])
+      expect(await outcome).toMatchObject({ ok: false, failure: { code: "unsupported" } });
+    expect(fake.waiting()).not.toContain("settings.update");
+    expect(fake.waiting()).not.toContain("projects.setChoices");
+  });
+
   test("how commits and pull requests are written is sent only to a server that has it", async () => {
     const gitText = { style: "custom", rules: "Start with TEA:" } as const;
     const values = { gitTextStyle: "custom", gitTextRules: "Start with TEA:" } as const;

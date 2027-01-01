@@ -25,6 +25,34 @@ export { agentIdSchema, maxAgentIdLength } from "./agent-identity.ts";
 export { entityIdSchema, linkWordSchema, maxEntityIdLength, missionIdSchema };
 /** The longest directory epoch, in characters. */
 export const maxEpochLength = 100;
+export const gitAutoPullStatusSchema = z
+  .object({
+    state: z.enum(["checking", "current", "updated", "skipped", "failed"]),
+    branch: boundedText(maxPathLength).optional(),
+    behind: safeCount().optional(),
+    reason: z
+      .enum([
+        "changes",
+        "untracked",
+        "local-commits",
+        "diverged",
+        "other-branch",
+        "no-upstream",
+        "unknown-default",
+        "agent-working",
+        "git-busy",
+        "operation",
+        "unavailable",
+        "authentication",
+        "remote",
+        "git",
+      ])
+      .optional(),
+  })
+  .refine(({ state, reason }) => (state !== "skipped" && state !== "failed") || !!reason);
+
+export type GitAutoPullStatus = z.output<typeof gitAutoPullStatusSchema>;
+
 export const maxDisplayNameLength = 64;
 export const maxMachineIconLength = 32;
 
@@ -675,6 +703,8 @@ export const entityKinds = {
          * while nobody chose it, and from older servers.
          */
         gitText: projectGitTextSchema.optional(),
+        gitAutoPull: z.boolean().optional(),
+        gitAutoPullStatus: gitAutoPullStatusSchema.optional(),
         titleInstructions: titleInstructionsSchema.optional(),
       }),
     ]),
@@ -846,6 +876,7 @@ export const entityKinds = {
       pullRequestTemplate: z.boolean().optional(),
       /** Whether merge and squash messages lose the lines that credit an agent. */
       dropAgentCredit: z.boolean().optional(),
+      gitAutoPull: z.boolean().optional(),
       /** Absent or empty while the machine goes by its host name. */
       displayName: z.string().max(maxMachineNameLength).optional(),
       /** Absent or empty while the machine has its detected icon. */

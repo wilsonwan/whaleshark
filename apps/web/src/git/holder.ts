@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { openedSession } from "../sessions/current";
-import { isWithoutFolder, folderOwner, type Session } from "../sessions";
+import { useFromSource, isWithoutFolder, folderOwner, type Session } from "../sessions";
 import { createGitStore, type GitStore } from "./store";
 import type { GitSource } from "./source";
 
@@ -69,6 +69,12 @@ export function useGitDirectory(source: GitSource, session: Session | null, bran
   const machine = useSyncExternalStore(source.subscribeConnection, source.machine, source.machine);
   const id = session?.id;
   const project = session?.project;
+  const advanced = useFromSource((state) =>
+    !branch && session
+      ? state?.projects.find((project) => project.id === session.project)?.gitAutoPullStatus
+          ?.state === "updated"
+      : false,
+  );
   const summary = JSON.stringify(session?.pullRequest);
   const linked = !!session?.pullRequest;
   const previous = useRef<{
@@ -77,11 +83,12 @@ export function useGitDirectory(source: GitSource, session: Session | null, bran
     id?: string;
     project?: string;
     branch?: string;
+    advanced: boolean;
     summary: string;
   } | null>(null);
   useEffect(() => {
     const last = previous.current;
-    previous.current = { source, machine, id, project, branch, summary };
+    previous.current = { source, machine, id, project, branch, summary, advanced };
     if (!id) return;
     const sameSession =
       last?.source === source &&
@@ -89,8 +96,9 @@ export function useGitDirectory(source: GitSource, session: Session | null, bran
       last.id === id &&
       last.project === project &&
       last.branch === branch;
+    if (sameSession && advanced && !last.advanced) gitStoreFor(source, id, branch).refresh();
     if (sameSession && last.summary === summary) return;
     const store = gitStoreFor(source, id, project, branch);
     if (sameSession || (!store.isAttached() && linked)) store.readPullRequest("directory");
-  }, [source, machine, id, project, branch, summary, linked]);
+  }, [source, machine, id, project, branch, summary, linked, advanced]);
 }

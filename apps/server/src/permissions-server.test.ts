@@ -99,6 +99,7 @@ const defaultSettings = {
   gitTextRules: "",
   pullRequestTemplate: true,
   dropAgentCredit: false,
+  gitAutoPull: false,
   subagentDepth: 4,
   subagentsRunning: 4,
   subagentFailures: 3,

@@ -56,6 +56,19 @@ class ServerSettingsTest {
     }
 
     @Test
+    fun anOlderConnectionGetsNeitherAutomaticUpdateChoice() = runTest {
+        val (fake, machine) = connected()
+        var refused: String? = null
+        machine.serverSettings.save(SettingsChange(gitAutoPull = true))
+        machine.projects.setAutoPull("p", null) { refused = it }
+        testScheduler.runCurrent()
+        assertEquals("Update the server to keep the default branch up to date.", refused)
+        assertEquals(refused, machine.serverSettings.failure)
+        assertTrue(fake.params("settings.update").isEmpty())
+        assertTrue(fake.params("projects.setChoices").isEmpty())
+    }
+
+    @Test
     fun overlappingSavesStayBusyUntilTheLastEnds() = runTest {
         val (fake, machine) = connected()
         val first = fake.hold("settings.update")

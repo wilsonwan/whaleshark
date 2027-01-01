@@ -9,6 +9,7 @@ import io.github.wilsonwan.whaleshark.protocol.AUTOMATIC_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.FollowedSetting
+import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_PULL
 import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.protocol.TitleEndpoint
@@ -95,6 +96,11 @@ internal class ServerSettings(private val machine: MachineSessions) {
                     change.archiveOnClose != null)
         ) {
             lastFailure = SaveFailure("Update the server to change automatic archive.", false)
+            return
+        }
+        if (change.gitAutoPull != null && GIT_AUTO_PULL !in connection.features) {
+            lastFailure =
+                SaveFailure("Update the server to keep the default branch up to date.", false)
             return
         }
         if (

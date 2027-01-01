@@ -424,6 +424,12 @@ internal class MachineProjects(private val machine: MachineSessions) {
     fun setMode(id: String, mode: PermissionMode?, failed: (String) -> Unit) =
         send(id, setProjectMode(id, mode), failed)
 
+    fun setAutoPull(id: String, choice: Boolean?, failed: (String) -> Unit) {
+        if (GIT_AUTO_PULL !in machine.connection?.features.orEmpty())
+            return failed("Update the server to keep the default branch up to date.")
+        send(id, setProjectAutoPull(id, choice), failed)
+    }
+
     fun setGitText(id: String, text: ProjectGitText, failed: (String) -> Unit) =
         send(id, setProjectGitText(id, text), failed)
 

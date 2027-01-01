@@ -192,7 +192,7 @@ const categories: readonly Category[] = [
         icon: GitPullRequestArrow,
         title: "Commits and PRs",
         terms:
-          "commit message pull request text rules conventional commits template ticket co-author co-authored-by attribution credit merge squash",
+          "commit message pull request text rules conventional commits template ticket co-author co-authored-by attribution credit merge squash default branch auto pull keep up to date",
         machines: "all",
         render: () => <GitTextPage />,
       },

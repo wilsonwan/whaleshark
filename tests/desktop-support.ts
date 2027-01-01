@@ -32,6 +32,7 @@ export const initialSettings: MachineSettings = {
   gitTextRules: "",
   pullRequestTemplate: true,
   dropAgentCredit: false,
+  gitAutoPull: false,
   worktreeIdleDays: 14,
   worktreeSweep: false,
   updateAgents: false,

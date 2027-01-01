@@ -47,7 +47,7 @@ import type { SessionClock } from "./timeline.ts";
 
 const stageTimeLimitMs = 60_000;
 const commitTimeLimitMs = 300_000;
-const remoteTimeLimitMs = 120_000;
+export const remoteTimeLimitMs = 120_000;
 const pushRefreshLimitMs = 5000;
 const statusReserveMs = 5000;
 

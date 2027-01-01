@@ -2,6 +2,7 @@ import {
   useDeliveryChoice,
   useMergeArchive,
   useServerDiscovery,
+  useAutoPullAvailable,
   useTitleInstructionsAvailable,
   useWindowsShellTarget,
 } from "./scope";
@@ -265,6 +266,7 @@ function SettingsSidebar({
   const serverDiscovery = useServerDiscovery();
   const titleInstructions = useTitleInstructionsAvailable();
   const windowsShell = useWindowsShellTarget();
+  const autoPull = useAutoPullAvailable();
   const update = useWaitingUpdate();
   const terms = query.trim().toLowerCase().split(/\s+/);
   const items = [
@@ -276,6 +278,7 @@ function SettingsSidebar({
       serverDiscovery,
       titleInstructions,
       !!windowsShell,
+      autoPull,
     ),
     ...findShortcuts(query),
   ];

@@ -124,6 +124,7 @@ export const protocolMajor = 1;
 export const worktreeRestoreFeature = "worktree-restore";
 export const worktreeArchiveCommandFeature = "worktree-archive-command";
 export const copilotOptionsFeature = "copilot-options";
+export const gitAutoPullFeature = "git-auto-pull";
 export const worktreeSetupFeature = "worktree-setup";
 export const worktreeSetupWaitFeature = "worktree-setup-wait";
 export const agentUpdatesFeature = "agent-updates";
@@ -410,6 +411,7 @@ export const supportedFeatures: readonly string[] = [
   customLimitsFeature,
   scheduleDeliveryFeature,
   gitTextRulesFeature,
+  gitAutoPullFeature,
   sessionTitleInstructionsFeature,
   "pi-extension-ui",
   "pi-fast",
@@ -875,6 +877,7 @@ export const serverFeatures: readonly string[] = [
   customLimitsFeature,
   scheduleDeliveryFeature,
   gitTextRulesFeature,
+  gitAutoPullFeature,
   sessionTitleInstructionsFeature,
   "pi-extension-ui",
   "pi-fast",

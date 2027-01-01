@@ -119,6 +119,7 @@ internal fun ProjectStart(
     val writing = places.filter { GIT_TEXT_RULES in it.connection.features }
     if (writing.isNotEmpty() && offers.bases != null)
         GitTextStart(sheet, projects, writing, several, enabled)
+    ProjectAutoPull(sheet, places, several)
     if (sheet.choosing == StartPart.PERMISSIONS)
         Sheet("Permissions", close) {
             ModeOptions(first.machine, data, enabled) {

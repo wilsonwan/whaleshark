@@ -100,6 +100,7 @@ export interface MachineSettings {
   gitTextRules?: string;
   pullRequestTemplate?: boolean;
   dropAgentCredit?: boolean;
+  gitAutoPull?: boolean;
   /** Absent or empty while the machine goes by its host name. */
   displayName?: string;
   displayIcon?: string;
@@ -197,6 +198,7 @@ export type SettingsChange = {
   | { gitTextRules: string }
   | { pullRequestTemplate: boolean }
   | { dropAgentCredit: boolean }
+  | { gitAutoPull: boolean }
   | { displayName: string; displayIcon?: MachineIcon | "" }
   | { defaultPermissionMode: PermissionMode; defaultProjectTrust?: ProjectTrust }
   | { defaultPermissionMode?: PermissionMode; defaultProjectTrust: ProjectTrust }

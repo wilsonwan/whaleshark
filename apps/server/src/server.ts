@@ -26,7 +26,7 @@ import { log } from "./log.ts";
 import { isDamageError, isStorageError } from "./database.ts";
 import { Directory } from "./directory.ts";
 import { Machine, type HostNameSetup } from "./machine.ts";
-import type { Handlers, ServerParts } from "./methods.ts";
+import type { Handlers, ServerParts, StopWork } from "./methods.ts";
 import type { Migration } from "./migrations.ts";
 import { known, record, type Attributes } from "./record/index.ts";
 import { startPulse } from "./record/pulse.ts";
@@ -339,7 +339,7 @@ async function openSession(
   const tools = await step("tools_endpoint", () =>
     ToolsEndpoint.open({ log, version: serverApp.version }),
   );
-  const stopWork: (() => Promise<void>)[] = [];
+  const stopWork: StopWork[] = [];
   try {
     if (!programs.windows) await clearStaleSocket(socketPath, realDataDir);
     const directory = new Directory();
@@ -400,15 +400,16 @@ async function openSession(
   }
 }
 
-/** Runs the work registered for a stop, and waits for it within the time a stop has. */
+/** Ordinary stop work has a shared deadline. Writes already changing a checkout keep their own deadline. */
 export async function finishWork(
-  work: readonly (() => Promise<void>)[],
+  work: readonly StopWork[],
   clock: SessionClock = systemSessionClock,
 ): Promise<void> {
   let timer: unknown;
+  const writes: Promise<unknown>[] = [];
   const all = Promise.all(
     work.map((close) =>
-      close().catch((error: unknown) => {
+      close((write) => writes.push(write)).catch((error: unknown) => {
         log(`Stopping failed in part: ${error instanceof Error ? error.message : String(error)}`);
       }),
     ),
@@ -421,6 +422,7 @@ export async function finishWork(
   });
   await Promise.race([all, late]);
   clock.clearTimeout(timer);
+  await Promise.allSettled(writes);
 }
 
 /**

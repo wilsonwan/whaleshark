@@ -1,4 +1,5 @@
 import {
+  gitAutoPullFeature,
   savedSettingsFeature,
   sessionServersFeature,
   sessionTitleInstructionsFeature,
@@ -148,6 +149,13 @@ export function useWindowsShellTarget() {
     hasFeature(target.connection, windowsShellFeature)
     ? target
     : undefined;
+}
+
+export function useAutoPullAvailable() {
+  return useTargets(false).some(
+    ({ connection, settings }) =>
+      hasFeature(connection, gitAutoPullFeature) && settings?.gitAutoPull !== undefined,
+  );
 }
 
 export function useTitleInstructionsAvailable() {

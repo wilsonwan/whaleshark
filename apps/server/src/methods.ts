@@ -13,6 +13,7 @@ import { PortForwards } from "./port-forwards.ts";
 import {
   errorCode,
   windowsShellFeature,
+  gitAutoPullFeature,
   runningJob,
   deleteSessionFeature,
   fileViewsFeature,
@@ -114,10 +115,11 @@ import { computerReader } from "./computer-use.ts";
 import { SessionServers } from "./session-ports.ts";
 import { gitTextRules } from "./git-text-rules.ts";
 import { GitReader } from "./git.ts";
-import { gitRunner, type RunGit } from "./git-run.ts";
+import { gitRunner, GitWrites, type RunGit } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
 import { CommitTexts } from "./commit-text.ts";
-import { GitWriter, GitWriteSlots } from "./git-write.ts";
+import { GitAutoPull } from "./git-auto-pull.ts";
+import { GitWriter, GitWriteSlots, remoteTimeLimitMs } from "./git-write.ts";
 import { Guests, type GuestsOptions } from "./guests/index.ts";
 import { wayLauncher } from "./guests/way/launch.ts";
 import { foldersOf } from "./guests/folders.ts";
@@ -274,6 +276,8 @@ export type Handlers = {
   [M in MethodName]: (params: ParsedParams<M>, call: Call) => Result<M> | Promise<Result<M>>;
 };
 
+export type StopWork = (waitForWrite?: (write: Promise<unknown>) => void) => Promise<void>;
+
 export interface ServerParts {
   builtInSsh?: BuiltInSsh | undefined;
   platform?: NodeJS.Platform;
@@ -291,7 +295,7 @@ export interface ServerParts {
    * Registers work to finish when the server stops, after its connections closed and before its
    * database closes. The server waits for it, within its time to stop.
    */
-  onStop: (close: () => Promise<void>) => void;
+  onStop: (close: StopWork) => void;
   /**
    * Escalates an error found outside a method, such as a database that cannot be written while a
    * turn runs: the server logs it and exits with the code it calls for.
@@ -517,6 +521,7 @@ function serverHandlers(
         params.archiveOnClose !== undefined
       )
         mergeArchive.changed();
+      if (params.gitAutoPull !== undefined) autoPull.changed();
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
       if (params.promptSuggestions === false) sessions.withdrawSuggestions();
@@ -1042,7 +1047,13 @@ function serverHandlers(
     clock: sessionClock,
     processes: parts.processes,
   };
-  const runGit = options.runGit ?? gitRunner(gitOptions);
+  const gitWrites = new GitWrites();
+  const runGit = gitWrites.track(options.runGit ?? gitRunner(gitOptions));
+  parts.onStop(async (waitForWrite) => {
+    const done = gitWrites.close(sessionClock, remoteTimeLimitMs);
+    if (waitForWrite) waitForWrite(done);
+    else await done;
+  });
   const gitHub = new GitHub({
     tool: gitHubTool,
     environment: () => environments.get(),
@@ -1087,7 +1098,7 @@ function serverHandlers(
     projects,
     removal: (session) => sessions.whenRemoved(session),
   });
-  const pointsGit = gitRunner(gitOptions);
+  const pointsGit = gitWrites.track(gitRunner(gitOptions));
   folderFiles = new FolderFiles({
     points: new FilePoints({ git: pointsGit, clock: sessionClock, dataDir: parts.dataDir }),
     store: new PointStore(parts.db),
@@ -1134,6 +1145,16 @@ function serverHandlers(
     log: parts.log,
   });
   const gitSlots = new GitWriteSlots((dir) => git.clearStatus(dir));
+  const autoPull = new GitAutoPull({
+    runGit,
+    targets: gitTargets,
+    projects,
+    sessions,
+    slots: gitSlots,
+    clock: sessionClock,
+    enabled: () => settings.values.gitAutoPull === true,
+  });
+  parts.onStop(() => autoPull.close());
   parts.onStop(async () => git.clearStatus());
   const publication = { github: gitHub, dataDir: parts.dataDir, request: () => forges.request() };
   const gitWriter = new GitWriter({
@@ -1667,6 +1688,7 @@ function serverHandlers(
   projectVariables.prune();
   const awayStore = new AwayStore(parts.db);
   sessions.load(awayStore.startersWithWorkingChildren());
+  autoPull.start();
   const guest = (id: string) => guests?.hearsGuests(id) ?? false;
   const choose: MovePackingOptions["choose"] = async (wanted, refreshed) => {
     try {
@@ -2443,6 +2465,8 @@ function serverHandlers(
       return {};
     },
     "settings.update": (params, call) => {
+      if (params.gitAutoPull !== undefined && !call.features?.includes(gitAutoPullFeature))
+        throw new MethodError(errorCode.unsupported, "Automatic updates are unavailable.");
       if (
         (params.gitTextWriter !== undefined || params.dictationWriter !== undefined) &&
         !call.features?.includes("short-text-writers")
@@ -2680,7 +2704,9 @@ function serverHandlers(
       projects.review(params);
       return {};
     },
-    "projects.setChoices": async (params) => {
+    "projects.setChoices": async (params, call) => {
+      if (params.gitAutoPull !== undefined && !call.features?.includes(gitAutoPullFeature))
+        throw new MethodError(errorCode.unsupported, "Automatic updates are unavailable.");
       await shared.setChoices(params);
       return {};
     },

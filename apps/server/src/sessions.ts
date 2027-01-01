@@ -5270,6 +5270,7 @@ export class Sessions implements ToolSessions {
     root: string,
     matches: (folder: string) => Promise<boolean>,
     work: () => Promise<T>,
+    mode: "manual" | "automatic" = "manual",
   ) {
     const independent = new Set<string>();
     if (this.#movingSources.has(root)) throw changeInProgress();
@@ -5284,7 +5285,14 @@ export class Sessions implements ToolSessions {
         if (existsSync(path) && !(await matches(path))) independent.add(path);
       let count = 0;
       for (const live of this.#sessions.values()) {
-        if (!live.turn && !live.hold && !this.#schedules?.hasDelivery(live.record.id)) continue;
+        const working =
+          mode === "automatic"
+            ? worksOrRuns(live) ||
+              live.timeline.hasRunningSubagent() ||
+              this.#options.sideChatWorking?.(live.record.id) ||
+              [...this.#starting].some((start) => start.parent === live.record.id)
+            : live.turn || live.hold;
+        if (!working && !this.#schedules?.hasDelivery(live.record.id)) continue;
         const path = this.#folder(live);
         if (path && isInside(path, root) && !independent.has(path)) count++;
       }

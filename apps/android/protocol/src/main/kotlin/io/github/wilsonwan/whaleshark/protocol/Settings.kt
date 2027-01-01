@@ -145,6 +145,7 @@ data class SettingsChange(
     val gitTextRules: String? = null,
     val pullRequestTemplate: Boolean? = null,
     val dropAgentCredit: Boolean? = null,
+    val gitAutoPull: Boolean? = null,
     val continueAfterLimit: Boolean? = null,
     val archiveAfterMerge: String? = null,
     val archiveInactive: Boolean? = null,
@@ -225,6 +226,7 @@ data class SettingsChange(
         gitTextRules?.let { put("gitTextRules", it) }
         pullRequestTemplate?.let { put("pullRequestTemplate", it) }
         dropAgentCredit?.let { put("dropAgentCredit", it) }
+        gitAutoPull?.let { put("gitAutoPull", it) }
         continueAfterLimit?.let { put("continueAfterLimit", it) }
         archiveAfterMerge?.let { put("archiveAfterMerge", it) }
         archiveInactive?.let { put("archiveInactive", it) }

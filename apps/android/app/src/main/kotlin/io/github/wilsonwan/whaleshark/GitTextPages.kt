@@ -61,6 +61,7 @@ internal fun GitTextPage(
         val targets = every.only { it.gitTextStyle != null }
         val style = targets?.settings?.gitTextStyle
         if (targets == null || style == null) {
+            AutoPullSettings(every)
             val names = every.targets.map { it.machine.name }
             NeedsNewerServer(
                 LineIcons.server,
@@ -130,6 +131,7 @@ internal fun GitTextPage(
                 onOff(it.settings.dropAgentCredit)
             }
         }
+        AutoPullSettings(every)
         val old = every.targets.filter { it.settings.gitTextStyle == null }
         if (old.isNotEmpty())
             Caption(

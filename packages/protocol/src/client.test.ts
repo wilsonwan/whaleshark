@@ -296,6 +296,7 @@ describe("client connection", () => {
           "custom-limits",
           "schedule-delivery",
           "git-text-rules",
+          "git-auto-pull",
           "session-title-instructions",
           "pi-extension-ui",
           "pi-fast",

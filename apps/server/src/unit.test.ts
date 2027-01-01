@@ -49,6 +49,12 @@ test("the unit starts with the user's service manager, stops with SIGTERM and ta
   expect(service.get("ExecStart")).toMatch(/ --disable-sigusr1 .* run$/);
 });
 
+test("the service signals the server first and allows a two-minute checkout to finish", () => {
+  const service = directives("Service");
+  expect(service.get("KillMode")).toBe("mixed");
+  expect(Number(service.get("TimeoutStopSec"))).toBeGreaterThan(120);
+});
+
 test("a child of the server that is killed for memory does not stop the service", () => {
   expect(directives("Service").get("OOMPolicy")).toBe("continue");
 });
@@ -65,6 +71,7 @@ test("the unit uses only directives that systemd 240 has, or ignores with a warn
     "RestartSec",
     "RestartPreventExitStatus",
     "KillSignal",
+    "KillMode",
     "TimeoutStopSec",
     "SyslogIdentifier",
     "WantedBy",

@@ -1,6 +1,8 @@
 /** The name of the user unit. One is installed per user, and it serves the default data folder. */
 export const unitName = "whaleshark-server.service";
 
+export const stopSeconds = 130;
+
 export const journalTag = "whaleshark-server";
 
 /**
@@ -85,7 +87,8 @@ RestartSec=2
 RestartPreventExitStatus=2 5 6 7
 OOMPolicy=continue
 KillSignal=SIGTERM
-TimeoutStopSec=10
+KillMode=mixed
+TimeoutStopSec=${stopSeconds}
 SyslogIdentifier=${journalTag}
 
 [Install]
