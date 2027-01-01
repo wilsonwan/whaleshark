@@ -1080,5 +1080,5 @@ test("when the last option disappears the session can forget unavailable choices
   act(() => showView({ kind: "session", id: "a" }));
   await user.click(await screen.findByRole("button", { name: /Agent and model/ }));
   await user.click(await screen.findByRole("button", { name: "Forget unavailable choices" }));
-  expect(change).toHaveBeenCalledWith("a", null, null, undefined, undefined, []);
+  expect(change).toHaveBeenCalledWith("a", null, null, undefined, undefined, undefined, []);
 });

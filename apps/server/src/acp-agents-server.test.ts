@@ -113,7 +113,14 @@ function listing(
     ],
     capabilities:
       hooks === antigravity
-        ? { ...noCapabilities, models: true, limits: true, images: true, contextUsage: true }
+        ? {
+            ...noCapabilities,
+            models: true,
+            limits: true,
+            images: true,
+            files: true,
+            contextUsage: true,
+          }
         : hooks === copilot
           ? {
               ...noCapabilities,
