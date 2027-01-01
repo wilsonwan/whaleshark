@@ -268,6 +268,35 @@ describe("an event that fails its schema", () => {
 });
 
 describe("actions", () => {
+  test("gates new options and unload on the connected server feature", async () => {
+    for (const supported of [false, true]) {
+      const fake = fakeServer(
+        connectedState(1, "0.0.0", supported ? ["dictation", "dictation-options"] : ["dictation"]),
+      );
+      const source = createDictationServerSource(fake.server);
+      await flush();
+      fake.replyTo("dictation.subscribe", {
+        outcome: "result",
+        connection: 1,
+        result: machineState(),
+      });
+      await flush();
+      const change = source.configure({ language: null, liveText: false });
+      const unload = source.unload();
+      if (supported) {
+        expect(fake.requests.slice(-2)).toMatchObject([
+          { method: "dictation.configure", params: { language: null, liveText: false } },
+          { method: "dictation.unload", params: {} },
+        ]);
+        fake.replyTo("dictation.configure", { outcome: "result", connection: 1, result: {} });
+        fake.replyTo("dictation.unload", { outcome: "result", connection: 1, result: {} });
+      } else expect(fake.requests).toHaveLength(0);
+      expect((await change).ok).toBe(supported);
+      expect((await unload).ok).toBe(supported);
+      source.close();
+    }
+  });
+
   test("call the methods with their params, and turn the replies into outcomes", async () => {
     const { fake, source } = await subscribed();
     const configured = source.configure({ device: "gpu" });

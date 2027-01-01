@@ -43,6 +43,9 @@ export interface ModelEntry extends HubFile {
   languages: string;
   /** The languages it hears, as ISO 639 codes. */
   hears: readonly string[];
+  languageCodes?: readonly string[];
+  canTranslateToEnglish?: boolean;
+  manualOnly?: boolean;
   /** What the list claims. The loaded library's answer replaces it. */
   wordList: boolean;
   /** What the list claims. The loaded library's answer replaces it. */
@@ -56,6 +59,10 @@ export interface ModelList {
   voiceDetection: HubFile;
 }
 
+const whisperLanguages =
+  "en zh de es ru ko fr ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs ro da hu ta no th ur hr bg lt la mi ml cy sk te fa lv bn sr az sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su".split(
+    " ",
+  );
 const cohereLanguages = "en fr de it es pt el nl pl zh ja ko vi ar".split(" ");
 const parakeetLanguages =
   "bg hr cs da nl en et fi fr de el hu it lv lt mt pl pt ro ru sk sl es sv uk".split(" ");
@@ -65,7 +72,7 @@ const qwenLanguages =
   );
 
 /**
- * The models, in order. Each revision is the newest commit of its repository on 2026-12-11, and
+ * Except for Whisper Small, each revision is the newest commit of its repository on 2026-12-11, and
  * each size and SHA-256 is the one that commit's file listing gives. What is measured is what the
  * publisher's model card gives for the Q8_0 file: `wer_fleurs_en` and `rtf_ryzen_4750u`, read on
  * 2026-12-23. The languages it hears are those of `language` on the same card, read on 2026-12-24.
@@ -83,6 +90,7 @@ export const modelList: ModelList = {
       licence: "Apache-2.0",
       languages: "14 languages",
       hears: cohereLanguages,
+      languageCodes: cohereLanguages,
       wordList: false,
       liveText: false,
       measured: { wordErrors: 4.05, cpuSpeed: 18.93, gpuSpeed: 31.34 },
@@ -98,6 +106,7 @@ export const modelList: ModelList = {
       licence: "Apache-2.0",
       languages: "14 languages",
       hears: cohereLanguages,
+      languageCodes: cohereLanguages,
       wordList: false,
       liveText: false,
       measured: { wordErrors: 3.27, cpuSpeed: 5.08, gpuSpeed: 9.41 },
@@ -134,7 +143,7 @@ export const modelList: ModelList = {
     },
     {
       id: "parakeet-tdt-v3",
-      name: "Parakeet TDT 0.6B v3 (25 languages)",
+      name: "Parakeet TDT 0.6B v3",
       repository: "handy-computer/parakeet-tdt-0.6b-v3-gguf",
       file: "parakeet-tdt-0.6b-v3-Q8_0.gguf",
       revision: "d8d8c32cb2017c57e5307767343e97870f8a7f53",
@@ -158,6 +167,7 @@ export const modelList: ModelList = {
       licence: "Apache-2.0",
       languages: "30 languages",
       hears: qwenLanguages,
+      languageCodes: qwenLanguages,
       wordList: true,
       liveText: false,
       measured: { wordErrors: 4.23, cpuSpeed: 5.29, gpuSpeed: 9.71 },
@@ -173,9 +183,27 @@ export const modelList: ModelList = {
       licence: "Apache-2.0",
       languages: "30 languages",
       hears: qwenLanguages,
+      languageCodes: qwenLanguages,
       wordList: true,
       liveText: false,
       measured: { wordErrors: 3.23, cpuSpeed: 2.47, gpuSpeed: 4.08 },
+    },
+    {
+      id: "whisper-small",
+      name: "Whisper Small",
+      file: "whisper-small-Q5_K_M.gguf",
+      repository: "handy-computer/whisper-small-gguf",
+      revision: "4afdc7942ecf1997f359deae48a63506b062eac4",
+      bytes: 193_749_056,
+      sha256: "326cd00c3e7217c751667c7c1600eaf7e0de174e186ca2c16b4bf590251c3c3b",
+      licence: "Apache-2.0",
+      languages: "99 languages",
+      hears: whisperLanguages,
+      languageCodes: whisperLanguages,
+      canTranslateToEnglish: true,
+      manualOnly: true,
+      liveText: false,
+      wordList: true,
     },
   ],
   voiceDetection: {

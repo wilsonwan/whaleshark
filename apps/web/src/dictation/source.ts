@@ -25,6 +25,7 @@ export type DictationStatus =
       state: MachineDictation;
       /** Whether `dictation.begin` takes an engine and terms, as from a newer server. */
       engines?: boolean;
+      options?: boolean;
     }
   | { status: "unavailable"; reason: UnavailableReason };
 
@@ -88,6 +89,7 @@ export interface DictationSource {
   download: (model: string) => Promise<Outcome<void>>;
   cancelDownload: (model: string) => Promise<Outcome<void>>;
   deleteModel: (model: string) => Promise<Outcome<void>>;
+  unload: () => Promise<Outcome<void>>;
   resetGpu: () => Promise<Outcome<void>>;
   /**
    * The local model to offer a person who speaks `languages`, the most used first, or null when

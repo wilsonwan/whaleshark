@@ -1,5 +1,8 @@
 import {
   cloudModelSchema,
+  dictationOptionsSchema,
+  defaultRecognitionOptions,
+  type RecognitionOptions,
   cloudProviders,
   dictationProviderSchema,
   type CloudProvider,
@@ -12,9 +15,9 @@ import { osReason } from "../exit.ts";
 import { parseAddress } from "./cloud-address.ts";
 import { readJsonFile, writeJsonFile } from "./json-file.ts";
 import { messageText } from "./message-text.ts";
-import type { ModelList } from "./models.ts";
+import type { ModelEntry } from "./models.ts";
 
-export interface DictationSettings {
+export interface DictationSettings extends RecognitionOptions {
   model: string;
   /** Whether a person chose the model. */
   modelChosen: boolean;
@@ -38,8 +41,9 @@ export interface GpuFailure {
 
 const maxRecordTextLength = 200;
 
-export function defaultSettings(list: ModelList): DictationSettings {
+export function defaultSettings(list: { models: readonly ModelEntry[] }): DictationSettings {
   return {
+    ...defaultRecognitionOptions,
     model: list.models[0]?.id ?? "",
     modelChosen: false,
     device: "auto",
@@ -57,7 +61,7 @@ export function defaultSettings(list: ModelList): DictationSettings {
  */
 export function readSettings(
   path: string,
-  list: ModelList,
+  list: { models: readonly ModelEntry[] },
   log: (line: string) => void,
 ): DictationSettings {
   const defaults = defaultSettings(list);
@@ -92,6 +96,7 @@ export function readSettings(
     }
   }
   return {
+    ...recognitionSettings(value),
     model: model ?? defaults.model,
     modelChosen: model !== undefined && (value.modelChosen === true || model !== defaults.model),
     device: device ?? defaults.device,
@@ -108,6 +113,22 @@ export function readSettings(
       Array.from(value.correctionPhrase).length <= 100 && {
         correctionPhrase: value.correctionPhrase,
       }),
+  };
+}
+
+function recognitionSettings(value: Record<string, unknown>): RecognitionOptions {
+  const fields = dictationOptionsSchema.shape;
+  const read = <K extends keyof RecognitionOptions>(key: K): RecognitionOptions[K] => {
+    const result = fields[key].safeParse(value[key]);
+    return result.success ? (result.data as RecognitionOptions[K]) : defaultRecognitionOptions[key];
+  };
+  return {
+    language: read("language"),
+    translateToEnglish: read("translateToEnglish"),
+    filterSilence: read("filterSilence"),
+    removeFillers: read("removeFillers"),
+    liveText: read("liveText"),
+    unloadAfterMinutes: read("unloadAfterMinutes"),
   };
 }
 

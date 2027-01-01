@@ -19,6 +19,8 @@ export interface ModelPaths {
 export interface LoadedModel {
   /** The device the model runs on: the CPU when `gpu` was asked for and the library has none. */
   device: EngineDevice;
+  languageCodes?: string[];
+  canTranslateToEnglish?: boolean;
   liveText: boolean;
   wordList: boolean;
 }
@@ -28,7 +30,19 @@ export interface PreviewText {
   tentative: string;
 }
 
-export interface TranscribeOptions {
+export type Transcript = string | { text: string; language: string };
+
+export function transcriptText(result: Transcript): string {
+  return typeof result === "string" ? result : result.text;
+}
+
+export interface SpeechTask {
+  language?: string | null;
+  translateToEnglish?: boolean;
+  removeFillers?: boolean;
+}
+
+export interface TranscribeOptions extends SpeechTask {
   wordList: readonly string[];
 }
 
@@ -47,9 +61,9 @@ export interface SpeechEngine {
    */
   detectVoice(pcm: Int16Array): Promise<Float32Array>;
   resetVoice(): Promise<void>;
-  transcribe(pcm: Int16Array, options: TranscribeOptions): Promise<string>;
+  transcribe(pcm: Int16Array, options: TranscribeOptions): Promise<Transcript>;
   /** Live text, for a model whose load reported `liveText` only. */
-  startPreview(): Promise<void>;
+  startPreview(options?: SpeechTask): Promise<void>;
   feedPreview(pcm: Int16Array): Promise<PreviewText>;
   endPreview(): Promise<void>;
   /** Ends the engine and frees all it holds. It never rejects. */

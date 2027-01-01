@@ -226,6 +226,26 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   **Settings → Dictation** (**Settings → Dictation and voice → Dictation** on Android).
   This cancels any dictation in progress on this device. Turn it on again to use your previous
   choices. **Voice conversation** and **Read aloud** still work.
+- In **Settings → Dictation**, choose the computer that recognises your speech. When you use
+  the computer of the session, its own settings apply. Changes from the desktop or phone
+  appear on both and take effect on the next recording.
+- For a local model, leave **Spoken language** on **Automatic** or choose a language by name.
+  A model that only knows English shows English. To keep French speech in French, choose
+  a model that offers **French** and leave **Translate speech into English** off.
+  To try a local translation, select **Whisper Small**, choose **French** and turn on
+  **Translate speech into English** in **Advanced**. Check the result before sending:
+  it can mishear a name or an unusual word.
+- **Filter silence** shortens pauses and trims quiet edges. Turn it off to keep them.
+  **Remove hesitation words** drops “um” and “uh” from English text. If the recogniser
+  gives no language, Whaleshark looks for English words in the same sentence. Short or
+  ambiguous phrases may keep their hesitations. Choose **English** for more consistent
+  removal when speaking English. Both switches start on, work with cloud transcription
+  too, and leave raw audio attachments alone.
+- **Show words while speaking** starts on for models with live text. Turn it off to see just
+  finished pieces. **Run the model on** starts on **Auto**. You can choose **GPU** or **CPU**.
+- **Free model memory after** starts at 15 idle minutes. Choose immediately, 2, 5, 10 or
+  15 minutes, 1 hour or never. **Unload now** frees memory when the model is idle.
+  The next recording loads it from disk without another download.
 - In your dictation word list, include punctuation in **Heard as** if the speech model writes it.
   For example, save `CPP` with `C++` under **Heard as** to turn `Use C++.` into `Use CPP.`
 - On the desktop you can open another page while you speak. A bar at the top shows that Whaleshark

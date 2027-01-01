@@ -809,6 +809,7 @@ class SessionExamplesTest {
             "readAloud.next" -> if ("speed" in p) null else nextPiece(p.str("reading"))
             "readAloud.stop" -> stopReading(p.str("reading"))
             "dictation.subscribe" -> subscribeDictation()
+            "dictation.unload" -> unloadDictation()
             "dictation.begin" ->
                 beginDictation(
                     p["project"]?.jsonPrimitive?.content,
@@ -1651,6 +1652,7 @@ class SessionExamplesTest {
                 "dictation.updateTerm",
                 "dictation.removeTerm",
                 "dictation.configure",
+                "dictation.unload",
                 "dictation.setKey",
                 "dictation.consent",
                 "readAloud.subscribe",

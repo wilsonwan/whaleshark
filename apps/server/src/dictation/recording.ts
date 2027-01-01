@@ -6,6 +6,8 @@ import {
   maxPieceTextLength,
   maxPreviewTentativeLength,
   type EventData,
+  type RecognitionOptions,
+  defaultRecognitionOptions,
 } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
 import type { SessionClock } from "../timeline.ts";
@@ -15,8 +17,9 @@ import type { DictationHold } from "./dictation.ts";
 import { messageText } from "./message-text.ts";
 import type { ModelEntry } from "./models.ts";
 import { PcmQueue } from "./pcm-queue.ts";
-import { cutText, pieceText } from "./piece-text.ts";
+import { cutText, pieceText, withoutFillers } from "./piece-text.ts";
 import { frameSamples, PieceCutter, type Cut, type Piece } from "./pieces.ts";
+import { transcriptText } from "./speech-engine.ts";
 
 /** The most audio a dictation holds that is not yet transcribed: 2 minutes. */
 export const maxHeldSamples = 2 * 60 * dictationSampleRate;
@@ -64,6 +67,7 @@ type DictationEventName =
 
 export interface RecordingOptions {
   voiceReply?: boolean;
+  recognition?: Partial<RecognitionOptions>;
   id: string;
   model: string;
   hold: Promise<DictationHold>;
@@ -90,7 +94,8 @@ export class Recording {
   #received = 0;
   #queue = new PcmQueue();
   #detecting = 0;
-  #cutter = new PieceCutter();
+  #cutter: PieceCutter;
+  readonly #recognition: RecognitionOptions;
   #ready: Ready[] = [];
   #transcribing = 0;
   #nextPiece = 0;
@@ -105,6 +110,12 @@ export class Recording {
 
   constructor(options: RecordingOptions) {
     this.id = options.id;
+    this.#recognition = { ...defaultRecognitionOptions, ...options.recognition };
+    this.#cutter = new PieceCutter(this.#recognition.filterSilence);
+    if (options.model.startsWith("cloud.")) {
+      this.#recognition.language = null;
+      this.#recognition.translateToEnglish = false;
+    }
     if (options.cleanUp) this.#cleanUp = new CleanUp(options.cleanUp);
     this.#options = options;
     options.hold.then(
@@ -208,7 +219,7 @@ export class Recording {
   async #run(hold: DictationHold): Promise<void> {
     try {
       await hold.resetVoice();
-      if (hold.model.liveText) await hold.endPreview();
+      if (this.#recognition.liveText && hold.model.liveText) await hold.endPreview();
       while (!this.#over()) {
         if (await this.#transcribeNext(hold)) continue;
         if (await this.#detectNext(hold)) continue;
@@ -223,6 +234,11 @@ export class Recording {
     }
   }
 
+  #task() {
+    const { language, translateToEnglish, removeFillers } = this.#recognition;
+    return { language, translateToEnglish, removeFillers };
+  }
+
   async #transcribeNext(hold: DictationHold): Promise<boolean> {
     const piece = this.#ready.shift();
     if (piece === undefined) return false;
@@ -232,7 +248,19 @@ export class Recording {
     const words = this.#options.words;
     const wordList =
       words && hold.model.wordList && !hold.model.id.startsWith("cloud.") ? words.wordList : [];
-    const text = pieceText(await hold.transcribe(piece.pcm, { wordList }), words?.correct);
+    const result = await hold.transcribe(piece.pcm, { wordList, ...this.#task() });
+    const raw = transcriptText(result);
+    const model = this.#options.models.find((entry) => entry.id === hold.model.id);
+    const fixed = model?.hears.length === 1 ? model.hears[0] : undefined;
+    const { language, translateToEnglish, removeFillers } = this.#recognition;
+    const output =
+      typeof result === "string"
+        ? translateToEnglish
+          ? "en"
+          : language || fixed
+        : result.language || fixed;
+    const filtered = removeFillers ? withoutFillers(raw, output) : raw;
+    const text = filtered.trim() ? pieceText(filtered, words?.correct) : "";
     if (this.#over()) return true;
     if (this.#phase.name === "finishing" && this.#options.clock.now() >= this.#phase.deadline) {
       this.#finishExpired();
@@ -285,7 +313,12 @@ export class Recording {
 
   async #previewNext(hold: DictationHold): Promise<boolean> {
     const preview = this.#preview;
-    if (!hold.model.liveText || this.#phase.name !== "recording" || preview.mode === "stopped") {
+    if (
+      !this.#recognition.liveText ||
+      !hold.model.liveText ||
+      this.#phase.name !== "recording" ||
+      preview.mode === "stopped"
+    ) {
       return false;
     }
     const to = this.#cutter.end;
@@ -299,7 +332,7 @@ export class Recording {
       await this.#endPreview(hold);
       if (this.#over()) return true;
       this.#previewOpen = true;
-      await hold.startPreview();
+      await hold.startPreview(this.#task());
       if (this.#over()) return true;
       preview.mode = "streaming";
     }
@@ -358,16 +391,16 @@ export class Recording {
     }
     phase.flushed = true;
     const rest = this.#queue.take(frameSamples);
-    this.#add(this.#cutter.finish(rest, this.#options.voiceReply));
+    this.#queuePiece(this.#cutter.finish(rest, this.#options.voiceReply));
     return true;
   }
 
   #cut(cut: Cut): void {
-    this.#add(cut.piece);
+    this.#queuePiece(cut.piece);
     this.#preview = { mode: "idle", fedTo: cut.next, shown: false };
   }
 
-  #add(piece: Piece): void {
+  #queuePiece(piece: Piece): void {
     if (piece !== null) {
       this.#ready.push({ pcm: piece, previewed: this.#preview.shown });
     } else if (this.#preview.shown) {
@@ -431,7 +464,7 @@ export class Recording {
     const used = models.find((model) => model.id === (this.#hold?.model.id ?? this.#options.model));
     if (used === undefined) return "The model is too slow for this connection's computer";
     const smaller = models
-      .filter((model) => model.bytes < used.bytes)
+      .filter((model) => !model.manualOnly && model.bytes < used.bytes)
       .sort((first, second) => first.bytes - second.bytes)[0];
     return messageText(
       `The model ${used.name} is too slow for this connection's computer${

@@ -17,7 +17,7 @@ export const edgeMargin = msToSamples(200);
 export const longSilence = msToSamples(1000);
 export const shortenedSilence = msToSamples(300);
 
-/** A piece, with its silence removed, or `null` when it holds too little speech to decode. */
+/** A piece, optionally trimmed, or `null` when it holds too little speech to decode. */
 export type Piece = Int16Array | null;
 
 export interface Cut {
@@ -26,6 +26,10 @@ export interface Cut {
 }
 
 export class PieceCutter {
+  readonly #filterSilence: boolean;
+  constructor(filterSilence = true) {
+    this.#filterSilence = filterSilence;
+  }
   #samples: Int16Array | undefined = new Int16Array((maxPieceFrames + 1) * frameSamples);
   #probabilities = new Float32Array(maxPieceFrames);
   #frames = 0;
@@ -147,6 +151,7 @@ export class PieceCutter {
     }
     if (speech * frameSamples < minimum) return null;
     const total = frames * frameSamples + extra;
+    if (!this.#filterSilence) return samples.slice(0, total);
     const segments: [number, number][] = [];
     const keep = (from: number, to: number) => {
       const previous = segments.at(-1);

@@ -36,7 +36,11 @@ describe("the dictation methods", () => {
       result: { model: "cohere-2-nano", device: "auto", engine: { state: "stopped" } },
     });
     if (reply?.type !== "reply") throw new Error("expected a reply");
-    expect(dictationStateSchema.parse(reply.result).models).toHaveLength(7);
+    expect(dictationStateSchema.parse(reply.result).models).toHaveLength(8);
+    expect(dictationStateSchema.parse(reply.result).models.at(-1)).toMatchObject({
+      languageCodes: expect.arrayContaining(["fr"]),
+      canTranslateToEnglish: true,
+    });
     request(2, "dictation.configure", { device: "cpu" });
     expect(sent.filter((message) => message.type === "event")).toEqual([
       expect.objectContaining({
@@ -73,6 +77,23 @@ describe("the dictation methods", () => {
     });
   });
 
+  test("an idle unload replies and an incompatible language changes nothing", async () => {
+    const { sent, request } = connect();
+    request(1, "dictation.subscribe", {});
+    request(2, "dictation.configure", { language: "fr" });
+    request(3, "dictation.configure", { language: "zz" });
+    request(4, "dictation.unload", {});
+    await vi.waitFor(() => expect(sent.at(-1)).toEqual({ type: "reply", id: 4, result: {} }));
+    expect(sent.filter((message) => message.type === "event")).toEqual([
+      expect.objectContaining({
+        name: "dictation.changed",
+        data: expect.objectContaining({ language: "fr" }),
+      }),
+    ]);
+    expect(sent.find((message) => message.type === "reply" && message.id === 3)).toMatchObject({
+      error: { code: errorCode.invalidParams },
+    });
+  });
   test("nothing to cancel and no GPU failure to forget are not errors", () => {
     const { sent, request } = connect();
     request(1, "dictation.cancelDownload", { model: "cohere-2" });

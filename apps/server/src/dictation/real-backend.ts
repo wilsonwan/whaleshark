@@ -9,6 +9,8 @@ import {
 import type { EngineBackend } from "./engine-backend.ts";
 import type {
   EngineDevice,
+  SpeechTask,
+  Transcript,
   EngineSystem,
   LoadedModel,
   ModelPaths,
@@ -24,6 +26,15 @@ function toFloats(pcm: Int16Array): Float32Array {
 
 function firstVulkan(devices: readonly BackendInfo[]): BackendInfo | undefined {
   return devices.find((device) => device.kind === "vulkan");
+}
+
+function task(model: TranscribeModel, options: SpeechTask) {
+  return {
+    ...(options.language && { language: options.language }),
+    ...(options.translateToEnglish && { task: "translate" as const, targetLanguage: "en" }),
+    ...(options.removeFillers === false &&
+      model.supports("transcript_style") && { transcriptStyle: "verbatim" as const }),
+  };
 }
 
 class RealBackend implements EngineBackend {
@@ -57,6 +68,11 @@ class RealBackend implements EngineBackend {
     return {
       device: target ? "gpu" : "cpu",
       liveText: this.#model.capabilities.supportsStreaming,
+      languageCodes: this.#model.capabilities.languages.filter((code) => /^[a-z]{2,3}$/.test(code)),
+      canTranslateToEnglish:
+        this.#model.capabilities.supportsTranslate &&
+        (this.#model.capabilities.translateTargetLanguages.length === 0 ||
+          this.#model.capabilities.translateTargetLanguages.includes("en")),
       wordList: this.#model.supports("vocabulary"),
     };
   }
@@ -86,18 +102,31 @@ class RealBackend implements EngineBackend {
     await this.#loadedVoice().streamReset();
   }
 
-  async transcribe(pcm: Int16Array, wordList: readonly string[]): Promise<string> {
+  async transcribe(
+    pcm: Int16Array,
+    wordList: readonly string[],
+    options: SpeechTask,
+  ): Promise<Transcript> {
     const model = this.#loadedModel();
     const vocabulary = wordList.length > 0 && model.supports("vocabulary") ? wordList : undefined;
-    const result = await model.transcribe(toFloats(pcm), vocabulary ? { vocabulary } : {});
-    return result.text;
+    const result = await model.transcribe(toFloats(pcm), {
+      ...task(model, options),
+      ...(vocabulary && { vocabulary }),
+    });
+    return {
+      text: result.text,
+      language: options.translateToEnglish ? "en" : options.language || result.language,
+    };
   }
 
-  async startPreview(): Promise<void> {
+  async startPreview(options: SpeechTask = {}): Promise<void> {
     this.#endPreview();
     const session = this.#loadedModel().createSession();
     try {
-      this.#preview = { stream: await session.stream(), dispose: () => session.dispose() };
+      this.#preview = {
+        stream: await session.stream(task(this.#loadedModel(), options)),
+        dispose: () => session.dispose(),
+      };
     } catch (error) {
       session.dispose();
       throw error;

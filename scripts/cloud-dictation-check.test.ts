@@ -32,7 +32,7 @@ test("the manual check needs an explicit provider, key file and complete custom 
   expect(loaded).toBe(false);
 });
 
-test("the manual check reads a file and transcribes one clip once", async () => {
+test.each([undefined, "en"])("returns text for language %s", async (language) => {
   const root = mkdtempSync(join(tmpdir(), "ws-clip-"));
   const path = join(root, "key");
   const key = randomUUID();
@@ -40,7 +40,7 @@ test("the manual check reads a file and transcribes one clip once", async () => 
   const server = await startProvider((req, res) => {
     correct = req.headers.authorization === `Bearer ${key}`;
     req.resume();
-    res.end('{"text":"a sample"}');
+    res.end(JSON.stringify({ text: "a sample", language }));
   });
   try {
     const check = () =>

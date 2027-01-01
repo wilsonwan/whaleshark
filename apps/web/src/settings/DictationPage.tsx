@@ -28,6 +28,7 @@ import { KeyHint } from "../ui/KeyHint";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Switch } from "../ui/Switch";
 import { Revealed } from "../ui/Revealed";
+import { RecognitionRows } from "./RecognitionRows";
 import { Microphones } from "./Microphones";
 import { ModelList } from "./ModelList";
 import { Transcription } from "./Transcription";
@@ -246,26 +247,7 @@ function DictationControls({
             choice={choice}
             onChoose={(provider) => change({ provider })}
           />
-        ) : (
-          <>
-            <SettingsRow
-              name="Runs on"
-              control={(id) => (
-                <SegmentedControl
-                  aria-labelledby={id}
-                  options={deviceOptions}
-                  value={state.device}
-                  onValueChange={(device) => void run("device", () => source.configure({ device }))}
-                />
-              )}
-            />
-            <DeviceStatus
-              state={state}
-              failure={failure?.place === "device" ? failure.message : null}
-              onRetryGpu={() => void run("device", () => source.resetGpu())}
-            />
-          </>
-        )}
+        ) : null}
       </SettingsGroup>
       {!onCloud && (
         <ModelList
@@ -294,6 +276,26 @@ function DictationControls({
           }}
         />
       )}
+      <RecognitionRows state={state} cloud={onCloud}>
+        <>
+          <SettingsRow
+            name="Run the model on"
+            control={(id) => (
+              <SegmentedControl
+                aria-labelledby={id}
+                options={deviceOptions}
+                value={state.device}
+                onValueChange={(device) => void run("device", () => source.configure({ device }))}
+              />
+            )}
+          />
+          <DeviceStatus
+            state={state}
+            failure={failure?.place === "device" ? failure.message : null}
+            onRetryGpu={() => void run("device", () => source.resetGpu())}
+          />
+        </>
+      </RecognitionRows>
       <OptionsGroup>
         <SettingsRow
           name="Clean-up by model"

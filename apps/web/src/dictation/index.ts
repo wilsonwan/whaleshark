@@ -61,6 +61,7 @@ export {
 } from "./shortcut";
 export {
   type CloudSettings,
+  type DictationChange,
   type DictationSource,
   type MachineDictation,
   type UnavailableReason,

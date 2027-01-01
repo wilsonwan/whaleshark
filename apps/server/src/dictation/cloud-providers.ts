@@ -3,6 +3,7 @@ import type { IncomingMessage } from "node:http";
 import type { SessionClock } from "../timeline.ts";
 import { checkedLookup, parseAddress, type Resolve } from "./cloud-address.ts";
 import { askProvider, ProviderError, readBody, refusal, unreadable } from "./cloud-request.ts";
+import type { Transcript } from "./speech-engine.ts";
 import { cutText } from "./piece-text.ts";
 
 export const providers = {
@@ -30,7 +31,11 @@ export const providers = {
 } as const;
 
 export interface CloudTranscriber {
-  transcribe(pcm: Int16Array, wordList: readonly string[], signal: AbortSignal): Promise<string>;
+  transcribe(
+    pcm: Int16Array,
+    wordList: readonly string[],
+    signal: AbortSignal,
+  ): Promise<Transcript>;
 }
 
 interface CloudOptions {
@@ -103,13 +108,14 @@ function multipart(
 
 function parseBody(
   body: Buffer | undefined,
-): { text?: unknown; error?: { message?: unknown } } | null {
+): { text?: unknown; language?: unknown; error?: { message?: unknown } } | null {
   if (!body) return null;
   try {
     const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
     if (!value || typeof value !== "object") return null;
     const error = "error" in value && value.error;
     return {
+      language: "language" in value ? value.language : undefined,
       text: "text" in value ? value.text : undefined,
       error:
         error && typeof error === "object" && "message" in error
@@ -123,12 +129,19 @@ function parseBody(
 
 const errorMessage = (body: Buffer | undefined) => parseBody(body)?.error?.message;
 
-async function readReply(response: IncomingMessage, name: string, key: string): Promise<string> {
+async function readReply(
+  response: IncomingMessage,
+  name: string,
+  key: string,
+): Promise<Transcript> {
   const status = response.statusCode ?? 0;
   if (status === 200) {
-    const text = parseBody(await readBody(response, 1024 * 1024))?.text;
+    const { text, language } = parseBody(await readBody(response, 1024 * 1024)) ?? {};
     if (typeof text !== "string") throw unreadable(name);
-    return cutText(text.replace(/\p{Cc}/gu, " ").replaceAll(key, " "), 20_000);
+    const clean = cutText(text.replace(/\p{Cc}/gu, " ").replaceAll(key, " "), 20_000);
+    return typeof language === "string" && /^[a-zA-Z-]{2,25}$/.test(language)
+      ? { text: clean, language }
+      : clean;
   }
   if (status === 413) throw new ProviderError(`${name} refused the audio as too large.`);
   throw await refusal(response, { name, key, page: "Dictation", detail: errorMessage });

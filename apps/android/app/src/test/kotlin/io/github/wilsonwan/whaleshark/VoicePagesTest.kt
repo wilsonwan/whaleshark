@@ -84,6 +84,7 @@ class VoicePagesTest : ShellFixture() {
         page: String,
         state: JsonObject? = null,
         writer: JsonObject? = null,
+        options: Boolean = true,
     ) {
         shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
         fake =
@@ -94,7 +95,9 @@ class VoicePagesTest : ShellFixture() {
                     writer?.let { FakeMachine.settings("dictationWriter" to it) },
                 ),
             )
-        fake.features = listOf("dictation", "dictation-engines", "checked-word-edits")
+        fake.features =
+            listOf("dictation", "dictation-engines", "checked-word-edits") +
+                if (options) listOf("dictation-options") else emptyList()
         if (writer != null)
             fake.features = fake.features + listOf("dictation-corrections", "short-text-writers")
         if (state != null) fake.dictation.state = JsonObject(fake.dictation.state + state)
@@ -104,7 +107,7 @@ class VoicePagesTest : ShellFixture() {
         for (method in listOf("addTerm", "updateTerm")) fake.answers("dictation.$method") {
             term("new", "Minke")
         }
-        for (method in listOf("removeTerm", "deleteModel", "configure")) fake.answers(
+        for (method in listOf("removeTerm", "deleteModel", "configure", "unload")) fake.answers(
             "dictation.$method"
         ) {
             JsonObject(emptyMap())
@@ -394,6 +397,106 @@ class VoicePagesTest : ShellFixture() {
         tag("trial-words").assertTextEquals("Download Nano to try it.")
         assertEquals(0, microphone.starts)
         tag("speech-model").assertTextContains("Not downloaded")
+    }
+
+    @Test
+    fun settingsFollowTheComputerAndConfirmChangesThroughItsSubscription() = runTest {
+        val multilingual =
+            JsonObject(
+                model("nano", "ready", 4.0) +
+                    buildJsonObject {
+                        putJsonArray("languageCodes") {
+                            add("en")
+                            add("fr")
+                        }
+                        put("canTranslateToEnglish", true)
+                    }
+            )
+        open("dictation", models(multilingual))
+        app.voice.chooseComputer(false, "m")
+        flush()
+        tag("spoken-language").assertTextContains("Automatic")
+        tag("filter-silence").assertDoesNotExist()
+        press("spoken-language")
+        press("spoken-language-fr")
+        assertEquals("fr", fake.params("dictation.configure").single().string("language"))
+        tag("spoken-language").assertTextContains("Automatic")
+        press("dictation-advanced")
+        tag("translate").assertIsOff()
+        press("translate")
+        assertEquals(
+            JsonPrimitive(true),
+            fake.params("dictation.configure").last()["translateToEnglish"],
+        )
+        tag("translate").assertIsOff()
+        tag("filter-silence").assertIsOn()
+        tag("remove-fillers").assertIsOn()
+        tag("remove-fillers")
+            .assertTextContains("Removes “um” and “uh” when the speech is clearly English.")
+        tag("live-text").assertIsOn()
+        tag("model-device").assertTextContains("Auto")
+        tag("unload-after").assertTextContains("15 minutes")
+        press("model-device")
+        press("model-device-cpu")
+        assertEquals("cpu", fake.params("dictation.configure").last().string("device"))
+        press("unload-after")
+        tag("unload-after-list").performScrollToNode(hasTestTag("unload-after-never"))
+        tag("unload-after-never").performClick()
+        flush()
+        assertEquals(JsonNull, fake.params("dictation.configure").last()["unloadAfterMinutes"])
+        val latest =
+            JsonObject(
+                fake.dictation.state +
+                    buildJsonObject {
+                        put("language", "fr")
+                        put("device", "cpu")
+                        put("filterSilence", false)
+                        put("unloadAfterMinutes", JsonNull)
+                        put("dictating", true)
+                    }
+            )
+        backgroundScope.launch { fake.emit(Event("dictation.changed", latest)) }
+        flush()
+        tag("spoken-language").assertTextContains("French")
+        tag("model-device").assertTextContains("CPU")
+        tag("filter-silence").assertIsOff()
+        tag("unload-after").assertTextContains("Never")
+        tag("unload-now").assertIsNotEnabled().assertTextContains("Model in use.")
+        backgroundScope.launch { fake.emit(Event("dictation.changed", fake.dictation.state)) }
+        flush()
+        press("unload-now")
+        assertEquals(1, fake.params("dictation.unload").size)
+        fake.failNext("dictation.configure", "invalid_params", "Could not save.")
+        press("filter-silence")
+        tag("filter-silence").assertIsOn()
+        tag("recognition-error-filter-silence").assertExists()
+    }
+
+    @Test
+    fun fixedModelExplainsUnavailableChoices() = runTest {
+        open("dictation")
+        tag("spoken-language")
+            .assertIsNotEnabled()
+            .assertTextContains("English")
+            .assertTextContains("This model recognises only English.")
+        press("dictation-advanced")
+        tag("translate")
+            .assertIsNotEnabled()
+            .assertTextContains("This model cannot translate speech into English.")
+    }
+
+    @Test
+    fun oldServerKeepsItsHardwarePickerButGetsNoNewCalls() = runTest {
+        open("dictation", options = false)
+        tag("spoken-language")
+            .assertIsNotEnabled()
+            .assertTextContains("Update the server", substring = true)
+        press("dictation-advanced")
+        tag("remove-fillers").assertIsNotEnabled()
+        tag("unload-now").assertIsNotEnabled()
+        tag("model-device").assertIsEnabled()
+        assertTrue(fake.params("dictation.unload").isEmpty())
+        assertTrue(fake.params("dictation.configure").isEmpty())
     }
 
     @Test

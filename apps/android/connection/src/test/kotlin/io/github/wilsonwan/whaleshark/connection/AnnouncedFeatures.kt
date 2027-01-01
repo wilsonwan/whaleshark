@@ -6,6 +6,7 @@ internal val announcedFeatures =
         "dictation-engines",
         "dictation-corrections",
         "short-text-writers",
+        "dictation-options",
         "checked-word-edits",
         "read-aloud",
         "favorites",

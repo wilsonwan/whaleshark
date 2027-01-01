@@ -122,3 +122,14 @@ test.each([
 ])("the repository %s is at %s", (repository, address) => {
   expect(repositoryAddress({ url: repository })).toBe(address);
 });
+
+test("the Whisper Small download credits its author and the GGUF conversion", () => {
+  const entry = downloadEntries().find(({ name }) => name === "Whisper Small");
+  expect(entry).toMatchObject({
+    licence: "Apache-2.0",
+    source: "https://huggingface.co/openai/whisper-small",
+    terms: "https://www.apache.org/licenses/LICENSE-2.0",
+  });
+  expect(entry?.text).toContain("by OpenAI");
+  expect(entry?.text).toContain("handy-computer/whisper-small-gguf");
+});

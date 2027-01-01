@@ -173,3 +173,22 @@ describe("positions", () => {
     expect(cutter.start).toBe(228 * frameSamples);
   });
 });
+
+test("without filtering, speech keeps both edges and interior pauses but silence stays empty", () => {
+  const cutter = new PieceCutter(false);
+  const parts = [
+    frames(10, quiet),
+    frames(10, speech),
+    frames(40, quiet),
+    frames(10, speech),
+    frames(10, quiet),
+  ];
+  expect(feed(cutter, ...parts)).toEqual([]);
+  const pcm = cutter.finish(new Int16Array([123]))!;
+  expect(pcm).toHaveLength(80 * frameSamples + 1);
+  expect(pcm.at(-1)).toBe(123);
+  expect(pcm[59 * frameSamples]).toBe(0);
+  expect(pcm[60 * frameSamples]).toBe(1000);
+  expect(feed(cutter, frames(maxPieceFrames, quiet))).toEqual([null]);
+  expect(cutter.finish(none)).toBeNull();
+});

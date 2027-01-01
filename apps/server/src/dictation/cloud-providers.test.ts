@@ -170,6 +170,7 @@ test("cuts a 1 MiB reply's text at 20,000 characters and removes any key before 
     response.end(raw + " ".repeat(1024 * 1024 - Buffer.byteLength(raw)));
   });
   const text = await send();
+  if (typeof text !== "string") throw new Error("Expected a plain transcript");
   expect(text.includes(options.key())).toBe(false);
   expect(text).toBe("word   " + "🐳".repeat(19_993));
 });
@@ -184,10 +185,9 @@ test("a 64 KiB error message loses controls, repeated keys and everything beyond
     });
     response.writeHead(502).end(raw + " ".repeat(64 * 1024 - Buffer.byteLength(raw)));
   });
-  const detail = await send().catch((error: unknown) => {
-    if (!(error instanceof Error)) throw error;
-    return error.message;
-  });
+  const error = await send().catch((cause: unknown) => cause);
+  if (!(error instanceof Error)) throw new Error("Expected a provider error");
+  const detail = error.message;
   expect(detail.includes(options.key())).toBe(false);
   expect(detail).toBe("Custom failed: " + "🐳".repeat(300));
 });

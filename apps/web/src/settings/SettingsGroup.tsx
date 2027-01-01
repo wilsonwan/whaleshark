@@ -125,15 +125,21 @@ export function SettingsRow({
 }
 
 /** What few people need, folded away at the end of a page. A setting found in it opens it. */
-export function SettingsMore({ children }: { children: ReactNode }) {
+export function SettingsMore({
+  children,
+  label = "More",
+}: {
+  children: ReactNode;
+  label?: string;
+}) {
   return (
-    <details aria-label="More" className="group/more">
+    <details aria-label={label} className="group/more">
       <summary className="flex min-h-8 w-fit cursor-pointer list-none items-center gap-1.5 text-ui font-semibold">
         <ChevronRight
           aria-hidden
           className="size-4 text-muted transition-transform group-open/more:rotate-90"
         />
-        More
+        {label}
       </summary>
       <div className="-mx-3.5 mt-1 flex flex-col">{children}</div>
     </details>

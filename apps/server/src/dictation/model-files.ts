@@ -49,7 +49,7 @@ export interface ModelFilesOptions {
   /** The folder of the files, when it is not `<data>/dictation/models`. */
   directory?: string;
   /** Every file the folder may hold. The record of checked files holds no others. */
-  files: readonly CheckedFile[];
+  files: readonly Pick<CheckedFile, "file">[];
   log: (line: string) => void;
 }
 

@@ -118,6 +118,27 @@ describe("live text", () => {
 
   const live = [{ name: "stream" }] satisfies FakeScript[];
 
+  test("a change by another connection affects the next recording, including the live text reply", async () => {
+    const world = setup({ scripts: live, model: "live" });
+    const speaker = world.connect();
+    const settings = world.connect();
+    settings.call("dictation.configure", { liveText: false, filterSilence: false });
+    const first = begin(speaker);
+    expect(first.result.liveText).toBe(false);
+    settings.call("dictation.configure", { liveText: true, filterSilence: true });
+    first.send(join16(silence(500), speech(500), silence(500)));
+    first.finish();
+    await first.untilEnded();
+    expect(first.pieces()).toEqual(["piece 1: 1500 ms"]);
+    expect(first.previews()).toEqual([]);
+    const second = begin(speaker);
+    expect(second.result.liveText).toBe(true);
+    second.send(speech(600));
+    await until(() => expect(second.previews().length).toBeGreaterThan(0));
+    second.finish();
+    await second.untilEnded();
+  });
+
   test("a model that streams sends a preview after each chunk, and the piece's text after them", async () => {
     const { dictation, client } = start(live, "live");
     expect(dictation.result).toMatchObject({ model: "live", liveText: true });

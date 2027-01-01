@@ -258,6 +258,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         "dictation-engines",
         "dictation-corrections",
         "short-text-writers",
+        "dictation-options",
         "checked-word-edits",
         READ_ALOUD,
         "favorites",
