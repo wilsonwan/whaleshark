@@ -192,6 +192,10 @@ internal fun TurnSteps(row: ConversationRow, open: () -> Unit) {
 
 @Composable
 internal fun ChangesLine(edits: List<TimelineItem>, open: () -> Unit) {
+    if (edits.any { it.edit == null }) {
+        QuietLine("Review changes", "changes", "Review changes", open = open)
+        return
+    }
     val changed = remember(edits) { changedFiles(edits) }
     val lines = changed.lines
     val label = listOfNotNull(changed.title, lines?.words()).joinToString()

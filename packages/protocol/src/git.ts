@@ -201,6 +201,34 @@ export const gitDiffParamsSchema = z
 
 export const maxGitBaseFiles = 500;
 
+const turnSequence = z.int().positive();
+export const gitTurnChangesParamsSchema = z.strictObject({
+  session: entityIdSchema,
+  turn: turnSequence.optional(),
+});
+export const gitTurnDiffParamsSchema = z.strictObject({
+  session: entityIdSchema,
+  turn: turnSequence,
+  path: gitPathSchema,
+});
+export const gitTurnChangesResultSchema = z.object({
+  turns: z.array(z.object({ turn: turnSequence, number: turnSequence, at: safeCount() })),
+  selected: turnSequence.nullable(),
+  state: z.enum(["ready", "pending", "unavailable"]),
+  files: z
+    .array(
+      z.object({
+        path: gitPathSchema,
+        change: z.enum(["added", "modified", "deleted"]),
+        uncertain: z.boolean(),
+      }),
+    )
+    .max(maxGitBaseFiles),
+  more: z.boolean(),
+  incomplete: z.boolean().optional(),
+});
+export type GitTurnChanges = z.infer<typeof gitTurnChangesResultSchema>;
+
 export const maxGitCommits = 50;
 export const gitCommitsParamsSchema = z.object({
   target: gitTargetSchema,

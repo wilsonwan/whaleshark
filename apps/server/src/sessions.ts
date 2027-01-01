@@ -6918,6 +6918,10 @@ export class Sessions implements ToolSessions {
         if (!(await this.#gather(live, turn))) return;
       }
       if (live.turn !== turn) return;
+      if (this.#files && !turn.stop) {
+        await this.#files.settledSoon(live.record.id);
+        if (this.#closed || live.turn !== turn || live.adapter !== opened) return;
+      }
       if (turn.stop) outcome = { kind: "stopped" };
       else if (input.kind === "compact")
         await (input.again?.words === undefined
@@ -8820,6 +8824,7 @@ export class Sessions implements ToolSessions {
               { ...input, names },
             ),
           );
+          firstSeq = live.timeline.seq;
         }
       }
       next.seq = live.timeline.seq;
@@ -8832,7 +8837,7 @@ export class Sessions implements ToolSessions {
       if (recoveryPrefix)
         this.#cutOff.saveRecovery(next.id, { seq: next.seq, prefix: recoveryPrefix });
       this.#store.updateSession(next);
-      if (this.#keepsPoints(live)) this.#points.begin(next.id, firstSeq, now);
+      if (this.#files || this.#keepsPoints(live)) this.#points.begin(next.id, firstSeq, now);
       if (broughtBack) publishSchedules = this.#schedules?.unarchive([next.id]);
     };
     Timeline.commitAll(timelines, save, entry !== undefined);
@@ -8843,12 +8848,7 @@ export class Sessions implements ToolSessions {
       this.#options.attachments.removeFiles(removed);
       this.#forgetShown(live);
     }
-    this.#files?.turnStarted(
-      next.id,
-      firstSeq,
-      this.#rootOf(live).record.id,
-      this.#keepsPoints(live),
-    );
+    this.#files?.turnStarted(next.id, firstSeq, this.#rootOf(live).record.id, true);
     if (entry !== undefined) this.#changeQueue(live);
     this.#endDrops(live);
     const starting = [...this.#starting].find((start) => start.child === live.record.id);

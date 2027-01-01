@@ -87,6 +87,7 @@ import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_HOOKS
 import io.github.wilsonwan.whaleshark.protocol.GIT_STATUS_PAGES
 import io.github.wilsonwan.whaleshark.protocol.GIT_SWITCH
 import io.github.wilsonwan.whaleshark.protocol.GIT_TEXT_RULES
+import io.github.wilsonwan.whaleshark.protocol.GIT_TURN_CHANGES
 import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.GO_ON
 import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
@@ -272,6 +273,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         GIT_SWITCH,
         GIT_CREATE_BRANCH,
         SESSION_LINKS,
+        GIT_TURN_CHANGES,
         GIT_COMMITS,
         GIT_BRANCH_REVIEW,
         GIT_AUTO_STAGE,

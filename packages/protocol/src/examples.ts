@@ -10217,6 +10217,24 @@ export const methodExamples: Record<
   "git.init": { params: gitStatus.params, result: [{}] },
   "git.status": gitStatus,
   "git.diff": gitDiff,
+  "git.turnChanges": {
+    params: [{ session: sessionId }, { session: sessionId, turn: 7 }],
+    result: [
+      {
+        turns: [{ turn: 7, number: 2, at: 1750000000000 }],
+        selected: 7,
+        state: "ready",
+        more: false,
+        incomplete: true,
+        files: [{ path: "src/app.ts", change: "modified", uncertain: true }],
+      },
+      { turns: [], selected: null, state: "unavailable", more: false, files: [] },
+    ],
+  },
+  "git.turnDiff": {
+    params: [{ session: sessionId, turn: 7, path: "src/app.ts" }],
+    result: gitDiff.result.slice(0, 1),
+  },
   "git.commits": {
     params: [
       { target: { session: sessionId }, offset: 0 },

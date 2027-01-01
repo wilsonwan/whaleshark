@@ -782,10 +782,28 @@ and its agent does not go on by itself.
 
 ## See what changed
 
-On the desktop, press **Tools pane** and open **Changes**. Choose what to see: **Last turn**, **This
-session**, **Not committed** or **Against base branch**. On the phone, choose
-**Changes** in the menu of a session: all changed files are on one page, and tapping the name of a
-file folds it. A changed picture shows before and after.
+On the desktop, open **Tools pane → Changes**. On the phone, open **Changes** in the session
+menu. Tap a file name to fold it. A changed picture in **Not committed** shows before and after.
+
+**Last turn** follows the newest answer. **Choose turn** lists turns by number and local time,
+newest first. Pick one to keep reviewing it while the agent works. On the phone you can also tap
+the changes below an answer. While a turn is running or its files are being saved, the comparison
+updates on its own.
+
+Each file shows the difference from the start to the end of that turn. This includes work done
+by commands and work already committed. Earlier edits and files changed back to their original
+contents stay out. A pull, merge or rebase can bring in other people's work. Where possible the
+comparison leaves that out and shows further local edits. A notice says when the two could not
+be separated. **Uncertain origin** means someone else may have changed the file during the turn,
+including another session working in the same folder.
+
+The server keeps comparisons for the most recent 50 turns for up to 30 days. It skips ignored
+files, likely secrets, submodules and new files over 50 MiB. A comparison shows up to 500 files.
+When the comparison is unavailable, reported edits may still be available. Those edits can miss
+changes made by commands. Older servers only have the reported edits.
+
+**Not committed** shows the current working files. On desktop, **This session** lists edits the
+agent reported, and **Against base branch** compares your branch with its base.
 
 If the folder is outside a Git repository, press **Start Git here** in **Changes** or in the folder’s
 settings. Your files appear as new, and you can use a worktree once you make the first commit.

@@ -1,8 +1,20 @@
 import { createHash } from "node:crypto";
 import { isAbsolute, join, relative } from "node:path";
-import { maxLostPaths, type LostFiles } from "@whaleshark/protocol";
+import {
+  maxGitBaseFiles,
+  isGitPath,
+  type GitTurnChanges,
+  maxLostPaths,
+  type LostFiles,
+} from "@whaleshark/protocol";
 import type { SessionClock } from "../timeline.ts";
-import { PointsError, type FileChange, type FilePoints, type Folder } from "./file-points.ts";
+import {
+  PointsError,
+  type FileChange,
+  type FilePoints,
+  type Folder,
+  type TurnHistory,
+} from "./file-points.ts";
 import type { PointStore, TurnPoint, WentBack } from "./store.ts";
 
 export const keepFilesMs = 30 * 24 * 60 * 60_000;
@@ -55,12 +67,13 @@ export interface Plan {
   lost?: LostFiles;
 }
 
-/** Keeps the files of a session's folder around each turn. Nothing in a turn waits for it. */
+/** Keeps the files of a session's folder around each turn. */
 export class FolderFiles {
   #options: FolderFilesOptions;
   #running = new Map<string, Running>();
   #work = new Map<string, Promise<void>>();
   /** The turns whose first files are being copied, as `turnKey` names them. */
+  #pending = new Map<string, TurnHistory | undefined>();
   #copying = new Set<string>();
   /** The folders left alone for a while, because keeping their files failed. */
   #resting = new Map<string, number>();
@@ -111,7 +124,10 @@ export class FolderFiles {
     if (turn) running.turn = turn;
     this.#running.set(session, running);
     const key = turn?.kept ? turnKey(session, turn.number) : undefined;
-    if (key) this.#copying.add(key);
+    if (key) {
+      this.#copying.add(key);
+      this.#pending.set(key, undefined);
+    }
     this.#queue(session, async () => {
       try {
         const folder = await this.#folder(session, running);
@@ -145,9 +161,46 @@ export class FolderFiles {
     if (!running.background) this.#running.delete(session);
     if (!turn.kept && (!running.background || running.root !== undefined)) return;
     this.#queue(session, async () => {
-      const folder = await this.#folder(session, running);
-      if (folder && turn.kept) await this.#keep(session, turn.number, "after", folder, () => true);
+      try {
+        const folder = await this.#folder(session, running);
+        if (folder && turn.kept)
+          await this.#keep(session, turn.number, "after", folder, () => true);
+      } finally {
+        this.#pending.delete(turnKey(session, turn.number));
+      }
     });
+  }
+
+  async comparison(
+    session: string,
+    requested?: number,
+    list = true,
+  ): Promise<{ result: GitTurnChanges; trees?: { root: string; from: string; to: string } }> {
+    const { store } = this.#options;
+    const turns = list ? store.reviewTurns(session) : [];
+    const selected = requested ?? turns[0]?.turn;
+    const point = selected === undefined ? undefined : store.activeTurn(session, selected);
+    const result: GitTurnChanges = {
+      turns,
+      selected: point?.turn ?? null,
+      state: "unavailable",
+      files: [],
+      more: false,
+    };
+    if (!point) return { result };
+    if (this.#pending.has(turnKey(session, point.turn)))
+      return { result: { ...result, state: "pending" } };
+    if (!point.after || !point.before || point.turn < store.oldestKept(session, maxKeptTurns))
+      return { result };
+    const { target } = await this.before(session)(point);
+    const saved = store.review(session, point.turn);
+    if (!target || !saved || store.activeTurn(session, point.turn)?.after !== point.after)
+      return { result };
+    const { base, ...review } = saved;
+    return {
+      result: { ...result, ...review, state: "ready" },
+      trees: { root: target.folder.root, from: base, to: point.after },
+    };
   }
 
   /** Whether a session of another group works in the same folder now. */
@@ -297,9 +350,12 @@ export class FolderFiles {
     const byFolder = new Map<string, { folder: Folder; trees: Map<string, string> }>();
     for (const folder of store.folders(session))
       byFolder.set(folder.gitDir, { folder, trees: new Map() });
+    const bases = store.reviewBases(session);
     for (const { turn, folder, before, after } of held) {
       const trees = folder && byFolder.get(folder.gitDir)?.trees;
       if (before) trees?.set(`${turn}-before`, before);
+      const base = bases.get(turn);
+      if (base && base !== before) trees?.set(String(turn) + "-review", base);
       if (after) trees?.set(`${turn}-after`, after);
     }
     const kept = wentBack && byFolder.get(wentBack.folder.gitDir)?.trees;
@@ -377,6 +433,11 @@ export class FolderFiles {
   ) {
     const { points, store, clock } = this.#options;
     if ((this.#resting.get(folder.gitDir) ?? 0) > clock.now()) return;
+    const key = turnKey(session, turn);
+    const history =
+      side === "before"
+        ? await points.history(folder).catch(() => undefined)
+        : this.#pending.get(key);
     let tree: string;
     try {
       tree = await points.take(folder);
@@ -385,8 +446,34 @@ export class FolderFiles {
       throw error;
     }
     if (this.#closed || !inTime()) return;
+    const [point, next] = store.turns(session, turn - 1);
+    if (point?.turn !== turn || (point.folder && !sameFolder(point.folder, folder))) return;
     store.setFiles(session, turn, side, tree, folder);
-    await this.hold(session);
+    try {
+      if (side === "before") this.#pending.set(key, history);
+      else if (point.before && history !== undefined) {
+        const { base, changes, incomplete } = await points.review(
+          folder,
+          history,
+          point.before,
+          tree,
+        );
+        const paths = this.#attributedToAgent(session, folder, turn, next?.turn);
+        const visible = changes.filter((change) => isGitPath(change.path));
+        store.saveReview(session, turn, {
+          base,
+          more: visible.length > maxGitBaseFiles,
+          ...(incomplete || visible.length !== changes.length ? { incomplete: true } : {}),
+          files: visible.slice(0, maxGitBaseFiles).map(({ path, from, to }) => ({
+            path,
+            change: !from ? "added" : !to ? "deleted" : "modified",
+            uncertain: point.shared || !paths.has(path),
+          })),
+        });
+      }
+    } finally {
+      await this.hold(session);
+    }
   }
 
   /** Adds the paths that differ between two trees, without those the agent changed. */

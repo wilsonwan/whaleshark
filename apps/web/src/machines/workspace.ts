@@ -338,6 +338,10 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
       diff: (id, request) => call(id, (key) => git.diff(key, request)),
       commits: (id, ...args) => call(id, (key) => git.commits(key, ...args)),
       baseFiles: (id, ...args) => call(id, (key) => git.baseFiles(key, ...args)),
+      turnChanges:
+        git.turnChanges && ((id, turn) => call(id, (key) => git.turnChanges!(key, turn))),
+      turnDiff:
+        git.turnDiff && ((id, turn, path) => call(id, (key) => git.turnDiff!(key, turn, path))),
       whitespaceOnly: (id, of) => call(id, (key) => git.whitespaceOnly(key, of)),
       stage: (id, change) => call(id, (key) => git.stage(key, change)),
       unstage: (id, change) => call(id, (key) => git.unstage(key, change)),

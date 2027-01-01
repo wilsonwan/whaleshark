@@ -13,15 +13,20 @@ import io.github.wilsonwan.whaleshark.protocol.CommitDetails
 import io.github.wilsonwan.whaleshark.protocol.ForgeDiff
 import io.github.wilsonwan.whaleshark.protocol.GIT_BRANCH_REVIEW
 import io.github.wilsonwan.whaleshark.protocol.GIT_COMMITS
+import io.github.wilsonwan.whaleshark.protocol.GIT_TURN_CHANGES
 import io.github.wilsonwan.whaleshark.protocol.GitComparison
 import io.github.wilsonwan.whaleshark.protocol.GitEntry
 import io.github.wilsonwan.whaleshark.protocol.GitEntryKind
 import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.protocol.GitStatus
+import io.github.wilsonwan.whaleshark.protocol.TimelineItem
+import io.github.wilsonwan.whaleshark.protocol.TurnChanges
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -136,7 +141,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         source = null
         status = null
         failure = null
-        showing = left?.changes ?: machine.filesShowChanges
+        showing = openTurn != null || (left?.changes ?: machine.filesShowChanges)
         choosing = left?.choosing == true
         returning = left?.review
         if (left == null) comments.save()
@@ -178,6 +183,28 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
 
     val offersReview
         get() = GIT_BRANCH_REVIEW in machine.connection?.features.orEmpty()
+    val offersTurns
+        get() = machine.connection?.features?.contains(GIT_TURN_CHANGES) == true
+
+    var reviewingTurn by mutableStateOf(false)
+        private set
+
+    var choosingTurn by mutableStateOf(false)
+        private set
+
+    var review by mutableStateOf<TurnChanges?>(null)
+        private set
+
+    var requestedTurn by mutableStateOf<Long?>(null)
+        private set
+
+    var fromAnswer = false
+        private set
+
+    var openTurn: Long? = null
+
+    var reported by mutableStateOf(emptyList<TimelineItem>())
+        private set
 
     val offersCommits
         get() = offersReview || GIT_COMMITS in machine.connection?.features.orEmpty()
@@ -237,6 +264,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         comments.save()
         filesTask?.cancel()
         files.clear()
+        reported = emptyList()
         failures.clear()
         folds.clear()
         current.clear()
@@ -249,6 +277,12 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         history = false
         againstBase = false
         details = null
+        reviewingTurn = false
+        choosingTurn = false
+        review = null
+        fromAnswer = false
+        requestedTurn = null
+        moreFiles = false
         selected = null
         page = null
         commitFiles = null
@@ -256,9 +290,103 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         if (restore) status?.let { show(it) }
     }
 
+    fun reviewTurn(turn: Long? = null, choose: Boolean = false, answer: Boolean = false) {
+        val connection = source ?: return
+        if (!offersTurns) return
+        historyTask?.cancel()
+        resetFiles()
+        history = true
+        selected = null
+        page = null
+        commitFiles = null
+        historyFailure = null
+        readingHistory = true
+        reviewingTurn = true
+        againstBase = false
+        details = null
+        choosingTurn = choose
+        requestedTurn = turn
+        fromAnswer = answer
+        review = null
+        moreFiles = false
+        historyTask =
+            machine.scope.launch {
+                var wanted = turn
+                while (isActive) {
+                    val result = machine.actions.turnChanges(connection, session, wanted)
+                    if (!isActive || connection !== machine.connection) return@launch
+                    readingHistory = false
+                    when (result) {
+                        is SessionResult.Failure -> {
+                            historyFailure = result.displayMessage()
+                            return@launch
+                        }
+                        is SessionResult.Success -> {
+                            val saved = result.value
+                            // A turn after a restart is saved at the notice before its message.
+                            val notice = wanted?.minus(1)
+                            if (
+                                wanted == turn &&
+                                    saved.selected == null &&
+                                    saved.turns.any { it.turn == notice }
+                            ) {
+                                wanted = notice
+                                requestedTurn = notice
+                                readingHistory = true
+                                continue
+                            }
+                            review = saved
+                            if (choose) return@launch
+                            if (saved.state == "unavailable") readReported(connection, saved)
+                            if (saved.state == "ready") {
+                                moreFiles = saved.more
+                                commitFiles =
+                                    saved.files.map {
+                                        GitEntry(
+                                            GitEntryKind.CHANGED,
+                                            it.path,
+                                            submodule = false,
+                                            unstaged = it.change,
+                                        )
+                                    }
+                                readFiles()
+                            }
+                            if (saved.state != "pending" || !watched) return@launch
+                            delay(1000)
+                        }
+                    }
+                }
+            }
+    }
+
+    private suspend fun readReported(connection: Connected, saved: TurnChanges) {
+        val start = saved.selected ?: return
+        var before = saved.turns.lastOrNull { it.turn > start }?.turn
+        val edits = mutableListOf<TimelineItem>()
+        while (true) {
+            val result = machine.actions.timelinePage(connection, session, before)
+            if (review !== saved || connection !== machine.connection) return
+            when (result) {
+                is SessionResult.Failure -> {
+                    historyFailure = result.displayMessage()
+                    return
+                }
+                is SessionResult.Success -> {
+                    val page = result.value
+                    page.items.filterTo(edits) { it.seq >= start && it.edit != null }
+                    val first = page.items.firstOrNull()?.seq ?: break
+                    if (!page.older || first <= start || first == before) break
+                    before = first
+                }
+            }
+        }
+        reported = edits.sortedBy { it.seq }
+    }
+
     fun browse(commit: BranchCommit? = null, more: Boolean = false, base: Boolean = false) {
         val connection = source ?: return
         if (!offersCommits || base && !offersReview) return
+        if (reviewingTurn) leaveHistory(restore = false)
         historyTask?.cancel()
         resetFiles()
         history = true
@@ -326,7 +454,10 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
             }
     }
 
-    fun retryHistory() = browse(selected, more = retryMore, base = againstBase)
+    fun retryHistory() {
+        if (reviewingTurn) reviewTurn(requestedTurn, choosingTurn, fromAnswer)
+        else browse(selected, more = retryMore, base = againstBase)
+    }
 
     private fun refreshCount(before: BranchCommits?, next: BranchCommits): Int {
         if (before == null || !next.more || before.base != next.base) return 0
@@ -379,14 +510,15 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
 
     /** Whether every file is read on its own, instead of when its heading shows. */
     val readsAll
-        get() = entries.size <= MOST_READ_AHEAD
+        get() = reviewingTurn || entries.size <= MOST_READ_AHEAD
 
     /** The lines of all files, or null while some are not counted. */
     val total by derivedStateOf {
         val repository = status?.repository
         val shown = entries.filter { it.sides.isNotEmpty() }
         val whole =
-            if (history) !moreFiles
+            if (reviewingTurn) true
+            else if (history) !moreFiles
             else repository != null && repository.complete && !repository.truncated
         if (!whole || shown.isEmpty() || shown.any { it.path !in current || it.path in failures })
             null
@@ -414,7 +546,8 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
 
     /** Whether the person marked the file as seen and it did not change since. */
     private fun mark(path: String) =
-        when {
+        review?.selected?.let { "turn $it\n$path" }
+            ?: when {
             againstBase -> "base $comparison\n$path"
             else -> selected?.let { "${it.id}\n$path" } ?: path
         }
@@ -447,13 +580,24 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
     fun observe(active: Boolean, connection: Connected?) {
         watched = active && showing
         if (connection !== source) {
-            leaveHistory(restore = false)
+            val resume = reviewingTurn && (connection == null || offersTurns)
+            if (resume) historyTask?.cancel() else leaveHistory(restore = false)
             source = connection
             task?.cancel()
             filesTask?.cancel()
             loading = false
-            if (active && connection != null) load()
+            if (active && connection != null) {
+                if (resume) retryHistory()
+                load()
+            }
         } else if (active && connection != null && status == null && !loading) load()
+        if (active && connection != null && offersTurns) {
+            openTurn?.let {
+                openTurn = null
+                reviewTurn(it, answer = true)
+            }
+            if (review?.state == "pending" && historyTask?.isActive != true) retryHistory()
+        } else if (!active && reviewingTurn && review?.state == "pending") historyTask?.cancel()
         work.writeWanted()
     }
 
@@ -473,7 +617,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         task?.cancel()
         loading = true
         failure = null
-        if (showing && !history) work.wantMessage()
+        if (showing && !history && openTurn == null) work.wantMessage()
         task =
             machine.scope.launch {
                 var read = previous
@@ -518,6 +662,10 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         val read = page.byPath()
         status = read
         if (history) {
+            if (reviewingTurn) {
+                if (requestedTurn == null && !readingHistory) retryHistory()
+                return
+            }
             historyStale = true
             val connection = source ?: return
             if (selected == null) {
@@ -561,10 +709,11 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
             val sides = mutableListOf<Pair<GitSide, ForgeDiff>>()
             var failed: String? = null
             val commit = selected?.id
+            val turn = review?.selected
             val base = comparison.takeIf { againstBase && !unborn }
             val requested =
                 when {
-                    commit != null -> listOf(GitSide.COMMIT)
+                    commit != null || turn != null -> listOf(GitSide.COMMIT)
                     base != null -> listOf(GitSide.BASE)
                     else -> entry.sides
                 }
@@ -576,6 +725,9 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
                             side == GitSide.COMMIT
                     }
                 val result =
+                    if (turn != null)
+                        machine.actions.turnDiff(connection, session, turn, entry.path)
+                    else
                     machine.actions.gitDiff(
                         connection,
                         session,

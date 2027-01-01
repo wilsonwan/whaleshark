@@ -214,6 +214,21 @@ export class GitReader {
     });
   }
 
+  turnDiff(
+    session: string,
+    path: string,
+    { root, from, to }: { root: string; from: string; to: string },
+  ) {
+    return this.#logged("git.diff", { session }, async (run) =>
+      this.#trackedDiff(
+        this.#gitIn(run, root, { files: [path], folders: [root] }),
+        { path },
+        false,
+        [...diffCommand, from, to],
+      ),
+    );
+  }
+
   diff(params: ParsedParams<"git.diff">): Promise<Result<"git.diff">> {
     return this.#logged("git.diff", params.target, async (run) => {
       const { targets } = this.#options;

@@ -508,9 +508,102 @@ test("an older server has no Commits choice", async () => {
   await user.click(range(panel));
   await screen.findByRole("option", { name: "Against base branch" });
   expect(screen.queryByRole("option", { name: "Commits" })).toBeNull();
+  expect(screen.queryByRole("option", { name: "Choose turn" })).toBeNull();
   await user.click(screen.getByRole("option", { name: "Not committed" }));
   await screen.findByText("This folder is not a Git repository.");
   expect(screen.queryByText("Start Git here")).toBeNull();
+});
+
+async function turnPanel() {
+  const { git, user } = start();
+  const turns = [3, 2, 1].map((number) => ({
+    number,
+    at: 1700000000000 + number,
+    turn: 2 * number - 1,
+  }));
+  const paths = ["src/command.ts", "src/open.ts", "src/saved.ts"];
+  Object.assign(git, {
+    turnChanges: async (_session: string, turn = 5) => ({
+      ok: true,
+      value: {
+        turns,
+        selected: turn,
+        state: turn === 1 ? "unavailable" : "ready",
+        more: false,
+        files: turn === 3 ? paths.map((path) => ({ path, change: "added", uncertain: true })) : [],
+      },
+    }),
+    turnDiff: async (_session: string, turn: number, path: string) => ({
+      ok: true,
+      value: {
+        diff: { ...change(path, "from command " + turn), linesOmitted: 0 },
+        shown: true,
+        added: path === paths[0] ? 60 : 1,
+        removed: 0,
+      },
+    }),
+  });
+  const panel = await showChanges();
+  const choose = async (number: number) => {
+    await user.click(await within(panel).findByRole("combobox", { name: "Turn" }));
+    await user.click(
+      await screen.findByRole("option", { name: new RegExp("Turn " + number + " ·") }),
+    );
+  };
+  return { panel, user, choose, paths, git };
+}
+
+test("Last turn distinguishes a saved empty comparison from reported edits", async () => {
+  const { panel, user } = await turnPanel();
+  await chooseRange(user, panel, "Last turn");
+  await within(panel).findByText("No files changed during this turn.");
+});
+
+test("Choose turn reads command work by sequence and totals the files", async () => {
+  const { panel, user, choose, paths } = await turnPanel();
+  await chooseRange(user, panel, "Choose turn");
+  await choose(2);
+  await within(panel).findByText(/3 files · \+62 −0/);
+  expect(files(panel)).toEqual(paths.map((path) => path + ", added · Uncertain origin"));
+  expect(within(panel).getByText(/Someone else may have changed/)).toBeTruthy();
+});
+
+test("Choose turn limits the incomplete fallback to the requested turn", async () => {
+  const { panel, user, choose } = await turnPanel();
+  await chooseRange(user, panel, "Choose turn");
+  await choose(1);
+  await within(panel).findByText(/Reported edits only/);
+  await within(panel).findByRole("region", { name: "src/first.ts" });
+  expect(files(panel)).toEqual(["src/first.ts"]);
+});
+
+test("a failed comparison can be retried and a late answer cannot replace another turn", async () => {
+  const { panel, user, choose, git } = await turnPanel();
+  const read = git.turnChanges!;
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const first = vi
+    .fn(read)
+    .mockResolvedValueOnce({ ok: false, failure: { message: "Cannot read saved changes." } })
+    .mockImplementation(async (id, turn) => {
+      if (turn === 3) await waiting;
+      return read(id, turn);
+    });
+  git.turnChanges = first;
+  await chooseRange(user, panel, "Choose turn");
+  await within(panel).findByText("Cannot read saved changes.");
+  await user.click(within(panel).getByRole("button", { name: "Try again" }));
+  await choose(2);
+  expect(first).toHaveBeenCalledWith("s1", 3);
+  await choose(3);
+  await within(panel).findByText("No files changed during this turn.");
+  await act(async () => {
+    release();
+    await waiting;
+  });
+  expect(within(panel).getByText("No files changed during this turn.")).toBeTruthy();
 });
 
 test("Last turn shows only the last edit", async () => {
