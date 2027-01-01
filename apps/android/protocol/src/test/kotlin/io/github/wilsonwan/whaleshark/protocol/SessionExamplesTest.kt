@@ -819,6 +819,12 @@ class SessionExamplesTest {
             }
             "projects.setApart" ->
                 setProjectApart(p.str("project"), p.getValue("apart").jsonPrimitive.boolean)
+            "projects.reviewRepositoryCommand" ->
+                reviewRepositoryCommand(
+                    p.str("project"),
+                    readFolderCommand(Fields(p.getValue("command").jsonObject, "command")),
+                    p.getValue("allow").jsonPrimitive.boolean,
+                )
             "projects.setChoices" ->
                 when (p.keys - "project") {
                     setOf("icon") -> setProjectIcon(p.str("project"), p.str("icon"))
@@ -1455,6 +1461,7 @@ class SessionExamplesTest {
                 "projects.relocate",
                 "projects.bring",
                 "projects.setApart",
+                "projects.reviewRepositoryCommand",
                 "projects.setChoices",
                 "projects.setWorktreeSettings",
                 "forge.repositories",

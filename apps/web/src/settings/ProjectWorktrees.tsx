@@ -1,4 +1,5 @@
 import { gitInitFeature } from "@whaleshark/protocol";
+import { DefaultSource } from "./RepositoryDefaults";
 import { useState } from "react";
 import { StartGit, firstCommit, insideRepository } from "../git";
 import { PathText } from "../git/PathText";
@@ -6,6 +7,7 @@ import {
   hasFeature,
   useConnection,
   useSource,
+  useSourceState,
   type Bases,
   type WorktreeDefaults,
 } from "../sessions";
@@ -43,6 +45,7 @@ export function ProjectWorktrees({ project }: { project: string }) {
 
 function WorktreeFields({ project, bases }: { project: string; bases: Bases }) {
   const source = useSource();
+  const folder = useSourceState()?.projects.find((row) => row.id === project);
   const saved = bases.defaults;
   const [draft, setEntries] = useState<string[]>();
   const entries = draft ?? saved.copyIgnored;
@@ -137,6 +140,7 @@ function WorktreeFields({ project, bases }: { project: string; bases: Bases }) {
             disabled={pending.worktreeByDefault}
             onCheckedChange={(checked) => void save("worktreeByDefault", checked)}
           />
+          {folder && <DefaultSource project={folder} defaults={saved} />}
           {error("worktreeByDefault")}
           <span>Start from</span>
           <BasePicker

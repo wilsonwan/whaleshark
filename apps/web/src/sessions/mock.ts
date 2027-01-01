@@ -2446,7 +2446,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     projectIcon: (id) => {
       const project = state.projects.find((project) => project.id === id);
       if (project?.folderMark) return project.folderMark;
-      const chosen = project?.icon;
+      const chosen = project?.icon ?? project?.repositoryDefaults?.icon;
       if (chosen === letterIcon) return null;
       const pictures = options.iconChoices?.[id];
       return chosen === undefined
@@ -2463,6 +2463,19 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       };
     },
     listProjectIcons: (id) => Promise.resolve(ok(options.iconChoices?.[id] ?? [])),
+    reviewRepositoryCommand(id, command, allow) {
+      const project = state.projects.find((row) => row.id === id);
+      const repository = project?.repositoryDefaults;
+      if (!project || !repository)
+        return Promise.resolve(failed("Commands changed.", errorCode.conflict));
+      const commands = repository.commands.map((row) =>
+        row.command === command
+          ? { command, state: allow ? ("approved" as const) : ("pending" as const) }
+          : row,
+      );
+      publish({ projects: [{ ...project, repositoryDefaults: { ...repository, commands } }] });
+      return done;
+    },
     setProjectChoices(
       id,
       { startAgent, startMode, icon, folderMark, commands, gitText, titleInstructions },

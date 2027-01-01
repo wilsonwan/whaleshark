@@ -1252,8 +1252,15 @@ function serverHandlers(
     log: parts.log,
     sessions,
     terminals,
-    approved: (project) =>
-      projects.get(project)?.choices?.commands?.find((command) => command.setup),
+    approved: (id) => {
+      const project = projects.refreshRepository(id);
+      const personal = project?.choices?.commands?.find((command) => command.setup);
+      if (personal) return personal;
+      const entry = project?.repositoryDefaults?.commands.find((row) => row.command.setup);
+      return entry?.state === "approved" ? { ...entry.command, repository: true } : undefined;
+    },
+    unapproved: (project) =>
+      projects.get(project)?.repositoryDefaults?.commands.find((row) => row.command.setup),
   });
   sessions.waitForSetup = (session, resume) => worktreeSetups.waitForSetup(session, resume);
   sessions.onAgentStart = (session, state) => worktreeSetups.agent(session, state);
@@ -1600,6 +1607,7 @@ function serverHandlers(
   });
   sessions.recover();
   projects.load();
+  projects.watchRepositories();
   shared.start();
   projectVariables.prune();
   const awayStore = new AwayStore(parts.db);
@@ -1703,6 +1711,7 @@ function serverHandlers(
     sessions.usage.stop();
     usageHistory.close();
     jobs?.stop();
+    projects.stop();
     worktreeSetups.stop();
     terminals.stop();
     await Promise.all([readers, sessions.close(), missions.close(), chats.close(), logs.close()]);
@@ -2544,6 +2553,10 @@ function serverHandlers(
     "worktrees.cleanUp": (params) => cleanup.cleanUp(params),
     "projects.icon": (params) => projectIcons.read(params),
     "projects.icons": (params) => projectIcons.choices(params),
+    "projects.reviewRepositoryCommand": (params) => {
+      projects.review(params);
+      return {};
+    },
     "projects.setChoices": async (params) => {
       await shared.setChoices(params);
       return {};

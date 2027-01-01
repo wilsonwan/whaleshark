@@ -276,6 +276,8 @@ export function routed(
     relocateProject: (id, path, confirm) =>
       entity(id, (s, key) => s.relocateProject(key, path, confirm)),
     holdsSomethingToTrust: (id) => entity(id, (s, key) => s.holdsSomethingToTrust(key)),
+    reviewRepositoryCommand: (id, command, allow) =>
+      entity(id, (s, key) => s.reviewRepositoryCommand(key, command, allow)),
     setProjectChoices: (id, change) => entity(id, (s, key) => s.setProjectChoices(key, change)),
     listProjectIcons: (id) => entity(id, (s, key) => s.listProjectIcons(key)),
     setProjectTrust: (id, trust) => entity(id, (s, key) => s.setProjectTrust(key, trust)),

@@ -45,7 +45,7 @@ function write(path: string, content: string | Buffer, from = project) {
 }
 
 let chosen: string | undefined;
-function icons(options: { system?: FilesSystem; clock?: TestClock } = {}) {
+function icons(options: { system?: FilesSystem; clock?: TestClock; fileIcon?: string } = {}) {
   return new ProjectIcons({
     projects: {
       get: (id) =>
@@ -56,6 +56,9 @@ function icons(options: { system?: FilesSystem; clock?: TestClock } = {}) {
               path: project,
               trust: "ask",
               env: [],
+              ...(options.fileIcon !== undefined && {
+                repositoryDefaults: { commands: [], icon: options.fileIcon },
+              }),
               choices: chosen === undefined ? {} : { icon: chosen },
             }
           : undefined,
@@ -395,4 +398,18 @@ describe("what a search costs", () => {
     clock.advance(iconTimeLimitMs);
     expect(await reads.at(-1)).toEqual(timedOut);
   });
+});
+
+test("the file picks an icon through the usual reader until a personal choice overrides it", async () => {
+  const logo = png(96);
+  write("public/logo.png", logo);
+  write("icon.png", png(128));
+  const picked = () => icons({ fileIcon: "public/logo.png" }).read({ project: "p" });
+  expect((await picked()).icon?.data).toBe(logo.toString("base64"));
+  chosen = letterIcon;
+  expect((await picked()).icon).toBeNull();
+  chosen = undefined;
+  expect((await icons({ fileIcon: "" }).read({ project: "p" })).icon).toBeNull();
+  write("public/logo.png", Buffer.alloc(maxIconBytes + 1));
+  expect((await picked()).icon).toBeNull();
 });

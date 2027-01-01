@@ -233,7 +233,18 @@ export function mockWorktrees(
       if (!list.ok) return list;
       const error = projectSettingsError(change);
       if (error) return failed(error, "invalid_params");
-      const defaults = { ...list.value.defaults, ...change };
+      const defaults = {
+        ...list.value.defaults,
+        ...change,
+        worktreeByDefault:
+          change.worktreeByDefault === null
+            ? false
+            : (change.worktreeByDefault ?? list.value.defaults.worktreeByDefault),
+        ...(change.worktreeByDefault !== undefined && {
+          worktreeByDefaultSource:
+            change.worktreeByDefault === null ? ("default" as const) : ("personal" as const),
+        }),
+      };
       const automatic = list.value.remote.find(
         (item) => item.remote === "origin" && item.branch === "main",
       );

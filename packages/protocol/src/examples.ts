@@ -3209,6 +3209,16 @@ const projectsToTrust = {
   params: [{ project: apiId }],
   result: [{ holds: true }, { holds: false }],
 };
+const reviewRepositoryCommand = {
+  params: [
+    {
+      project: apiId,
+      command: { name: "Check", line: "make check", setup: false, waitForSetup: false },
+      allow: true,
+    },
+  ],
+  result: [{}],
+};
 const projectsSetChoices = {
   params: [
     {
@@ -8396,6 +8406,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.continueWithoutFolder", 98221, continueWithoutFolder.params),
     ...requests("projects.missing", 98211, projectsMissing.params),
     ...requests("projects.relocate", 98201, projectsRelocate.params),
+    ...requests("projects.reviewRepositoryCommand", 97541, reviewRepositoryCommand.params),
     ...requests("projects.setChoices", 8322, projectsSetChoices.params),
     ...requests("projects.icons", 8326, projectsIcons.params),
     ...requests("clones.subscribe", 230, clonesSubscribe.params),
@@ -8653,6 +8664,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(98221, continueWithoutFolder.result),
     ...replies(98211, projectsMissing.result),
     ...replies(98201, projectsRelocate.result),
+    ...replies(97541, reviewRepositoryCommand.result),
     ...replies(8322, projectsSetChoices.result),
     ...replies(8326, projectsIcons.result),
     ...replies(230, clonesSubscribe.result),
@@ -9821,6 +9833,7 @@ export const methodExamples: Record<
   "sessions.continueWithoutFolder": continueWithoutFolder,
   "projects.missing": projectsMissing,
   "projects.relocate": projectsRelocate,
+  "projects.reviewRepositoryCommand": reviewRepositoryCommand,
   "projects.setChoices": projectsSetChoices,
   "projects.icons": projectsIcons,
   "clones.subscribe": clonesSubscribe,

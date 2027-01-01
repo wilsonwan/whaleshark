@@ -83,7 +83,11 @@ import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
 import { folderCustomIconsFeature } from "./folder-marks.ts";
-import { commandPagesFeature, folderCommandsFeature } from "./folder-commands.ts";
+import {
+  commandPagesFeature,
+  folderCommandsFeature,
+  repositoryDefaultsFeature,
+} from "./folder-commands.ts";
 import { folderArchiveFeature, projectRemovalCountFeature } from "./projects.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
 import {
@@ -323,6 +327,7 @@ export const supportedFeatures: readonly string[] = [
   folderCustomIconsFeature,
   projectRemovalCountFeature,
   folderCommandsFeature,
+  repositoryDefaultsFeature,
   commandPagesFeature,
   worktreeRestoreFeature,
   worktreeSetupFeature,
@@ -537,6 +542,7 @@ export const androidAppName = "whaleshark-android";
  * is missing continue in a new private folder.
  * `skills`: it finds the skills of an agent before it starts with `skills.list`.
  * `skill-text`: it offers local skill instructions as editable text with `skills.read`.
+ * `repository-defaults`: folder defaults and per-command review for whaleshark.json.
  * `folder-commands`: saves commands with `projects.setChoices` and runs one with `terminals.create`.
  * `command-pages`: a saved command has the address of its page in `page`.
  * `worktree-restore`: a person can send to restore a missing or cleaned worktree.
@@ -769,6 +775,7 @@ export const serverFeatures: readonly string[] = [
   folderCustomIconsFeature,
   projectRemovalCountFeature,
   folderCommandsFeature,
+  repositoryDefaultsFeature,
   commandPagesFeature,
   worktreeRestoreFeature,
   worktreeSetupFeature,

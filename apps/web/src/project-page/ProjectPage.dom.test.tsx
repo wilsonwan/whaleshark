@@ -69,6 +69,24 @@ async function start({
 }
 
 describe("a page for a project", () => {
+  test("a new folder offers review immediately and follows file errors and repairs", async () => {
+    const repositoryDefaults = {
+      commands: [{ command: { name: "Test", line: "make test" }, state: "pending" as const }],
+    };
+    const { page, source, saved } = await start({ own: { repositoryDefaults } });
+    const review = "Review repository commands (1)";
+    expect(await page.findByText(review)).toBeTruthy();
+    const error = { message: "whaleshark.json — Invalid JSON.", line: 4 };
+    act(() =>
+      source.put({ projects: [{ ...saved(), repositoryDefaults: { commands: [], error } }] }),
+    );
+    expect(await page.findByText("whaleshark.json — Invalid JSON. Line 4.")).toBeTruthy();
+    expect(page.queryByText(review)).toBeNull();
+    act(() => source.put({ projects: [{ ...saved(), repositoryDefaults }] }));
+    expect(await page.findByText(review)).toBeTruthy();
+    expect(page.queryByText(/Invalid JSON/)).toBeNull();
+  });
+
   test("a plain folder on an older server has no Git action", async () => {
     const source = createMockSource({
       projects: [project("p1")],

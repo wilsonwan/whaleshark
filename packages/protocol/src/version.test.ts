@@ -151,6 +151,7 @@ describe("compatibility", () => {
       "folder-custom-icons",
       "project-removal-count",
       "folder-commands",
+      "repository-defaults",
       "command-pages",
       "worktree-restore",
       "worktree-setup",

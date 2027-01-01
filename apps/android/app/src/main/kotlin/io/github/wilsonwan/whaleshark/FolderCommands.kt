@@ -16,6 +16,8 @@ import io.github.wilsonwan.whaleshark.protocol.COMMAND_PAGES
 import io.github.wilsonwan.whaleshark.protocol.FolderCommand
 import io.github.wilsonwan.whaleshark.protocol.MAX_COMMAND_PAGE_LENGTH
 import io.github.wilsonwan.whaleshark.protocol.MAX_FOLDER_COMMANDS
+import io.github.wilsonwan.whaleshark.protocol.REPOSITORY_DEFAULTS
+import io.github.wilsonwan.whaleshark.protocol.RepositoryDefaults
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP_WAIT
 import io.github.wilsonwan.whaleshark.protocol.readCommandPage
@@ -82,6 +84,7 @@ internal fun FolderCommands(one: StartPlace, several: Boolean) {
         one.project.id,
         one.project.data.commands.orEmpty(),
         several,
+        one.project.data.repositoryDefaults,
     )
 }
 
@@ -92,6 +95,7 @@ internal fun FolderCommands(
     id: String,
     commands: List<FolderCommand>,
     several: Boolean = false,
+    repository: RepositoryDefaults? = null,
     onSaved: () -> Unit = {},
 ) {
     val setupSupported = WORKTREE_SETUP in connection.features
@@ -101,7 +105,12 @@ internal fun FolderCommands(
         edits.remove(id)
     }
     Column {
-        Group("Commands", if (several) sessions.name else null)
+        RepositoryHeading(
+            sessions,
+            id,
+            repository?.takeIf { REPOSITORY_DEFAULTS in connection.features },
+            several,
+        )
         commands.forEachIndexed { index, command ->
             NavRow(
                 command.name.marked(),

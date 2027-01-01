@@ -5,7 +5,7 @@ import { mcpDirectorySchema } from "./mcp.ts";
 import { agentVariablesSchema } from "./agent-variables.ts";
 import { agentDetailsSchema } from "./agent-details.ts";
 import { agentIdSchema, agentText } from "./agent-identity.ts";
-import { savedCommandsSchema } from "./folder-commands.ts";
+import { savedCommandsSchema, repositoryDefaultsSchema } from "./folder-commands.ts";
 import { folderMarkSchema } from "./folder-marks.ts";
 import { gitTextRulesSchema, gitTextStyleSchema, projectGitTextSchema } from "./git-text.ts";
 import { z } from "zod";
@@ -655,6 +655,7 @@ export const entityKinds = {
          * while they follow the settings of the machine, and from older servers.
          */
         commands: savedCommandsSchema.optional(),
+        repositoryDefaults: repositoryDefaultsSchema.optional(),
         startAgent: newSessionAgentSchema.optional(),
         /** The permission mode chosen for its new sessions on this machine: an open string. */
         startMode: boundedText(maxModeIdLength).optional(),

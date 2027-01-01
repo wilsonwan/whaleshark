@@ -1,4 +1,8 @@
-import { commandChoicesSchema } from "./folder-commands.ts";
+import {
+  commandChoicesSchema,
+  repositoryCommandsSchema,
+  repositoryCommandSchema,
+} from "./folder-commands.ts";
 import { folderMarkSchema } from "./folder-marks.ts";
 import { projectGitTextSchema } from "./git-text.ts";
 import { titleInstructionsSchema } from "./title-instructions.ts";
@@ -56,7 +60,23 @@ function decodedBytes(data: string) {
   return (data.length / 4) * 3 - padding;
 }
 
+export const repositoryFileSchema = z.object({
+  icon: projectIconSchema
+    .refine((path) => !path.includes("\\") && !/^[a-z]:/i.test(path))
+    .optional(),
+  worktreeByDefault: z.boolean().optional(),
+  commands: repositoryCommandsSchema.default([]),
+});
+
 export const projectChoicesMethods = {
+  "projects.reviewRepositoryCommand": {
+    params: z.object({
+      project: entityIdSchema,
+      command: repositoryCommandSchema,
+      allow: z.boolean(),
+    }),
+    result: z.object({}),
+  },
   /**
     Changes what was chosen for a project. Null lets it follow its computer again, and what is left
     out stays. The agent, icon, `gitText` and `titleInstructions` count for the same project on

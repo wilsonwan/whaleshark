@@ -84,13 +84,21 @@ export class SharedProjects {
       isOwnDefault: (value, { path }) => value === projectName(path),
       use: (value, { id }) => void projects.rename(id, value),
     };
-    const worktree: SharedValue<boolean> = {
+    const worktree: SharedValue<boolean | "inherit"> = {
       list: followedLists.projectWorktrees,
-      read: (kept) => (typeof kept === "boolean" ? kept : undefined),
-      here: ({ id }) => projects.worktreeSettings(id).worktreeByDefault,
-      isOwnDefault: (value) => !value,
+      read: (kept) => (typeof kept === "boolean" || kept === "inherit" ? kept : undefined),
+      here: ({ id }) => {
+        const settings = projects.worktreeSettings(id);
+        return settings.worktreeByDefaultSource === "personal"
+          ? settings.worktreeByDefault
+          : "inherit";
+      },
+      isOwnDefault: (value) => value === "inherit",
       use: (value, { id }) =>
-        projects.setWorktreeSettings({ project: id, worktreeByDefault: value }),
+        projects.setWorktreeSettings({
+          project: id,
+          worktreeByDefault: value === "inherit" ? null : value,
+        }),
     };
     const agent: SharedValue<NewSessionAgent | false> = {
       list: followedLists.projectAgents,
@@ -232,7 +240,7 @@ export class SharedProjects {
     projects.setWorktreeSettings(params);
     const project = projects.get(params.project);
     if (project && params.worktreeByDefault !== undefined)
-      this.#give(followedLists.projectWorktrees, project, params.worktreeByDefault);
+      this.#give(followedLists.projectWorktrees, project, params.worktreeByDefault ?? "inherit");
   }
 
   /** The permission mode is not among what the other computers are given. */

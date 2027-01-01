@@ -210,6 +210,7 @@ const bringing = [
   "projects.setArchived",
   "projects.relocate",
   "projects.setChoices",
+  "projects.reviewRepositoryCommand",
   "projects.setSecret",
   "projects.setVariables",
   "projects.setWorktreeSettings",

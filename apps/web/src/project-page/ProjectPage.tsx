@@ -1,3 +1,4 @@
+import { folderCommandsFeature, repositoryDefaultsFeature } from "@whaleshark/protocol";
 import { FolderPin, useFolderOrder } from "../folder-pins";
 import { Ellipsis, PencilLine } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -16,12 +17,19 @@ import {
 } from "../projects";
 import {
   entryNamed,
+  hasFeature,
   type JoinedProject,
   SourceProvider,
   useSource,
   useSourceState,
 } from "../sessions";
-import { SettingsGroup, SettingsRow, TitleInstructionsRow } from "../settings";
+import {
+  ProjectCommands,
+  RepositoryError,
+  SettingsGroup,
+  SettingsRow,
+  TitleInstructionsRow,
+} from "../settings";
 import { openProjectSettings, PageHeader } from "../shell";
 import { Badge } from "../ui/Badge";
 import { IconButton } from "../ui/IconButton";
@@ -64,6 +72,19 @@ function Page({ entry, sessions }: { entry: JoinedProject } & Pick<ProjectPagePr
             <PencilLine aria-hidden className="size-4 shrink-0" />
             New session here
           </button>
+        )}
+        {targets.map(
+          ({ project, source }) =>
+            project.repositoryDefaults &&
+            hasFeature(source.getConnection(), repositoryDefaultsFeature) && (
+              <SourceProvider key={project.machine} source={source}>
+                <RepositoryError project={project} />
+                {!!project.repositoryDefaults.commands.length &&
+                  hasFeature(source.getConnection(), folderCommandsFeature) && (
+                    <ProjectCommands project={project} offline={false} />
+                  )}
+              </SourceProvider>
+            ),
         )}
         {sessions(entry)}
         <StartRows entry={entry} isAlone={isAlone} />

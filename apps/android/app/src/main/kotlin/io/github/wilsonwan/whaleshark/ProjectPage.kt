@@ -21,6 +21,7 @@ import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.MAX_RENAME_INPUT
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
+import io.github.wilsonwan.whaleshark.protocol.REPOSITORY_DEFAULTS
 import io.github.wilsonwan.whaleshark.protocol.projectName
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -250,13 +251,28 @@ internal fun ProjectPage(
                         archive.problem?.let { MessageLine(it) }
                     }
                 }
+            for (one in reachable) {
+                if (REPOSITORY_DEFAULTS !in one.connection.features) continue
+                val defaults = one.project.data.repositoryDefaults ?: continue
+                defaults.error?.let { error ->
+                    item("repository-error-${one.machine.entry.id}") {
+                        Column(side) { MessageLine("${one.sessions.name} · $error") }
+                    }
+                }
+                if (defaults.commands.isNotEmpty() && FOLDER_COMMANDS in one.connection.features)
+                    item("commands-${one.machine.entry.id}") { FolderCommands(one, several) }
+            }
             projectSessions(rows, sources, now, several, sheet, sessionsMenu)
             if (reachable.isNotEmpty())
                 item("start") {
                     Column { ProjectStart(sheet, projects, reachable, keeping, several) }
                 }
             for (one in reachable) {
-                if (FOLDER_COMMANDS in one.connection.features)
+                if (
+                    FOLDER_COMMANDS in one.connection.features &&
+                        (REPOSITORY_DEFAULTS !in one.connection.features ||
+                            one.project.data.repositoryDefaults?.commands.isNullOrEmpty())
+                )
                     item("commands-${one.machine.entry.id}") {
                         FolderCommands(one, several)
                     }

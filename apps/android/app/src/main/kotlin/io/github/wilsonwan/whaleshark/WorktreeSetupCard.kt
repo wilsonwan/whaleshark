@@ -263,7 +263,13 @@ private fun SetupAttempt(
             }
             (error ?: readError)?.let { MessageLine(it.marked()) }
             if (editing && folder != null)
-                FolderCommands(desk.machine, connection, project, folder.commands.orEmpty()) {
+                FolderCommands(
+                    desk.machine,
+                    connection,
+                    project,
+                    folder.commands.orEmpty(),
+                    repository = folder.repositoryDefaults,
+                ) {
                     editing = false
                     error = null
                 }

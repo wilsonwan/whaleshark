@@ -38,7 +38,7 @@ import {
   useSource,
   useSourceState,
 } from "../sessions";
-import { SettingsGroup, SettingsRow } from "../settings";
+import { DefaultSource, SettingsGroup, SettingsRow } from "../settings";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { useSelectAction } from "../ui/useSelectAction";
@@ -70,6 +70,7 @@ export function StartRows({ entry, isAlone }: { entry: JoinedProject; isAlone: b
       )}
       <SourceProvider source={first.source}>
         {isAlone && chooser && <ModeRow project={chooser.project} />}
+        <DefaultSource project={first.project} />
         <PlaceRow entry={entry} project={first.project} />
         {isAlone && <TrustRow project={first.project} />}
       </SourceProvider>
@@ -311,6 +312,7 @@ function PlaceRow({ entry, project }: { entry: JoinedProject; project: Project }
       failure={failure}
       control={(id) => (
         <div ref={wrapper} className="@container w-52 shrink-0">
+          <DefaultSource project={project} defaults={bases.defaults} />
           <Select
             aria-labelledby={id}
             aria-busy={busy || undefined}

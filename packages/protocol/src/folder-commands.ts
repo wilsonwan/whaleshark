@@ -86,3 +86,42 @@ export const commandChoicesSchema = commandList(
     .refine(validWait),
 );
 export type CommandChoice = z.output<typeof commandChoicesSchema>[number];
+
+export const repositoryDefaultsFeature = "repository-defaults";
+
+export const repositoryCommandSchema = saved
+  .extend({
+    page: commandPageSchema.optional(),
+  })
+  .refine(validWait);
+
+export const repositoryCommandsSchema = commandList(repositoryCommandSchema);
+
+export const repositoryDefaultsSchema = z.object({
+  icon: z.string().optional(),
+  worktreeByDefault: z.boolean().optional(),
+  commands: z
+    .array(
+      z.object({
+        command: repositoryCommandSchema,
+        state: z.enum(["pending", "approved", "changed", "blocked"]),
+        previous: repositoryCommandSchema.optional(),
+        reason: z.string().optional(),
+      }),
+    )
+    .max(maxFolderCommands),
+  error: z.object({ message: z.string(), line: z.number().int().positive().optional() }).optional(),
+});
+export type RepositoryDefaults = z.output<typeof repositoryDefaultsSchema>;
+
+export function runnableCommands(project?: {
+  commands?: readonly SavedCommand[] | undefined;
+  repositoryDefaults?: RepositoryDefaults | undefined;
+}) {
+  return [
+    ...(project?.commands ?? []),
+    ...(project?.repositoryDefaults?.commands ?? []).flatMap(({ command, state }) =>
+      state === "approved" ? [command] : [],
+    ),
+  ];
+}

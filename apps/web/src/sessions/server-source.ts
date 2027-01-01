@@ -412,6 +412,7 @@ type SharedFields = {
       | "icon"
       | "folderMark"
       | "commands"
+      | "repositoryDefaults"
       | "gitText"
       | "titleInstructions"
   ]?: Project[Name] | undefined;
@@ -426,6 +427,7 @@ const sharing = ({
   startAgent,
   startMode,
   commands,
+  repositoryDefaults,
   icon,
   folderMark,
   gitText,
@@ -438,6 +440,7 @@ const sharing = ({
   ...(apart && { apart }),
   ...(startAgent && { startAgent }),
   ...(commands && { commands }),
+  ...(repositoryDefaults && { repositoryDefaults }),
   ...(startMode !== undefined && { startMode }),
   ...(icon !== undefined && { icon }),
   ...(folderMark && { folderMark }),
@@ -560,7 +563,7 @@ export function createServerSource(
     },
     (id) => {
       const project = projects.get(id);
-      return project?.folderMark ?? project?.icon;
+      return project?.folderMark ?? project?.icon ?? project?.repositoryDefaults?.icon;
     },
   );
   const favorites = createFavorites(ask, browserKey(owner));
@@ -2517,6 +2520,8 @@ export function createServerSource(
     relocateProject: (project, path, confirm) =>
       call("projects.relocate", { project, path, ...(confirm && { confirm }) }, (result) => result),
     holdsSomethingToTrust: (project) => call("projects.toTrust", { project }, ({ holds }) => holds),
+    reviewRepositoryCommand: (project, command, allow) =>
+      call("projects.reviewRepositoryCommand", { project, command, allow }, done),
     setProjectChoices: async (project, change) => {
       if (change.gitText && !announces(gitTextRulesFeature))
         return failed(updateForGitText, errorCode.unsupported);

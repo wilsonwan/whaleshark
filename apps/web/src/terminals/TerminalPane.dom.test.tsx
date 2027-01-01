@@ -109,6 +109,31 @@ const bindBuild = () =>
     }),
   );
 
+test("a folder key and palette command only work while repository approval is current", async () => {
+  const { user, source, port } = await start();
+  bindBuild();
+  const command = { name: "Build", line: "make" };
+  const update = (state: "pending" | "approved" | "changed") =>
+    act(() =>
+      source.put({
+        projects: [{ ...project("p1"), repositoryDefaults: { commands: [{ command, state }] } }],
+      }),
+    );
+  update("pending");
+  await user.keyboard(buildKeys);
+  expect(getLayout().state.bottom).toBe(false);
+  update("approved");
+  await user.keyboard(buildKeys);
+  await ready("Build");
+  await user.click(toggle());
+  update("changed");
+  await user.keyboard(buildKeys);
+  expect(getLayout().state.bottom).toBe(false);
+  expect(await port.list()).toMatchObject({
+    value: { terminals: [{ command, state: "running" }] },
+  });
+});
+
 test("a folder key focuses a running command and clearing it leaves the terminal alone", async () => {
   const build = { name: "Build", line: "make" };
   const { user, port } = await start([build]);

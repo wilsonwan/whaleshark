@@ -568,7 +568,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   listBases: (project: string) => Promise<Outcome<Bases>>;
   setWorktreeSettings: (
     project: string,
-    change: Partial<WorktreeDefaults>,
+    change: Omit<Params<"projects.setWorktreeSettings">, "project">,
   ) => Promise<Outcome<void>>;
   moveToWorktree: (session: string, branch?: string) => Promise<Outcome<MoveResult>>;
   worktreeDetails: (session: string) => Promise<Outcome<WorktreeDetails>>;
@@ -888,6 +888,11 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Result<"projects.relocate">>>;
   /** Whether the project's folder holds something that agents read by themselves. */
   holdsSomethingToTrust: (id: string) => Promise<Outcome<boolean>>;
+  reviewRepositoryCommand: (
+    id: string,
+    command: Params<"projects.reviewRepositoryCommand">["command"],
+    allow: boolean,
+  ) => Promise<Outcome<void>>;
   /** Null lets the project follow its computer again. What is left out stays. */
   setProjectChoices: (id: string, change: ProjectChoices) => Promise<Outcome<void>>;
   /** The pictures in the project that may be its icon, the best first, each as a `data:` URL. */

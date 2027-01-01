@@ -4,12 +4,17 @@ import {
   saveProjectIdentity,
 } from "./project-records.ts";
 import { bestEffort } from "./best-effort.ts";
+import { repositoryFile, readRepository, sameDefinition } from "./repository-defaults.ts";
+import { watchFile, unwatchFile } from "node:fs";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
   agentVariablesSchema,
   savedCommandsSchema,
+  runnableCommands,
+  type RepositoryDefaults,
   type CommandChoice,
   type SavedCommand,
   type AgentVariable,
@@ -100,6 +105,7 @@ export type StoredProject = Pick<Project, "id" | "name" | "path"> & {
   withoutFolder?: true;
   archived?: true;
   choices?: ProjectChoices;
+  repositoryDefaults?: RepositoryDefaults;
   shared?: SharedAs | undefined;
 };
 
@@ -113,8 +119,82 @@ export class Projects {
   #byPath = new Map<string, StoredProject>();
   #listChanged: (() => void) | undefined;
 
+  #watching = false;
+  #listeners = new Map<string, () => void>();
+
   constructor(options: ProjectsOptions) {
+    options.db.exec(`CREATE TABLE IF NOT EXISTS repository_reviews (
+      project TEXT NOT NULL, name TEXT NOT NULL, definition TEXT NOT NULL, allowed INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS repository_reviews_by_name ON repository_reviews(project,name)`);
     this.#options = options;
+  }
+
+  watchRepositories() {
+    this.#watching = true;
+    for (const project of this.#byId.values()) this.#watch(project);
+  }
+
+  stop() {
+    this.#watching = false;
+    for (const stop of this.#listeners.values()) stop();
+    this.#listeners.clear();
+  }
+
+  #watch(project: StoredProject) {
+    const { id, path } = project;
+    this.#listeners.get(id)?.();
+    if (!this.#watching || project.withoutFolder) return;
+    const file = join(path, repositoryFile);
+    const changed = () => this.refreshRepository(id);
+    watchFile(file, { persistent: false, interval: 750 }, changed);
+    this.#listeners.set(id, () => unwatchFile(file, changed));
+  }
+
+  refreshRepository(id: string) {
+    const current = this.get(id);
+    if (!current) return;
+    const defaults = readRepository(this.#options.db, current);
+    if (isDeepStrictEqual(defaults, current.repositoryDefaults)) return current;
+    const project = { ...current };
+    if (defaults) project.repositoryDefaults = defaults;
+    else delete project.repositoryDefaults;
+    this.#remember(project);
+    const { directory } = this.#options;
+    const missing = directory.get("project", id)?.data.folderMissing;
+    directory.put({
+      kind: "project",
+      id,
+      data: { ...projectData(project), ...(missing && { folderMissing: true }) },
+    });
+    return project;
+  }
+
+  commands(id: string) {
+    const project = this.refreshRepository(id);
+    return runnableCommands({
+      ...project?.choices,
+      repositoryDefaults: project?.repositoryDefaults,
+    });
+  }
+
+  review({ project, command, allow }: ParsedParams<"projects.reviewRepositoryCommand">) {
+    const current = this.refreshRepository(project);
+    if (!current) throw new MethodError(errorCode.notFound, "This folder is gone.");
+    const entry = current.repositoryDefaults?.commands.find((row) =>
+      sameDefinition(row.command, command),
+    );
+    if (!entry || (allow && entry.state === "blocked"))
+      throw new MethodError(
+        errorCode.conflict,
+        "Repository commands changed. Review whaleshark.json again.",
+      );
+    this.#transaction((db) =>
+      db
+        .prepare("INSERT INTO repository_reviews(project,name,definition,allowed) VALUES(?,?,?,?)")
+        .run(project, entry.command.name, JSON.stringify(entry.command), allow ? 1 : 0),
+    );
+    this.refreshRepository(project);
   }
 
   get size(): number {
@@ -210,13 +290,22 @@ export class Projects {
       throw new MethodError(errorCode.notFound, `No folder has the id ${quote(id, 200)}`);
     }
     const row = this.#options.db
-      .prepare("SELECT copy_ignored, worktree_by_default, default_base FROM projects WHERE id = ?")
+      .prepare(
+        "SELECT copy_ignored, worktree_by_default, default_base, (SELECT value FROM settings WHERE name='worktree-choice:' || projects.id) AS chosen FROM projects WHERE id = ?",
+      )
       .get(id);
+    const personal = row?.worktree_by_default === 1 || row?.chosen === "true";
+    const fromFile = this.get(id)?.repositoryDefaults?.worktreeByDefault;
     const copyIgnored = copyIgnoredSchema.safeParse(parseJson(row?.copy_ignored));
     const defaultBase = worktreeBaseSchema.safeParse(parseJson(row?.default_base));
     return {
       copyIgnored: copyIgnored.success ? copyIgnored.data : [...defaultCopyIgnored],
-      worktreeByDefault: row?.worktree_by_default === 1,
+      worktreeByDefault: personal ? row?.worktree_by_default === 1 : (fromFile ?? false),
+      worktreeByDefaultSource: personal
+        ? "personal"
+        : fromFile === undefined
+          ? "default"
+          : "repository",
       defaultBase: defaultBase.success ? defaultBase.data : null,
     };
   }
@@ -235,6 +324,7 @@ export class Projects {
         );
       }
       if (worktreeByDefault !== undefined) {
+        keepValue(db, "worktree-choice:" + id, worktreeByDefault !== null);
         db.prepare("UPDATE projects SET worktree_by_default = ? WHERE id = ?").run(
           worktreeByDefault ? 1 : 0,
           id,
@@ -476,6 +566,8 @@ export class Projects {
   forget(id: string): boolean {
     const project = this.#byId.get(id);
     if (!project) return false;
+    this.#listeners.get(id)?.();
+    this.#listeners.delete(id);
     this.#byId.delete(id);
     this.#byPath.delete(project.path);
     this.#options.directory.put({ kind: "project", id, data: { removed: true } });
@@ -534,6 +626,14 @@ export class Projects {
   }
 
   #remember(project: StoredProject): void {
+    const before = this.get(project.id);
+    const moved = before?.path !== project.path;
+    if (moved || before?.choices?.commands !== project.choices?.commands) {
+      const defaults = readRepository(this.#options.db, project);
+      if (defaults) project.repositoryDefaults = defaults;
+      else delete project.repositoryDefaults;
+      if (moved) this.#watch(project);
+    }
     this.#byId.set(project.id, project);
     this.#byPath.set(project.path, project);
   }
@@ -550,6 +650,7 @@ function projectData({
   env,
   shared,
   choices,
+  repositoryDefaults,
   withoutFolder,
   archived,
 }: StoredProject) {
@@ -564,11 +665,12 @@ function projectData({
     ...(shared?.address !== undefined && { address: shared.address }),
     ...(shared?.apart && { apart: shared.apart }),
     ...choices,
+    ...(repositoryDefaults && { repositoryDefaults }),
   };
 }
 
 /** A row of the settings with this name, or none for a value that is not there. */
-function keepValue(db: DatabaseSync, name: string, value: object | string | true | undefined) {
+function keepValue(db: DatabaseSync, name: string, value: object | string | boolean | undefined) {
   if (value !== undefined)
     db.prepare("INSERT OR REPLACE INTO settings(name, value) VALUES (?, ?)").run(
       name,
