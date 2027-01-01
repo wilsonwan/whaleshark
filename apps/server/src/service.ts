@@ -19,7 +19,7 @@ import { endpointPath, localSystem } from "../../../packages/local-server/src/lo
 import { checkServer } from "./check.ts";
 import { holdsDevice, wayPlaces } from "./guests/way/places.ts";
 import { entryPath, socketPathFor } from "./paths.ts";
-import { journalTag, unitName, unitText, unusableExecutable } from "./unit.ts";
+import { journalTag, stopSeconds, unitName, unitText, unusableExecutable } from "./unit.ts";
 
 export interface ServiceContext {
   /** The environment of the command, passed on to `systemctl` and `loginctl`. */
@@ -123,7 +123,8 @@ export class ServiceManager {
     const result = spawnSync(command, args, {
       env: this.#env,
       encoding: "utf8",
-      timeout: 60_000,
+      timeout:
+        args.includes("stop") || args.includes("restart") ? (stopSeconds + 10) * 1000 : 60_000,
       stdio: ["ignore", "pipe", "pipe"],
     });
     if (result.error) {

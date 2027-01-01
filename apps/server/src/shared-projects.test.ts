@@ -233,6 +233,26 @@ test("the agent, the model and the icon count on every computer, and so does tak
   expect(laptop.kept()).toEqual(settled);
 });
 
+test("automatic updates stay on the computer that chose them when other choices travel", async () => {
+  const office = computer();
+  const laptop = computer();
+  const here = await office.add("atlas", "https://example.org/team/atlas");
+  const there = await laptop.add("atlas", "https://example.org/team/atlas");
+  await office.shared.setChoices({
+    project: here,
+    gitAutoPull: true,
+    titleInstructions: "Be brief.",
+  });
+  carry(office, laptop);
+  expect(laptop.entity(there)).toMatchObject({ titleInstructions: "Be brief." });
+  expect(laptop.entity(there)).not.toHaveProperty("gitAutoPull");
+  await laptop.shared.setChoices({ project: there, gitAutoPull: false, titleInstructions: "" });
+  carry(office, laptop);
+  expect(office.entity(here)).toMatchObject({ gitAutoPull: true });
+  expect(office.entity(here)).not.toHaveProperty("titleInstructions");
+  expect(laptop.entity(there)).toMatchObject({ gitAutoPull: false });
+});
+
 test("a folder's title instructions travel separately from Git rules, including a clear", async () => {
   const [office, laptop] = [computer(), computer()];
   const here = await office.add("atlas", "https://github.com/acme/atlas");

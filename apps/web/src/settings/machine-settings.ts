@@ -176,6 +176,8 @@ export const pullRequestTemplate: Setting<boolean> = {
   show: (value) => (value ? "On" : "Off"),
 };
 
+export const gitAutoPull = flag("gitAutoPull");
+
 export const dropAgentCredit: Setting<boolean> = {
   id: "dropAgentCredit",
   read: (settings) => settings.dropAgentCredit,

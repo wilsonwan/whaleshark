@@ -1,12 +1,13 @@
-import { gitTextRulesSchema, type GitTextStyle } from "@whaleshark/protocol";
+import { gitAutoPullFeature, gitTextRulesSchema, type GitTextStyle } from "@whaleshark/protocol";
 import { ShortWriterRows } from "./TitleWriter";
 import { UpdateHere } from "../connection";
-import { machineSettingsError, ready } from "../sessions";
+import { hasFeature, machineSettingsError, ready } from "../sessions";
 import { cx, disabledLook, fieldLook } from "../ui/classes";
 import { Select } from "../ui/Select";
 import { useSelectAction } from "../ui/useSelectAction";
 import {
   dropAgentCredit,
+  gitAutoPull,
   gitTextRules,
   gitTextStyle,
   gitTextStyleItems,
@@ -112,8 +113,16 @@ export function GitTextPage() {
   const connected = useTargets(false).filter(
     ({ connection, settings }) => ready(connection) && settings,
   );
+  const automatic = connected.filter(
+    ({ connection, settings }) =>
+      hasFeature(connection, gitAutoPullFeature) && settings?.gitAutoPull !== undefined,
+  );
   const [older] = connected;
-  if (older && !connected.some(({ settings }) => settings?.gitTextStyle !== undefined))
+  if (
+    older &&
+    !automatic.length &&
+    !connected.some(({ settings }) => settings?.gitTextStyle !== undefined)
+  )
     return (
       <div className="flex flex-col items-start gap-3">
         <p className="text-ui text-muted">
@@ -145,6 +154,19 @@ export function GitTextPage() {
           description="Takes lines that credit an agent out of merge and squash messages. People stay, and so do the commits of a rebase."
         />
       </SettingsGroup>
+      {automatic.length > 0 && (
+        <SettingsGroup title="Default branch">
+          {automatic.map(({ machine, name }) => (
+            <SwitchSetting
+              key={machine}
+              own={machine ?? true}
+              setting={gitAutoPull}
+              name={`Keep the default branch up to date${connected.length > 1 ? " on " + name : ""}`}
+              description="Updates clean, idle folders from their remote without creating a merge commit."
+            />
+          ))}
+        </SettingsGroup>
+      )}
     </SettingsPageBody>
   );
 }

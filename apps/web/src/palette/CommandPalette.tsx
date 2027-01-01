@@ -2,6 +2,7 @@ import {
   useDeliveryChoice,
   useMergeArchive,
   useServerDiscovery,
+  useAutoPullAvailable,
   useTitleInstructionsAvailable,
   useWindowsShellTarget,
 } from "../settings";
@@ -414,6 +415,7 @@ export function CommandPalette() {
   const serverDiscovery = useServerDiscovery();
   const titleInstructions = useTitleInstructionsAvailable();
   const windowsShell = useWindowsShellTarget();
+  const autoPull = useAutoPullAvailable();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [step, setStep] = useState<Step | null>(null);
@@ -683,6 +685,7 @@ export function CommandPalette() {
         serverDiscovery,
         titleInstructions,
         !!windowsShell,
+        autoPull,
       )
         .filter((item) => item.page !== "browser" || typeof browser?.pane?.website === "function")
         .map(settingChoice);

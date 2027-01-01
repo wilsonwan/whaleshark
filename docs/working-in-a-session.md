@@ -894,6 +894,21 @@ A file left out because it likely holds a secret stands below the button, with *
 **Fetch**, **Pull** and **Push** are in the menu of that page too. If files are in conflict, **Ask the
 agent** puts a request into the message box.
 
+### Keep the default branch up to date
+
+If you work in separate worktrees, the server can keep your main folder ready for your return.
+Open **Settings → Commits and PRs → Default branch** and turn on **Keep the default branch up to date**.
+The switch is off by default on each computer. On the folder page, choose **On**, **Off** or **Use computer setting**.
+Only the last choice follows later changes to that computer’s switch.
+
+About every 30 seconds, even with both apps closed, the server checks the remote for the branch
+your trusted main folder follows. It can advance the default branch without making a merge commit.
+It leaves other branches and linked worktrees alone. You can keep working in a separate worktree.
+
+Look under the folder choice to see how far behind you are and what stopped the update. Even one
+untracked file or an agent working in a subfolder puts it on hold. Once the folder is clean and
+idle, the server tries again. If Git cannot sign in, check your access to the remote on that computer.
+
 ## Play sound and video
 
 Press **Play** in **Files**, on an attachment or under a file the agent names. You can move along

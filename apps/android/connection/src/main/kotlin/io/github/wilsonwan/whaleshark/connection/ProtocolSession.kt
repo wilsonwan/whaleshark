@@ -62,6 +62,7 @@ import io.github.wilsonwan.whaleshark.protocol.GITHUB_REVERT
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_STACK_MERGE
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
+import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_PULL
 import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_STAGE
 import io.github.wilsonwan.whaleshark.protocol.GIT_BRANCH_REVIEW
 import io.github.wilsonwan.whaleshark.protocol.GIT_COMMITS
@@ -350,6 +351,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         CUSTOM_LIMITS,
         SCHEDULE_DELIVERY,
         GIT_TEXT_RULES,
+        GIT_AUTO_PULL,
         SESSION_TITLE_INSTRUCTIONS,
         "pi-extension-ui",
         "pi-fast",

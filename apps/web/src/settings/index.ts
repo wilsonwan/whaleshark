@@ -24,6 +24,7 @@ export {
   useDeliveryChoice,
   useMergeArchive,
   useServerDiscovery,
+  useAutoPullAvailable,
   useTitleInstructionsAvailable,
   useWindowsShellTarget,
   chooseScope,

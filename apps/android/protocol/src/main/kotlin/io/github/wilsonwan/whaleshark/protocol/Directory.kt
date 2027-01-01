@@ -67,6 +67,8 @@ sealed interface EntityData {
         val commands: List<FolderCommand>? = null,
         val repositoryDefaults: RepositoryDefaults? = null,
         val gitText: ProjectGitText? = null,
+        val gitAutoPull: Boolean? = null,
+        val gitAutoPullStatus: GitAutoPullStatus? = null,
         val titleInstructions: String? = null,
         val archived: Boolean = false,
         val folderMissing: Boolean? = null,
@@ -207,6 +209,7 @@ sealed interface EntityData {
         val gitTextRules: String? = null,
         val pullRequestTemplate: Boolean? = null,
         val dropAgentCredit: Boolean? = null,
+        val gitAutoPull: Boolean? = null,
         val continueAfterLimit: Boolean? = null,
         val archiveAfterMerge: String? = null,
         val archiveInactive: Boolean? = null,
@@ -532,6 +535,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                     gitTextRules = data.optional("gitTextRules", ::readGitTextRules),
                     pullRequestTemplate = data.optional("pullRequestTemplate", ::readBoolean),
                     dropAgentCredit = data.optional("dropAgentCredit", ::readBoolean),
+                    gitAutoPull = data.optional("gitAutoPull", ::readBoolean),
                     continueAfterLimit = data.optional("continueAfterLimit", ::readBoolean),
                     archiveAfterMerge = data.optional("archiveAfterMerge", ::readString),
                     archiveInactive = data.optional("archiveInactive", ::readBoolean),
@@ -629,6 +633,8 @@ internal fun readProject(data: Fields) =
                 }
             },
         gitText = data.optional("gitText", ::readProjectGitText),
+        gitAutoPull = data.optional("gitAutoPull", ::readBoolean),
+        gitAutoPullStatus = data.optional("gitAutoPullStatus", ::readGitAutoPullStatus),
         titleInstructions = data.optional("titleInstructions", ::readTitleInstructions),
         startAgent = data.optional("startAgent", ::readNewSessionAgent),
         startMode =

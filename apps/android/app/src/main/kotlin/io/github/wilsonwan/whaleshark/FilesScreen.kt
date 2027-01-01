@@ -106,6 +106,15 @@ internal fun FilesRoute(
     }
     val project = row?.session?.project?.let { projectOf(sessions, it) }
     val running = row?.session?.running == true
+    val advanced = project?.gitAutoPullStatus?.state == "updated"
+    val wasAdvanced = remember(changes) { mutableStateOf(advanced) }
+    LaunchedEffect(changes, advanced) {
+        if (advanced && !wasAdvanced.value) {
+            changes.load()
+            if (!changes.showing) files.refresh()
+        }
+        wasAdvanced.value = advanced
+    }
     val worked = remember(changes) { mutableStateOf(running) }
     LaunchedEffect(changes, running) {
         if (worked.value && !running) {

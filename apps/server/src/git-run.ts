@@ -169,6 +169,7 @@ export interface GitCommand {
    * process group gets `SIGKILL`.
    */
   signal?: AbortSignal;
+  onStart?: (tree: ProgramTree) => void;
   clone?: { processes: AgentProcessRecorder; onStderr: (text: string) => void };
 }
 
@@ -189,6 +190,48 @@ export interface GitOutput {
  * Git process of the call is left once it settles.
  */
 export type RunGit = (command: GitCommand) => Promise<GitOutput>;
+
+export class GitWrites {
+  #active = new Map<ProgramTree, Promise<void>>();
+  #closing = false;
+
+  track(run: RunGit): RunGit {
+    return (command) => {
+      if (!writesRepository(command.args)) return run(command);
+      return run({
+        ...command,
+        check: () => {
+          if (this.#closing)
+            throw new MethodError(errorCode.gitInterrupted, "The server is stopping.");
+          command.check?.();
+        },
+        onStart: (tree) => {
+          const closed = new Promise<void>((resolve) => {
+            tree.child.once("close", () => {
+              this.#active.delete(tree);
+              resolve();
+            });
+          });
+          this.#active.set(tree, closed);
+          command.onStart?.(tree);
+        },
+      });
+    };
+  }
+
+  async close(clock: SessionClock, allowanceMs: number) {
+    this.#closing = true;
+    if (!this.#active.size) return;
+    const timer = clock.setTimeout(() => {
+      for (const tree of this.#active.keys()) tree.requestStop();
+    }, allowanceMs);
+    try {
+      await Promise.all(this.#active.values());
+    } finally {
+      clock.clearTimeout(timer);
+    }
+  }
+}
 
 export interface GitRunnerOptions {
   system?: Programs;
@@ -363,13 +406,15 @@ function gitCommandOf(args: readonly string[]): string | undefined {
   return args.find((arg, index) => !arg.startsWith("-") && args[index - 1] !== "-c");
 }
 
-const gitWrites = new Set([
+const writeCommands = new Set([
   "add",
+  "apply",
   "branch",
   "checkout-index",
   "commit",
   "fetch",
   "init",
+  "merge",
   "mktree",
   "pull",
   "push",
@@ -384,12 +429,20 @@ const gitWrites = new Set([
 function writesRepository(args: readonly string[]): boolean {
   const command = gitCommandOf(args);
   if (!command) return false;
-  const next = args[args.indexOf(command) + 1];
+  const first = args.indexOf(command) + 1;
+  const next = args[first];
   if (command === "remote") return next === "add";
   if (command === "worktree") return next !== "list";
-  if (command === "config") return next === "--remove-section";
+  if (command === "config")
+    return (
+      next === "--remove-section" ||
+      next === "--replace-all" ||
+      next === "--add" ||
+      (next !== undefined && !next.startsWith("-") && args.length > first + 1)
+    );
+  if (command === "symbolic-ref") return next === "HEAD" && args.length > first + 1;
   if (command === "hash-object") return args.includes("-w");
-  return gitWrites.has(command);
+  return writeCommands.has(command);
 }
 
 function unavailable(message: string): MethodError {
@@ -520,6 +573,7 @@ function runGit(
     });
     if (child.pid === undefined) return;
     const pid = child.pid;
+    command.onStart?.(tree);
     signal.addEventListener("abort", onAbort, { once: true });
     child.stdin?.on("error", () => {});
     child.stdin?.end(command.input);

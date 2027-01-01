@@ -7,6 +7,7 @@ import {
 } from "../saved-settings";
 import {
   archiveAfterMergeFeature,
+  gitAutoPullFeature,
   savedSettingsFeature,
   sessionTitleInstructionsFeature,
   settingsEntityId,
@@ -69,7 +70,7 @@ describe("settings window", () => {
       expect(fireEvent.click(await link(), options)).toBe(true);
     expect(read).not.toHaveBeenCalled();
     await user.click(await link());
-    await waitFor(() => expect(read).toHaveBeenCalledWith("s1", 0, "aaaaaaa"));
+    await waitFor(() => expect(read).toHaveBeenCalledWith("s1", 0, undefined, "aaaaaaa"));
     const setting = await group();
     expect(setting.getByRole("button", { name: "Whaleshark" }).getAttribute("aria-pressed")).toBe(
       "true",
@@ -1389,6 +1390,23 @@ describe("Applies to, with two connections", () => {
     expect([updates(a), updates(b)]).toEqual([[], [{ archiveAfterMerge: "day" }]]);
   });
 
+  test("automatic updates are off initially and each switch changes just its computer", async () => {
+    const { user, a, b } = await start({
+      features: [gitAutoPullFeature],
+      deskFeatures: [gitAutoPullFeature],
+      harbor: { gitAutoPull: true },
+    });
+    const commits = await page("commits", "Commits and PRs");
+    const keep = "Keep the default branch up to date on ";
+    const desk = commits.getByRole("switch", { name: keep + "desk" });
+    expect(desk.getAttribute("aria-checked")).toBe("false");
+    expect(
+      commits.getByRole("switch", { name: keep + "harbor" }).getAttribute("aria-checked"),
+    ).toBe("true");
+    await user.click(desk);
+    expect([updates(a), updates(b)]).toEqual([[{ gitAutoPull: true }], []]);
+  });
+
   test("a computer without the choices for commits and pull requests gets none, and one that is alone says so", async () => {
     const old = {
       gitTextStyle: undefined,
@@ -1398,6 +1416,7 @@ describe("Applies to, with two connections", () => {
     };
     const { user, a, b } = await start({ harbor: old });
     const commits = await page("commits", "Commits and PRs");
+    expect(commits.queryByText(/Keep the default branch/)).toBeNull();
     expect(commits.getAllByText(/The server on harbor is too old for this setting/)).toHaveLength(
       3,
     );

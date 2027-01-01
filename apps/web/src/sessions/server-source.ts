@@ -94,6 +94,7 @@ import {
   customLimitsFeature,
   usageChoiceFeature,
   deleteSessionWorktreeFeature,
+  gitAutoPullFeature,
   gitTextRulesFeature,
   sessionTitleInstructionsFeature,
   windowsShellFeature,
@@ -423,6 +424,8 @@ type SharedFields = {
       | "folderMark"
       | "commands"
       | "repositoryDefaults"
+      | "gitAutoPull"
+      | "gitAutoPullStatus"
       | "gitText"
       | "titleInstructions"
   ]?: Project[Name] | undefined;
@@ -441,6 +444,8 @@ const sharing = ({
   icon,
   folderMark,
   gitText,
+  gitAutoPull,
+  gitAutoPullStatus,
   titleInstructions,
 }: SharedFields): Partial<Project> => ({
   ...(withoutFolder && { withoutFolder }),
@@ -455,6 +460,8 @@ const sharing = ({
   ...(icon !== undefined && { icon }),
   ...(folderMark && { folderMark }),
   ...(gitText && { gitText }),
+  ...(gitAutoPull !== undefined && { gitAutoPull }),
+  ...(gitAutoPullStatus && { gitAutoPullStatus }),
   ...(titleInstructions && { titleInstructions }),
 });
 
@@ -777,6 +784,7 @@ export function createServerSource(
           gitTextRules,
           pullRequestTemplate,
           dropAgentCredit,
+          gitAutoPull,
           displayName,
           displayIcon,
           worktreeIdleDays,
@@ -832,6 +840,7 @@ export function createServerSource(
           ...(gitTextStyle !== undefined && { gitTextStyle }),
           ...(gitTextRules !== undefined && { gitTextRules }),
           ...(pullRequestTemplate !== undefined && { pullRequestTemplate }),
+          ...(gitAutoPull !== undefined && { gitAutoPull }),
           ...(dropAgentCredit !== undefined && { dropAgentCredit }),
           ...(displayName !== undefined && { displayName }),
           ...(displayIcon !== undefined && { displayIcon }),
@@ -2604,6 +2613,11 @@ export function createServerSource(
     reviewRepositoryCommand: (project, command, allow) =>
       call("projects.reviewRepositoryCommand", { project, command, allow }, done),
     setProjectChoices: async (project, change) => {
+      if (change.gitAutoPull !== undefined && !announces(gitAutoPullFeature))
+        return failed(
+          "Update the server to keep the default branch up to date.",
+          errorCode.unsupported,
+        );
       if (change.gitText && !announces(gitTextRulesFeature))
         return failed(updateForGitText, errorCode.unsupported);
       if (change.titleInstructions !== undefined) {
@@ -2767,6 +2781,11 @@ export function createServerSource(
         return failed("Update the server to choose what Usage reads.", errorCode.unsupported);
       if ("titleInstructions" in change && !announces(sessionTitleInstructionsFeature))
         return failed(updateForTitleInstructions, errorCode.unsupported);
+      if ("gitAutoPull" in change && !announces(gitAutoPullFeature))
+        return failed(
+          "Update the server to keep the default branch up to date.",
+          errorCode.unsupported,
+        );
       if (gitTextSettings.some((name) => name in change && settings?.[name] === undefined))
         return failed(updateForGitText, errorCode.unsupported);
       const feature = changed?.quickReplies ? changedQuickRepliesFeature : changedSettingsFeature;

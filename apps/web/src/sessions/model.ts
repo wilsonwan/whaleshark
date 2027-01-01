@@ -8,6 +8,7 @@ import type {
   LinksSummary,
   NewSessionAgent,
   NoCommit,
+  GitAutoPullStatus,
   ProjectGitText,
   SessionBackground,
   SessionEntity,
@@ -56,6 +57,8 @@ export interface Project {
   repositoryDefaults?: RepositoryDefaults;
   /** How its commits and pull requests are written. Absent while the computer's settings count. */
   gitText?: ProjectGitText;
+  gitAutoPull?: boolean;
+  gitAutoPullStatus?: GitAutoPullStatus;
   titleInstructions?: string;
   /** The picture chosen as its icon, by its path, or empty for its letter. */
   icon?: string;

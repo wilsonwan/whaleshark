@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.AUTOMATIC_ARCHIVE
+import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_PULL
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
@@ -1026,10 +1027,25 @@ class SettingsScreenTest : ShellFixture() {
         fake.lastChange().getValue(this).jsonPrimitive.content
 
     @Test
+    fun automaticPullIsAnOptInSettingOnThisComputer() = runTest {
+        val fake =
+            connected(FakeMachine.settings("gitAutoPull" to JsonPrimitive(false))) {
+                features += GIT_AUTO_PULL
+            }
+        openSettings("commits")
+        settle()
+        tag("git-auto-pull").performScrollTo().assertIsOff().performClick()
+        settle()
+        assertEquals(buildJsonObject { put("gitAutoPull", true) }, fake.lastChange())
+        tag("git-auto-pull").assertIsOn()
+    }
+
+    @Test
     fun howCommitsAndPullRequestsAreWrittenIsChosenHere() = runTest {
         val fake = connected(FakeMachine.settings())
         openSettings("commits")
         settle()
+        tag("git-auto-pull").assertDoesNotExist()
         text("You can still change each text before it is used.").assertExists()
         tag("git-text-style").assertTextContains("Like this repository")
         tag("git-text-rules").assertDoesNotExist()

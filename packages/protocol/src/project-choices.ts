@@ -80,7 +80,7 @@ export const projectChoicesMethods = {
   /**
     Changes what was chosen for a project. Null lets it follow its computer again, and what is left
     out stays. The agent, icon, `gitText` and `titleInstructions` count for the same project on
-    the person's other computers. The mode never does.
+    the person's other computers. The mode and automatic updates stay on this computer.
   */
   "projects.setChoices": {
     params: z
@@ -94,16 +94,27 @@ export const projectChoicesMethods = {
         folderMark: folderMarkSchema.nullable().optional(),
         /** Requires `git-text-rules`. */
         gitText: projectGitTextSchema.optional(),
+        gitAutoPull: z.boolean().nullable().optional(),
         titleInstructions: titleInstructionsSchema.optional(),
       })
       .refine(
-        ({ startAgent, startMode, icon, folderMark, commands, gitText, titleInstructions }) =>
+        ({
+          startAgent,
+          startMode,
+          icon,
+          folderMark,
+          commands,
+          gitText,
+          gitAutoPull,
+          titleInstructions,
+        }) =>
           commands !== undefined ||
           startAgent !== undefined ||
           startMode !== undefined ||
           icon !== undefined ||
           folderMark !== undefined ||
           gitText !== undefined ||
+          gitAutoPull !== undefined ||
           titleInstructions !== undefined,
         "expected at least one choice",
       )

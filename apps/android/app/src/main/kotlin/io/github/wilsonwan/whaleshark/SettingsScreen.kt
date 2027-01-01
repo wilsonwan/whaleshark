@@ -147,7 +147,7 @@ internal val settingsEntries =
             "Commits and PRs",
             "Agents",
             LineIcons.gitPullRequest,
-            "commit message pull request text title description style like this repository conventional commits your own rules ticket use the repository's template leave out agent credit co-author co-authored-by attribution merge squash",
+            "commit message pull request text title description style like this repository conventional commits your own rules ticket use the repository's template leave out agent credit co-author co-authored-by attribution merge squash keep default branch up to date auto pull",
         ),
         SettingsEntry(
             "hub",

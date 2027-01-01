@@ -48,6 +48,7 @@ const protectedNames = [
   "subagentFailures",
 ];
 const privateNames = [
+  "gitAutoPull",
   "projectsFolder",
   "keepRecord",
   "archiveAfterMerge",

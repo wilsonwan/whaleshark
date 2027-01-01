@@ -34,6 +34,7 @@ import { openProjectSettings, PageHeader } from "../shell";
 import { Badge } from "../ui/Badge";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
+import { AutoPullRows } from "./AutoPullRows";
 import { GitTextRows } from "./GitTextRows";
 import { IconDialog } from "./IconDialog";
 import { OnComputer, StartRows, useChooseAll, useStartTargets } from "./StartRows";
@@ -90,6 +91,7 @@ function Page({ entry, sessions }: { entry: JoinedProject } & Pick<ProjectPagePr
         <StartRows entry={entry} isAlone={isAlone} />
         <TitleInstructionsRow targets={targets} />
         <GitTextRows entry={entry} />
+        <AutoPullRows entry={entry} />
         {archive.visible && (
           <SettingsGroup label="Folder archive">
             <SettingsRow

@@ -16,6 +16,7 @@ export interface SettingsItem {
   needsServerForwarding?: boolean;
   needsTitleInstructions?: boolean;
   needsWindowsShell?: boolean;
+  needsAutoPull?: boolean;
   /** The systems whose desktop app has it, when that is not every app and browser with the page. */
   systems?: Systems;
   /** The page it leads to, when that is not its row on `page`. */
@@ -161,6 +162,12 @@ export const settingsItems: readonly SettingsItem[] = [
     page: "commits",
     name: "Use the repository's template",
     terms: "pull request template description form",
+  },
+  {
+    page: "commits",
+    name: "Keep the default branch up to date",
+    terms: "automatic git pull remote clean idle",
+    needsAutoPull: true,
   },
   {
     page: "commits",
@@ -348,6 +355,7 @@ export function findSettings(
   servers = { discovery: true, forwarding: false },
   titleInstructions = true,
   windowsShell = false,
+  autoPull = true,
 ): SettingsItem[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
@@ -361,6 +369,7 @@ export function findSettings(
       return false;
     if (item.needsServerForwarding && !servers.forwarding) return false;
     if (item.needsWindowsShell && !windowsShell) return false;
+    if (item.needsAutoPull && !autoPull) return false;
     if (item.needsTitleInstructions && !titleInstructions) return false;
     if (item.needsDeliveryChoice && !deliveryChoice) return false;
     if (!pages.has(item.page) || !existsOn(item.systems, system)) return false;

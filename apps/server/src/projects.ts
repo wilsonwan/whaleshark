@@ -19,6 +19,7 @@ import {
   type SavedCommand,
   type AgentVariable,
   copyIgnoredSchema,
+  type GitAutoPullStatus,
   type ProjectGitText,
   projectGitTextSchema,
   titleInstructionsSchema,
@@ -96,6 +97,7 @@ export interface ProjectChoices {
   icon?: string;
   folderMark?: FolderMark;
   gitText?: ProjectGitText;
+  gitAutoPull?: boolean;
   titleInstructions?: string;
 }
 
@@ -121,6 +123,8 @@ export class Projects {
   #options: ProjectsOptions;
   #byId = new Map<string, StoredProject>();
   #byPath = new Map<string, StoredProject>();
+  #pullResults = new Map<string, GitAutoPullStatus>();
+  onPullChange?: () => void;
   #listChanged: (() => void) | undefined;
 
   #watching = false;
@@ -213,6 +217,7 @@ export class Projects {
           (SELECT value FROM settings WHERE name = 'folder-archived:' || projects.id) AS archived,
           (SELECT value FROM settings WHERE name = 'folder-commands:' || projects.id) AS commands,
           (SELECT value FROM settings WHERE name = 'folder-mark:' || projects.id) AS folder_mark,
+          (SELECT value FROM settings WHERE name = 'git-auto-pull:' || projects.id) AS git_auto_pull,
           (SELECT value FROM settings WHERE name = 'git-text:' || projects.id) AS git_text,
           (SELECT value FROM settings WHERE name = 'title-instructions:' || projects.id) AS title_instructions
           FROM projects WHERE removed_at IS NULL ORDER BY rowid`,
@@ -553,6 +558,8 @@ export class Projects {
       if (commands !== undefined) keepValue(db, "folder-commands:" + id, choices.commands);
       if (sent.icon !== undefined || sent.folderMark !== undefined)
         keepValue(db, "folder-mark:" + id, choices.folderMark);
+      if (sent.gitAutoPull !== undefined)
+        keepValue(db, "git-auto-pull:" + id, choices.gitAutoPull ?? null);
       if (sent.gitText !== undefined) keepValue(db, "git-text:" + id, choices.gitText);
       if (sent.titleInstructions !== undefined)
         keepValue(db, "title-instructions:" + id, choices.titleInstructions ?? "");
@@ -586,11 +593,30 @@ export class Projects {
     this.#listeners.get(id)?.();
     this.#listeners.delete(id);
     this.#byId.delete(id);
+    this.#pullResults.delete(id);
+    this.onPullChange?.();
     this.#byPath.delete(project.path);
     this.#options.directory.put({ kind: "project", id, data: { removed: true } });
     this.#options.log(`Removed the project ${id}`);
     this.#listChanged?.();
     return true;
+  }
+
+  pullStatus(id: string) {
+    return this.#pullResults.get(id);
+  }
+
+  setPullStatus(id: string, status?: GitAutoPullStatus) {
+    if (isDeepStrictEqual(this.pullStatus(id), status)) return;
+    if (status) this.#pullResults.set(id, status);
+    else this.#pullResults.delete(id);
+    const { directory } = this.#options;
+    const current = directory.get("project", id);
+    if (!current || !this.get(id)) return;
+    const data = { ...current.data };
+    if (status) data.gitAutoPullStatus = status;
+    else delete data.gitAutoPullStatus;
+    directory.put({ kind: "project", id, data });
   }
 
   checkedFolder(id: string, missing: boolean) {
@@ -652,11 +678,24 @@ export class Projects {
       if (moved) this.#watch(project);
     }
     this.#byId.set(project.id, project);
+    const changed = !before || before.path !== project.path || before.trust !== project.trust;
+    if (changed) this.#pullResults.delete(project.id);
+    if (
+      changed ||
+      before.archived !== project.archived ||
+      before.choices?.gitAutoPull !== project.choices?.gitAutoPull
+    )
+      this.onPullChange?.();
     this.#byPath.set(project.path, project);
   }
 
   #put(project: StoredProject): void {
-    this.#options.directory.put({ kind: "project", id: project.id, data: projectData(project) });
+    const gitAutoPullStatus = this.pullStatus(project.id);
+    this.#options.directory.put({
+      kind: "project",
+      id: project.id,
+      data: { ...projectData(project), ...(gitAutoPullStatus && { gitAutoPullStatus }) },
+    });
   }
 }
 
@@ -687,7 +726,11 @@ function projectData({
 }
 
 /** A row of the settings with this name, or none for a value that is not there. */
-function keepValue(db: DatabaseSync, name: string, value: object | string | boolean | undefined) {
+function keepValue(
+  db: DatabaseSync,
+  name: string,
+  value: object | string | boolean | null | undefined,
+) {
   if (value !== undefined)
     db.prepare("INSERT OR REPLACE INTO settings(name, value) VALUES (?, ?)").run(
       name,
@@ -705,6 +748,7 @@ function withoutNull({
   icon,
   folderMark,
   gitText,
+  gitAutoPull,
   titleInstructions,
 }: {
   [Name in keyof ProjectChoices]?: ProjectChoices[Name] | null | undefined;
@@ -715,6 +759,7 @@ function withoutNull({
     ...(startMode && { startMode }),
     ...(typeof icon === "string" && { icon }),
     ...(icon === letterIcon && folderMark && { folderMark }),
+    ...(typeof gitAutoPull === "boolean" && { gitAutoPull }),
     ...(gitText && !isNoGitText(gitText) && { gitText }),
     ...(titleInstructions?.trim() && { titleInstructions }),
   };
@@ -776,6 +821,8 @@ function storedChoices(row: Record<string, unknown>): ProjectChoices {
     startMode: permissionModeSchema.safeParse(row.start_mode).data,
     icon: projectIconSchema.safeParse(row.icon).data,
     folderMark: folderMarkSchema.safeParse(parseJson(row.folder_mark)).data,
+    gitAutoPull:
+      row.git_auto_pull === "true" ? true : row.git_auto_pull === "false" ? false : undefined,
     gitText: projectGitTextSchema.safeParse(parseJson(row.git_text)).data,
     titleInstructions: titleInstructionsSchema.safeParse(parseJson(row.title_instructions)).data,
   });

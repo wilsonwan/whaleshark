@@ -35,6 +35,28 @@ class ProjectChoicesTest {
         )
 
     @Test
+    fun automaticPullDistinguishesOffFromFollowingTheComputer() {
+        for (value in listOf(true, false, null)) {
+            val params = setProjectAutoPull("shop", value).params
+            assertEquals(JsonPrimitive(value), params.getValue("gitAutoPull"))
+        }
+        val project =
+            entity(
+                buildJsonObject {
+                    put("gitAutoPull", false)
+                    putJsonObject("gitAutoPullStatus") {
+                        put("state", "skipped")
+                        put("reason", "untracked")
+                        put("behind", 2)
+                    }
+                }
+            )
+        assertEquals(false, project.gitAutoPull)
+        assertEquals(GitAutoPullStatus("skipped", null, 2L, "untracked"), project.gitAutoPullStatus)
+        assertNull(entity(buildJsonObject {}).gitAutoPull)
+    }
+
+    @Test
     fun aProjectCarriesWhatWasChosenForItAndNothingElse() {
         val chosen = buildJsonObject {
             putJsonObject("startAgent") {

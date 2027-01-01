@@ -13,6 +13,7 @@ import io.github.wilsonwan.whaleshark.protocol.FOLDER_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_ORDER
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.FolderMark
+import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_PULL
 import io.github.wilsonwan.whaleshark.protocol.GIT_TEXT_RULES
 import io.github.wilsonwan.whaleshark.protocol.LETTER_ICON
 import io.github.wilsonwan.whaleshark.protocol.MAX_FOLDER_COMMANDS
@@ -743,6 +744,62 @@ class ProjectPageTest : ComputersFixture() {
     }
 
     @Test
+    fun automaticUpdatesStayOnTheChosenComputerAndShowTheLatestResult() = runTest {
+        fun settings(on: Boolean) = FakeMachine.settings("gitAutoPull" to JsonPrimitive(on))
+        val all =
+            shown(
+                "laptop" to listOf(atlas("a"), settings(true)),
+                "office" to listOf(atlas("b"), settings(false)),
+            ) {
+                features += GIT_AUTO_PULL
+            }
+        val laptop = all.getValue("laptop")
+        val office = all.getValue("office")
+        val row = "project-auto-pull-a"
+        scrollTo("project-auto-pull-b").assertTextContains("Use computer setting (Off)")
+        scrollTo(row).assertTextContains("Use computer setting (On)")
+        press(row)
+        tag("auto-pull-inherit").assertIsSelected()
+        press("auto-pull-false")
+        assertEquals(JsonPrimitive(false), laptop.chosen().single()["gitAutoPull"])
+        laptop.change(settings(false))
+        settle()
+        scrollTo(row).assertTextContains("Off")
+        press(row)
+        press("auto-pull-true")
+        assertEquals(JsonPrimitive(true), laptop.chosen().last()["gitAutoPull"])
+        laptop.change(
+            atlas("a") {
+                put("gitAutoPull", true)
+                putJsonObject("gitAutoPullStatus") {
+                    put("state", "skipped")
+                    put("behind", 1)
+                    put("reason", "agent-working")
+                }
+            }
+        )
+        settle()
+        tag("project-rows")
+            .performScrollToNode(hasText("1 commit behind · An agent is working here"))
+        laptop.change(
+            atlas("a") {
+                put("gitAutoPull", true)
+                putJsonObject("gitAutoPullStatus") {
+                    put("state", "updated")
+                    put("branch", "trunk")
+                }
+            }
+        )
+        settle()
+        tag("project-rows").performScrollToNode(hasText("trunk was advanced"))
+        open(row)
+        press("auto-pull-inherit")
+        assertEquals(JsonNull, laptop.chosen().last()["gitAutoPull"])
+        scrollTo(row).assertTextContains("Use computer setting (Off)")
+        assertTrue(office.chosen().isEmpty())
+    }
+
+    @Test
     fun titleInstructionsOverrideAndReturnToTheComputerEvenWithoutGit() = runTest {
         val laptop =
             shown(
@@ -917,6 +974,7 @@ class ProjectPageTest : ComputersFixture() {
         }
         scrollTo("project-trust").assertExists()
         tag("project-git-text").assertDoesNotExist()
+        tag("project-auto-pull-a").assertDoesNotExist()
     }
 
     @Test

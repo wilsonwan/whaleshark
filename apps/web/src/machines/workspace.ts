@@ -37,6 +37,7 @@ import {
   deleteSessionWorktreeFeature,
   sayInsteadFeature,
   usageChoiceFeature,
+  gitAutoPullFeature,
   gitTextRulesFeature,
   sessionTitleInstructionsFeature,
 } from "@whaleshark/protocol";
@@ -113,6 +114,7 @@ function sampleConnection(id: string, name: string): MachineState {
       moveSettingsFeature,
       sayInsteadFeature,
       usageChoiceFeature,
+      gitAutoPullFeature,
       gitTextRulesFeature,
       sessionTitleInstructionsFeature,
       newFolderFeature,
