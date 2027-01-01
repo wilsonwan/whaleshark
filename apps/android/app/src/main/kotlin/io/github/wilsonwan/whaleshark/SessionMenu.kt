@@ -156,6 +156,9 @@ internal fun SessionMenu(
     val original = target?.row ?: row
     val actions = target?.machine?.rowActions
     val movingFolder = sessions?.folderMoves?.containsKey(row.id) == true
+    val offline = if (target == null) sessions?.listChanges?.target(row) else null
+    val offlineChoices =
+        if (sessions?.rowActions?.busy(row.id) == true) emptyList() else offline?.choices.orEmpty()
     val enabled =
         target != null &&
             !movingFolder &&
@@ -163,6 +166,7 @@ internal fun SessionMenu(
             !target.machine.rowActions.busy(row.id) &&
             !row.session.move.blocksWriting &&
             !target.machine.moving.busy(row.id)
+    val snoozeEnabled = enabled || RowAction.SNOOZE in offlineChoices
     val agent = target?.let { it.machine.agents.agent(it.connection, row.session.agent) }
     val thread = rememberOwnThread(sessions, row)
     fun act(act: ThreadAct) {
@@ -172,6 +176,8 @@ internal fun SessionMenu(
         dismiss()
         if (action == RowAction.SUGGEST && thread != null) return act(ThreadAct.SUGGEST)
         if (target != null) actions?.choose(target, action, title, until, inside != null)
+        else if (offline != null && action in offlineChoices)
+            sessions?.listChanges?.choose(offline, action, until, inside != null)
     }
     val leave = {
         if (!movingFolder) {
@@ -211,6 +217,7 @@ internal fun SessionMenu(
                     sessions,
                     target,
                     enabled,
+                    offlineChoices,
                     open,
                     inside,
                     thread,
@@ -380,15 +387,15 @@ internal fun SessionMenu(
                 Rows {
                     SnoozeChoices(
                         phone.snoozeTimes,
-                        manual = target?.manualWake == true,
-                        enabled,
+                        manual = target?.manualWake == true || offline?.access?.manual == true,
+                        snoozeEnabled,
                         own = { go(MenuStep.SNOOZE_UNTIL) },
                     ) {
                         submit(RowAction.SNOOZE, until = it)
                     }
                 }
             MenuStep.SNOOZE_UNTIL ->
-                Rows { OwnSnoozeTime(enabled) { submit(RowAction.SNOOZE, until = it) } }
+                Rows { OwnSnoozeTime(snoozeEnabled) { submit(RowAction.SNOOZE, until = it) } }
             MenuStep.DETAILS ->
                 SessionDetails(row, name, sessions, agent, inside?.controls, dismiss)
         }
@@ -404,6 +411,7 @@ private fun ColumnScope.Main(
     sessions: MachineSessions?,
     target: RowTarget?,
     enabled: Boolean,
+    offlineChoices: List<RowAction>,
     open: (SessionView) -> Unit,
     inside: OpenSessionMenu?,
     thread: ThreadShown?,
@@ -543,7 +551,12 @@ private fun ColumnScope.Main(
             for (action in original.choices(section, target)) {
                 if (action == RowAction.ARCHIVE && row.session.running) continue
                 if (thread != null && !thread.keeps(action)) continue
-                MenuRow(action.label, action.icon, "menu-${action.label}", enabled) {
+                MenuRow(
+                    action.label,
+                    action.icon,
+                    "menu-${action.label}",
+                    enabled || action in offlineChoices,
+                ) {
                     choose(action)
                 }
             }

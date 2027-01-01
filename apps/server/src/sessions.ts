@@ -2601,7 +2601,22 @@ export class Sessions implements ToolSessions {
     return {};
   }
 
+  #checkListRevision({
+    session,
+    ifUnchanged,
+  }: Pick<ParsedParams<"sessions.pin">, "session" | "ifUnchanged">) {
+    if (!ifUnchanged) return;
+    const { directory } = this.#options;
+    if (
+      directory.epoch !== ifUnchanged.epoch ||
+      directory.get("session", session)?.seq !== ifUnchanged.seq
+    )
+      throw new MethodError(errorCode.sessionBusy, "The session has changed.");
+    this.checkComputerMove(session);
+  }
+
   pin(params: ParsedParams<"sessions.pin">): Result<"sessions.pin"> {
+    this.#checkListRevision(params);
     const live = this.#get(params.session);
     const { pinnedAt, archivedAt } = live.record;
     if (!params.pinned) {
@@ -2638,6 +2653,7 @@ export class Sessions implements ToolSessions {
 
   /** Snoozes for up to 366 days or until woken, or wakes the session. */
   snooze(params: ParsedParams<"sessions.snooze">): Result<"sessions.snooze"> {
+    this.#checkListRevision(params);
     this.checkComputerMove(params.session);
     const live = this.#get(params.session);
     const { until } = params;
@@ -2701,6 +2717,7 @@ export class Sessions implements ToolSessions {
     inArchiveTransaction?: () => void,
     moved?: SessionMoveItem,
   ): Promise<Result<"sessions.archive">> {
+    this.#checkListRevision(params);
     if (!moved) this.#refuseClaim(params.session);
     const root = this.#get(params.session);
     const source = activeSender(params);
@@ -2720,6 +2737,8 @@ export class Sessions implements ToolSessions {
           : id !== params.session && (!group || live.record.archiveGroup !== group)
       )
         continue;
+      if (params.ifUnchanged && archived && id !== params.session)
+        throw new MethodError(errorCode.sessionBusy, "The session has unarchived subagents.");
       if (source) {
         if (id === source.session)
           throw new ActionError(errorCode.sessionBusy, "You cannot archive your own session");

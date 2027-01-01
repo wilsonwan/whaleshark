@@ -136,6 +136,36 @@ class DirectoryStore(private val scope: CoroutineScope) {
     val cursor: Cursor?
         get() = snapshot.value.cursor
 
+    private val sessionWatches = mutableSetOf<(DirectoryChange) -> Unit>()
+
+    /** Returns the first session revision seen directly after [from] during [call], if any. */
+    suspend fun <T> withSessionChange(
+        id: String,
+        from: Cursor,
+        call: suspend () -> T,
+    ): Pair<T, Cursor?> {
+        val key = EntityKey("session", id)
+        var next: Cursor? = null
+        val watch: (DirectoryChange) -> Unit = { change ->
+            if (
+                next == null &&
+                    change.epoch == from.epoch &&
+                    snapshot.value.session(id)?.seq == from.seq
+            ) {
+                val entity = change.entities.firstOrNull { it.key == key }
+                if (entity != null) next = Cursor(change.epoch, entity.seq)
+            }
+        }
+        synchronized(lock) { sessionWatches.add(watch) }
+        val result =
+            try {
+                call()
+            } finally {
+                synchronized(lock) { sessionWatches.remove(watch) }
+            }
+        return result to next
+    }
+
     constructor(
         connection: ClientConnection,
         scope: CoroutineScope,
@@ -397,8 +427,10 @@ class DirectoryStore(private val scope: CoroutineScope) {
         val cursor = cursor ?: return null
         return when {
             change.epoch == cursor.epoch && change.seq <= cursor.seq -> null
-            change.epoch == cursor.epoch && change.previous == cursor.seq ->
+            change.epoch == cursor.epoch && change.previous == cursor.seq -> {
+                for (watch in sessionWatches) watch(change)
                 apply(Cursor(cursor.epoch, change.seq), change.entities, reset = false)
+            }
             else -> {
                 missing = Cursor(change.epoch, change.seq)
                 resubscribe(cursor)

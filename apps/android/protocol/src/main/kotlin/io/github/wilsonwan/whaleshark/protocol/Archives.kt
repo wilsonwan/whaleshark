@@ -47,12 +47,13 @@ internal fun readSessions(f: Fields): FetchedSessions {
     )
 }
 
-fun archiveSession(session: String, archived: Boolean) =
+fun archiveSession(session: String, archived: Boolean, ifUnchanged: Cursor? = null) =
     SessionCall(
         SessionMethods.archive,
         buildJsonObject {
             put("session", entityId(session))
             put("archived", archived)
+            checkRevision(ifUnchanged)
         },
     )
 

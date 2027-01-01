@@ -10,7 +10,398 @@ import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 
+internal const val LIST_SERVER = "00000000-0000-4000-8000-000000000001"
+
+internal fun listComputer(server: String = LIST_SERVER) = buildJsonObject {
+    put("id", "server")
+    put("kind", "machine")
+    put("seq", 1)
+    putJsonObject("data") {
+        put("name", "Desk")
+        put("serverId", server)
+    }
+}
+
+internal fun ListChanges.rowOn(snapshot: DirectorySnapshot, session: String = "s"): OfflineRow {
+    val view = shown(snapshot)
+    return checkNotNull(target(checkNotNull(view.sessionRow(checkNotNull(view.session(session))))))
+}
+
 class RowActionsTest {
+    @get:org.junit.Rule val folder = org.junit.rules.TemporaryFolder()
+    private val storage by lazy { ListChangeFiles { folder.root } }
+
+    private suspend fun TestScope.offline(
+        features: List<String> = listOf(CHECKED_SESSION_LIST_WRITES, MANUAL_WAKE)
+    ): ListChanges {
+        start(features = features)
+        fake.change(listComputer())
+        fake.change(FakeMachine.session("c"))
+        val changes = machine.listChanges
+        changes.start(storage, StandardTestDispatcher(testScheduler))
+        testScheduler.runCurrent()
+        fake.drop()
+        testScheduler.runCurrent()
+        return changes
+    }
+
+    @Test
+    fun threeChangesSurviveRestartAndOneNewerSessionWins() = runTest {
+        val changes = offline()
+        val pin = changes.rowOn(directory, "b")
+        changes.choose(changes.rowOn(directory), RowAction.ARCHIVE)
+        changes.choose(pin, RowAction.PIN)
+        changes.choose(changes.rowOn(directory, "c"), RowAction.SNOOZE, UNTIL_WOKEN)
+        testScheduler.runCurrent()
+        assertEquals(3, storage.read("test").size)
+        assertNull((directory.session("s")!!.data as EntityData.Session).archivedAt)
+        assertNotNull(
+            (changes.shown(directory).session("s")!!.data as EntityData.Session).archivedAt
+        )
+        machine.cancel()
+        machine = MachineSessions(fake, "test", backgroundScope, MutableStateFlow(null), worker)
+        machine.listChanges.start(storage, StandardTestDispatcher(testScheduler))
+        testScheduler.runCurrent()
+        assertEquals(3, machine.listChanges.waiting.size)
+        fake.change(FakeMachine.session("c").sessionData { put("title", "Newer") })
+        fake.connect()
+        testScheduler.runCurrent()
+        assertTrue(storage.read("test").isEmpty())
+        assertTrue(fake.params("sessions.snooze").isEmpty())
+        assertTrue(actions.failure.orEmpty().contains("Snooze"))
+        assertNotNull((directory.session("s")!!.data as EntityData.Session).archivedAt)
+        val guard = fake.params("sessions.pin").single().getValue("ifUnchanged").jsonObject
+        assertEquals(pin.revision.seq, guard.getValue("seq").jsonPrimitive.long)
+        assertEquals(pin.revision.epoch, guard.getValue("epoch").jsonPrimitive.content)
+        assertNotNull((directory.session("b")!!.data as EntityData.Session).pinnedAt)
+    }
+
+    @Test
+    fun pinThenSnoozeUsesTheConfirmedPinRevisionEvenAfterRestart() = runTest {
+        val changes = offline()
+        changes.choose(changes.rowOn(directory), RowAction.PIN)
+        testScheduler.runCurrent()
+        changes.choose(changes.rowOn(directory), RowAction.SNOOZE, UNTIL_WOKEN)
+        testScheduler.runCurrent()
+        assertEquals(2, storage.read("test").size)
+        val gate = fake.stall("sessions.snooze")
+        fake.connect()
+        testScheduler.runCurrent()
+        val pinned = directory.session("s")!!
+        assertNotNull((pinned.data as EntityData.Session).pinnedAt)
+        val pending = storage.read("test").single()
+        assertEquals(RowAction.SNOOZE, pending.action)
+        assertEquals(Cursor(fake.epoch, pinned.seq), pending.revision)
+        fake.drop()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        machine.cancel()
+        machine = MachineSessions(fake, "test", backgroundScope, MutableStateFlow(null), worker)
+        machine.listChanges.start(storage, StandardTestDispatcher(testScheduler))
+        testScheduler.runCurrent()
+        fake.connect()
+        testScheduler.runCurrent()
+        val row = directory.session("s")!!.data as EntityData.Session
+        assertNotNull(row.pinnedAt)
+        assertEquals(UNTIL_WOKEN, row.snoozedUntil)
+        assertEquals(1, fake.params("sessions.pin").size)
+        assertEquals(pending.call().params, fake.params("sessions.snooze").last())
+        assertTrue(storage.read("test").isEmpty())
+        assertNull(actions.failure)
+    }
+
+    private suspend fun TestScope.wakeOffline(): ListChanges {
+        val changes = offline()
+        fake.change(FakeMachine.session("s").sessionData { put("snoozedUntil", UNTIL_WOKEN) })
+        fake.connect()
+        testScheduler.runCurrent()
+        fake.drop()
+        testScheduler.runCurrent()
+        changes.choose(changes.rowOn(directory), RowAction.WAKE)
+        testScheduler.runCurrent()
+        return changes
+    }
+
+    @Test
+    fun wakeThenSnoozeAgainReplacesTheDeadlineInOneCheckedWrite() = runTest {
+        val changes = wakeOffline()
+        val revision = changes.waiting.single().revision
+        val until = inAnHour(System.currentTimeMillis())
+        changes.choose(changes.rowOn(directory), RowAction.SNOOZE, until)
+        testScheduler.runCurrent()
+        assertEquals(until, storage.read("test").single().until)
+        assertEquals(until, changes.rowOn(directory).row.session.snoozedUntil)
+        fake.connect()
+        testScheduler.runCurrent()
+        assertNull(actions.failure)
+        assertEquals(
+            snoozeSession("s", until, ifUnchanged = revision).params,
+            fake.params("sessions.snooze").single(),
+        )
+        assertEquals(until, (directory.session("s")!!.data as EntityData.Session).snoozedUntil)
+        assertTrue(storage.read("test").isEmpty())
+    }
+
+    @Test
+    fun cancellingOnlyTheWakeKeepsThePinOnTheSnoozedSession() = runTest {
+        val changes = wakeOffline()
+        val wake = changes.waiting.single()
+        changes.choose(changes.rowOn(directory), RowAction.PIN)
+        testScheduler.runCurrent()
+        changes.cancel(wake)
+        testScheduler.runCurrent()
+        assertEquals(RowAction.PIN, storage.read("test").single().action)
+        fake.connect()
+        testScheduler.runCurrent()
+        assertNull(actions.failure)
+        assertTrue(fake.params("sessions.snooze").isEmpty())
+        assertEquals(
+            pinSession("s", true, ifUnchanged = wake.revision).params,
+            fake.params("sessions.pin").single(),
+        )
+        val row = directory.session("s")!!.data as EntityData.Session
+        assertNotNull(row.pinnedAt)
+        assertEquals(UNTIL_WOKEN, row.snoozedUntil)
+        assertTrue(changes.waiting.isEmpty())
+    }
+
+    @Test
+    fun wakeThenPinReplaysBothChoicesOnOneConnection() = runTest {
+        val changes = wakeOffline()
+        changes.choose(changes.rowOn(directory), RowAction.PIN)
+        testScheduler.runCurrent()
+        fake.connect()
+        testScheduler.runCurrent()
+        val row = directory.session("s")!!.data as EntityData.Session
+        assertNull(row.snoozedUntil)
+        assertNotNull(row.pinnedAt)
+        assertTrue(changes.waiting.isEmpty())
+        assertNull(actions.failure)
+    }
+
+    @Test
+    fun anEditAfterThePinButBeforeItsReplyStillPreventsTheSnooze() = runTest {
+        val changes = offline()
+        changes.choose(changes.rowOn(directory), RowAction.PIN)
+        testScheduler.runCurrent()
+        changes.choose(changes.rowOn(directory), RowAction.SNOOZE, UNTIL_WOKEN)
+        testScheduler.runCurrent()
+        val gate = fake.hold("sessions.pin")
+        fake.connect()
+        testScheduler.runCurrent()
+        val pinned = directory.session("s")!!.data as EntityData.Session
+        fake.change(
+            FakeMachine.session("s").sessionData {
+                put("pinnedAt", checkNotNull(pinned.pinnedAt))
+                put("title", "Edited elsewhere")
+            }
+        )
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.snooze").isEmpty())
+        assertTrue(actions.failure.orEmpty().contains("skipped Snooze"))
+        assertTrue(storage.read("test").isEmpty())
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun oppositeChoicesUndoAndExpiredSnoozesStayLocal() = runTest {
+        val changes = offline()
+        changes.choose(changes.rowOn(directory), RowAction.PIN)
+        testScheduler.runCurrent()
+        changes.choose(changes.rowOn(directory), RowAction.UNPIN)
+        testScheduler.runCurrent()
+        assertTrue(storage.read("test").isEmpty())
+        actions.undo()
+        testScheduler.runCurrent()
+        assertEquals(RowAction.PIN, changes.waiting.single().action)
+        changes.cancel(changes.waiting.single())
+        testScheduler.runCurrent()
+        val due =
+            WaitingChange(LIST_SERVER, Cursor(fake.epoch, 2), "b", RowAction.SNOOZE, 1000, 1500)
+        storage.write("test", listOf(due)) { true }
+        val restarted = ListChanges(machine) { 1000L + testScheduler.currentTime }
+        restarted.start(storage, StandardTestDispatcher(testScheduler))
+        testScheduler.runCurrent()
+        assertEquals(due, restarted.waiting.single())
+        testScheduler.advanceTimeBy(501)
+        testScheduler.runCurrent()
+        assertTrue(restarted.waiting.isEmpty())
+        fake.connect()
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.pin").isEmpty())
+        assertTrue(fake.params("sessions.snooze").isEmpty())
+    }
+
+    @Test
+    fun aRunningSessionCannotBeArchivedAndAWakeIsAnExplicitNull() = runTest {
+        val changes = offline()
+        fake.change(FakeMachine.session("b").sessionData { put("state", "working") })
+        fake.change(FakeMachine.session("s").sessionData { put("snoozedUntil", UNTIL_WOKEN) })
+        fake.connect()
+        testScheduler.runCurrent()
+        fake.drop()
+        testScheduler.runCurrent()
+        val running = changes.rowOn(directory, "b")
+        assertFalse(RowAction.ARCHIVE in running.choices)
+        val snoozed = changes.rowOn(directory)
+        changes.choose(snoozed, RowAction.WAKE)
+        testScheduler.runCurrent()
+        assertNull(
+            (changes.shown(directory).session("s")!!.data as EntityData.Session).snoozedUntil
+        )
+        fake.connect()
+        testScheduler.runCurrent()
+        val call = fake.params("sessions.snooze").single()
+        assertEquals(JsonNull, call.getValue("until"))
+        assertEquals(
+            snoozed.revision.seq,
+            call.getValue("ifUnchanged").jsonObject.getValue("seq").jsonPrimitive.long,
+        )
+        assertTrue(changes.waiting.isEmpty())
+    }
+
+    @Test
+    fun undoWhileTheSenderIsWaitingMakesNoCall() = runTest {
+        val changes = offline()
+        changes.choose(changes.rowOn(directory), RowAction.PIN)
+        testScheduler.runCurrent()
+        worker.paused = true
+        fake.connect()
+        testScheduler.runCurrent()
+        actions.undo()
+        testScheduler.runCurrent()
+        assertTrue(storage.read("test").isEmpty())
+        worker.resume()
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.pin").isEmpty())
+    }
+
+    @Test
+    fun aRefusalRestoresTheConfirmedRowAndExplainsIt() = runTest {
+        val changes = offline()
+        val target = changes.rowOn(directory)
+        changes.choose(target, RowAction.SNOOZE, System.currentTimeMillis() + 366L * 86400000)
+        testScheduler.runCurrent()
+        assertTrue(changes.waiting.isEmpty())
+        val wake = System.currentTimeMillis() + 3600000L
+        changes.choose(target, RowAction.SNOOZE, wake)
+        testScheduler.runCurrent()
+        assertEquals(wake, storage.read("test").single().until)
+        fake.failNext("sessions.snooze", "session_busy", "Finishing a task.")
+        fake.connect()
+        testScheduler.runCurrent()
+        assertTrue(changes.waiting.isEmpty())
+        assertNull(
+            (changes.shown(directory).session("s")!!.data as EntityData.Session).snoozedUntil
+        )
+        assertTrue(actions.failure.orEmpty().contains("Finishing a task."))
+        fake.drop()
+        fake.connect()
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("sessions.snooze").size)
+    }
+
+    @Test
+    fun aNewEpochCannotReceiveThePreviousChange() = runTest {
+        val changes = offline()
+        changes.choose(changes.rowOn(directory), RowAction.PIN)
+        testScheduler.runCurrent()
+        fake.restart()
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.pin").isEmpty())
+        assertTrue(actions.failure.orEmpty().contains("list was replaced"))
+        assertTrue(storage.read("test").isEmpty())
+    }
+
+    @Test
+    fun aNewPairingWithTheSameServerStartsWithNoChanges() = runTest {
+        val changes = offline()
+        changes.choose(changes.rowOn(directory), RowAction.PIN)
+        testScheduler.runCurrent()
+        changes.endPairing()
+        assertTrue(storage.read("test").isEmpty())
+        assertNull(changes.target(directory.sessions().first()))
+        assertNull(actions.done)
+        fake.connect()
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.pin").isEmpty())
+    }
+
+    @Test
+    fun aLostReplyIsReconciledBeforeAnyRetry() = runTest {
+        val changes = offline()
+        changes.choose(changes.rowOn(directory), RowAction.PIN)
+        testScheduler.runCurrent()
+        val gate = fake.hold("sessions.pin")
+        fake.connect()
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("sessions.pin").size)
+        fake.drop()
+        testScheduler.runCurrent()
+        assertEquals(1, storage.read("test").size)
+        gate.complete(Unit)
+        fake.connect()
+        testScheduler.runCurrent()
+        assertTrue(storage.read("test").isEmpty())
+        assertEquals(1, fake.params("sessions.pin").size)
+    }
+
+    @Test
+    fun olderServersCannotAcceptAnUncheckedReplay() = runTest {
+        val changes = offline(listOf(CHECKED_SESSION_LIST_WRITES))
+        val target = changes.rowOn(directory)
+        changes.choose(target, RowAction.SNOOZE, UNTIL_WOKEN)
+        testScheduler.runCurrent()
+        assertTrue(changes.waiting.isEmpty())
+        changes.choose(target, RowAction.PIN)
+        testScheduler.runCurrent()
+        fake.features = emptyList()
+        fake.connect()
+        testScheduler.runCurrent()
+        assertTrue(actions.failure.orEmpty().contains("no longer supports"))
+        assertTrue(changes.waiting.isEmpty())
+        assertTrue(fake.params("sessions.pin").isEmpty())
+        fake.drop()
+        testScheduler.runCurrent()
+        assertNull(changes.target(directory.sessions().first()))
+    }
+
+    @Test
+    fun anotherComputerCanFinishWhileOneIsStillAway() = runTest {
+        val first = offline()
+        first.choose(first.rowOn(directory), RowAction.PIN)
+        val other =
+            FakeMachine(
+                backgroundScope,
+                listOf(listComputer(), FakeMachine.project(), FakeMachine.session("s")),
+            )
+        other.features = listOf(CHECKED_SESSION_LIST_WRITES)
+        other.connect()
+        val second =
+            MachineSessions(other, "second", backgroundScope, MutableStateFlow(null), worker)
+        second.listChanges.start(storage, StandardTestDispatcher(testScheduler))
+        testScheduler.runCurrent()
+        other.drop()
+        testScheduler.runCurrent()
+        second.listChanges.choose(
+            second.listChanges.rowOn(other.directory.snapshot.value),
+            RowAction.PIN,
+        )
+        testScheduler.runCurrent()
+        other.connect()
+        testScheduler.runCurrent()
+        assertEquals(1, other.params("sessions.pin").size)
+        assertTrue(storage.read("second").isEmpty())
+        assertEquals(1, storage.read("test").size)
+        fake.change(listComputer("22222222-2222-4222-8222-222222222222"))
+        fake.connect()
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.pin").isEmpty())
+        assertTrue(first.waiting.isEmpty())
+        assertTrue(actions.failure.orEmpty().contains("computer changed"))
+    }
+
     private lateinit var fake: FakeMachine
     private lateinit var machine: MachineSessions
     private lateinit var worker: ComposerRulesTest.PausableWorker

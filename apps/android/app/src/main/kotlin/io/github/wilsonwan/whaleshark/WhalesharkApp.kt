@@ -23,7 +23,6 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.Way
 import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.machines.costly
-import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.FollowedSetting
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
@@ -498,7 +497,8 @@ internal class Shell(
     private val file by lazy { SavedMachines(folder, known) }
     private val identities = SeenIdentities(folder)
     val lists = KeptLists(folder)
-    private val firstLists = mutableMapOf<String, DirectorySnapshot>()
+    private val firstLists = mutableMapOf<String, SavedList>()
+    private val listChanges = ListChangeFiles(folder)
     private val writing = Mutex()
     @Volatile private var seen = emptyMap<String, Identity>()
     private val made = mutableMapOf<String, Int>()
@@ -537,7 +537,7 @@ internal class Shell(
         if (loaded != null && !saved.damaged) drafts.outbox.keepOnly(ids.toSet())
         withContext(Dispatchers.IO) {
             lists.keepOnly(ids)
-            for (id in ids) lists.read(id)?.let { firstLists[id] = it }
+            for (id in ids) lists.readSaved(id)?.let { firstLists[id] = it }
         }
         hubRoutes.clear()
         hubRoutes.putAll(withContext(Dispatchers.IO) { engine.learnedWays.hubRoutes() })
@@ -624,9 +624,11 @@ internal class Shell(
     }
 
     private fun keepList(id: String, sessions: MachineSessions) {
-        val last = KeptList(id, lists, firstLists.remove(id))
+        val first = firstLists.remove(id)
+        val last = KeptList(id, lists, first?.snapshot, first?.access)
         sessions.last = last
-        last.follow(sessions.scope, sessions.link.directory)
+        last.follow(sessions.scope, sessions.link.directory, sessions.link.state)
+        sessions.listChanges.start(listChanges)
     }
 
     private fun follow(id: String, sessions: MachineSessions) {
@@ -900,9 +902,23 @@ internal class Shell(
                 .toMap()
         }
 
+    private suspend fun endListPairing(id: String) {
+        firstLists.remove(id)
+        val sessions = machines.value?.find { it.entry.id == id }?.sessions
+        if (sessions != null) sessions.listChanges.endPairing()
+        else
+            withContext(Dispatchers.IO) {
+                listChanges.forget(id)
+                lists.drop(id)
+            }
+    }
+
     suspend fun forget(id: String, address: Address) =
-        withContext(Dispatchers.IO) {
-            changes.withLock { known.forget(id, address) }
+        withContext(Dispatchers.Main.immediate) {
+            changes.withLock {
+                endListPairing(id)
+                withContext(Dispatchers.IO) { known.forget(id, address) }
+            }
         }
 
     val lettingIn =
@@ -944,6 +960,7 @@ internal class Shell(
                     val saved = if (pins.isEmpty()) null else form.duplicate(entries)
                     if (saved != null) {
                         val address = requireNotNull(pairedAt)
+                        if (arrived == null) endListPairing(saved.id)
                         val next =
                             checkNotNull(
                                 saveAddresses(saved, mapOf(address to pins.getValue(address)))
@@ -1011,7 +1028,12 @@ internal class Shell(
                 seen[old.id]
                     ?.takeIf { moved && next != null }
                     ?.let { remember(seen + (old.id to it.copy(server = null))) }
-                if (moved) hubRoutes.remove(old.id)
+                if (moved) {
+                    hubRoutes.remove(old.id)
+                    firstLists.remove(old.id)
+                    machines.value?.find { it.entry.id == old.id }?.sessions?.listChanges?.retire()
+                    withContext(Dispatchers.IO) { listChanges.forget(old.id) }
+                }
                 if (next == null) {
                     if (server != null && updated.none { seen[it.id]?.server == server })
                         removedComputers.write { putBoolean(server, true) }

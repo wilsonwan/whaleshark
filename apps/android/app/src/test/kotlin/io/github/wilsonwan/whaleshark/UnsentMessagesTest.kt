@@ -167,6 +167,30 @@ class UnsentMessagesTest {
     }
 
     @Test
+    fun aMessageSavedAfterAnOfflineArchiveSurvivesAndGoesOutOnce() = runTest {
+        open(MESSAGE_KEYS, CHECKED_SESSION_LIST_WRITES)
+        machine.change(listComputer())
+        val files = ListChangeFiles { phone.root }
+        owner.listChanges.start(files, StandardTestDispatcher(testScheduler))
+        rest()
+        away()
+        val target = owner.listChanges.rowOn(machine.directory.snapshot.value)
+        owner.listChanges.choose(target, RowAction.ARCHIVE)
+        rest()
+        assertEquals(1, files.read("test").size)
+        write("Deliver once")
+        assertEquals(1, held.size)
+        follow()
+        owner.listChanges.start(files, StandardTestDispatcher(testScheduler))
+        rest()
+        back()
+        assertEquals(1, sends.size)
+        assertTrue(held.isEmpty())
+        assertTrue(machine.params("sessions.archive").isEmpty())
+        assertTrue(files.read("test").isEmpty())
+    }
+
+    @Test
     fun anAgentSwitchDoesNotReturnADeliveredMessage() = runTest {
         open()
         val gate = machine.hold("sessions.send")

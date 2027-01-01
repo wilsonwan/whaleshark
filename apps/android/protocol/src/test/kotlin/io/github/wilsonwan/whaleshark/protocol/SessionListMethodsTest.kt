@@ -6,6 +6,33 @@ import org.junit.Test
 
 class SessionListMethodsTest {
     @Test
+    fun guardedListChangesKeepTheSessionRevisionAndSnoozeExpectation() {
+        val revision = Cursor("list", 7)
+        val wake = snoozeSession("s", null, 91, ifUnchanged = revision)
+        assertEquals(JsonPrimitive(91), wake.params["expected"])
+        assertEquals(JsonNull, wake.params["until"])
+        for (call in
+            listOf(
+                pinSession("s", true, ifUnchanged = revision),
+                wake,
+                archiveSession("s", true, revision),
+            )) {
+            val guard = call.params.getValue("ifUnchanged").jsonObject
+            assertEquals("list", guard.str("epoch"))
+            assertEquals(7L, guard.num("seq"))
+        }
+        for (call in
+            listOf(
+                pinSession("s", false),
+                snoozeSession("s", null),
+                archiveSession("s", true),
+            )) assertFalse("ifUnchanged" in call.params)
+        assertThrows(IllegalArgumentException::class.java) {
+            archiveSession("s", true, Cursor("list", -1))
+        }
+    }
+
+    @Test
     fun trimOnlyJavaScriptWhitespaceAndCountCodePoints() {
         val title = "🐋".repeat(100)
         assertEquals(title, sessionTitle("\uFEFF\t$title\u00a0\u2029"))

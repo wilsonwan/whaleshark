@@ -10,6 +10,8 @@ import {
   sessionsSetAutoArchiveParamsSchema,
   sessionsRenameParamsSchema,
   sessionsSnoozeParamsSchema,
+  sessionsPinParamsSchema,
+  sessionsArchiveParamsSchema,
   untilWoken,
 } from "./sessions.ts";
 
@@ -27,6 +29,21 @@ const accepts = (schema: { safeParse(value: unknown): { success: boolean } }, va
   schema.safeParse(value).success;
 
 describe("a session's list fields", () => {
+  test("list writes keep optional session revisions and validate their counts", () => {
+    for (const [schema, params] of [
+      [sessionsPinParamsSchema, { session, pinned: true }],
+      [sessionsArchiveParamsSchema, { session, archived: true }],
+      [sessionsSnoozeParamsSchema, { session, until: null, expected: 42 }],
+    ] as const) {
+      expect(schema.parse(params)).toEqual(params);
+      const guarded = { ...params, ifUnchanged: { epoch: "today", seq: 4 } };
+      expect(schema.parse(guarded)).toEqual(guarded);
+      for (const seq of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1])
+        expect(accepts(schema, { ...params, ifUnchanged: { epoch: "today", seq } })).toBe(false);
+      expect(accepts(schema, { ...params, ifUnchanged: { epoch: 7, seq: 1 } })).toBe(false);
+    }
+  });
+
   test("a session without them parses, and a reader takes it as read, not pinned, not snoozed and not archived", () => {
     const data = entityKinds.session.data.parse(sessionData);
     expect(data).toEqual(sessionData);

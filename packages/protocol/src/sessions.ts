@@ -546,7 +546,10 @@ export const sessionsPreviewArchiveResultSchema = z.object({ count: safeCount() 
 
 export const restorePinFeature = "restore-pin";
 
+const listRevisionSchema = z.object({ epoch: epochSchema, seq: safeCount() });
+
 export const sessionsPinParamsSchema = z.object({
+  ifUnchanged: listRevisionSchema.optional(),
   restore: safeCount().optional(),
   session: entityIdSchema,
   pinned: z.boolean(),
@@ -574,6 +577,7 @@ export const untilWoken = 8_640_000_000_000_000;
 export const maxSnoozeMs = 366 * 24 * 60 * 60 * 1000;
 
 export const sessionsSnoozeParamsSchema = z.object({
+  ifUnchanged: listRevisionSchema.optional(),
   expected: safeCount().nullable().optional(),
   session: entityIdSchema,
   /**
@@ -594,6 +598,7 @@ export const sessionsGoOnParamsSchema = z.object({
 export const sessionsGoOnResultSchema = z.object({});
 
 export const sessionsArchiveParamsSchema = z.object({
+  ifUnchanged: listRevisionSchema.optional(),
   session: entityIdSchema,
   archived: z.boolean(),
 });

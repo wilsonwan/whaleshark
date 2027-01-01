@@ -2264,3 +2264,31 @@ describe("automatic titles", () => {
       .toEqual([`The agent could not write the title of session ${session}`]);
   });
 });
+
+test("guarded writes compare the session revision and refuse an active family", async () => {
+  const first = setup();
+  const session = first.start();
+  const child = first.start();
+  first.db.prepare("UPDATE sessions SET parent_id = ? WHERE id = ?").run(session, child);
+  const { sessions, directory, data, start } = setup({ db: first.db });
+  const revision = () => ({ epoch: directory.epoch, seq: directory.get("session", session)!.seq });
+  const ifUnchanged = revision();
+  const archive = () => sessions.archive({ session, archived: true, ifUnchanged });
+  expect(await asyncRefusalOf(archive)).toMatchObject({ code: "session_busy" });
+  expect(data(child).archivedAt).toBeNull();
+  start();
+  sessions.pin({ session, pinned: true, ifUnchanged });
+  const next = revision();
+  expect(refusalOf(() => sessions.pin({ session, pinned: false, ifUnchanged })).code).toBe(
+    "session_busy",
+  );
+  expect(refusalOf(() => sessions.snooze({ session, until: untilWoken, ifUnchanged })).code).toBe(
+    "session_busy",
+  );
+  expect(await asyncRefusalOf(archive)).toMatchObject({ code: "session_busy" });
+  expect(revision()).toEqual(next);
+  sessions.snooze({ session, until: untilWoken, expected: null, ifUnchanged: next });
+  await sessions.archive({ session: child, archived: true });
+  await sessions.archive({ session, archived: true, ifUnchanged: revision() });
+  expect(data(session).archivedAt).toBeTypeOf("number");
+});

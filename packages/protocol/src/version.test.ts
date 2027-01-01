@@ -181,6 +181,7 @@ describe("compatibility", () => {
       "checked-reads",
       "restore-pin",
       "manual-wake",
+      "checked-session-list-writes",
       "suggest-name",
       "session-move",
       "session-move-history",

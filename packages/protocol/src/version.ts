@@ -139,6 +139,7 @@ export const forgeCheckRunFeature = "forge-check-run";
 export const forgeSinceLookFeature = "forge-since-look";
 export const cliConversationsFeature = "cli-conversations";
 export const customLimitsFeature = "custom-limits";
+export const checkedSessionListWritesFeature = "checked-session-list-writes";
 export const usageChoiceFeature = "usage-choice";
 export const resetIdFeature = "reset-id";
 export const archiveAfterMergeFeature = "archive-after-merge";
@@ -370,6 +371,7 @@ export const supportedFeatures: readonly string[] = [
   checkedReadsFeature,
   restorePinFeature,
   manualWakeFeature,
+  checkedSessionListWritesFeature,
   suggestNameFeature,
   deleteSessionFeature,
   privateFilesFeature,
@@ -846,6 +848,7 @@ export const serverFeatures: readonly string[] = [
   checkedReadsFeature,
   restorePinFeature,
   manualWakeFeature,
+  checkedSessionListWritesFeature,
   suggestNameFeature,
   sessionMoveFeature,
   moveHistoryFeature,
