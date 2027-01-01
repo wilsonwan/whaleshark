@@ -21,6 +21,7 @@ import { scheduled } from "./schedules/delivery.ts";
 import { activeSender, type Sessions } from "./sessions.ts";
 import type { SessionClock } from "./timeline.ts";
 import type { WorktreeSetups } from "./worktree-setups.ts";
+import type { WorktreeClaim, WorktreePreparations } from "./worktree-preparation.ts";
 import type { CreatedWorktree, RemovalOptions, Worktrees } from "./worktrees.ts";
 
 export const maxWorktreeStarts = 4;
@@ -47,6 +48,7 @@ export interface SessionWorktreesOptions {
   log: (line: string) => void;
   fail: (error: unknown) => void;
   settings: () => BranchNamingSettings;
+  preparations?: WorktreePreparations;
   moves?: import("./git-move.ts").SessionMoves;
   recovered?: () => void;
   setups?: Pick<WorktreeSetups, "permission" | "start">;
@@ -116,16 +118,27 @@ export class SessionWorktrees {
    */
   async start(
     params: StartParams & { worktree: WantedWorktree },
+    owner?: object,
   ): Promise<Result<"sessions.start">> {
     if (this.#starting.size >= maxWorktreeStarts) {
       throw new MethodError(errorCode.gitBusy, worktreeStartsBusyMessage);
     }
     const release = this.#options.sessions.reserve();
-    const id = randomUUID();
+    const claim =
+      owner && params.worktree.preparation
+        ? this.#options.preparations?.claim(
+            owner,
+            params.project,
+            params.worktree.base,
+            params.worktree.preparation,
+          )
+        : undefined;
+    const id = claim?.id ?? randomUUID();
     this.#starting.add(id);
     try {
-      return await this.#start(params, params.worktree, release, id);
+      return await this.#start(params, params.worktree, release, id, claim);
     } finally {
+      claim?.finish();
       this.#starting.delete(id);
       release();
     }
@@ -209,6 +222,7 @@ export class SessionWorktrees {
     }
     this.#rolledBack = Promise.all([
       moves?.recover(),
+      this.#options.preparations?.recover(),
       Promise.all(
         [...left.values()].map(async (records) => {
           for (const stored of records) {
@@ -294,6 +308,7 @@ export class SessionWorktrees {
     wanted: WantedWorktree,
     release: () => void,
     id: string,
+    claim?: WorktreeClaim,
   ): Promise<Result<"sessions.start">> {
     const { db, worktrees, sessions, clock, log } = this.#options;
     await this.#rolledBack;
@@ -304,6 +319,7 @@ export class SessionWorktrees {
     const naming =
       wanted.branch === undefined && this.#askName(params.agent, params.project, wanted.hint ?? "");
     const creation = worktrees.create({
+      claim,
       id,
       check: () => activeSender(params),
       measured: (step) => steps.push(step),

@@ -280,6 +280,9 @@ import {
   worktreesCleanCachesParamsSchema,
   worktreesCleanCachesResultSchema,
   worktreeSetupActionSchema,
+  worktreesPrepareParamsSchema,
+  worktreesPrepareResultSchema,
+  worktreesReleaseParamsSchema,
   worktreesBasesParamsSchema,
   worktreesBasesResultSchema,
   moveToWorktreeParamsSchema,
@@ -743,6 +746,11 @@ export const methods = {
     params: dictationCancelParamsSchema,
     result: dictationCancelResultSchema,
   },
+  "worktrees.prepare": {
+    params: worktreesPrepareParamsSchema,
+    result: worktreesPrepareResultSchema,
+  },
+  "worktrees.release": { params: worktreesReleaseParamsSchema, result: z.object({}) },
   /** Lists the bases a project's new worktree can start from, and the project's worktree defaults. */
   "worktrees.bases": { params: worktreesBasesParamsSchema, result: worktreesBasesResultSchema },
   "projects.setWorktreeSettings": {

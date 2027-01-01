@@ -133,6 +133,7 @@ export const worktreeArchiveCommandFeature = "worktree-archive-command";
 export const copilotOptionsFeature = "copilot-options";
 export const gitAutoPullFeature = "git-auto-pull";
 export const worktreeCacheCleanupFeature = "worktree-cache-cleanup";
+export const worktreePreparationFeature = "worktree-preparation";
 export const worktreeSetupFeature = "worktree-setup";
 export const worktreeSetupWaitFeature = "worktree-setup-wait";
 export const agentLaunchFeature = "agent-launch";
@@ -372,6 +373,7 @@ export const supportedFeatures: readonly string[] = [
   worktreeRestoreFeature,
   copilotOptionsFeature,
   worktreeCacheCleanupFeature,
+  worktreePreparationFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
   worktreeArchiveCommandFeature,
@@ -609,6 +611,7 @@ export const androidAppName = "whaleshark-android";
  * `worktree-restore`: a person can send to restore a missing or cleaned worktree.
  * `worktree-archive-command`: run one approved command when the last worktree session is archived.
  * `worktree-cache-cleanup`: review ignored caches and run approved setup after cleanup.
+ * `worktree-preparation`: a draft can request a detached checkout and pass its UUID at start.
  * `worktree-setup-wait`: the first agent turn can wait for approved setup to succeed.
  * `worktree-setup`: a folder can run one approved command in a new worktree and track its attempts.
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
@@ -862,6 +865,7 @@ export const serverFeatures: readonly string[] = [
   worktreeRestoreFeature,
   copilotOptionsFeature,
   worktreeCacheCleanupFeature,
+  worktreePreparationFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
   worktreeArchiveCommandFeature,

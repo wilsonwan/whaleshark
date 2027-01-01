@@ -14,6 +14,7 @@ import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.protocol.TitleEndpoint
 import io.github.wilsonwan.whaleshark.protocol.WINDOWS_SHELL
+import io.github.wilsonwan.whaleshark.protocol.WORKTREE_PREPARATION
 import io.github.wilsonwan.whaleshark.protocol.checkWindowsShells
 import io.github.wilsonwan.whaleshark.protocol.followSharedSettings
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -101,6 +102,10 @@ internal class ServerSettings(private val machine: MachineSessions) {
         if (change.gitAutoPull != null && GIT_AUTO_PULL !in connection.features) {
             lastFailure =
                 SaveFailure("Update the server to keep the default branch up to date.", false)
+            return
+        }
+        if (change.prepareWorktrees != null && WORKTREE_PREPARATION !in connection.features) {
+            lastFailure = SaveFailure("Update the server to prepare worktrees while typing.", false)
             return
         }
         if (

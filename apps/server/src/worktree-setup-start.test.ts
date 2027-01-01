@@ -1,4 +1,6 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import * as gitRuns from "./git-run.ts";
+import { git, write, commitAll, initRepository } from "./git-test-support.ts";
 import { join } from "node:path";
 import { errorCode, type Terminal } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
@@ -9,6 +11,9 @@ import { deliverPrompt, scheduleDelivery } from "./schedules/delivery.ts";
 import {
   env,
   open,
+  env,
+  root,
+  hook,
   remoteWithClone,
   repo,
   stopScenes,
@@ -79,13 +84,14 @@ test("a delayed terminal launch cannot hold the first turn or roll back a ready 
   expect(scene.failed).toEqual([]);
 });
 
-function heldSetup() {
+function heldSetup(run?: (line: string) => void) {
   let release!: (code: number) => void;
   const terminals: Terminal[] = [];
   vi.spyOn(Terminals.prototype, "list").mockImplementation(() => terminals);
   const create = vi.spyOn(Terminals.prototype, "create").mockImplementation(
     (target, size, startedBy, signal, _job, setup) =>
       new Promise<Terminal>((resolve, reject) => {
+        run?.(setup!.line);
         signal?.addEventListener("abort", () => reject(signal.reason));
         release = (code) => {
           const terminal: Terminal = {
@@ -562,4 +568,194 @@ test("revoking while a setup terminal opens skips setup and releases the waiting
     reason: expect.stringContaining("approval"),
   });
   agent.report({ type: "turn-ended", outcome: "done" });
+});
+
+test.each([
+  [true, true],
+  [false, true],
+  [true, false],
+  [false, false],
+] as const)(
+  "only Send starts approved setup once with waiting set to %s and a checkout hook set to %s",
+  async (waitForSetup, withHook) => {
+    const clock = new TestClock();
+    const make = gitRuns.gitRunner;
+    vi.spyOn(gitRuns, "gitRunner").mockImplementation((options) => {
+      const run = make(options);
+      return async (command) => {
+        const result = await run(command);
+        if (command.args.includes("worktree") && command.args.includes("add"))
+          clock.advance(command.args.includes("--detach") ? 1240 : 850);
+        return result;
+      };
+    });
+    const scene = await open({ clock });
+    const { call, project } = scene;
+    const features = ["worktree-preparation"];
+    await call("settings.update", { prepareWorktrees: true }, features);
+    const evidence = join(root, "started");
+    const hookLog = join(root, "hook");
+    const commit = git(env, repo, "rev-parse", "HEAD").trim();
+    const expectedHook = `${"0".repeat(commit.length)} ${commit} 1\nprepared\n`;
+    const line = `git config --file '${evidence}' --add setup.ran yes`;
+    const terminals = heldSetup((requested) => {
+      expect(requested).toBe(line);
+      if (withHook) expect(readFileSync(hookLog, "utf8")).toBe(expectedHook);
+      git(env, repo, "config", "--file", evidence, "--add", "setup.ran", "yes");
+    });
+    await call("projects.setChoices", { project, commands: [{ ...command, line, waitForSetup }] });
+    if (withHook)
+      hook(
+        "post-checkout",
+        `echo "$@" >> '${hookLog}'
+git branch --show-current >> '${hookLog}'`,
+      );
+    const preparation = crypto.randomUUID();
+    const base = { kind: "current" } as const;
+    const prepare = () => call("worktrees.prepare", { project, base, preparation }, features);
+    expect(await prepare()).toEqual({ accepted: true });
+    if (withHook) {
+      await vi.waitFor(async () => expect(await prepare()).toEqual({ accepted: false }));
+      expect(git(env, repo, "worktree", "list")).not.toContain(".prepare-");
+    } else {
+      await vi.waitFor(() => expect(git(env, repo, "worktree", "list")).toContain(".prepare-"));
+    }
+    expect(existsSync(hookLog)).toBe(false);
+    expect(existsSync(evidence)).toBe(false);
+    expect(terminals.create).not.toHaveBeenCalled();
+    const {
+      session: { id: session },
+    } = await call(
+      "sessions.start",
+      { project, agent: "test", worktree: { base, branch: "prepared", preparation } },
+      features,
+    );
+    expect(git(env, repo, "config", "--file", evidence, "--get-all", "setup.ran").trim()).toBe(
+      "yes",
+    );
+    if (withHook) expect(readFileSync(hookLog, "utf8")).toBe(expectedHook);
+    const { setup } = await call("sessions.worktreeSetup", { session });
+    expect(setup?.waitForSetup).toBe(waitForSetup);
+    expect(setup?.steps[1]).toMatchObject({
+      kind: "checkout",
+      state: "succeeded",
+      elapsedMs: withHook ? 850 : 1240,
+    });
+    await call("sessions.send", { session, text: "first" });
+    if (waitForSetup) expect(scene.agent.opened).toEqual([]);
+    else await vi.waitFor(() => expect(scene.agent.opened[0]?.turns).toEqual(["first"]));
+    terminals.exit(0);
+    await vi.waitFor(() => expect(scene.agent.opened[0]?.turns).toEqual(["first"]));
+    expect(terminals.create).toHaveBeenCalledOnce();
+    scene.agent.report({ type: "turn-ended", outcome: "done" });
+  },
+);
+
+test.each(["repository", "linked worktrees"])(
+  "an external checkout filter for %s leaves preparation to the ordinary start",
+  async (scope) => {
+    write(repo, ".gitattributes", "*.txt filter=demo\n");
+    commitAll(env, repo);
+    const evidence = join(root, "filter");
+    const config = join(root, "linked-config");
+    if (scope === "linked worktrees")
+      git(env, repo, "config", "--global", `includeIf.gitdir:${repo}/.git/worktrees/.path`, config);
+    git(
+      env,
+      repo,
+      "config",
+      ...(scope === "repository" ? [] : ["--file", config]),
+      "filter.demo.smudge",
+      `echo ran >> '${evidence}'; cat`,
+    );
+    const { call, project } = await open();
+    const features = ["worktree-preparation"];
+    await call("settings.update", { prepareWorktrees: true }, features);
+    const request = {
+      project,
+      preparation: crypto.randomUUID(),
+      base: { kind: "current" } as const,
+    };
+    expect(await call("worktrees.prepare", request, features)).toEqual({ accepted: true });
+    await vi.waitFor(async () =>
+      expect(await call("worktrees.prepare", request, features)).toEqual({ accepted: false }),
+    );
+    await vi.waitFor(() => expect(git(env, repo, "worktree", "list")).not.toContain(".prepare-"));
+    expect(existsSync(evidence)).toBe(false);
+    await call(
+      "sessions.start",
+      {
+        project,
+        agent: "test",
+        worktree: { base: request.base, preparation: request.preparation, branch: "filtered" },
+      },
+      features,
+    );
+    expect(readFileSync(evidence, "utf8").trim()).toBe("ran");
+  },
+);
+
+test("a checkout hook can use Git in a subfolder and another repository after preparation", async () => {
+  write(repo, "sub/tracked", "tracked");
+  commitAll(env, repo);
+  const other = join(root, "other");
+  initRepository(env, other);
+  git(env, other, "config", "project.name", "other");
+  git(env, repo, "config", "project.name", "original");
+  const scene = await open();
+  const { call, project } = scene;
+  const features = ["worktree-preparation"];
+  const preparation = crypto.randomUUID();
+  const base = { kind: "current" } as const;
+  await call("settings.update", { prepareWorktrees: true }, features);
+  await call("worktrees.prepare", { project, base, preparation }, features);
+  await vi.waitFor(() => expect(git(env, repo, "worktree", "list")).toContain(".prepare-"));
+
+  hook(
+    "post-checkout",
+    `cd sub || exit 1
+{
+  git rev-parse --show-toplevel
+  git ls-files --error-unmatch tracked
+  git -C '${other}' config project.name
+} >> ../hook-result`,
+  );
+  const ordinary = await scene.start({ branch: "ordinary" });
+  const { session } = await call(
+    "sessions.start",
+    { project, agent: "test", worktree: { base, preparation, branch: "prepared" } },
+    features,
+  );
+  await vi.waitFor(() => expect(git(env, repo, "worktree", "list")).not.toContain(".prepare-"));
+  for (const id of [ordinary, session.id]) {
+    const { folder } = await scene.details(id);
+    expect(readFileSync(join(folder, "hook-result"), "utf8")).toBe(`${folder}\ntracked\nother\n`);
+  }
+});
+
+test("a failing post-checkout hook stops a prepared start before setup", async () => {
+  const scene = await open();
+  const { call, project } = scene;
+  const features = ["worktree-preparation"];
+  await call("settings.update", { prepareWorktrees: true }, features);
+  await call("projects.setChoices", { project, commands: [command] });
+  const terminals = heldSetup();
+  const preparation = crypto.randomUUID();
+  const base = { kind: "current" } as const;
+  await call("worktrees.prepare", { project, base, preparation }, features);
+  await vi.waitFor(() => expect(git(env, repo, "worktree", "list")).toContain(".prepare-"));
+  hook("post-checkout", "echo 'checkout refused' >&2\nexit 3");
+  await expect(
+    call(
+      "sessions.start",
+      { project, agent: "test", worktree: { base, preparation, branch: "refused" } },
+      features,
+    ),
+  ).rejects.toMatchObject({ code: errorCode.gitFailed });
+  expect(terminals.create).not.toHaveBeenCalled();
+  expect(git(env, repo, "branch", "--list", "refused")).toBe("");
+  expect(git(env, repo, "worktree", "list")).not.toContain("refused");
+  await vi.waitFor(() =>
+    expect(git(env, repo, "worktree", "list").trim().split("\n")).toHaveLength(1),
+  );
 });

@@ -1274,6 +1274,9 @@ class SessionExamplesTest {
             "pages.read" -> readPage(session(), p.str("page"), p["version"]?.jsonPrimitive?.long)
             "pages.restore" ->
                 restorePage(session(), p.str("page"), p.getValue("version").jsonPrimitive.long)
+            "worktrees.prepare" ->
+                prepareWorktree(p.str("project"), Base.Current, p.str("preparation"))
+            "worktrees.release" -> releaseWorktree(p.str("preparation"))
             "sessions.worktree" -> worktreeFolder(session())
             "sessions.worktreeSetup" -> worktreeSetup(session())
             "sessions.cancelWorktreeSetup" -> cancelWorktreeSetup(session(), p.str("attempt"))
@@ -1757,6 +1760,8 @@ class SessionExamplesTest {
                 "files.search",
                 "files.find",
                 "files.locate",
+                "worktrees.prepare",
+                "worktrees.release",
                 "sessions.worktree",
                 "sessions.worktreeSetup",
                 "sessions.cancelWorktreeSetup",
@@ -1967,7 +1972,8 @@ class SessionExamplesTest {
                     is Boolean ->
                         assertEquals(
                             raw[
-                                if (name == "sideChats.received") "accepted"
+                                if (name == "sideChats.received" || name == "worktrees.prepare")
+                                    "accepted"
                                 else if (method == SessionMethods.projectMissing) "missing"
                                 else "holds"],
                             JsonPrimitive(result),
@@ -2509,6 +2515,7 @@ class SessionExamplesTest {
             listOf(
                 "dictation.subscribe",
                 "dictation.begin",
+                "worktrees.prepare",
                 "sessions.queue",
                 "timeline.find",
                 "timeline.fetch",
@@ -2845,6 +2852,7 @@ private val changeKeys =
         "promptSuggestions",
         "keepAwake",
         "keepRecord",
+        "prepareWorktrees",
         "worktreeSweep",
         "worktreeIdleDays",
         "updateByItself",
@@ -2909,6 +2917,7 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
         promptSuggestions = flag("promptSuggestions"),
         keepAwake = flag("keepAwake"),
         keepRecord = flag("keepRecord"),
+        prepareWorktrees = flag("prepareWorktrees"),
         worktreeSweep = flag("worktreeSweep"),
         worktreeIdleDays = p["worktreeIdleDays"]?.jsonPrimitive?.int,
         updateByItself = flag("updateByItself"),

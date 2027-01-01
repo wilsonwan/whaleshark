@@ -947,6 +947,7 @@ export const entityKinds = {
       archiveKeepPullRequests: z.boolean().optional(),
       archiveOnClose: z.boolean().optional(),
       snoozeUntilLimit: z.boolean().optional(),
+      prepareWorktrees: z.boolean().optional(),
       worktreeSweep: z.boolean().optional(),
       worktreeIdleDays: z.int().min(1).max(365).optional(),
       windowsShell: windowsShellSchema.optional(),

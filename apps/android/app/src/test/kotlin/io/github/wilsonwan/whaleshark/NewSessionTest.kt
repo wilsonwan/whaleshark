@@ -107,6 +107,86 @@ internal object SharingExample {
 }
 
 class NewSessionTest {
+    @Test
+    fun preparingFollowsTheDraftAndSendDoesNotWaitForAcknowledgement() = runTest {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    FakeMachine.settings("prepareWorktrees" to JsonPrimitive(true)),
+                ),
+            )
+        fake.features += WORKTREE_PREPARATION
+        fake.bases["p"] = PlaceSheetTest.bases(true)
+        fake.answers("worktrees.prepare") { buildJsonObject { put("accepted", true) } }
+        fake.answers("worktrees.release") { buildJsonObject {} }
+        fake.connect()
+        val machine = owner(fake)
+        val form = machine.newSession
+        fun update(text: String) {
+            form.edit(text)
+            form.prepare(false)
+            testScheduler.runCurrent()
+        }
+        fun requests() = fake.params("worktrees.prepare")
+        update("  ")
+        form.edit("draft")
+        form.prepare(true)
+        testScheduler.runCurrent()
+        assertTrue(requests().isEmpty())
+        update("first")
+        update("first words")
+        val first = requests().single()
+        assertEquals(setOf("project", "base", "preparation"), first.keys)
+        form.worktree.choose(Base.Local("faster-search"))
+        update("keep writing")
+        assertEquals(first["preparation"], fake.params("worktrees.release").single()["preparation"])
+        assertEquals(2, requests().size)
+        assertNotEquals(first["preparation"], requests().last()["preparation"])
+        form.close()
+        testScheduler.runCurrent()
+        assertEquals(2, fake.params("worktrees.release").size)
+        form.open(null)
+        testScheduler.runCurrent()
+        form.worktree.choose(true)
+        val gate = fake.hold("worktrees.prepare")
+        update("instant")
+        assertTrue(machine.tap())
+        testScheduler.runCurrent()
+        val sent = fake.params("sessions.start").single().getValue("worktree").jsonObject
+        assertEquals(requests().last().getValue("preparation"), sent.getValue("preparation"))
+        gate.complete(Unit)
+    }
+
+    @Test
+    fun preparationNeedsBothTheSettingAndTheFeature() = runTest {
+        for (older in listOf(true, false)) {
+            val fake =
+                FakeMachine(
+                    backgroundScope,
+                    listOf(
+                        FakeMachine.project(),
+                        if (older) FakeMachine.settings("prepareWorktrees" to JsonPrimitive(true))
+                        else FakeMachine.settings(),
+                    ),
+                )
+            if (!older) fake.features += WORKTREE_PREPARATION
+            fake.bases["p"] = PlaceSheetTest.bases(true)
+            fake.connect()
+            val machine = owner(fake)
+            machine.newSession.prepare(false)
+            testScheduler.runCurrent()
+            assertTrue(fake.params("worktrees.prepare").isEmpty())
+            assertTrue(machine.tap())
+            testScheduler.runCurrent()
+            assertFalse(
+                "preparation" in
+                    fake.params("sessions.start").single().getValue("worktree").jsonObject
+            )
+        }
+    }
+
     private inner class PairOfComputers(val scope: TestScope) {
         val office = FakeMachine(scope.backgroundScope, SharingExample.office)
         val studio = FakeMachine(scope.backgroundScope, SharingExample.studio)

@@ -202,6 +202,8 @@ export function mockWorktrees(
     | "cleanupPlan"
     | "cleanUp"
     | "startGit"
+    | "prepareWorktree"
+    | "releaseWorktree"
     | "listBases"
     | "setWorktreeSettings"
     | "checkWorktree"
@@ -230,6 +232,8 @@ export function mockWorktrees(
       });
       return ok(undefined);
     },
+    prepareWorktree: async () => ok(true),
+    releaseWorktree: async () => ok(undefined),
     listBases: async (project) => bases(project),
     setWorktreeSettings: async (project, change) => {
       const list = bases(project);

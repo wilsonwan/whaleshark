@@ -20,6 +20,7 @@ import {
   worktreeFolder,
   worktreeIdleDays,
   worktreeSweep,
+  prepareWorktrees,
 } from "./machine-settings";
 import { useScope } from "./scope";
 import { useDraft, useSetting } from "./setting";
@@ -233,6 +234,7 @@ function Cleanup() {
 }
 
 export function WorktreesPage() {
+  const available = useSetting(prepareWorktrees).known;
   const [fetchBeforeWorktree, setFetchBeforeWorktree] = useSavedSetting("newSession.fetchFirst");
   return (
     <SettingsPageBody>
@@ -250,6 +252,13 @@ export function WorktreesPage() {
             />
           )}
         />
+        {available && (
+          <SwitchSetting
+            setting={prepareWorktrees}
+            name="Prepare worktrees while typing"
+            description="Uses disk space before Send. Unused copies are cleared after five minutes."
+          />
+        )}
       </SettingsGroup>
       <SettingsGroup title="Clean up">
         <Cleanup />

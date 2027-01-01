@@ -1274,6 +1274,73 @@ describe("choosing a worktree", () => {
     expect(screen.queryByText("Start without fetching")).toBeNull();
   });
 
+  test("preparation starts once per choice and Send passes the UUID without waiting", async () => {
+    const source = setup(enabled());
+    const prepare = vi
+      .spyOn(source, "prepareWorktree")
+      .mockImplementation(() => new Promise(() => {}));
+    const release = vi.spyOn(source, "releaseWorktree");
+    const start = vi
+      .spyOn(source, "startSession")
+      .mockResolvedValue({ outcome: "not-started", failure: { message: "Keep typing" } });
+    const { user } = renderApp({ source });
+    await screen.findByRole("combobox", { name: "Base" });
+    await user.type(message(), "first");
+    expect(prepare).not.toHaveBeenCalled();
+    act(() => openSettings("worktrees"));
+    const toggle = await screen.findByRole("switch", { name: "Prepare worktrees while typing" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await user.click(toggle);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+    await user.type(message(), " draft");
+    expect(prepare).toHaveBeenCalledOnce();
+    const first = prepare.mock.calls[0]!;
+    expect(first).toEqual(["p1", expect.objectContaining({ kind: "remote" }), expect.any(String)]);
+    await user.click(picker());
+    await user.click(await screen.findByRole("option", { name: "main Current" }));
+    expect(release).toHaveBeenCalledWith("p1", first[2]);
+    expect(prepare).toHaveBeenCalledTimes(2);
+    const second = prepare.mock.calls[1]!;
+    expect(second[2]).not.toBe(first[2]);
+    await user.clear(message());
+    expect(release).toHaveBeenCalledWith("p1", second[2]);
+    await user.type(message(), "   ");
+    expect(prepare).toHaveBeenCalledTimes(2);
+    await user.type(message(), "go{Enter}");
+    expect(prepare).toHaveBeenCalledTimes(3);
+    expect(start.mock.calls[0]?.[0].worktree).toEqual({
+      base: { kind: "local", branch: "main" },
+      preparation: prepare.mock.calls[2]![2],
+    });
+    expect(await screen.findByText("Keep typing")).toBeTruthy();
+    expect((message() as HTMLTextAreaElement).value).toContain("go");
+  });
+  test("an older computer hides preparation and starts normally", async () => {
+    const source = setup(enabled());
+    vi.spyOn(source, "getConnection").mockReturnValue({
+      source: "server",
+      live: true,
+      machine: "test machine",
+      tooOld: false,
+      state: connectedState(1, undefined, []),
+    });
+    const prepare = vi.spyOn(source, "prepareWorktree");
+    const start = vi
+      .spyOn(source, "startSession")
+      .mockResolvedValue({ outcome: "not-started", failure: { message: "Try later" } });
+    const { user } = renderApp({ source });
+    await screen.findByRole("combobox", { name: "Base" });
+    act(() => openSettings("worktrees"));
+    await screen.findByRole("switch", { name: "Fetch first" });
+    expect(screen.queryByRole("switch", { name: "Prepare worktrees while typing" })).toBeNull();
+    await user.keyboard("{Escape}");
+    await user.type(message(), "hello{Enter}");
+    expect(prepare).not.toHaveBeenCalled();
+    expect(start.mock.calls[0]?.[0].worktree).toEqual({
+      base: { kind: "remote", remote: "origin", branch: "main", fetch: true },
+    });
+  });
   test("remote worktree fetch follows the Worktrees settings", async () => {
     const bases = enabled();
     bases.default = { kind: "remote", remote: "origin", branch: "main", fetch: false };

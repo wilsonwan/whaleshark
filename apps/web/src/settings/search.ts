@@ -144,6 +144,7 @@ export const settingsItems: readonly SettingsItem[] = [
     terms: "branch name prefix fixed word semantic custom kind of work",
   },
   { page: "worktrees", name: "Your rules", terms: "branch name instructions custom rules" },
+  { page: "worktrees", name: "Prepare worktrees while typing", terms: "checkout before send" },
   { page: "worktrees", name: "Fetch first", terms: "fetch before creating a worktree newest" },
   { page: "worktrees", name: "Clean up now", terms: "worktree cleanup remove delete" },
   { page: "worktrees", name: "Suggest worktrees not used for", terms: "propose idle days" },

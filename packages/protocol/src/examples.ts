@@ -3788,13 +3788,23 @@ const agentsModels = {
 
 const cliList = { params: [{}], result: [{ missing: false, conversations: [] }] };
 const cliTake = { params: [{ id: sessionId }], result: [{ session: sessionId }] };
+const preparation = "372fe142-b6e4-4701-90d8-2c2ab5450eb0";
+const worktreesPrepare = {
+  params: [{ project: apiId, base: { kind: "current" }, preparation }],
+  result: [{ accepted: true }, { accepted: false }],
+};
+const worktreesRelease = { params: [{ preparation }], result: [{}] };
 const sessionsStart = {
   params: [
     { project: apiId, agent: "fake" },
     { project: apiId, agent: "fake", mode: "accept-edits" },
     { project: apiId, agent: "fake", model: "fake-large", thinkingLevel: "high" },
     { project: apiId, agent: "fake", model: "fake-small" },
-    { project: apiId, agent: "fake", worktree: { base: { kind: "current" }, hint: "Fix login" } },
+    {
+      project: apiId,
+      agent: "fake",
+      worktree: { base: { kind: "current" }, hint: "Fix login", preparation },
+    },
     {
       project: apiId,
       agent: "fake",
@@ -3938,6 +3948,7 @@ const settingsUpdate = {
     { worktreeFolder: "/home/ada/worktrees", branchPrefix: "ada/" },
     { worktreeFolder: "D:\\Worktrees" },
     { worktreeFolder: null },
+    { prepareWorktrees: true },
     { projectsFolder: "~/code" },
     { projectsFolder: "c:/Code" },
     { projectsFolder: "~\\Code" },
@@ -8569,6 +8580,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("agents.list", 250, agentsList.params),
     ...requests("sessions.cli", 19800, cliList.params),
     ...requests("sessions.continueCli", 19801, cliTake.params),
+    ...requests("worktrees.prepare", 35000, worktreesPrepare.params),
+    ...requests("worktrees.release", 35001, worktreesRelease.params),
     ...requests("sessions.start", 260, sessionsStart.params),
     ...requests("sessions.send", 270, sessionsSend.params),
     ...requests("sessions.stop", 280, sessionsStop.params),
@@ -10300,6 +10313,8 @@ export const methodExamples: Record<
   "dictation.skipCleanUp": dictationFinish,
   "dictation.finish": dictationFinish,
   "dictation.cancel": dictationCancel,
+  "worktrees.prepare": worktreesPrepare,
+  "worktrees.release": worktreesRelease,
   "worktrees.bases": worktreesBases,
   "projects.setWorktreeSettings": projectsSetWorktreeSettings,
   "sessions.worktree": sessionsWorktree,

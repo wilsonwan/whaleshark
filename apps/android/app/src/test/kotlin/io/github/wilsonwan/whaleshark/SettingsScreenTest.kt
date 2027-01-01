@@ -15,6 +15,7 @@ import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
+import io.github.wilsonwan.whaleshark.protocol.WORKTREE_PREPARATION
 import io.github.wilsonwan.whaleshark.saved.Setting
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -1006,10 +1007,21 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun preparationIsOffUntilEnabledOnTheChosenComputer() = runTest {
+        val fake = connected(FakeMachine.settings()) { features += WORKTREE_PREPARATION }
+        openSettings("worktrees")
+        settle()
+        tag("prepare-worktrees").performScrollTo().assertIsOff().performClick()
+        settle()
+        assertTrue(fake.lastChange().getValue("prepareWorktrees").jsonPrimitive.boolean)
+    }
+
+    @Test
     fun mergedWorktreesAreRemovedOnceItIsSwitchedOn() = runTest {
         val fake = connected(FakeMachine.settings())
         openSettings("worktrees")
         settle()
+        tag("prepare-worktrees").assertDoesNotExist()
         tag("worktree-sweep").performScrollTo().performClick()
         settle()
         assertTrue(fake.lastChange().getValue("worktreeSweep").jsonPrimitive.boolean)

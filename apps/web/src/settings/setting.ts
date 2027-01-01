@@ -17,6 +17,7 @@ export interface Setting<Value> {
   id: string;
   /** Settings of one group are not written at the same time. A setting is its own group by default. */
   group?: string;
+  supports?: (connection: ConnectionStatus) => boolean;
   /** Undefined when the server does not have the setting, or has a value this app does not know. */
   read: (settings: MachineSettings) => Value | undefined;
   change: (value: Value) => SettingsChange;
@@ -162,7 +163,9 @@ function unavailable(target: SettingsTarget): string {
   their own, and otherwise for the chosen one only.
 */
 export function useSetting<Value>(setting: Setting<Value>, own: Own = false) {
-  const targets = useTargets(own);
+  const targets = useTargets(own).filter(
+    ({ connection }) => setting.supports?.(connection) !== false,
+  );
   const { all: whole, several } = useScope();
   return useTargetSetting(setting, targets, whole && !own, several, own);
 }

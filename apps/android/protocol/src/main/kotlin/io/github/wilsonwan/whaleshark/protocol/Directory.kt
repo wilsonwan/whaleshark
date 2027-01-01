@@ -225,6 +225,7 @@ sealed interface EntityData {
         val promptSuggestions: Boolean? = null,
         val keepAwake: Boolean? = null,
         val keepRecord: Boolean? = null,
+        val prepareWorktrees: Boolean? = null,
         val worktreeSweep: Boolean? = null,
         /** Null for a server that apps never update by themselves. */
         val updateByItself: Boolean? = null,
@@ -559,6 +560,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                     promptSuggestions = data.optional("promptSuggestions", ::readBoolean),
                     keepAwake = data.optional("keepAwake", ::readBoolean),
                     keepRecord = data.optional("keepRecord", ::readBoolean),
+                    prepareWorktrees = data.optional("prepareWorktrees", ::readBoolean),
                     worktreeSweep = data.optional("worktreeSweep", ::readBoolean),
                     updateByItself = data.optional("updateByItself", ::readBoolean),
                     updateAgents = data.optional("updateAgents", ::readBoolean),

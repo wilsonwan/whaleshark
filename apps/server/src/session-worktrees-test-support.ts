@@ -144,13 +144,18 @@ export async function open(options: SceneOptions = {}) {
     ...(options.presenceFiles ? { presenceFiles: options.presenceFiles } : {}),
   });
   const recovered = recover.mock.results.at(-1)!.value as Promise<void>;
+  const transfers = {} as Call["transfers"];
   const call = async <M extends MethodName>(
     method: M,
     params: Params<M>,
     features?: string[],
+    connection = transfers,
   ): Promise<Result<M>> => {
     const handler = handlers[method] as (params: unknown, call: Call) => Promise<Result<M>>;
-    return handler(methods[method].params.parse(params), { features } as Call);
+    return handler(methods[method].params.parse(params), {
+      features,
+      transfers: connection,
+    } as Call);
   };
   const delivery: DeliverySessions = {
     start: async (params) => handlers["sessions.start"](params, {} as Call),

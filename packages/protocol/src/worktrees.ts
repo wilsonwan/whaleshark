@@ -181,11 +181,20 @@ export function codePointsUpTo(max: number) {
   }, `expected at most ${max} characters`);
 }
 
+export const worktreesPrepareParamsSchema = z.strictObject({
+  project: entityIdSchema,
+  base: worktreeBaseSchema,
+  preparation: z.uuid(),
+});
+export const worktreesReleaseParamsSchema = z.strictObject({ preparation: z.uuid() });
+export const worktreesPrepareResultSchema = z.object({ accepted: z.boolean() });
+
 /**
  * A `branch` is used as it is, and checked as Git checks a new branch's name; without one, the
  * name is formed from `hint`, or is `session`.
  */
 export const sessionWorktreeStartSchema = z.object({
+  preparation: z.uuid().optional(),
   base: worktreeBaseSchema,
   branch: codePointsUpTo(maxBranchHintCharacters).optional(),
   /** Ignored when `branch` is given. */

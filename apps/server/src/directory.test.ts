@@ -191,6 +191,33 @@ describe("ordering", () => {
 });
 
 describe("directory.subscribe on a connection", () => {
+  test.each([false, true])(
+    "preparation settings require negotiation on snapshots and updates (%s)",
+    (supported) => {
+      const directory = new Directory();
+      const setting = (prepareWorktrees: boolean) => ({
+        kind: "settings" as const,
+        id: "machine",
+        data: {
+          defaultProjectTrust: "ask" as const,
+          defaultPermissionMode: "default",
+          prepareWorktrees,
+        },
+      });
+      directory.put(setting(true));
+      const client = setupConnection({ directory, handlers: handlersOn(directory) });
+      client.hello(supported ? ["worktree-preparation"] : []);
+      client.request(1, "directory.subscribe", {});
+      const snapshot = client.sent.at(-1);
+      expect(snapshot?.type).toBe("reply");
+      expect(JSON.stringify(snapshot).includes("prepareWorktrees")).toBe(supported);
+      directory.put(setting(false));
+      const event = events(client.sent)[0]!;
+      const change = directoryChangedSchema.parse(event.type === "event" && event.data);
+      expect(Object.hasOwn(change.entities[0]!.data, "prepareWorktrees")).toBe(supported);
+    },
+  );
+
   function subscribed(directory = new Directory()) {
     directory.put(machine("m1", "workstation"));
     const client = setupConnection({ directory, handlers: handlersOn(directory) });

@@ -11,6 +11,8 @@ import {
   isCopyIgnoredEntry,
   projectsSetWorktreeSettingsParamsSchema,
   projectWorktreeSettingsSchema,
+  worktreesPrepareParamsSchema,
+  worktreesReleaseParamsSchema,
   worktreeBaseSchema,
   worktreeFolderSchema,
   worktreeSetupActionSchema,
@@ -342,4 +344,24 @@ test("cache cleanup accepts only distinct sessions and bounded relative results"
   expect(valid(["src/node_modules"])).toBe(true);
   for (const path of ["../x", "/x", "C:/x", "a/.git"]) expect(valid([path])).toBe(false);
   for (const bytes of [-1, 0.5, 2 ** 53]) expect(valid(["a"], bytes)).toBe(false);
+});
+
+test("worktree preparation accepts only a project, base and UUID", () => {
+  const example = methodExamples["worktrees.prepare"].params[0];
+  const request = worktreesPrepareParamsSchema.parse(example);
+  expect(request).toEqual(example);
+  for (const extra of [
+    { hint: "draft" },
+    { attachments: [] },
+    { project: "" },
+    { base: { kind: "tag" } },
+    { preparation: "id" },
+  ])
+    expect(worktreesPrepareParamsSchema.safeParse({ ...request, ...extra }).success).toBe(false);
+  expect(worktreesReleaseParamsSchema.safeParse(request).success).toBe(false);
+  const { project, ...worktree } = request;
+  expect(sessionsStartParamsSchema.safeParse({ project, agent: "fake", worktree }).success).toBe(
+    true,
+  );
+  expect(settingsUpdateParamsSchema.safeParse({ prepareWorktrees: false }).success).toBe(true);
 });
