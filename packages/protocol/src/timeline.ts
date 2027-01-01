@@ -525,6 +525,8 @@ export const requestItemSchema = z
 export const subagentLimits = {
   name: 100,
   description: 1000,
+  task: 4000,
+  steps: 64,
   lastTool: 200,
   summary: 400,
   result: 16_000,
@@ -543,6 +545,20 @@ export const subagentSchema = z
     child: boundedText(200).optional(),
     name: boundedText(subagentLimits.name).nullable(),
     description: displayText(subagentLimits.description),
+    task: displayText(subagentLimits.task).optional(),
+    model: boundedText(subagentLimits.lastTool).optional(),
+    steps: z
+      .array(
+        z.object({
+          label: boundedText(subagentLimits.lastTool),
+          status: z.enum(["running", "done", "failed", "stopped"]),
+        }),
+      )
+      .max(subagentLimits.steps)
+      .optional(),
+    stepsCut: z.literal(true).optional(),
+    /** The parent is waiting for this run during its turn. */
+    awaited: z.literal(true).optional(),
     status: z.enum(["running", "done", "failed", "stopped"]),
     progress: z
       .object({

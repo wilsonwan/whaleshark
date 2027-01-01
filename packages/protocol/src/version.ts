@@ -180,6 +180,7 @@ export const folderApprovalsFeature = "folder-approvals";
 export const answerAttachmentsFeature = "answer-attachments";
 export const questionLimitsFeature = "question-limits";
 export const sayInsteadFeature = "say-instead";
+export const subagentStepsFeature = "subagent-steps";
 export const backgroundRequestsFeature = "background-requests";
 export const goOnFeature = "go-on";
 export const sessionsGoOnFeature = "sessions-go-on";
@@ -296,6 +297,7 @@ export const supportedFeatures: readonly string[] = [
   answerAttachmentsFeature,
   questionLimitsFeature,
   sayInsteadFeature,
+  subagentStepsFeature,
   backgroundRequestsFeature,
   sharedProjectsFeature,
   sideChatsFeature,
@@ -787,6 +789,7 @@ export const serverFeatures: readonly string[] = [
   answerAttachmentsFeature,
   questionLimitsFeature,
   sayInsteadFeature,
+  subagentStepsFeature,
   backgroundRequestsFeature,
   sharedProjectsFeature,
   sideChatsFeature,

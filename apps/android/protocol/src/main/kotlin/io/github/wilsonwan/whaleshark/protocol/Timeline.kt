@@ -172,6 +172,11 @@ sealed interface ItemContent {
         val depth: Int?,
         val on: SubagentPlace? = null,
         val child: String? = null,
+        val task: String? = null,
+        val model: String? = null,
+        val steps: List<SubagentStep>? = null,
+        val stepsCut: Boolean = false,
+        val awaited: Boolean = false,
     ) : ItemContent
 
     data class TurnEnd(
@@ -238,6 +243,8 @@ enum class SubagentStatus {
 
 /** The computer, with its [name], where a subagent works, and its session there. */
 data class SubagentPlace(val computer: String, val name: String, val session: String)
+
+data class SubagentStep(val label: String, val status: SubagentStatus)
 
 data class SubagentProgress(
     val tokens: Long,
@@ -442,6 +449,10 @@ private fun readSubagent(f: Fields): ItemContent.Subagent {
             invalid(from.at(key), "expected at most $max characters")
         return text
     }
+    fun flag(key: String) =
+        f.optional(key) { _, path ->
+            f.boolean(key).also { if (!it) invalid(path, "expected true") }
+        } ?: false
     val status = f.enum<SubagentStatus>("status")
     val result =
         f.orNull("result") { _, _ -> words(f, "result", ProtocolLimits.MAX_SUBAGENT_RESULT_LENGTH) }
@@ -486,6 +497,23 @@ private fun readSubagent(f: Fields): ItemContent.Subagent {
                     invalid(path, "expected 1 to ${ProtocolLimits.MAX_SUBAGENT_DEPTH}")
                 depth.toInt()
             },
+        task =
+            f.optional("task") { _, _ ->
+                words(f, "task", ProtocolLimits.MAX_SUBAGENT_TASK_LENGTH)
+            },
+        model =
+            f.optional("model") { _, _ -> f.text("model", ProtocolLimits.MAX_MODEL_NAME_LENGTH) },
+        steps =
+            f.optional("steps") { _, _ ->
+                f.list("steps", max = ProtocolLimits.MAX_SUBAGENT_STEPS) {
+                    SubagentStep(
+                        it.text("label", ProtocolLimits.MAX_SUBAGENT_TOOL_LENGTH),
+                        it.enum("status"),
+                    )
+                }
+            },
+        stepsCut = flag("stepsCut"),
+        awaited = flag("awaited"),
         on = f.optional("on", ::readSubagentPlace),
         child =
             f.optional("child") { _, _ -> f.text("child", ProtocolLimits.MAX_ENTITY_ID_LENGTH) },

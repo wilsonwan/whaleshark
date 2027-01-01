@@ -37,9 +37,9 @@ internal val EntityData.Session.subagentState
 
 /** The run of a session of its own carries that session's agent where others say what was asked. */
 internal fun ItemContent.Subagent.title(agents: Set<String>): String {
-    val asked = description.oneLine()
+    val asked = description.ifBlank { task.orEmpty() }.oneLine()
     val own = name?.oneLine().orEmpty()
-    if (on != null) return own.ifEmpty { asked }.ifEmpty { "Subagent" }
+    if (on != null || model == description) return own.ifEmpty { asked }.ifEmpty { "Subagent" }
     return if (asked.isEmpty() || own.isNotEmpty() && description in agents)
         own.ifEmpty { "Subagent" }
     else asked
@@ -95,7 +95,7 @@ internal fun DirectorySnapshot.subagents(id: String): List<SessionRow> =
         .mapNotNull(::sessionRow)
         .sortedWith(compareByDescending<SessionRow> { it.session.lastActivity }.thenBy { it.id })
 
-private fun String.runTitle(): String {
+internal fun String.runTitle(): String {
     val limit = ProtocolLimits.MAX_SUBAGENT_NAME_LENGTH
     val title = oneLine()
     if (title.codePointCount(0, title.length) <= limit) return title
@@ -131,6 +131,7 @@ internal fun subagentList(
         runs
             .filter { it.content.matchingChildren(session, children).singleOrNull() == null }
             .sortedByDescending { it.item.seq }
+            .distinctBy { it.identity }
     return (children.map { Subagent.Child(it) } + tasks).sortedBy {
         minOf(it.state, SubagentState.DONE)
     }

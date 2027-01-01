@@ -27,6 +27,8 @@ import {
   useIsTaken,
   useSource,
 } from "../sessions";
+import { showTask } from "../subagents";
+import { SubagentOpenContext } from "../timeline/SubagentLine";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
 import { SummaryPage } from "../session-summary";
 import { useAnswerLock } from "../ui/AnswerLock";
@@ -167,16 +169,19 @@ function Conversation({
     <Page session={session}>
       <>
         <AnswerLinks key={session.id} session={session} visible={visible}>
-          <Timeline
-            session={session}
-            handle={timeline}
-            onStoppedChange={setStoppedEnd}
-            foldsEarlier={isChat}
-            keepsPlace={as !== "page"}
-            visible={visible}
-            {...(as === "thread" &&
-              session.state === "working" && { emptyText: "Getting the thread ready…" })}
-          />
+          <SubagentOpenContext.Provider value={showTask}>
+            <Timeline
+              key={session.id}
+              session={session}
+              handle={timeline}
+              onStoppedChange={setStoppedEnd}
+              foldsEarlier={isChat}
+              keepsPlace={as !== "page"}
+              visible={visible}
+              {...(as === "thread" &&
+                session.state === "working" && { emptyText: "Getting the thread ready…" })}
+            />
+          </SubagentOpenContext.Provider>
         </AnswerLinks>
         <div
           data-message-box=""

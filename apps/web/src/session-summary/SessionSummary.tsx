@@ -58,6 +58,7 @@ import { PageHeader, showToolsTab, type ToolTab, useShortHeader } from "../shell
 import {
   subagentEntries,
   type SubagentEntry,
+  showSubagents,
   showTask,
   type SubagentState,
   useSubagents,
@@ -187,7 +188,21 @@ function Subagents({
 }) {
   return (
     <div>
-      <SectionHeading level={3} className="px-2">
+      <SectionHeading
+        level={3}
+        className="px-2"
+        end={
+          <Button
+            variant="quiet"
+            size="small"
+            onClick={showAll}
+            aria-label={`Show ${entries.length} ${entries.length === 1 ? "subagent" : "subagents"}`}
+          >
+            {entries.length}
+            {!counted && "+"}
+          </Button>
+        }
+      >
         Subagents
       </SectionHeading>
       {entries.slice(0, rowsShown).map(({ key, name, state, says, open }) => (
@@ -394,7 +409,14 @@ function Content({
       <>
         <StartedBySession session={session} />
         {subagents.length > 0 && (
-          <Subagents entries={subagents} counted={whole} showAll={() => showTab("subagents")} />
+          <Subagents
+            entries={subagents}
+            counted={whole}
+            showAll={() => {
+              close();
+              showBeside(showSubagents);
+            }}
+          />
         )}
       </>
     ),

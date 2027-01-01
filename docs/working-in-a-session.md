@@ -633,8 +633,33 @@ device. **Restore defaults** in either menu restores both the original order and
 
 The to-do list changes only when an update succeeds. Switching agents clears the list.
 
-A subagent with its own session appears once in the summary and the **Subagents** panel. The
-conversation keeps a separate entry for each turn.
+## Follow a subagent's work
+
+On the desktop, open **Subagents** from **Tools pane** or press **S** in the tools chooser. On the
+phone, choose **Subagents** in the session menu. You can also press a subagent in the conversation.
+Requests that need you come first in the list, followed by running work. Expand **Finished** for
+earlier answers. **Look further back** searches older parts of the conversation.
+
+When the agent runs a subagent internally, its entry is read-only. Open **Assignment** for what it
+was asked and **Steps** for the latest 64 tool calls in the order they started. The answer follows
+the steps. The entry says when earlier steps were omitted or the report was cut short. Some agents
+and older sessions provide only a short description, progress or a report.
+
+A subagent with its own session appears once in the list and summary. Open its session to read the
+conversation and send a message, even on another connected computer. The parent keeps an entry for
+each turn. On a phone with an older server, **Open its session** appears only when one session
+matches. If several match, choose one from the list.
+
+When the agent waits for subagents or they carry on after its reply, a line above the message box
+shows who is still working. Press the count or **Details** for the list. **Stop** on that line asks
+each of those subagents that can be stopped to finish now. To stop just one, use **Stop** beside it
+in the list. If a stop fails, the entry stays visible. Stopping the whole session is a separate
+action. Changes already made stay in place.
+
+Use **Hide from list** in a finished entry's menu, or press and hold the entry on the phone. Confirm
+to remove it from the list and summary on this device. The conversation, answers, sessions and files
+stay where they are. Choose **Show hidden** and **Restore** to bring an entry back. A subagent that
+starts running again comes back automatically.
 
 If a Codex subagent keeps working after the reply, it appears in the background list. A server
 update waits for it to finish unless you choose **Update now**.
@@ -655,22 +680,6 @@ agent asked for is reported back.
 
 If the starting session has more permissions than the one it started, or is archived, it shows a notice
 and its agent does not go on by itself.
-
-## Follow the subagents on the phone
-
-An agent can give parts of the work to other agents, its subagents. In the conversation they are a
-line with a robot. Press it to see what each one was asked, how it went and its report.
-
-While some run, a line at the top of the conversation says how many. Press **Show** for all of them.
-**Subagents** in the menu of the session shows the earlier ones too. A subagent that has a session of
-its own opens that session, with all its steps. In the list of sessions it stands under the session
-that started it, and shows by itself only when it needs you.
-
-With an older server, **Open its session** appears only when one session matches. If several match,
-choose the session from **Subagents** in the menu.
-
-To end one, press **Stop** beside it. What it has already changed stays. Not every agent can stop a
-single subagent. Then there is no such button.
 
 ## See what changed
 

@@ -484,6 +484,8 @@ export class CodexMapping {
       return;
     }
     if (type === "subAgentActivity") return this.subagents.activity(item, id);
+    if (phase === "started" && !(type === "collabAgentToolCall" && item.tool === "wait"))
+      this.subagents.resumed();
     if (type === "contextCompaction") return this.#compact(key, phase);
     const reader = typeof type === "string" ? itemReaders.get(type) : undefined;
     if (typeof type !== "string" || reader === undefined) {

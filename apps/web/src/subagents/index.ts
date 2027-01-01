@@ -6,6 +6,7 @@ export {
   type SubagentEntry,
   type SubagentState,
 } from "./entries";
+export { SubagentWait } from "./SubagentWait";
 export { SubagentsView } from "./SubagentsView";
-export { showTask } from "./shown-task";
+export { showSubagents, showTask } from "./shown-task";
 export { activity } from "./activity";

@@ -371,6 +371,7 @@ object SettingNames {
             "notify.asked",
             "notify.badge",
             "computers.hidden",
+            "subagents.hidden",
             "shown.gettingStarted",
             "shown.notes",
             "gettingStarted.step",

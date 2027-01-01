@@ -1106,8 +1106,8 @@ function finishTask(player: StandInPlayer, id: string, run_id: string, summary =
   });
 }
 
-async function agentCall(player: StandInPlayer, id: string) {
-  const assistant = new Assistant(player, { partial: true });
+async function agentCall(player: StandInPlayer, id: string, parent?: string) {
+  const assistant = new Assistant(player, { partial: true, parent });
   await assistant.tool("Agent", { description: "Review" }, id);
   await assistant.end();
 }
@@ -1209,6 +1209,37 @@ export const standInScripts: Record<string, StandInScript> = {
       });
     await success(player, "ok");
   },
+  async "task-steps"(player) {
+    const first = player.next("toolu");
+    const second = player.next("toolu");
+    const main = new Assistant(player, { partial: true });
+    await main.tool("Agent", { prompt: "Check the guide", description: "Review" }, first);
+    await main.tool("Agent", { prompt: "Check examples", description: "Examples" }, second);
+    await main.end();
+    const child = new Assistant(player, { partial: true, parent: first });
+    const list = player.next("toolu");
+    const read = player.next("toolu");
+    await child.tool("Bash", { command: "ls docs", description: "List folder docs" }, list);
+    await startTask(player, "guide-task", "one", { tool_use_id: first });
+    await startTask(player, "other-task", "two", { tool_use_id: second });
+    const other = new Assistant(player, { partial: false, parent: second });
+    await other.tool("Read", { file_path: "examples.txt", extra: "private input" }, read);
+    await other.end();
+    await child.tool("Read", { file_path: "docs/guide.md" }, read);
+    await child.end();
+    await toolResult(player, read, { text: "private output" }, first);
+    await task(player, "task_notification", "other-task", {
+      status: "stopped",
+      summary: "Stopped",
+      output_file: "private-output",
+    });
+    await toolResult(player, list, { text: "private listing" }, first);
+    await task(player, "task_updated", "guide-task", { patch: { status: "completed" } });
+    await toolResult(player, first, {
+      text: "<task-notification><task-id>guide-task</task-id><output-file>/private/log</output-file><result>**Passed**\n\nKeep <em>this</em>.</result></task-notification>",
+    });
+    await success(player, "ok");
+  },
   async "task-details"(player) {
     const id = "local-review-125";
     const output_file = "/work/results/" + id + ".txt";
@@ -1230,11 +1261,8 @@ export const standInScripts: Record<string, StandInScript> = {
   },
   async "task-results"(player) {
     const inner = player.next("toolu");
-    await startTask(player, "child", "a", {
-      tool_use_id: inner,
-      spawn_depth: 2,
-      parent_tool_use_id: "parent",
-    });
+    await agentCall(player, inner, "parent");
+    await startTask(player, "child", "a", { tool_use_id: inner, spawn_depth: 2 });
     await toolResult(player, inner, { text: "Nested" }, "parent");
     const early = player.next("toolu");
     await startTask(player, "early", "a", { tool_use_id: early });
@@ -1315,7 +1343,7 @@ export const standInScripts: Record<string, StandInScript> = {
       subagent_type: "reviewer",
       spawn_depth: 2,
       description: "Inspect",
-      parent_tool_use_id: id,
+      parent_task_id: "outer",
     });
     await task(player, "task_progress", "inner", {
       usage: { total_tokens: 100, tool_uses: 3, duration_ms: 20 },

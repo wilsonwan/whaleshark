@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { connectedState, onLocal } from "../test/server";
-import { SourceProvider, type ConnectionStatus } from "../sessions";
+import { failed, SourceProvider, type ConnectionStatus } from "../sessions";
 import { SubagentsView } from "./SubagentsView";
 import { setupUser, useFastClock } from "../test/fast-clock";
 import { currentView, getHistory, showView } from "../history/history";
@@ -65,6 +65,7 @@ test("the summary lists the subagents of a session, the working ones first", asy
   await act(async () => showView({ kind: "session", id: "a" }));
   await waitFor(() =>
     expect(listed()).toEqual([
+      "Show 4 subagents",
       "Writer, Working",
       "Read the change, Running",
       "Tester, Idle",
@@ -83,8 +84,8 @@ test("a child and an independent task each appear once while the conversation ke
   await act(async () => showView({ kind: "session", id: "a" }));
   const conversation = await screen.findByRole("region", { name: "Conversation" });
   await within(conversation).findByText("Planner");
-  expect(listed()).toEqual(["Writer, Working", "Read the change, Running"]);
-  await user.click(within(await openMenu(user)).getByRole("menuitem", { name: "Subagents" }));
+  expect(listed()).toEqual(["Show 2 subagents", "Writer, Working", "Read the change, Running"]);
+  await user.click(screen.getByRole("button", { name: "Show 2 subagents" }));
   const view = await screen.findByRole("region", { name: "Subagents" });
   await within(view).findByText("Reviewer");
   expect(within(view).getAllByRole("article")).toHaveLength(2);
@@ -110,7 +111,7 @@ test("the session menu opens the list of the subagents, where one leads to its s
         (entry) =>
           entry.getAttribute("aria-label") ?? entry.textContent?.match(/Reviewer|Planner/)?.[0],
       ),
-  ).toEqual(["Writer", "Tester", "Reviewer", "Planner"]);
+  ).toEqual(["Writer", "Reviewer", "Tester", "Planner"]);
   expect(within(view).queryByRole("button", { name: "Stop Tester" })).toBeNull();
   expect(within(view).queryByRole("button", { name: "Stop Planner" })).toBeNull();
   await user.click(within(view).getByRole("button", { name: "Open session Tester" }));
@@ -163,7 +164,7 @@ test("the summary names the subagents that wait, run and are done, those the con
   const { user } = renderApp({ source });
   await act(async () => showView({ kind: "session", id: "a" }));
   const first = ["Tester, Needs you: Approval", "Writer, Working", "Read the change, Running"];
-  await waitFor(() => expect(listed()).toEqual([...first, "2 more"]));
+  await waitFor(() => expect(listed()).toEqual(["Show 5 subagents", ...first, "2 more"]));
   const conversation = screen.getByRole("region", { name: "Conversation" });
   expect(within(conversation).queryByText("Planner")).toBeNull();
 
@@ -174,7 +175,7 @@ test("the summary names the subagents that wait, run and are done, those the con
   expect(within(view).getAllByRole("article")).toHaveLength(5);
 
   act(() => source.put({ sessions: [session("b", { parent: "a", title: "Writer" })] }));
-  expect(listed().slice(0, 2)).toEqual(["Tester, Needs you: Approval", "Read the change, Running"]);
+  expect(listed().slice(1, 3)).toEqual(["Tester, Needs you: Approval", "Read the change, Running"]);
   expect(within(view).getAllByRole("article")).toHaveLength(5);
 
   await user.click(screen.getByRole("button", { name: "Read the change, Running" }));
@@ -353,4 +354,132 @@ test("an older page that fails while connected still offers a retry", async () =
   await user.click(view.getByRole("button", { name: "Try again" }));
   await act(() => vi.advanceTimersByTimeAsync(10 * olderPageDelay));
   view.getByText("Planner");
+});
+
+test("keyboard detail shows the assignment, ordered steps and answer, and hiding only changes the list", async () => {
+  const task = {
+    ...finished,
+    task: "Check both documents",
+    steps: [
+      { label: "List folder docs", status: "done" as const },
+      { label: "Read docs/story.md", status: "failed" as const },
+    ],
+    stepsCut: true as const,
+    result: "**First** report",
+  };
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("a")],
+    timelines: {
+      a: [
+        task,
+        {
+          kind: "agent",
+          id: "answer",
+          time: T0,
+          text: "Main answer",
+          author: "Guide",
+          streaming: false,
+          model: null,
+        },
+      ],
+    },
+  });
+  const { user } = renderApp({ source });
+  await user.click(within(await openMenu(user)).getByRole("menuitem", { name: "Subagents" }));
+  const view = within(await screen.findByRole("region", { name: "Subagents" }));
+  (await view.findByRole("button", { name: /^Planner/ })).focus();
+  await user.keyboard("{Enter}");
+  view.getByText("Read-only subagent");
+  expect(view.queryByRole("textbox")).toBeNull();
+  expect(view.getByText("Assignment").closest("details")?.open).toBe(false);
+  await user.click(view.getByText("Assignment"));
+  view.getByText("Check both documents");
+  await user.click(view.getByText("Steps (2)"));
+  expect(view.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+    "List folder docsDone",
+    "Read docs/story.mdFailed",
+  ]);
+  view.getByText("Earlier steps omitted");
+  expect(view.getByText("First").tagName).toBe("STRONG");
+  await user.keyboard("{Escape}");
+  const menu = async () => {
+    await user.click(view.getByRole("button", { name: "More for Planner" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Hide from list" }));
+    return within(await screen.findByRole("dialog", { name: "Hide from list?" }));
+  };
+  await user.click((await menu()).getByText("Cancel"));
+  await user.click((await menu()).getByText("Hide from list"));
+  await waitFor(() => expect(listed()).toEqual([]));
+  expect(view.queryByText("Planner")).toBeNull();
+  screen.getByText("Main answer");
+  await user.click(view.getByText("Show hidden (1)"));
+  await user.click(view.getByText("Restore"));
+  expect(listed()).toEqual(["Show 1 subagent", "Read the change, Done"]);
+  view.getByText("Planner");
+  screen.getByText("Main answer");
+  const dialog = await menu();
+  act(() => {
+    source.write("a", { ...run, id: task.id, name: "Planner" });
+  });
+  await user.click(dialog.getByText("Hide from list"));
+  expect(view.queryByText("Show hidden (1)")).toBeNull();
+  view.getByText("Planner");
+  act(() => {
+    source.write("a", task);
+  });
+  await user.click((await menu()).getByText("Hide from list"));
+  await view.findByText("Show hidden (1)");
+  act(() => {
+    source.write("a", { ...run, id: task.id, name: "Planner" });
+  });
+  await view.findByText("Planner");
+  act(() => {
+    source.write("a", task);
+  });
+  await view.findByRole("button", { name: "More for Planner" });
+  expect(view.queryByText("Show hidden (1)")).toBeNull();
+});
+
+test("Details follows three awaited runs and Stop leaves the failed run and unrelated work alone", async () => {
+  const tasks = ["One", "Two", "Three"].map((name) => ({
+    ...run,
+    id: name,
+    name,
+    awaited: true as const,
+  }));
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("a", { state: "working" })],
+    timelines: { a: [...tasks, run] },
+  });
+  const { user } = renderApp({ source });
+  await act(async () => showView({ kind: "session", id: "a" }));
+  const parent = vi.spyOn(source, "stop");
+  const stop = vi.spyOn(source, "stopSubagent").mockResolvedValueOnce(failed("Try again later"));
+  await screen.findByText("3 subagents running");
+  await user.click(screen.getByRole("button", { name: "Details" }));
+  const view = within(await screen.findByRole("region", { name: "Subagents" }));
+  await user.click(await view.findByRole("button", { name: /^One / }));
+  view.getByText("No individual steps reported");
+  await user.click(view.getByText("Back to list"));
+  act(() => {
+    source.write("a", { ...tasks[0]!, status: "done" });
+  });
+  await screen.findByText("2 subagents running");
+  await user.click(screen.getByRole("button", { name: "Stop waiting subagents" }));
+  await screen.findByText(/Try again later/);
+  expect(stop.mock.calls).toEqual([
+    ["a", "Three"],
+    ["a", "Two"],
+  ]);
+  expect(parent).not.toHaveBeenCalled();
+  await screen.findByText("1 subagent running");
+  await user.click(screen.getByRole("button", { name: "Stop waiting subagents" }));
+  await waitFor(() => expect(screen.queryByText("1 subagent running")).toBeNull());
+  view.getByText("Reviewer");
+  act(() => source.put({ sessions: [session("a", { state: "done" })] }));
+  await screen.findByText("1 subagent running");
+  act(() => source.put({ sessions: [needing("a", "approval", T0)] }));
+  await waitFor(() => expect(screen.queryByText("1 subagent running")).toBeNull());
 });

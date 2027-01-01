@@ -86,6 +86,7 @@ internal val announcedFeatures =
         "answer-attachments",
         "question-limits",
         "say-instead",
+        "subagent-steps",
         "background-requests",
         "side-chats",
         "side-chat-list",

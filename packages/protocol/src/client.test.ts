@@ -180,6 +180,7 @@ describe("client connection", () => {
           "answer-attachments",
           "question-limits",
           "say-instead",
+          "subagent-steps",
           "background-requests",
           "shared-projects",
           "side-chats",

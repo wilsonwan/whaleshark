@@ -45,8 +45,8 @@ const taskWords: Record<SubagentItem["status"], string> = {
 };
 
 /** What a subagent on another computer is called is its title, and its description is the agent. */
-export const taskName = ({ on, name, description }: SubagentItem) =>
-  plainText((on ? name : description) || (name ?? "Subagent"));
+export const taskName = ({ on, name, description, task, model }: SubagentItem) =>
+  plainText((on || model === description ? name : description) || name || task || "Subagent");
 
 /** Shows a subagent where all that it did can be read: its session, or its line. */
 export function openTask(source: SessionSource, item: SubagentItem, showLine = showTask) {

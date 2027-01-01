@@ -2,13 +2,14 @@ import { subagentLimits as limits, type Subagent } from "@whaleshark/protocol";
 import type { AdapterEvent, SubagentStop } from "./adapter.ts";
 import { fitsText, type TextCleaner } from "./clean-text.ts";
 import { maxSubagents, omittedSubagents, SubagentProgress } from "./subagent-progress.ts";
+import { readableReport, stepLabel, SubagentSteps } from "./subagent-steps.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
 type Fields = Readonly<Record<string, unknown>>;
 type End = Exclude<Subagent["status"], "running">;
 type Report = Pick<Subagent, "result" | "resultCut">;
 type ToolEnd = Report & { failed: boolean };
-type PendingCall = { show: () => void; end?: ToolEnd };
+type PendingCall = { show: () => void; end?: ToolEnd; prompt?: string; parent?: string };
 type Stop = {
   accepted: boolean;
   confirmed: boolean;
@@ -26,6 +27,11 @@ interface Task {
   started: number;
   content: Subagent;
   progress: SubagentProgress;
+  output?: string;
+  steps: SubagentSteps;
+  foreground: boolean;
+  parent?: string;
+  inTurn: boolean;
   notified: boolean;
   toolEnd?: ToolEnd;
   failureText?: string;
@@ -46,7 +52,9 @@ function count(value: unknown): value is number {
 
 function withoutIds(value: string, id: string, output?: unknown): string {
   const text = typeof output === "string" && output ? value.replaceAll(output, "…") : value;
-  return text.replaceAll(id, "…");
+  return /^[\w-]+$/u.test(id)
+    ? text.replace(/[\w-]+/gu, (part) => (part === id ? "…" : part))
+    : text.replaceAll(id, "…");
 }
 
 const failedTask = "The subagent failed";
@@ -63,6 +71,8 @@ export class ClaudeCodeTasks {
   #tasks = new Map<string, Task>();
   #calls = new Map<string, PendingCall>();
   #pairs = new Map<string, Task>();
+  #early = new Map<string, SubagentSteps>();
+  #models = new Map<string, string>();
   #created = 0;
   #omitted = 0;
   #serial = 0;
@@ -95,9 +105,9 @@ export class ClaudeCodeTasks {
   }
 
   #reportOf(value: string): Report {
-    const text = this.#clean.whole(value);
+    const text = this.#clean.whole(readableReport(value));
     return {
-      result: this.#clean.line(text, limits.result),
+      result: this.#clean.lines(text, limits.result),
       resultCut: !fitsText(text, limits.result),
     };
   }
@@ -109,22 +119,104 @@ export class ClaudeCodeTasks {
     return task?.key;
   }
 
-  hold(tool: string, show: () => void): boolean {
-    if (this.#pairs.has(tool)) return true;
+  #safe(task: Task, value: string) {
+    let text = this.#whole(value, task.id, task.output);
+    for (const id of [task.run, task.tool, task.parent]) {
+      if (id) text = withoutIds(text, id);
+    }
+    return text.replace(/\p{Cs}/gu, " ");
+  }
+
+  #assignment(task: Task, prompt?: string, parent?: string) {
+    task.parent ??= parent;
+    if (task.parent) task.foreground = false;
+    if (!prompt || task.content.task) return;
+    task.content = {
+      ...task.content,
+      task: this.#clean.lines(this.#safe(task, prompt), limits.task),
+    };
+  }
+
+  nested(parent: string, blocks: unknown[], assistant: boolean, model?: string | null) {
+    const task = this.#pairs.get(parent);
+    if (task && this.#tasks.get(task.id) !== task) return;
+    let steps = task?.steps ?? this.#early.get(parent);
+    if (!steps) {
+      if (this.#early.size >= maxSubagents) return;
+      steps = new SubagentSteps();
+      this.#early.set(parent, steps);
+    }
+    let changed = false;
+    if (model && !task?.content.model) {
+      const label = this.#clean.line(model, limits.lastTool);
+      if (task) {
+        task.content = { ...task.content, model: this.#safe(task, label) };
+        changed = true;
+      } else this.#models.set(parent, label);
+    }
+    for (const block of blocks) {
+      if (!object(block)) continue;
+      if (assistant && block.type === "tool_use" && typeof block.name === "string") {
+        const id = boundedId(block.id);
+        if (!id) continue;
+        const input = object(block.input) ? block.input : {};
+        if (block.name === "Agent") this.hold(id, () => {}, input.prompt, parent);
+        const label = this.#clean.line(stepLabel(block.name, input), limits.lastTool);
+        if (steps.start(id, withoutIds(label, id))) changed = true;
+      } else if (!assistant && block.type === "tool_result") {
+        const id = boundedId(block.tool_use_id);
+        if (id && steps.finish(id, block.is_error === true ? "failed" : "done")) changed = true;
+      }
+    }
+    if (task && changed) {
+      if (task.content.status !== "running") this.#change(task);
+      else task.progress.update(() => this.#change(task));
+    }
+  }
+
+  resumed() {
+    for (const task of this.#tasks.values()) {
+      if (!task.foreground || task.content.status !== "running") continue;
+      task.foreground = false;
+      this.#change(task);
+    }
+  }
+
+  hold(tool: string, show: () => void, value?: unknown, parent?: string): boolean {
+    const prompt = typeof value === "string" ? this.#clean.lines(value, limits.task) : undefined;
+    const task = this.#pairs.get(tool);
+    if (task && (task.inTurn || !task.notified)) {
+      if ((prompt && !task.content.task) || (parent && !task.parent)) {
+        this.#assignment(task, prompt, parent);
+        this.#change(task);
+      }
+      return true;
+    }
+    if (task) this.#pairs.delete(tool);
     if (this.#calls.size >= maxSubagents) return false;
-    this.#calls.set(tool, { show });
+    this.#calls.set(tool, { show, prompt, parent });
     return true;
   }
 
-  paired(tool: string): boolean {
-    return this.#pairs.has(tool);
+  paired(tool: string, parent?: string): boolean {
+    const task = this.#pairs.get(tool);
+    return !!task && task.parent === parent;
   }
 
   toolResult(tool: string, text: string, failed: boolean, show?: () => void): void {
     const end = { ...this.#reportOf(text), failed };
     const task = this.#pairs.get(tool);
-    if (task) task.toolEnd ??= end;
-    else if (show) {
+    if (task) {
+      if (task.toolEnd || task.content.status === "stopped") return;
+      task.toolEnd = end;
+      if (!task.background && (!task.notified || !task.content.result)) {
+        if (failed) task.failureText ??= this.#failure(end.result, task.id, task.output);
+        this.#end(task, failed ? "failed" : "done", {
+          result: this.#safe(task, end.result ?? ""),
+          resultCut: end.resultCut,
+        });
+      }
+    } else if (show) {
       const pending = this.#calls.get(tool);
       if (!pending) return show();
       const start = pending.show;
@@ -159,6 +251,7 @@ export class ClaudeCodeTasks {
       return;
     if (tool && current.tool && current.tool !== tool) return;
     if (tool && !current.tool && (alreadyShown || this.#pairs.has(tool))) return;
+    if (typeof message.output_file === "string") current.output = message.output_file;
     const { usage, patch, status } = message;
     switch (message.subtype) {
       case "task_progress": {
@@ -190,7 +283,16 @@ export class ClaudeCodeTasks {
       case "task_updated": {
         if (!object(patch) || current.content.status !== "running") return;
         this.#pair(current, tool, inTurn);
-        if (typeof patch.is_backgrounded === "boolean") current.background = patch.is_backgrounded;
+        if (
+          typeof patch.is_backgrounded === "boolean" &&
+          current.background !== patch.is_backgrounded
+        ) {
+          current.background = patch.is_backgrounded;
+          if (current.foreground || !current.background) {
+            current.foreground = !current.background;
+            this.#change(current);
+          }
+        }
         if (patch.status === "failed") {
           current.failureText = this.#failure(patch.error, id, message.output_file);
           this.#end(current, "failed");
@@ -209,8 +311,15 @@ export class ClaudeCodeTasks {
   #pair(task: Task, tool: string | undefined, inTurn: boolean): void {
     if (!tool || task.tool) return;
     task.tool = tool;
-    if (!inTurn) return;
-    task.toolEnd = this.#calls.get(tool)?.end;
+    if (!inTurn && task.content.status !== "running") return;
+    const call = this.#calls.get(tool);
+    task.toolEnd = call?.end;
+    task.steps = this.#early.get(tool) ?? task.steps;
+    this.#early.delete(tool);
+    this.#assignment(task, call?.prompt, call?.parent);
+    const model = this.#models.get(tool);
+    this.#models.delete(tool);
+    if (model) task.content = { ...task.content, model: this.#safe(task, model) };
     this.#calls.delete(tool);
     this.#pairs.set(tool, task);
   }
@@ -262,6 +371,9 @@ export class ClaudeCodeTasks {
       return;
     }
     const depth = message.spawn_depth;
+    const parentTask = boundedId(message.parent_task_id);
+    const parent =
+      boundedId(message.parent_tool_use_id) ?? (parentTask && this.#tasks.get(parentTask)?.tool);
     const task: Task = {
       key: !inTurn && current ? current.key : `subagent/${++this.#serial}`,
       run,
@@ -271,6 +383,16 @@ export class ClaudeCodeTasks {
       background: message.is_backgrounded === true,
       started: this.#clock.now(),
       progress: new SubagentProgress(this.#clock),
+      steps: new SubagentSteps(),
+      output: typeof message.output_file === "string" ? message.output_file : undefined,
+      foreground:
+        inTurn &&
+        message.is_backgrounded !== true &&
+        !(count(depth) && depth > 1) &&
+        !parent &&
+        !parentTask,
+      parent,
+      inTurn,
       notified: false,
       content: {
         kind: "subagent",
@@ -291,6 +413,7 @@ export class ClaudeCodeTasks {
     }
     this.#tasks.set(id, task);
     this.#pair(task, tool, inTurn);
+    this.#snapshot(task);
     if (inTurn)
       this.#report({
         type: "item-added",
@@ -299,6 +422,7 @@ export class ClaudeCodeTasks {
         ...(current && { replacesSubagent: current.key }),
       });
     else this.#change(task);
+    if (task.toolEnd && !task.background) this.#settle(task, false);
   }
 
   #notification(
@@ -327,6 +451,7 @@ export class ClaudeCodeTasks {
       duration = usage.duration_ms;
     }
     current.notified = true;
+    if (typeof summary === "string") summary = readableReport(summary);
     if (status === "failed" || content.status === "failed")
       current.failureText = this.#failure(current.failureText ?? summary, current.id, output);
     current.content = { ...content, progress: figures, duration };
@@ -334,8 +459,10 @@ export class ClaudeCodeTasks {
       current,
       status === "completed" ? "done" : status,
       typeof summary === "string"
-        ? this.#reportOf(this.#whole(summary, current.id, output))
-        : { result: null, resultCut: false },
+        ? this.#reportOf(
+            this.#safe(current, status === "failed" ? summary.replaceAll("\n", " ") : summary),
+          )
+        : { result: content.result, resultCut: content.resultCut },
     );
     const stop = current.stop;
     if (stop) {
@@ -356,7 +483,19 @@ export class ClaudeCodeTasks {
     return false;
   }
 
+  #snapshot(task: Task) {
+    const ended = task.content.status !== "running";
+    const { awaited: _awaited, ...content } = task.content;
+    task.content = {
+      ...content,
+      ...(!ended && task.foreground && !task.background && { awaited: true }),
+      ...(content.task && { task: this.#safe(task, content.task) }),
+      ...task.steps.snapshot(ended, (label) => this.#safe(task, label)),
+    };
+  }
+
   #change(task: Task): void {
+    this.#snapshot(task);
     this.#report({ type: "item-changed", key: task.key, content: task.content });
   }
 
@@ -412,10 +551,10 @@ export class ClaudeCodeTasks {
 
   #settle(task: Task, interrupted: boolean): void {
     const end = task.toolEnd;
-    if (!task.background && !task.notified && end) {
+    if (!task.background && !task.notified && end && !task.content.result) {
       if (end.failed) task.failureText ??= this.#failure(end.result, task.id);
       this.#end(task, end.failed ? "failed" : "done", {
-        result: this.#whole(end.result ?? "", task.id),
+        result: this.#safe(task, end.result ?? ""),
         resultCut: end.resultCut,
       });
     } else if (interrupted || !task.background) this.#end(task, "stopped");
@@ -424,10 +563,18 @@ export class ClaudeCodeTasks {
 
   endTurn(interrupted: boolean): void {
     for (const pending of this.#calls.values()) pending.show();
-    for (const task of this.#tasks.values()) this.#settle(task, interrupted);
+    for (const task of this.#tasks.values()) {
+      this.#settle(task, interrupted);
+      task.inTurn = false;
+    }
     if (this.#omitted) this.#report(omittedSubagents(this.#omitted));
     this.#calls.clear();
-    this.#pairs.clear();
+    this.#early.clear();
+    this.#models.clear();
+    for (const [tool, task] of this.#pairs) {
+      if (this.#tasks.get(task.id) !== task || (!task.background && task.notified))
+        this.#pairs.delete(tool);
+    }
     this.#created = 0;
     this.#omitted = 0;
   }
@@ -436,5 +583,6 @@ export class ClaudeCodeTasks {
     this.endTurn(true);
     for (const task of this.#tasks.values()) task.stop?.finish(false);
     this.#tasks.clear();
+    this.#pairs.clear();
   }
 }

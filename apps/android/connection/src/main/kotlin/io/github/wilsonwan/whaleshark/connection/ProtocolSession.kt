@@ -323,6 +323,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         ANSWER_ATTACHMENTS,
         QUESTION_LIMITS,
         SAY_INSTEAD,
+        "subagent-steps",
         BACKGROUND_REQUESTS,
         SIDE_CHATS,
         SIDE_CHAT_LIST,

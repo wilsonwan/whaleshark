@@ -383,6 +383,10 @@ private fun ConversationBody(
                                     book.list()
                                     side.sheet.show()
                                 }
+                            if (!asked && summary == null && subagents != null)
+                                SubagentWait(session, subagents) {
+                                    subagentsView = SubagentsView()
+                                }
                             Composer(
                                 controls,
                                 session,
@@ -694,18 +698,25 @@ private fun subagentsShown(
     val places = remember(runs) { runs.mapNotNullTo(LinkedHashSet()) { it.content.on } }
     val computers =
         places.mapNotNull { on -> key(on) { knownComputer(on) }?.let { on to it } }.toMap()
-    return remember(children, runs, book, timeline, connection, stopsTasks, computers) {
-        SubagentsShown(
-            children,
-            runs,
-            book,
-            sessions.agents,
-            timeline,
-            connection,
-            stopsTasks,
-            computers,
-        )
+    val hidden = rememberHiddenSubagents(sessions, id)
+    val shown =
+        remember(children, runs, book, timeline, connection, stopsTasks, computers, hidden) {
+            SubagentsShown(
+                children,
+                runs,
+                book,
+                sessions.agents,
+                timeline,
+                connection,
+                stopsTasks,
+                hidden,
+                computers,
+            )
+        }
+    LaunchedEffect(shown, hidden.loaded) {
+        if (hidden.loaded) shown.list.filterNot { it.finished }.forEach(hidden::restore)
     }
+    return shown
 }
 
 internal val TimelineSnapshot.subagents

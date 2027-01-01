@@ -303,11 +303,13 @@ export function waitForSessions(
   const { waiting, clock } = server;
   if (waiting.size >= 64) throw new MethodError("busy", "There are already 64 waits running");
   return new Promise<ReturnType<typeof snapshot> | undefined>((resolve, reject) => {
+    const leave = server.waitForChildren(caller, ids);
     const finish = (outcome?: "changed" | "timed_out") => {
       waiting.delete(changed);
       clock.clearTimeout(timer);
       signal.removeEventListener("abort", abort);
       try {
+        leave();
         resolve(outcome && snapshot(outcome));
       } catch (error) {
         reject(error);
