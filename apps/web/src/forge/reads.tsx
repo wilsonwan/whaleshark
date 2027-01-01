@@ -9,7 +9,7 @@ import {
 } from "react";
 import type { Failure, Outcome } from "../sessions";
 import { Problem, problemText } from "./Problem";
-import type { ForgeSource } from "./source";
+import type { ForgeSource, RoutedForge } from "./source";
 import type { ForgeView, Row } from "./navigation";
 
 export interface ReadItem {
@@ -33,7 +33,7 @@ export interface Access {
   /** Told what an item reads, so that its row in the list says the same. */
   onRead?: (read: ReadItem) => void;
   redirect: (next: ForgeView) => void;
-  forge: ForgeSource;
+  forge: RoutedForge;
   current: () => boolean;
   unavailable: (message: string) => void;
   /** Shown outside the Forge page, which keeps the Forge commands to itself. */

@@ -397,7 +397,16 @@ export function Item({
             </MoreActions>
           </div>
         </div>
-        {pull && detail && <PullChain pull={pull} repository={detail.repository} />}
+        {pull && detail && (
+          <PullChain
+            key={detail.repository + ":" + pull.number}
+            pull={pull}
+            repository={detail.repository}
+            repo={detail.source.repository}
+            refresh={refresh}
+            stale={load.stale}
+          />
+        )}
         {extras}
       </header>
       {load.status}

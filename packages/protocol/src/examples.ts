@@ -7946,6 +7946,35 @@ const forgeWriteExamples = {
 };
 const existingPull = { ...destination, number: pullSummary.number };
 const expectedHead = pullSummary.headCommit;
+const stackExample = {
+  method: "merge" as const,
+  layers: [
+    {
+      number: 41,
+      title: "Prepare",
+      head: "first",
+      base: "main",
+      headCommit: "b".repeat(40),
+      action: "merge" as const,
+    },
+    {
+      number: existingPull.number,
+      title: "Build",
+      head: "second",
+      base: "first",
+      headCommit: expectedHead,
+      action: "merge" as const,
+    },
+    {
+      number: 43,
+      title: "Follow up",
+      head: "third",
+      base: "second",
+      headCommit: "c".repeat(40),
+      action: "retarget" as const,
+    },
+  ],
+};
 const reviewLine = {
   path: "src/login.ts",
   side: "new",
@@ -8015,6 +8044,25 @@ const pullWriteExamples = {
   "forge.updateBranch": {
     params: [{ ...existingPull, expectedHead }],
     result: [{ accepted: true }],
+  },
+  "forge.previewStackMerge": { params: [existingPull], result: [stackExample] },
+  "forge.mergeStack": {
+    params: [{ ...existingPull, ...stackExample }],
+    result: [
+      {
+        steps: [
+          { number: 41, action: "merge", status: "done" },
+          { number: existingPull.number, action: "retarget", status: "done" },
+          {
+            number: existingPull.number,
+            action: "merge",
+            status: "failed",
+            message: "Checks failed.",
+          },
+          { number: 43, action: "retarget", status: "skipped" },
+        ],
+      },
+    ],
   },
   "forge.merge": {
     params: [

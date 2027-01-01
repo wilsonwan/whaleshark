@@ -141,6 +141,7 @@ export const forgeComparisonFeature = "forge-comparison";
 export const forgeIssueVersionFeature = "forge-issue-version";
 export const forgeConfirmationFeature = "forge-confirmation";
 export const forgeRevertFeature = "github-revert";
+export const forgeStackMergeFeature = "github-stack-merge";
 export const keptFiltersFeature = "kept-filters";
 export const portForwardFamilyFeature = "portForwardFamily";
 export const phoneDoorFeature = "phoneDoor";
@@ -224,6 +225,7 @@ export const supportedFeatures: readonly string[] = [
   forgeConfirmationFeature,
   forgeIssueVersionFeature,
   forgeRevertFeature,
+  forgeStackMergeFeature,
   forgeCheckRunFeature,
   forgeSinceLookFeature,
   savedSettingsFeature,
@@ -672,6 +674,7 @@ export const serverFeatures: readonly string[] = [
   forgeConfirmationFeature,
   forgeIssueVersionFeature,
   forgeRevertFeature,
+  forgeStackMergeFeature,
   forgeCheckRunFeature,
   forgeSinceLookFeature,
   savedSettingsFeature,

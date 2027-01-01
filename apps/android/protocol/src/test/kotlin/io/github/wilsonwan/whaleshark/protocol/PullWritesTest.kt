@@ -24,6 +24,8 @@ class PullWritesTest {
     fun compactEnvelopeAndReaders() {
         val title = "🐳".repeat(256)
         val description = "\u0001".repeat(65536)
+        val preview = ExportedExamples.table("methods").obj("forge.previewStackMerge")
+        val plan = PullWrites.previewStackMerge.result(preview.objects("result").first())
         val calls =
             listOf(
                 d.lineComment(n, head, line),
@@ -35,6 +37,7 @@ class PullWritesTest {
                 d.revertPullRequest(n, title, description, true),
                 d.setDraft(n, true),
                 d.updateBranch(n, head),
+                d.mergeStack(plan.selected, plan),
                 d.merge(n, head, "main", "merge", title, description),
                 d.autoMerge(n, true, "squash", head),
                 d.pullState(n, true),
@@ -68,6 +71,11 @@ class PullWritesTest {
                 method.result(Json.parseToJsonElement(value).jsonObject)
             }
         }
+        invalid(
+            PullWrites.mergeStack,
+            """{"steps":[{"number":1,"action":"merge","status":"failed"}]}""",
+        )
+        invalid(PullWrites.previewStackMerge, """{"method":"merge","layers":[]}""")
         invalid(PullWrites.merge, """{"merged":false,"commit":null}""")
         invalid(PullWrites.merge, """{"merged":true,"commit":"abcdef"}""")
         invalid(PullWrites.requestReviews, """{"accepted":false}""")

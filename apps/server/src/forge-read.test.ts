@@ -83,6 +83,12 @@ function fixture() {
     revertPullRequest: async () => ({ number: 42 }),
     setDraft: async () => pull,
     updateBranch: async () => ({ accepted: true }),
+    previewStackMerge: async () =>
+      methods["forge.previewStackMerge"].result.parse(
+        methodExamples["forge.previewStackMerge"].result[0],
+      ),
+    mergeStack: async () =>
+      methods["forge.mergeStack"].result.parse(methodExamples["forge.mergeStack"].result[0]),
     merge: async () => ({ merged: true, commit: null }),
     setAutoMerge: async () => ({ enabled: false, method: null }),
     setPullRequestState: async () => pull,
@@ -786,6 +792,36 @@ test("review choices continue teams alone without restarting people or reusing t
     await expect(read["forge.choices"]({ ...params, cursor: "bad" })).rejects.toMatchObject({
       code: "invalid_params",
     });
+  } finally {
+    db.close();
+  }
+});
+
+test("stack calls require negotiation and resolve the account again before any write", async () => {
+  const { db, forge, forges, cache } = fixture();
+  const writes = forgePullWrites(forges, db, { changed: vi.fn() });
+  const preview = writes["forge.previewStackMerge"];
+  const merge = writes["forge.mergeStack"];
+  const destination = {
+    target,
+    repository: { forge: forge.id, owner: "bay", name: "local" },
+    login: "river",
+    number: 42,
+  };
+  const call = { features: ["github-stack-merge"] };
+  const sent = vi.spyOn(forge, "mergeStack");
+  const invalidate = vi.spyOn(cache, "invalidate");
+  try {
+    await expect(preview(destination, {})).rejects.toMatchObject({ code: "unsupported" });
+    const plan = await preview(destination, call);
+    const confirmed = { ...destination, ...plan };
+    await expect(merge(confirmed, {})).rejects.toMatchObject({ code: "unsupported" });
+    await expect(merge({ ...confirmed, login: "other" }, call)).rejects.toThrow();
+    expect(sent).not.toHaveBeenCalled();
+    const result = await merge(confirmed, call);
+    expect(result.steps.map((step) => step.status)).toEqual(["done", "done", "failed", "skipped"]);
+    expect(sent).toHaveBeenCalledOnce();
+    expect(invalidate).toHaveBeenCalledWith({ host: "test", owner: "bay", name: "local" });
   } finally {
     db.close();
   }

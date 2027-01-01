@@ -141,7 +141,7 @@ data class ForgeDestination(
                 repository.name.valid(100) &&
                 login.loginValid()
 
-    internal fun <T : ForgeChange> call(
+    internal fun <T> call(
         method: SessionMethod<T>,
         number: Int? = null,
         fields: JsonObjectBuilder.() -> Unit,

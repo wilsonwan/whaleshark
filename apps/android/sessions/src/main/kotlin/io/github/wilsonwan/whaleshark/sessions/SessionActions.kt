@@ -818,7 +818,9 @@ class SessionActions(
         }
 
         suspend fun <T : ForgeChange> forgeWrite(call: SessionCall<T>): SessionResult<T> =
-            kotlinx.coroutines.withTimeoutOrNull(45_000L) {
+            kotlinx.coroutines.withTimeoutOrNull(
+                if (call.method.name == "forge.mergeStack") 600_000L else 45_000L
+            ) {
                 client.call(call, writeOn = connection)
             } ?: Failure("The forge request timed out.", replyLost = true)
 
