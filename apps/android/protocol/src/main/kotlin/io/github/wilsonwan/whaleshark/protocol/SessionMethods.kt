@@ -36,6 +36,8 @@ enum class AgentState(val wire: String) {
 
 data class OfferedMode(val mode: PermissionMode, val enforcedBy: ModeEnforcer)
 
+data class AgentRelease(val latestVersion: String?, val checkedAt: Long, val newer: Boolean)
+
 data class Agent(
     val id: String,
     val name: String,
@@ -65,6 +67,7 @@ data class Agent(
     val acp: AcpDetails? = null,
     /** The name without the person's choice, only where [name] is their own. */
     val usualName: String? = null,
+    val release: AgentRelease? = null,
 )
 
 class ListedAgents(private val offered: List<Agent>, val removed: Map<String, String>) :
@@ -126,6 +129,16 @@ private fun readAgent(f: Fields): Agent {
         offers("sideChat"),
         f.optional("acp", ::readAcp),
         f.optional("usualName") { _, _ -> text("usualName") },
+        f.optional("release") { _, _ ->
+            val release = f.fields("release")
+            AgentRelease(
+                release.orNull("latestVersion") { _, _ ->
+                    release.text("latestVersion", Limits.MAX_AGENT_TEXT_LENGTH)
+                },
+                release.count("checkedAt"),
+                release.boolean("newer"),
+            )
+        },
     )
 }
 
@@ -721,7 +734,11 @@ fun uploadAttachment(
 /** The protocol's limit for a recording sent as it is. */
 const val MAX_RECORDING_BYTES = 5L * 1024 * 1024
 
-fun listAgents() = SessionCall(SessionMethods.agents, JsonObject(emptyMap()))
+fun listAgents(checkUpdates: Boolean = false) =
+    SessionCall(
+        SessionMethods.agents,
+        buildJsonObject { if (checkUpdates) put("checkUpdates", true) },
+    )
 
 fun listCopilotAgents(target: FileTarget) =
     SessionCall(SessionMethods.copilotAgents, buildJsonObject { fileTarget(target) })

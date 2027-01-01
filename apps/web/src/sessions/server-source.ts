@@ -39,6 +39,7 @@ import type {
 } from "@whaleshark/protocol";
 import {
   computerProcessesFeature,
+  agentUpdateChecksFeature,
   checkedSessionActionsFeature,
   checkedReadsFeature,
   worktreeCacheCleanupFeature,
@@ -311,6 +312,7 @@ function agentOf({
   usualName,
   state,
   signInUnknown,
+  release,
   version,
   message,
   permissionModes,
@@ -326,6 +328,7 @@ function agentOf({
     ...(usualName !== undefined && { usualName }),
     state: Object.hasOwn(agentStates, state) ? agentStates[state]! : "unknown",
     ...(signInUnknown && { signInUnknown }),
+    ...(release && { release }),
     version,
     message,
     ...(setup && { setup }),
@@ -813,6 +816,7 @@ export function createServerSource(
           worktreeSweep,
           updateByItself,
           updateAgents,
+          checkAgentUpdates,
           priceOverrides,
           modelAliases,
           continueAfterLimit,
@@ -880,6 +884,8 @@ export function createServerSource(
           ...(worktreeSweep !== undefined && { worktreeSweep }),
           ...(updateByItself !== undefined && { updateByItself }),
           ...(updateAgents !== undefined && { updateAgents }),
+          ...(announces(agentUpdateChecksFeature) &&
+            checkAgentUpdates !== undefined && { checkAgentUpdates }),
           ...(priceOverrides && { priceOverrides }),
           ...(announces(usagePricingFeature) && { modelAliases: modelAliases ?? [] }),
           ...(continueAfterLimit !== undefined && { continueAfterLimit }),
@@ -1586,29 +1592,36 @@ export function createServerSource(
     for (const id of ids) if (sessions.has(id)) touch(id);
   }
 
-  function listAgents(fresh = false): Promise<Outcome<readonly Agent[]>> {
-    if (!fresh && listing && listing.on === connection) return listing.result;
+  function listAgents(fresh = false, checkUpdates = false): Promise<Outcome<readonly Agent[]>> {
+    const check =
+      checkUpdates && announces(agentUpdateChecksFeature) && settings?.checkAgentUpdates !== false;
+    if (!fresh && !check && listing && listing.on === connection) return listing.result;
     const generation = ++listings;
     const entry = {
       on: connection,
-      result: call("agents.list", {}, (result) => result).then((outcome) => {
-        if (listing === entry) listing = undefined;
-        if (!outcome.ok) return outcome;
-        const agents = outcome.value.agents.map(agentOf);
-        if (generation > namedBy) {
-          namedBy = generation;
-          removed = new Map(
-            Object.entries(outcome.value.removed ?? {}).map(([id, name]) => [
-              id,
-              name + " (removed)",
-            ]),
+      result: call("agents.list", check ? { checkUpdates: true } : {}, (result) => result).then(
+        (outcome) => {
+          if (listing === entry) listing = undefined;
+          if (!outcome.ok) return outcome;
+          const show = announces(agentUpdateChecksFeature) && settings?.checkAgentUpdates !== false;
+          const agents = outcome.value.agents.map((agent) =>
+            agentOf(show ? agent : { ...agent, release: undefined }),
           );
-          nameAgents(agents);
-        }
-        return ok(agents);
-      }),
+          if (generation > namedBy) {
+            namedBy = generation;
+            removed = new Map(
+              Object.entries(outcome.value.removed ?? {}).map(([id, name]) => [
+                id,
+                name + " (removed)",
+              ]),
+            );
+            nameAgents(agents);
+          }
+          return ok(agents);
+        },
+      ),
     };
-    listing = entry;
+    if (!check) listing = entry;
     return entry.result;
   }
 
@@ -2885,6 +2898,8 @@ export function createServerSource(
           "Connect to an updated server to change Agent browser access.",
           errorCode.unsupported,
         );
+      if ("checkAgentUpdates" in change && !announces(agentUpdateChecksFeature))
+        return failed("Update the server to check for agent updates.", errorCode.unsupported);
       if (
         "allowPortForwardStreams" in change &&
         (!live || settings?.allowPortForwardStreams === undefined)

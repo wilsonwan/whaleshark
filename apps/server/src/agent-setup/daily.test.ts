@@ -130,3 +130,74 @@ test("a removed agent is skipped, and one that is added back is not", async () =
   await vi.waitFor(() => expect(attempt.mock.calls).toEqual([["other"], [setupAdapter.id]]));
   updates.close();
 });
+
+test("a release waits a day and for idle, then gets one retry across restarts", async () => {
+  const db = memoryDatabase();
+  const clock = new TestClock();
+  let busy = false;
+  let version = "2.6.7";
+  let firstSeen = clock.now();
+  const starts: number[] = [];
+  let updates: DailyUpdates;
+  function restart() {
+    updates?.close();
+    updates = new DailyUpdates({
+      db,
+      clock,
+      home: "/nonexistent/home",
+      adapters: [setupAdapter],
+      enabled: () => true,
+      removed: () => false,
+      busy: () => busy,
+      attempt: async (agent) => {
+        if (!updates.eligible(agent, version, firstSeen + day)) return false;
+        starts.push(clock.now());
+        updates.ended(
+          {
+            id: randomUUID(),
+            agent,
+            action: "install",
+            state: "failed",
+            check: "ready",
+            started: clock.now(),
+            ended: clock.now(),
+            exitCode: 1,
+            reason: "No space.",
+          },
+          "2.5.1",
+          true,
+          version,
+        );
+        return true;
+      },
+    });
+    updates.schedule();
+  }
+  async function tick(ms: number) {
+    clock.advance(ms);
+    await Promise.resolve();
+  }
+  restart();
+  await tick(60_000);
+  await tick(day - 60_001);
+  expect(starts).toEqual([]);
+  busy = true;
+  await tick(1);
+  expect(starts).toEqual([]);
+  busy = false;
+  await tick(60_000);
+  expect(starts).toHaveLength(1);
+  restart();
+  await tick(day - 1);
+  expect(starts).toHaveLength(1);
+  await tick(1);
+  expect(starts[1]).toBe(starts[0]! + day);
+  restart();
+  await tick(day);
+  expect(starts).toHaveLength(2);
+  version = "2.6.8";
+  firstSeen = clock.now();
+  await tick(day);
+  expect(starts).toHaveLength(3);
+  updates!.close();
+});

@@ -11,6 +11,7 @@ import kotlinx.serialization.json.put
 
 const val AGENT_UPDATES = "agent-updates"
 const val AGENT_BROWSER_ACCESS = "agent-browser-access"
+const val AGENT_UPDATE_CHECKS = "agent-update-checks"
 
 /** What new sessions start with. A null [model] or [thinkingLevel] is the agent's default. */
 data class NewSessionAgent(
@@ -161,6 +162,7 @@ data class SettingsChange(
     val worktreeSweep: Boolean? = null,
     val updateByItself: Boolean? = null,
     val updateAgents: Boolean? = null,
+    val checkAgentUpdates: Boolean? = null,
     val worktreeIdleDays: Int? = null,
     val windowsShell: WindowsShell? = null,
     val agentBrowserAccess: Boolean? = null,
@@ -246,6 +248,7 @@ data class SettingsChange(
         worktreeSweep?.let { put("worktreeSweep", it) }
         updateByItself?.let { put("updateByItself", it) }
         updateAgents?.let { put("updateAgents", it) }
+        checkAgentUpdates?.let { put("checkAgentUpdates", it) }
         worktreeIdleDays?.let { put("worktreeIdleDays", it) }
         windowsShell?.let { put("windowsShell", it.wire) }
         agentBrowserAccess?.let { put("agentBrowserAccess", it) }

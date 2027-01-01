@@ -410,6 +410,7 @@ export interface SessionsProjects {
 }
 
 export interface SessionsOptions {
+  autoRefresh?: () => boolean;
   moves?: {
     preflight(project: string, signal: AbortSignal, started: number): Promise<void>;
     run(
@@ -1037,6 +1038,7 @@ export class Sessions implements ToolSessions {
       this.#escalate,
     );
     this.#titles = new TitleQueue({
+      autoRefresh: options.autoRefresh,
       clock: this.#clock,
       dataDir: options.pages.dataDir,
       environment: options.environment,
@@ -5334,9 +5336,25 @@ export class Sessions implements ToolSessions {
     );
   }
 
+  hasAgentWork(agent: string): boolean {
+    for (const live of this.#sessions.values()) {
+      if (live.record.agent !== agent) continue;
+      if (
+        worksOrRuns(live) ||
+        turnRuns(live.record.state) ||
+        this.#hasRunningSubagents(live) ||
+        live.stoppingSubagents.size ||
+        this.#options.sideChatWorking?.(live.record.id)
+      )
+        return true;
+    }
+    return false;
+  }
+
   hasRunningTurn(agent: string): boolean {
     for (const live of this.#sessions.values()) {
-      if (live.record.agent === agent && live.turn !== undefined) return true;
+      if (live.record.agent === agent && (live.turn !== undefined || turnRuns(live.record.state)))
+        return true;
     }
     return false;
   }
@@ -6745,6 +6763,7 @@ export class Sessions implements ToolSessions {
           .step("open_agent", () =>
             adapter.open({
               sessionId: id,
+              refreshCatalogue: this.#options.autoRefresh?.(),
               openingSignal: controller.signal,
               knownSkills: this.#commands.knownSkills(id),
               readForWrite: async (path) => this.#options.readForWrite?.(id, path),

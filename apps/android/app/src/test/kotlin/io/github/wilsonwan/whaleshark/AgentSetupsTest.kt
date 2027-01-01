@@ -22,6 +22,7 @@ internal fun setupAgents(
     signInUnknown: Boolean = false,
     preparation: String? = null,
     canAdd: Boolean = false,
+    newer: Boolean? = null,
 ) = buildJsonObject {
     putJsonArray("agents") {
         addJsonObject {
@@ -29,7 +30,14 @@ internal fun setupAgents(
             put("name", "Fixture")
             put("state", state)
             if (signInUnknown) put("signInUnknown", true)
-            put("version", JsonNull)
+            if (newer != null) {
+                put("version", if (newer) "2.5.1" else "2.7.0")
+                putJsonObject("release") {
+                    put("latestVersion", "2.6.7")
+                    put("checkedAt", 1000)
+                    put("newer", newer)
+                }
+            } else put("version", JsonNull)
             put("message", "Check this agent")
             putJsonObject("setup") {
                 putJsonObject("install") {
@@ -174,12 +182,49 @@ class AgentSetupsTest {
     }
 
     @Test
-    fun updatesOnlyIncludeOutdatedAgentsWithAnUnattendedCommand() = runTest {
+    fun agentsWithoutReleaseInformationNeedToBeOutdatedAndUnattended() = runTest {
         prepare(unattended = true)
         val old = agent.copy(state = AgentState.OUTDATED)
         assertEquals(listOf(old), store.updates(listOf(agent, old, old.copy(setup = null))))
         store.install(connection, old)
         assertTrue(store.updates(listOf(old)).isEmpty())
+    }
+
+    @Test
+    fun optionalUpdatesKeepSignInAndJoinTheBulkQueue() = runTest {
+        prepare(unattended = true)
+        val row =
+            agent.copy(
+                state = AgentState.SIGNED_OUT,
+                version = "2.5.1",
+                release = AgentRelease("2.6.7", 1000L, true),
+            )
+        val ready = row.copy(id = "second", state = AgentState.READY)
+        assertTrue(row.offers(SIGN_IN))
+        assertTrue(row.offers(INSTALL))
+        val updates = store.updates(listOf(row, ready, ready.copy(release = null)))
+        assertEquals(listOf(row, ready), updates)
+        fake.failNext("agents.setupStart", "session_busy", "A session is working.")
+        fake.setupStart = setupRun(action = INSTALL, agent = ready.id)
+        store.updateAll(connection, updates)
+        testScheduler.runCurrent()
+        assertEquals(
+            listOf(row.id, ready.id),
+            fake.params("agents.setupStart").map { it.getValue("agent").jsonPrimitive.content },
+        )
+        assertEquals("A session is working.", store.installFailure(row)?.reason)
+        assertEquals("Updating…", store.installWords(ready))
+    }
+
+    @Test
+    fun checkingOnAnOlderServerSendsNoExtraFields() = runTest {
+        prepare(unattended = true)
+        fake.agents = setupAgents("ready", unattended = true, newer = true)
+        machine.agents.checkUpdates(connection)
+        testScheduler.runCurrent()
+        assertTrue(fake.params("agents.list").last().isEmpty())
+        assertNull(agent.release)
+        assertFalse(agent.offers(INSTALL))
     }
 
     @Test

@@ -70,6 +70,7 @@ interface TitleJob {
 const urgent = ({ result }: TitleJob) => "kind" in result && result.kind === "branch_name";
 
 interface TitleQueueOptions {
+  autoRefresh?: () => boolean;
   clock: SessionClock;
   dataDir: string;
   processes: AgentProcessRecorder;
@@ -335,6 +336,7 @@ export class TitleQueue {
             : agentEnvironment(env, job.agent, variables);
         answer = run.scrub(
           await job.write({
+            refreshCatalogue: this.#options.autoRefresh?.(),
             text: job.text,
             env: run.env,
             clean: run.clean,

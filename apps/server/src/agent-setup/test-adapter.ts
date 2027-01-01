@@ -19,3 +19,11 @@ export const setupAdapter: AgentAdapter = {
       : { state: "missing", version: null, message: "Install first." };
   },
 };
+
+export function heldRelease() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((reply) => {
+    resolve = reply;
+  });
+  return { promise, resolve };
+}

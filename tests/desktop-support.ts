@@ -37,6 +37,7 @@ export const initialSettings: MachineSettings = {
   worktreeSweep: false,
   prepareWorktrees: false,
   updateAgents: false,
+  checkAgentUpdates: true,
   updateByItself: true,
   continueAfterLimit: false,
   snoozeUntilLimit: false,

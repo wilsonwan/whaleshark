@@ -36,6 +36,7 @@ export async function openCopy(
     const copyOf = reference === undefined ? conversationOf(session) : undefined;
     const usageSoFar = reference ? record.usageSoFar : options.usage.soFar(session.id);
     const opened = await adapter.open({
+      refreshCatalogue: options.autoRefresh?.(),
       sessionId: id,
       openingSignal,
       folder: source.folder,

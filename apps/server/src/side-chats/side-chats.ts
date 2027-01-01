@@ -72,6 +72,7 @@ interface Live {
 }
 
 export interface SideChatsOptions {
+  autoRefresh?: () => boolean;
   store: SideChatStore;
   epoch: string;
   adapters: readonly AgentAdapter[];

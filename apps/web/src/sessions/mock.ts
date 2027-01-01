@@ -334,6 +334,7 @@ export const sampleSettings: MachineSettings = {
   allowPortForwardStreams: true,
   discoverSessionPorts: true,
   updateAgents: false,
+  checkAgentUpdates: true,
   defaultPermissionMode: "full-access",
   projectsFolder: null,
   defaultProjectTrust: "ask",
@@ -2715,7 +2716,16 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     forgeSignIn: () => options.forgeSignIn ?? null,
     acpOffers: async () => failed("Connect to a computer to inspect options."),
     changeAcp: async () => failed("Connect to a computer to add an agent."),
-    listAgents: () => Promise.resolve(ok(listedAgents())),
+    listAgents: () =>
+      Promise.resolve(
+        ok(
+          listedAgents().map((agent) =>
+            state.settings?.checkAgentUpdates === false && agent.release
+              ? { ...agent, release: undefined }
+              : agent,
+          ),
+        ),
+      ),
     startComparison: async () => failed("Connect to a computer to compare models."),
     startSession,
     watch({ session, number, on, repository }) {

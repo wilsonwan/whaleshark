@@ -235,6 +235,13 @@ test.each([
   },
 );
 
+test("an automatic listing can use the installed catalogue without updating it", async () => {
+  const pi = piAdapter(() => piStandIn(undefined, 0, "late"));
+  const options = { clean: plainText, env: { HOME: home }, signal: new AbortController().signal };
+  expect(await pi.listModels({ ...options, refreshCatalogue: false })).toHaveLength(1);
+  expect((await pi.listModels({ ...options, refreshCatalogue: true })).length).toBeGreaterThan(1);
+});
+
 test("a listing goes on with the models Pi has when the newest take over ten seconds", async () => {
   const clock = new TestClock();
   const listing = piAdapter(() => piStandIn(undefined, 0, "late-hang"), clock).listModels({

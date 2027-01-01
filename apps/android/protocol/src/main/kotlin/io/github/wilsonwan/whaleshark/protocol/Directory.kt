@@ -231,6 +231,7 @@ sealed interface EntityData {
         /** Null for a server that apps never update by themselves. */
         val updateByItself: Boolean? = null,
         val updateAgents: Boolean? = null,
+        val checkAgentUpdates: Boolean? = null,
         val worktreeIdleDays: Int? = null,
         val windowsShell: WindowsShell? = null,
         val windowsShells: WindowsShells? = null,
@@ -569,6 +570,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                     updateAgents = data.optional("updateAgents", ::readBoolean),
                     windowsShell = data.optional("windowsShell", ::readWindowsShell),
                     windowsShells = data.optional("windowsShells", ::readWindowsShells),
+                    checkAgentUpdates = data.optional("checkAgentUpdates", ::readBoolean),
                     allowPortForwardStreams =
                         data.optional("allowPortForwardStreams", ::readBoolean),
                     discoverSessionPorts = data.optional("discoverSessionPorts", ::readBoolean),

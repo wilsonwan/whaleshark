@@ -190,6 +190,7 @@ type GitTextOperation = (options: GitTextOptions) => Promise<string>;
 export interface CheckOptions {
   addedModelIds?: readonly string[];
   system?: Programs;
+  refreshCatalogue?: boolean;
   env: AgentEnvironment;
   /** Shortens every text of the agent that the result, an error or a log line holds. */
   clean: TextCleaner;
@@ -256,6 +257,7 @@ export interface AdapterOpenOptions {
       choices?: import("@whaleshark/protocol").AcpSelection,
     ) => void;
   };
+  refreshCatalogue?: boolean;
   knownSkills?: ReadonlySet<string>;
   openingSignal?: AbortSignal;
   modelDefaultsFile?: string;

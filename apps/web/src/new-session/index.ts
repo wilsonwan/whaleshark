@@ -2,6 +2,7 @@ export {
   type AgentList,
   listAgents,
   refreshAgents,
+  checkAgentUpdatesNow,
   useAgentList,
   useCapabilities,
   useKnownAgent,

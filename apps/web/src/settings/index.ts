@@ -24,6 +24,7 @@ export { ProjectCommands } from "./ProjectCommands";
 export {
   useDeliveryChoice,
   useMergeArchive,
+  useScope,
   useServerDiscovery,
   useAutoPullAvailable,
   useTitleInstructionsAvailable,
@@ -46,4 +47,4 @@ export {
   useTargetSetting,
 } from "./setting";
 export { PixelSetting, ZoomSetting } from "./SizeSettings";
-export { updateAgents } from "./machine-settings";
+export { updateAgents, checkAgentUpdates } from "./machine-settings";

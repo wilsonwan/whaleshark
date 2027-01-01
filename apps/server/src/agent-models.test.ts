@@ -23,13 +23,14 @@ import { TestClock, testAdapter, testModels } from "./test-sessions.ts";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-function setup(capabilities = {}, added: AddedModel[] = []) {
+function setup(capabilities = {}, added: AddedModel[] = [], autoRefresh = true) {
   const clock = new TestClock();
   const logs: string[] = [];
   const none: string[] = [];
   const agent = testAdapter("test", undefined, capabilities);
   const health: { state: AgentState } = { state: "ready" };
   const models = new AgentModels({
+    autoRefresh: () => autoRefresh,
     check: async (): Promise<AgentCheck> =>
       health.state === "ready"
         ? { state: "ready", version: null }
@@ -108,6 +109,13 @@ describe("listing an agent's models", () => {
       message: "The agent is missing",
     });
     expect(listings).toHaveLength(0);
+  });
+
+  test("turning off automatic checks leaves an explicit model refresh available", async () => {
+    const { models, adapter, listings } = setup({}, [], false);
+    await models.list(adapter, "recent");
+    await models.list(adapter, "now");
+    expect(listings.map((options) => options.refreshCatalogue)).toEqual([false, true]);
   });
 
   test("a list is kept for 10 minutes", async () => {

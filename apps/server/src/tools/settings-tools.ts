@@ -151,6 +151,7 @@ const values = z
     projectsFolder: true,
     updateByItself: true,
     updateAgents: true,
+    checkAgentUpdates: true,
     scope: true,
     changed: true,
   })

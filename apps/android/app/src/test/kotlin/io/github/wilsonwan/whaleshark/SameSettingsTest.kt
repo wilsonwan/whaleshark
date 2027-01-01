@@ -397,6 +397,22 @@ class SameSettingsTest : ShellFixture() {
     }
 
     @Test
+    fun mixedAgentChecksOnlyChangeComputersThatNeedIt() = runTest {
+        val forge = computer("checkAgentUpdates" to JsonPrimitive(true))
+        val moon = computer("checkAgentUpdates" to JsonPrimitive(false))
+        for (fake in listOf(forge, moon)) fake.features += "agent-update-checks"
+        open("forge" to forge, "moon" to moon)
+        openSettings("agents")
+        flush()
+        loaded("check-agent-updates")
+        compose.onNodeWithText("On for 1 of 2").assertExists()
+        tap("check-agent-updates")
+        flush()
+        assertTrue(forge.updates().isEmpty())
+        assertEquals(listOf(change("checkAgentUpdates" to true)), moon.updates())
+    }
+
+    @Test
     fun aFailedChangeNamesTheComputerAndLeavesTheOtherOneOn() = runTest {
         val forge = computer("updateAgents" to JsonPrimitive(false))
         val moon = computer("updateAgents" to JsonPrimitive(false))

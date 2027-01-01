@@ -5,7 +5,7 @@ import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import type { Setups } from "./runs";
-import { offers, titleFor, unattended } from "./setup";
+import { updating, offers, titleFor, unattended } from "./setup";
 import { Output } from "./Output";
 
 /** What the agent's install is doing, in a few words, or null when none is under way. */
@@ -20,7 +20,7 @@ export function installWords(setups: Setups, agent: Agent, agents: readonly Agen
       return name ? `Waiting for ${name}` : "Waiting…";
     }
   }
-  return agent.state === "outdated" ? "Updating…" : "Installing…";
+  return updating(agent) ? "Updating…" : "Installing…";
 }
 
 /** Where an agent stands: `SetupActions` and `InstallNote` of one agent get the same. */

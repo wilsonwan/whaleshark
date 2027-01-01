@@ -302,6 +302,7 @@ describe("client connection", () => {
           "agent-launch",
           "agent-updates",
           "acp-offers",
+          "agent-update-checks",
           "custom-acp",
           "acp-downloads",
           "acp-details",

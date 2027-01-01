@@ -1,7 +1,7 @@
 import { CustomLimits } from "./CustomLimits";
 import { AddAgent, CustomActions } from "./AddAgent";
 import { useUpdateAll } from "./UpdateAll";
-import { agentUpdatesFeature } from "@whaleshark/protocol";
+import { agentUpdatesFeature, agentUpdateChecksFeature } from "@whaleshark/protocol";
 import { EditingComputer, useEveryTarget } from "../settings";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ConnectionNotice } from "../connection";
@@ -43,7 +43,8 @@ import { Menu, MenuItem } from "../ui/Menu";
 import { Automatic, ComputerAgents, OfflineComputers, ownsModels } from "./ComputerAgents";
 import { SetupDialog, type Selection } from "./SetupDialog";
 import type { Setups } from "./runs";
-import { explanation, offers, stateWords } from "./setup";
+import { UpdateMark } from "./ReleaseStatus";
+import { explanation, offers, stateWords, versionPair, optionalUpdate } from "./setup";
 import { InstallNote } from "./InstallNote";
 import { checkAgent, SetupActions } from "./SetupActions";
 import { setupsOf } from "./setups";
@@ -216,7 +217,9 @@ function AgentList({
     if (list.status === "loading") return <p role="status">Loading agents…</p>;
     if (failure) return failure;
     if (page !== null) return <p>{name} does not list this agent.</p>;
-    const supported = hasFeature(connection, agentUpdatesFeature);
+    const supported =
+      hasFeature(connection, agentUpdatesFeature) ||
+      hasFeature(connection, agentUpdateChecksFeature);
     const removed = agents.filter((agent) => isRemoved(here?.settings, agent.id));
     const kept = agents.filter((agent) => !removed.includes(agent));
     const missing = kept.filter((agent) => agent.state === "missing");
@@ -376,6 +379,7 @@ function AgentRow({
         {!missing && (
           <p className="text-small text-muted">
             {agent.version}
+            {optionalUpdate(agent) && <UpdateMark />}
             <ShownModels agent={agent} counted={counted} after={agent.version ? " · " : ""} />
           </p>
         )}
@@ -465,7 +469,7 @@ function AgentHeader({
           )}
           <p className="text-small text-muted">
             {[
-              agent.version,
+              versionPair(agent),
               stateWords(agent),
               removed ? "Removed" : off && "Turned off",
               providers > 1 && `${providers} providers`,
@@ -474,6 +478,7 @@ function AgentHeader({
               .join(" · ")}
           </p>
         </div>
+        {optionalUpdate(agent) && <span className="text-small text-accent">Update available</span>}
         {actions}
         {off && !removed && (
           <Button disabled={locked} onClick={() => turn("on")}>

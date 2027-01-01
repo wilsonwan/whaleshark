@@ -4,6 +4,7 @@ import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import type { TitleOptions } from "./adapter.ts";
 import { messageOnly, titleModel } from "./claude-code-title.ts";
 import type { Call } from "./methods.ts";
+import { piAdapter } from "./pi.ts";
 import type { Sessions } from "./sessions.ts";
 import { TitleService } from "./title-api.ts";
 import { setupHandlers } from "./test-connection.ts";
@@ -82,6 +83,8 @@ async function recordingWriter(agent = "test", isolated = true) {
     start,
     title,
     opened: own.opened,
+    checks: (checkAgentUpdates: boolean) =>
+      handlers["settings.update"]({ checkAgentUpdates }, call),
     computer: (titleInstructions: string) =>
       handlers["settings.update"]({ titleInstructions }, call),
     override: (titleInstructions: string) =>
@@ -113,6 +116,28 @@ async function recordingWriter(agent = "test", isolated = true) {
     suggest: (session: string) => sessions.suggestName({ session, title: title(session) }),
   };
 }
+
+test("Pi sessions, titles and branch names respect the current catalogue setting", async () => {
+  const h = await recordingWriter("pi");
+  const offline: (string | undefined)[] = [];
+  const pi = piAdapter((env) => {
+    offline.push(env.PI_OFFLINE);
+    return undefined;
+  });
+  for (const enabled of [false, true]) {
+    await h.checks(enabled);
+    const session = await h.start("Fix search");
+    await expect.poll(() => h.title(session)).toBe("A title");
+    const options = h.write.mock.lastCall![0];
+    await expect.poll(() => h.opened.at(-1)?.options.sessionId).toBe(session);
+    await expect(pi.open(h.opened.at(-1)!.options)).rejects.toThrow("not installed");
+    await expect(pi.title!(options)).rejects.toThrow("not installed");
+    await expect(pi.branchName!({ ...options, instructions: "Use a slug." })).rejects.toThrow(
+      "not installed",
+    );
+  }
+  expect(offline).toEqual(["1", "1", "1", undefined, undefined, undefined]);
+});
 
 test("automatic and requested titles use just the current folder or computer instructions", async () => {
   const h = await recordingWriter();

@@ -24,12 +24,26 @@ export function stateWords(agent: Pick<Agent, "state" | "signInUnknown">): strin
 export type Action = SetupRun["action"];
 export type Output = EventData<"agents.setupOutput">;
 
+export function optionalUpdate(agent: Agent) {
+  return (agent.state === "ready" || agent.state === "signed-out") && agent.release?.newer === true;
+}
+
+export function updating(agent: Agent) {
+  return agent.state === "outdated" || optionalUpdate(agent);
+}
+
+export function versionPair(agent: Agent) {
+  return agent.release?.latestVersion && agent.version
+    ? `Installed ${agent.version} · Latest ${agent.release.latestVersion}`
+    : agent.version;
+}
+
 export function offers(agent: Agent) {
   const parsed = agentSetupSchema.safeParse(agent.setup);
   const setup = parsed.success ? parsed.data : null;
   return {
     install:
-      agent.state === "missing" || agent.state === "outdated" || agent.state === "unknown"
+      agent.state === "missing" || updating(agent) || agent.state === "unknown"
         ? setup?.install
         : null,
     signIn: agent.state !== "missing" && agent.state !== "outdated" ? setup?.signIn : null,
@@ -47,7 +61,7 @@ export function unattended(agent: Agent) {
 
 export function titleFor(agent: Agent, action: Action) {
   if (action === "signIn") return `Sign in to ${agent.name}`;
-  return `${agent.state === "outdated" ? "Update" : "Install"} ${agent.name}`;
+  return `${updating(agent) ? "Update" : "Install"} ${agent.name}`;
 }
 
 export function preview(agent: Agent, action: Action, provider: string) {

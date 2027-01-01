@@ -8,14 +8,16 @@ import type { AgentAdapter } from "../adapter.ts";
 import { Sessions } from "../sessions.ts";
 import { memoryDatabase, setupConnection, setupHandlers } from "../test-connection.ts";
 import { isRunning, waitUntilGone } from "../test-session-server.ts";
-import { TestClock } from "../test-sessions.ts";
-import { setupAdapter } from "./test-adapter.ts";
+import { TestClock, testAdapter } from "../test-sessions.ts";
+import type { ToolSessions } from "../tools/catalogue.ts";
+import { heldRelease, setupAdapter } from "./test-adapter.ts";
 
 type Peer = ReturnType<typeof setupConnection>;
 let db: ReturnType<typeof memoryDatabase>;
 let home: string;
 let clock: TestClock;
 let adapters: AgentAdapter[];
+let sessions: () => ToolSessions;
 let handlers: ReturnType<typeof setupHandlers>;
 const peers: Peer[] = [];
 
@@ -30,13 +32,32 @@ beforeEach(() => {
     check: async () => {
       if (!existsSync(join(home, id))) return { state: "missing", version: null, message: "none" };
       const version = readFileSync(join(home, id), "utf8").trim();
-      return version === "old"
+      return version === "old" || version === "2.5.0"
         ? { state: "outdated", version, message: "Update." }
         : { state: "ready", version };
     },
   }));
   db = memoryDatabase();
+  startServer();
+});
+
+const publisher = vi.fn(async (url: string) => {
+  if (url === "https://registry.npmjs.org/@opencode/cli/latest")
+    return Response.json({ version: "2.7.0" });
+  if (url === "https://registry.npmjs.org/opencode-ai/latest")
+    return Response.json({ version: "1.19.6" });
+  return Response.json({ version: "2.10.0" });
+});
+function startServer() {
   handlers = setupHandlers({
+    releaseSource: publisher,
+    onTools: (tools) => {
+      sessions = tools.sessions;
+    },
+    grant: () => ({
+      tools: { url: "http://127.0.0.1:1/mcp", token: "test", preAllowed: [], servers: [] },
+      revoke: () => {},
+    }),
     db,
     adapters,
     home,
@@ -44,9 +65,10 @@ beforeEach(() => {
     sessionClock: clock,
     environment: async () => ({ HOME: home, PATH: "/usr/bin:/bin" }),
   });
-});
+}
 
 afterEach(() => {
+  publisher.mockClear();
   for (const peer of peers.splice(0)) peer.connection.closed();
   clock.advance(40 * 60_000);
   rmSync(home, { recursive: true, force: true });
@@ -66,7 +88,7 @@ function connect() {
 let request = 0;
 async function call(peer: Peer, method: string, params: Record<string, unknown> = {}) {
   const id = ++request;
-  peer.request(id, "agents.setup" + method, params);
+  peer.request(id, method.includes(".") ? method : "agents.setup" + method, params);
   return vi.waitFor(() => {
     const reply = peer.sent.find((m): m is Reply => m.type === "reply" && m.id === id);
     if (!reply) throw new Error("Missing reply");
@@ -316,7 +338,7 @@ test.each([false, true])(
     installer("b", 'echo new > "$HOME/b"');
     installer("c", 'echo new > "$HOME/c"');
     const busy = vi
-      .spyOn(Sessions.prototype, "hasRunningTurn")
+      .spyOn(Sessions.prototype, "hasAgentWork")
       .mockImplementation((id) => id === "c");
     const tick = async (ms = minute) => {
       clock.advance(ms);
@@ -373,3 +395,321 @@ test.each([false, true])(
     }
   },
 );
+
+function optional() {
+  Object.assign(adapters[0]!, { id: "codex" });
+  writeFileSync(join(home, "a"), "2.9.9");
+}
+
+async function agent(peer: Peer, fresh = false) {
+  const reply = await call(peer, "agents.list", fresh ? { checkUpdates: true } : {});
+  return (reply.result as Result<"agents.list">).agents[0]!;
+}
+
+test("a working version stays ready and a successful exit without an update can be retried", async () => {
+  optional();
+  const peer = connect();
+  expect(await agent(peer)).not.toHaveProperty("release");
+  expect((await call(peer, "Start", { agent: "codex", action: "install" })).error).toBeDefined();
+  expect(await agent(peer, true)).toMatchObject({
+    state: "ready",
+    message: null,
+    version: "2.9.9",
+    release: { latestVersion: "2.10.0", checkedAt: clock.now(), newer: true },
+  });
+  installer("a", "echo already installed");
+  const first = await press(peer, "codex");
+  expect(await ended(peer, first.id)).toMatchObject({
+    state: "failed",
+    check: "ready",
+    reason: expect.stringContaining("without updating"),
+  });
+  expect((await listed(peer)).runs[0]?.log).toContain("already installed");
+  installer("a", 'echo 2.10.0 > "$HOME/a"');
+  expect(await ended(peer, (await press(peer, "codex")).id)).toMatchObject({ state: "succeeded" });
+  expect(await agent(peer)).toMatchObject({ version: "2.10.0", release: { newer: false } });
+  expect(publisher).toHaveBeenCalledTimes(1);
+});
+
+test("installing a newer version than the last check found keeps the check visible", async () => {
+  optional();
+  const peer = connect();
+  const checkedAt = clock.now();
+  expect((await agent(peer, true)).release).toEqual({
+    latestVersion: "2.10.0",
+    checkedAt,
+    newer: true,
+  });
+  clock.advance(1000);
+  installer("a", 'echo 2.11.0 > "$HOME/a"');
+  expect(await ended(peer, (await press(peer, "codex")).id)).toMatchObject({ state: "succeeded" });
+  expect(await agent(peer)).toMatchObject({
+    state: "ready",
+    version: "2.11.0",
+    release: { latestVersion: "2.10.0", checkedAt, newer: false },
+  });
+  expect((await call(peer, "Start", { agent: "codex", action: "install" })).error).toBeDefined();
+  expect(publisher).toHaveBeenCalledTimes(1);
+});
+
+test("disabled checks survive reconnect, restart and daily work without changing automatic updates", async () => {
+  optional();
+  const first = connect();
+  const change = await call(first, "settings.update", {
+    checkAgentUpdates: false,
+    updateAgents: true,
+  });
+  expect(change.error).toBeUndefined();
+  expect(await agent(connect(), true)).not.toHaveProperty("release");
+  clock = new TestClock();
+  startServer();
+  clock.advance(86_400_000);
+  const peer = connect();
+  expect(await agent(peer, true)).toMatchObject({ version: "2.9.9", state: "ready" });
+  expect(await agent(peer)).not.toHaveProperty("release");
+  expect(publisher).not.toHaveBeenCalled();
+  expect(db.prepare("SELECT value FROM settings WHERE name='updateAgents'").get()?.value).toBe(
+    "true",
+  );
+});
+
+test("a release check runs without a connection and signed-out agents keep their sign-in", async () => {
+  optional();
+  adapters[0]!.check = async () => ({ state: "signed-out", version: "2.9.9", message: "Sign in." });
+  clock.advance(60_000);
+  await vi.waitFor(() => expect(publisher).toHaveBeenCalledTimes(1));
+  const peer = connect();
+  expect(await agent(peer)).toMatchObject({
+    state: "signed-out",
+    message: "Sign in.",
+    release: { newer: true },
+  });
+  publisher.mockResolvedValueOnce(Response.error());
+  expect(await agent(peer, true)).toMatchObject({
+    state: "signed-out",
+    message: "Sign in.",
+    release: { latestVersion: null, newer: false },
+  });
+});
+
+test("ordinary listings stay usable while two requested checks wait for a publisher", async () => {
+  optional();
+  adapters[0]!.check = async () => ({
+    state: "ready",
+    version: "2.9.9",
+    message: "Check sign-in.",
+    signInUnknown: true,
+  });
+  const held = heldRelease();
+  publisher.mockReturnValueOnce(held.promise);
+  const peer = connect();
+  const first = agent(peer, true);
+  const second = agent(peer, true);
+  await vi.waitFor(() => expect(publisher).toHaveBeenCalledTimes(1));
+  expect(await agent(peer)).toMatchObject({
+    state: "ready",
+    signInUnknown: true,
+    message: "Check sign-in.",
+  });
+  held.resolve(Response.json({ version: "2.10.0" }));
+  for (const row of await Promise.all([first, second])) {
+    expect(row).toMatchObject({
+      state: "ready",
+      signInUnknown: true,
+      message: "Check sign-in.",
+      release: { newer: true },
+    });
+  }
+});
+
+test.each([
+  { id: "codex", version: "2.9.9", state: "ready", latest: "2.10.0" },
+  { id: "opencode", version: "2.5.1", state: "ready", latest: "2.7.0" },
+  { id: "opencode", version: "2.5.0", state: "outdated", latest: "2.7.0" },
+])(
+  "an idle computer updates $id $version from its release line after a full day",
+  async ({ id, version, state, latest }) => {
+    Object.assign(adapters[0]!, { id });
+    writeFileSync(join(home, "a"), version);
+    const peer = connect();
+    installer("a", `echo ${latest} > "$HOME/a"`);
+    expect(await agent(peer, true)).toMatchObject({
+      state,
+      version,
+      release: { latestVersion: latest, newer: true },
+    });
+    await call(peer, "settings.update", { updateAgents: true });
+    const tick = async (ms: number) => {
+      clock.advance(ms);
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+    await tick(60_000);
+    await tick(86_400_000 - 60_001);
+    expect((await listed(peer)).runs).toEqual([]);
+    await tick(1);
+    const update = (await listed(peer)).runs[0]!;
+    expect(await ended(peer, update.id)).toMatchObject({ state: "succeeded", check: "ready" });
+    expect(await agent(peer)).toMatchObject({ version: latest, release: { newer: false } });
+  },
+);
+
+test.each(["2.5.0", "2.5.1"])(
+  "daily releases do not keep an idle agent on %s indefinitely",
+  async (version) => {
+    Object.assign(adapters[0]!, { id: "opencode" });
+    writeFileSync(join(home, "a"), version);
+    installer("a", 'echo 2.7.0 > "$HOME/a"');
+    const peer = connect();
+    expect((await agent(peer, true)).release?.latestVersion).toBe("2.7.0");
+    await call(peer, "settings.update", { updateAgents: true });
+    clock.advance(60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    clock.advance(86_400_000 - 60_001);
+    expect((await listed(peer)).runs).toEqual([]);
+    publisher.mockResolvedValueOnce(Response.json({ version: "2.8.0" }));
+    clock.advance(1);
+    await new Promise((resolve) => setImmediate(resolve));
+    const { runs } = await listed(peer);
+    expect(runs).toHaveLength(1);
+    expect(await ended(peer, runs[0]!.id)).toMatchObject({ state: "succeeded" });
+    expect(await agent(peer)).toMatchObject({
+      version: "2.7.0",
+      release: { latestVersion: "2.8.0", newer: true },
+    });
+  },
+);
+
+test("a required update ignores a known older release but can run if the lookup fails", async () => {
+  Object.assign(adapters[0]!, { id: "opencode" });
+  writeFileSync(join(home, "a"), "2.5.0");
+  installer("a", 'echo 2.7.0 > "$HOME/a"');
+  const peer = connect();
+  publisher.mockResolvedValueOnce(Response.json({ version: "2.4.0" }));
+  expect((await agent(peer, true)).release?.newer).toBe(false);
+  await call(peer, "settings.update", { updateAgents: true });
+  clock.advance(60_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect((await listed(peer)).runs).toEqual([]);
+  publisher.mockResolvedValueOnce(Response.error());
+  clock.advance(86_400_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect((await agent(peer)).release).toMatchObject({ latestVersion: null, newer: false });
+  const { runs } = await listed(peer);
+  expect(runs).toHaveLength(1);
+  expect(await ended(peer, runs[0]!.id)).toMatchObject({ state: "succeeded", check: "ready" });
+});
+
+async function betweenTurns(workerId = "b") {
+  optional();
+  const adapter = adapters.find(({ id }) => id === workerId)!;
+  const worker = testAdapter(adapter.id);
+  Object.assign(adapter, {
+    open: worker.adapter.open.bind(worker.adapter),
+    copies: true,
+    onlyTools: true,
+    title: undefined,
+  });
+  writeFileSync(join(home, "b"), "1.0");
+  const peer = connect();
+  await agent(peer, true);
+  clock.jump(86_400_000);
+  const path = join(home, "work");
+  mkdirSync(path);
+  const added = await call(peer, "projects.add", { path });
+  const project = (added.result as Result<"projects.add">).project.id;
+  await call(peer, "projects.setTrust", { project, trust: "trusted" });
+  const started = await call(peer, "sessions.start", { project, agent: adapter.id });
+  expect(started.error).toBeUndefined();
+  const session = (started.result as Result<"sessions.start">).session.id;
+  expect((await call(peer, "sessions.send", { session, text: "go" })).error).toBeUndefined();
+  await vi.waitFor(() => expect(worker.last().turns).toEqual(["go"]));
+  worker.report({ type: "reference", reference: "thread" });
+  worker.report({ type: "turn-ended", outcome: "done" });
+  await call(peer, "settings.update", { updateAgents: true });
+  const tick = async () => {
+    clock.advance(60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    return (await listed(peer)).runs;
+  };
+  return { worker, peer, session, tick };
+}
+
+test.each(["hold", "command", "subagent", "side chat"] as const)(
+  "a daily update waits for another agent's %s between turns, then resumes",
+  async (kind) => {
+    const { worker, peer, session, tick } = await betweenTurns();
+    installer("a", 'echo 2.10.0 > "$HOME/a"');
+    if (kind === "hold")
+      sessions().setHold(session, { reason: "Waiting", until: clock.now() + 120_000 });
+    else if (kind === "side chat") {
+      const opened = await call(peer, "sideChats.open", { session });
+      expect(opened.error).toBeUndefined();
+      const chat = (opened.result as Result<"sideChats.open">).chat.id;
+      expect((await call(peer, "sideChats.send", { chat, text: "Why?" })).error).toBeUndefined();
+      await vi.waitFor(() => expect(worker.opened[1]?.turns).toHaveLength(1));
+    } else {
+      worker.report({
+        type: "background",
+        works: [{ key: "check", kind, text: "build", since: clock.now() }],
+      });
+    }
+    expect(await tick()).toEqual([]);
+    if (kind === "hold") sessions().setHold(session, undefined);
+    else if (kind === "side chat") worker.report({ type: "turn-ended", outcome: "done" });
+    else worker.report({ type: "background", works: [] });
+    const [update] = await tick();
+    expect(await ended(peer, update!.id)).toMatchObject({ agent: "codex", state: "succeeded" });
+  },
+);
+
+test("a daily update rechecks a new hold just before launch", async () => {
+  const { peer, session, tick } = await betweenTurns();
+  installer("a", 'echo 2.10.0 > "$HOME/a"');
+  const observer = setupConnection({
+    handlers,
+    onMessage(message) {
+      if (message.type === "event" && message.name === "agents.setupChanged")
+        sessions().setHold(session, { reason: "Waiting", until: clock.now() + 120_000 });
+    },
+  });
+  observer.hello();
+  const [first] = await tick().finally(() => observer.connection.closed());
+  expect(await ended(peer, first!.id)).toMatchObject({ state: "stopped" });
+  expect(readFileSync(join(home, "a"), "utf8")).toBe("2.9.9");
+  sessions().setHold(session, undefined);
+  const retry = (await tick()).find((run) => run.id !== first!.id);
+  expect(await ended(peer, retry!.id)).toMatchObject({ state: "succeeded" });
+});
+
+test("a daily update leaves background work started during installation running", async () => {
+  const { worker, peer, tick } = await betweenTurns("codex");
+  installer("a", 'while [[ ! -e "$HOME/go" ]]; do /bin/sleep 0.01; done; echo 2.10.0 > "$HOME/a"');
+  const [update] = await tick();
+  worker.report({
+    type: "background",
+    works: [{ key: "build", kind: "command", text: "build", since: clock.now() }],
+  });
+  writeFileSync(join(home, "go"), "");
+  expect(await ended(peer, update!.id)).toMatchObject({ state: "succeeded" });
+  expect(worker.last().closes).toBe(0);
+  worker.report({ type: "background", works: [] });
+});
+
+test("a queued optional update checks local eligibility again before launch", async () => {
+  optional();
+  const peer = connect();
+  await agent(peer, true);
+  installer("b", 'while [[ ! -e "$HOME/go" ]]; do /bin/sleep 0.01; done; echo 1.0 > "$HOME/b"');
+  installer("a", 'touch "$HOME/ran"');
+  const first = await press(peer, "b");
+  const update = await press(peer, "codex");
+  expect(update.waiting).toBe(true);
+  writeFileSync(join(home, "a"), "2.10.0");
+  writeFileSync(join(home, "go"), "");
+  expect((await ended(peer, first.id)).state).toBe("succeeded");
+  expect(await ended(peer, update.id)).toMatchObject({
+    state: "failed",
+    reason: expect.stringContaining("changed"),
+  });
+  expect(existsSync(join(home, "ran"))).toBe(false);
+});
