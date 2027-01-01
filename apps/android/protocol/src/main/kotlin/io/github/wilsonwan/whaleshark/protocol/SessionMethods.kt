@@ -287,6 +287,8 @@ object SessionMethods {
     val restartAgent = SessionMethod("sessions.restartAgent") { Unit }
     val gitInit = SessionMethod("git.init") { Unit }
     val gitStatus = SessionMethod("git.status", ::readGitStatus)
+    val gitTurnChanges = SessionMethod("git.turnChanges", ::readTurnChanges)
+    val gitTurnDiff = SessionMethod("git.turnDiff", ::readGitDiff)
     val gitDiff = SessionMethod("git.diff", ::readGitDiff)
     val gitCommits = SessionMethod("git.commits", ::readBranchCommits)
     val gitBaseFiles = SessionMethod("git.baseFiles", ::readBranchChanges)
@@ -641,6 +643,8 @@ object SessionMethods {
                 gitStatus,
                 gitDiff,
                 gitBaseFiles,
+                gitTurnChanges,
+                gitTurnDiff,
                 gitCommits,
                 GitWrites.stage,
                 GitWrites.unstage,

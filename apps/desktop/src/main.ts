@@ -1,3 +1,5 @@
+import { windowsLocal } from "./windows-server";
+import { windowsStart } from "./windows-server-start";
 import { installMedia } from "./media";
 import { spawn } from "node:child_process";
 import { logsFolderName } from "@whaleshark/server-release";
@@ -53,6 +55,7 @@ import {
   installBackgroundBridge,
   installBrowserBridge,
   installLinuxBridge,
+  installWindowsServerBridge,
   installLogsBridge,
   installReleaseNotesBridge,
   installMicrophoneBridge,
@@ -134,11 +137,12 @@ const openBrowser: OpenBrowser = async (machine, connection, agent, params, sign
     signal,
   );
 };
-function localConnection() {
+function localConnection(start?: ReturnType<typeof windowsStart>) {
   const socketPath = socketPathFor(dataDir);
   const shownSocket = displayPath(socketPath, home);
-  return new ServerConnection({
-    openCarrier: socketCarrier(dataDir, shownSocket),
+  const open = socketCarrier(dataDir, shownSocket);
+  const server: ServerConnection = new ServerConnection({
+    openCarrier: start ? start.wrap(open, () => server) : open,
     socket: shownSocket,
     app: { name: "whaleshark-desktop", version: app.getVersion() },
     log,
@@ -146,6 +150,7 @@ function localConnection() {
     openBrowser,
     nextConnection,
   });
+  return server;
 }
 const carried = platform.localServer
   ? carriedServer(app.isPackaged, instance, process.resourcesPath, log)
@@ -247,9 +252,26 @@ const storageHeldBy = platform.localServer
   : undefined;
 if (smoke) watchEnd(app, process, app.getPath("userData"));
 if (app.isPackaged && platform.localServer) app.setDesktopName("whaleshark.desktop");
-const connection = platform.localServer ? localConnection() : undefined;
+const choice = windowsLocal({
+  platform: platform.name,
+  arch: process.arch,
+  smoke,
+  packaged: app.isPackaged,
+  instance: instance.kind,
+  folder: app.getPath("userData"),
+});
+const nativeWindows = choice?.active === "windows";
+const startup = choice?.canStart
+  ? windowsStart({
+      resources: process.resourcesPath,
+      version: app.getVersion(),
+      dataDir,
+      env: process.env,
+    })
+  : undefined;
+const connection = platform.localServer || nativeWindows ? localConnection(startup) : undefined;
 const linux =
-  platform.name === "windows" && !smoke
+  choice?.active === "wsl"
     ? new LinuxHere({
         platform,
         env: process.env,
@@ -287,12 +309,12 @@ function showMainWindow() {
 }
 const nativeLinux = process.platform === "linux" && !smoke;
 const background =
-  linux || nativeLinux
+  choice || nativeLinux
     ? new Background({
         app,
         folder: app.getPath("userData"),
         program:
-          linux && app.isPackaged && instance.kind === "default" ? process.execPath : undefined,
+          choice && app.isPackaged && instance.kind === "default" ? process.execPath : undefined,
         tray: nativeLinux
           ? {
               check: linuxTrayProbe(),
@@ -324,8 +346,8 @@ const background =
       })
     : undefined;
 const startsHidden =
-  !!linux && !!background?.state.on && app.commandLine.hasSwitch(backgroundSwitch);
-const localServer = platform.localServer || !!linux;
+  !!choice && !!background?.state.on && app.commandLine.hasSwitch(backgroundSwitch);
+const localServer = platform.localServer || !!choice;
 const store = new UpdateStore(app.getPath("userData"));
 const updater =
   copy &&
@@ -407,6 +429,7 @@ const commands = {
 };
 const registry = new MachineRegistry({
   local: connection ?? linux?.connection,
+  nativeWindows,
   store: new MachineStore(app.getPath("userData"), Date.now, platform),
   gate: links.gate,
   connect: links.connect,
@@ -453,7 +476,7 @@ const setup = new Setup({
     carried && install ? { version: carried.version, folder: carried.folder, install } : undefined,
   left,
 });
-const serverUpdates = new ServerUpdates({ registry, setup, left });
+const serverUpdates = new ServerUpdates({ registry, setup, left, remoteOnly: nativeWindows });
 const helper = platform.sshMultiplexing
   ? join(__dirname, "askpass.cjs")
   : join(app.isPackaged ? process.resourcesPath : __dirname, "whaleshark-askpass.exe");
@@ -467,6 +490,7 @@ app.on("will-quit", () => {
   forwards.close();
   serverUpdates.close();
   registry.close();
+  startup?.close();
   links.close();
   linuxPhones?.close();
   linux?.close();
@@ -518,6 +542,7 @@ async function openWindow() {
         ...(updater && { update: true }),
         platform: platform.name,
         localServer,
+        ...(choice && { windowsServer: choice.active }),
         ...(linux && { linux: true }),
         sandboxOff,
         sshMultiplexing: platform.sshMultiplexing,
@@ -600,6 +625,9 @@ async function openWindow() {
   installMedia(ipcMain, window, registry.server, linux);
   installServerBridge(ipcMain, window, registry.server, install && (() => setup.localInstall()));
   installReleaseNotesBridge(ipcMain, window, releaseNotes(app.getVersion(), app.isPackaged));
+  if (choice) installWindowsServerBridge(ipcMain, window, choice);
+  if (nativeWindows)
+    installLogsBridge(ipcMain, window, () => shell.openPath(join(dataDir, logsFolderName)));
   if (platform.localServer)
     installLogsBridge(ipcMain, window, async () => {
       const folder = join(dataDir, logsFolderName);

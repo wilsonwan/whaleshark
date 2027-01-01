@@ -39,6 +39,17 @@ export interface FileChange {
   to: { mode: string; oid: string } | null;
 }
 
+function sameBlob(a: FileChange["from"], b: FileChange["from"]) {
+  return a?.oid === b?.oid && a?.mode === b?.mode;
+}
+
+const localAction = /^(commit( \(initial\)| \(amend\))?|cherry-pick|revert):/;
+
+export interface TurnHistory {
+  head: string;
+  commits: ReadonlyMap<string, string>;
+}
+
 export class PointsError extends Error {}
 
 /**
@@ -61,6 +72,151 @@ export class FilePoints {
   /** The tree of the files as they are now. Work on one working tree runs one after another. */
   take(folder: Folder): Promise<string> {
     return this.#inLine(folder, () => this.#take(folder));
+  }
+
+  async #head(folder: Folder) {
+    const result = await this.#run(folder, ["rev-parse", "--verify", "--quiet", "HEAD"], {
+      codes: [0, 1],
+    });
+    return result.stdout.toString().trim();
+  }
+
+  async #commits(folder: Folder) {
+    const log = await this.#run(folder, [
+      "log",
+      "-g",
+      "-n",
+      "257",
+      "--format=%H%x09%P%x09%gs",
+      "--branches",
+      "HEAD",
+      "--",
+    ]);
+    const commits = new Map<string, string>();
+    for (const line of log.stdout.toString().split("\n")) {
+      const [oid, parent, action] = line.split("\t");
+      if (oid && parent && action && oidPattern.test(parent) && localAction.test(action))
+        commits.set(oid, parent);
+    }
+    return commits;
+  }
+
+  async history(folder: Folder): Promise<TurnHistory> {
+    const head = await this.#head(folder);
+    return { head, commits: head ? await this.#commits(folder) : new Map<string, string>() };
+  }
+
+  async review(folder: Folder, history: TurnHistory, before: string, after: string) {
+    const { head } = history;
+    const changes = (await this.allowed(folder, after, before)).map(({ path, from, to }) => ({
+      path,
+      from: to,
+      to: from,
+    }));
+    const end = await this.#head(folder);
+    const merging = await isFile(join(folder.gitDir, "MERGE_HEAD"));
+    if (!changes.length || (head === end && !merging))
+      return { base: before, changes, incomplete: false };
+    const incoming = new Map<string, FileChange>();
+    const unknown = { base: before, changes: [], incomplete: true };
+    const log = await this.#run(folder, [
+      "reflog",
+      "show",
+      "-n",
+      "257",
+      "--format=%H%x09%gs",
+      "HEAD",
+    ]);
+    const entries = log.stdout.toString().trimEnd().split("\n");
+    const start = head ? entries.findIndex((line) => line.startsWith(head + "\t")) : entries.length;
+    if (start < 0 || !entries[0]?.startsWith(end + "\t")) return unknown;
+    const collect = async (from: string, to: string) => {
+      for (const change of await this.changes(folder, from, to)) {
+        const first = incoming.get(change.path);
+        incoming.set(change.path, first ? { ...change, from: first.from } : change);
+      }
+    };
+    let commits: Map<string, string> | undefined;
+    const beforeLocalCommits = async (oid: string) => {
+      commits ??= await this.#commits(folder);
+      while (!history.commits.has(oid) && commits.has(oid)) oid = commits.get(oid)!;
+      return oid;
+    };
+    const merge = async (from: string, tip: string) => {
+      const to = await beforeLocalCommits(tip);
+      if (from !== to) await collect(await this.#oid(folder, ["merge-base", from, to]), to);
+    };
+    let incomplete = false;
+    let previous = head;
+    for (const line of entries.slice(0, start).reverse()) {
+      const oid = line.slice(0, line.indexOf("\t"));
+      const action = line.slice(oid.length + 1);
+      if (!oidPattern.test(oid)) return unknown;
+      const from = previous;
+      previous = oid;
+      if (
+        from === oid ||
+        localAction.test(action) ||
+        /rebase.*\((pick|continue|finish|squash|fixup|reword|edit)\):/.test(action)
+      )
+        continue;
+      let to = oid;
+      if (/^(pull|merge|commit \(merge\))/.test(action) || /rebase.*\(start\):/.test(action)) {
+        if (!action.includes("Fast-forward") && !action.includes("(start):")) {
+          const parents = (await this.#run(folder, ["rev-list", "--parents", "-1", oid])).stdout
+            .toString()
+            .trim()
+            .split(" ");
+          if (parents.length !== 3 || parents[1] !== from) return unknown;
+          to = parents[2]!;
+        }
+        await merge(from, to);
+      } else {
+        if (!head) return unknown;
+        if (!/^(checkout|reset):/.test(action)) incomplete = true;
+        incoming.clear();
+        await collect(head, await beforeLocalCommits(oid));
+      }
+    }
+    if (merging) {
+      const other = await this.#oid(folder, ["rev-parse", "--verify", "MERGE_HEAD"]);
+      await merge(end, other);
+    }
+    const adjust: FileChange[] = [];
+    const local: FileChange[] = [];
+    for (const change of changes) {
+      const remote = incoming.get(change.path);
+      if (!remote) {
+        local.push(change);
+        continue;
+      }
+      if (sameBlob(remote.to, change.to)) continue;
+      if (!sameBlob(remote.from, change.from)) {
+        incomplete = true;
+        if (!remote.to || !change.to) continue;
+      }
+      adjust.push(remote);
+      local.push({ ...change, from: remote.to });
+    }
+    if (!adjust.length) return { base: before, changes: local, incomplete };
+    const keys = await this.#privateKeys(
+      folder,
+      adjust.flatMap(({ to }) => (to ? [to.oid] : [])),
+    );
+    const safe = adjust.filter(({ to }) => !to || !keys.has(to.oid));
+    const index = await this.#index(folder);
+    index.file += ".review-" + randomUUID();
+    try {
+      await this.#run(folder, ["read-tree", before], { index });
+      const base = await this.#target(folder, index, before, safe);
+      return {
+        base,
+        changes: local.filter(({ from }) => !from || !keys.has(from.oid)),
+        incomplete: incomplete || keys.size > 0,
+      };
+    } finally {
+      await removeIndex(index);
+    }
   }
 
   /** The paths that differ between two trees, and what each is in both. */

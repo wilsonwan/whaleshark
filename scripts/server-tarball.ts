@@ -36,6 +36,8 @@ export interface PackOptions {
   bundleDir: string;
   version: string;
   arch: BundleArch;
+  /** The file's name, when it is not the one of a Linux release file. It ends in `.tar.gz`. */
+  name?: string;
   /** Every entry's modification time, in seconds since 1970. */
   mtime: number;
   maxBytes?: number;
@@ -73,7 +75,8 @@ export function processEnded(child: ChildProcess, what: string): Promise<void> {
 export async function packRelease(options: PackOptions): Promise<string> {
   const version = checkBundleVersion(options.version, "The bundle's version");
   const maxBytes = options.maxBytes ?? maxReleaseFileBytes;
-  const name = serverReleaseFileName(version, options.arch);
+  const name = options.name ?? serverReleaseFileName(version, options.arch);
+  if (!/^[A-Za-z0-9._+-]+\.tar\.gz$/.test(name)) throw new Error(`${name} is not a release file`);
   const out = join(dirname(options.bundleDir), name);
   const partial = `${out}.partial`;
   rmSync(partial, { force: true });

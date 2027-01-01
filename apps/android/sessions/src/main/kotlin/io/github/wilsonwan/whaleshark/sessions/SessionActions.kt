@@ -76,6 +76,8 @@ import io.github.wilsonwan.whaleshark.protocol.gitCommits
 import io.github.wilsonwan.whaleshark.protocol.gitDiff as diffCall
 import io.github.wilsonwan.whaleshark.protocol.gitInit
 import io.github.wilsonwan.whaleshark.protocol.gitStatus as statusCall
+import io.github.wilsonwan.whaleshark.protocol.gitTurnChanges
+import io.github.wilsonwan.whaleshark.protocol.gitTurnDiff
 import io.github.wilsonwan.whaleshark.protocol.goOnAfterLimit
 import io.github.wilsonwan.whaleshark.protocol.iconChoices as iconChoicesCall
 import io.github.wilsonwan.whaleshark.protocol.keepSession
@@ -575,6 +577,16 @@ class SessionActions(
                 gitBranchChanges(session, commit, comparison, details),
                 writeOn = connection,
             )
+        }
+
+    suspend fun turnChanges(connection: Connected, session: String, turn: Long?) =
+        withContext(dispatcher) {
+            client.call(gitTurnChanges(session, turn), writeOn = connection)
+        }
+
+    suspend fun turnDiff(connection: Connected, session: String, turn: Long, path: String) =
+        withContext(dispatcher) {
+            client.call(gitTurnDiff(session, turn, path), writeOn = connection)
         }
 
     suspend fun gitDiff(

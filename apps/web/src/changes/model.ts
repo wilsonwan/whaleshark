@@ -1,12 +1,20 @@
 import type { FileChange } from "../diff";
 import { startsTurn, type TimelineItem } from "../timeline/model";
 
-export const changeRanges = ["session", "turn", "uncommitted", "base", "commits"] as const;
+export const changeRanges = [
+  "session",
+  "turn",
+  "choose",
+  "uncommitted",
+  "base",
+  "commits",
+] as const;
 export type ChangeRange = (typeof changeRanges)[number];
 
 export const rangeLabels: Record<ChangeRange, string> = {
   session: "This session",
   turn: "Last turn",
+  choose: "Choose turn",
   uncommitted: "Not committed",
   base: "Against base branch",
   commits: "Commits",

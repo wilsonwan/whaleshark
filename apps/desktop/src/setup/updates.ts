@@ -25,6 +25,7 @@ type Target = NonNullable<ReturnType<MachineRegistry["target"]>>;
 
 interface Options {
   registry: MachineRegistry;
+  remoteOnly?: boolean;
   setup: Setup;
   left?: Pick<LeftVersion, "is">;
 }
@@ -357,6 +358,7 @@ export class ServerUpdates {
   #sync() {
     const { registry } = this.#options;
     const ids = new Set(registry.list().map(({ id }) => id));
+    if (this.#options.remoteOnly) ids.delete(localMachine);
     for (const [id, server] of this.#servers) {
       const target = registry.target(id);
       if (

@@ -178,7 +178,12 @@ test("a remembered setting stays hidden when no connected computer supports disc
 
 test("the settings of Windows are found by the names people know it by", () => {
   const on = (query: string) => findSettings(query, "windows").map((item) => item.name);
-  const all = ["Keep running in the background", "Uninstall Whaleshark", "Allow port forwarding"];
+  const all = [
+    "Run the server in",
+    "Keep running in the background",
+    "Uninstall Whaleshark",
+    "Allow port forwarding",
+  ];
   expect(on("windows")).toEqual(expect.arrayContaining(all));
   expect(on("wsl")).toEqual(all);
   expect(findSettings("wsl", "linux")).toEqual([]);
@@ -219,4 +224,72 @@ test("port forwarding keeps the choice of computers, and changes the chosen one 
   expect(group.getByText(/programs on build-linux serve/)).toBeTruthy();
   await user.click(group.getByRole("switch", { name: "Allow port forwarding" }));
   await waitFor(() => expect(allowed().slice(0, 2)).toEqual([true, false]));
+});
+
+test.each(["windows", "wsl"] as const)(
+  "the server choice keeps %s active through saves and a failed change",
+  async (active) => {
+    const restart = vi.fn();
+    const choose = vi.fn().mockResolvedValue({ ok: true });
+    const set = vi.fn().mockResolvedValue({ ok: true });
+    const selected = active === "windows" ? "wsl" : "windows";
+    const label = (mode: string) => (mode === "windows" ? "Windows" : "Linux in WSL");
+    const desktop = readDesktop({
+      platform: "windows",
+      windowsServer: { active, selected: async () => selected, choose },
+      window: {
+        restart,
+        minimise: vi.fn(),
+        toggleMaximise: vi.fn(),
+        close: vi.fn(),
+        isMaximised: async () => false,
+        onMaximisedChange: () => () => {},
+      },
+      background: {
+        state: async () => ({ on: false }),
+        onChange: () => () => {},
+        onClosed: () => () => {},
+        set,
+      },
+    });
+    const { user } = renderApp({ desktop });
+    act(() => openSettings("windows"));
+    const here = within(await screen.findByRole("region", { name: "This computer" }));
+    const choice = (mode: string) => here.getByRole("button", { name: label(mode) });
+    const restartButton = () => here.queryByRole("button", { name: "Restart Whaleshark" });
+    await waitFor(() => expect(choice(selected).getAttribute("aria-pressed")).toBe("true"));
+    expect(here.getByText(`This computer currently uses ${label(active)}.`)).toBeTruthy();
+    expect(here.getByText(/own projects, sessions, agents and settings/)).toBeTruthy();
+    await user.click(restartButton()!);
+    expect(restart).toHaveBeenCalledOnce();
+    choose.mockResolvedValueOnce({ ok: false, message: "Check write access." });
+    await user.click(choice(active));
+    expect((await here.findByRole("alert")).textContent).toBe("Check write access.");
+    expect(choice(selected).getAttribute("aria-pressed")).toBe("true");
+    await user.click(choice(active));
+    expect(choose).toHaveBeenLastCalledWith(active);
+    await waitFor(() => expect(restartButton()).toBeNull());
+    expect(here.queryByRole("alert")).toBeNull();
+    await user.click(choice(selected));
+    expect(choose).toHaveBeenLastCalledWith(selected);
+    expect(restartButton()).toBeTruthy();
+    expect(restart).toHaveBeenCalledOnce();
+    await user.click(here.getByRole("switch", { name: running }));
+    expect(set).toHaveBeenCalledWith(true);
+  },
+);
+
+test("the chooser requires the Windows bridge, and Settings can find it by name", async () => {
+  const windowsServer = { active: "windows", selected: vi.fn(), choose: vi.fn() };
+  for (const platform of [undefined, "macos", "linux"] as const) {
+    expect(readDesktop({ platform, windowsServer }).windowsServer).toBeUndefined();
+    expect(findSettings("Run the server in", platform)).toEqual([]);
+  }
+  expect(findSettings("Run the server in", "windows")).toContainEqual(
+    expect.objectContaining({ page: "windows", name: "Run the server in" }),
+  );
+  start("windows");
+  act(() => openSettings("windows"));
+  await screen.findByRole("group", { name: "Windows" });
+  expect(screen.queryByText("Run the server in")).toBeNull();
 });

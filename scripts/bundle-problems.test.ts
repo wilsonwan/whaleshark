@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { programFiles } from "../apps/server/src/guests/files.ts";
 import { bundleProblem, foreignHeaderProblem } from "./bundle-problems.ts";
 import { bundlePlatforms } from "./server-bundle.ts";
+import { peFile } from "./test-pe.ts";
+import { windowsLauncherText, windowsRequiredFiles } from "./windows-bundle.ts";
 
 const x64 = bundlePlatforms["linux-x64"];
 const arm64 = bundlePlatforms["linux-arm64"];
@@ -205,4 +207,62 @@ test.each([
 ])("a folder that names another platform is a problem in an arm64 bundle: %s", (path) => {
   put({ ...goodArm64, [path]: "not a program" });
   expect(bundleProblem(dir, arm64)).toContain("names another platform");
+});
+
+const windows = bundlePlatforms["win32-x64"];
+const goodWindows = {
+  ...guest,
+  ...Object.fromEntries(windowsRequiredFiles.map((path) => [path, peFile()])),
+  "whaleshark-server.cmd": windowsLauncherText,
+  "NODE-LICENSE": "licence",
+  "scrcpy-server": "a program for Android",
+  "package.json": "{}",
+  "bundle.json": "{}",
+  "lib/main.js": "export {};",
+  "node_modules/koffi/package.json": "{}",
+  "node_modules/node-pty/package.json": "{}",
+  "node_modules/onnxruntime-node/package.json": "{}",
+};
+
+test("a bundle of a Windows x64 program, its code and the kept packages has no problem", () => {
+  put(goodWindows);
+  expect(bundleProblem(dir, windows)).toBeUndefined();
+});
+
+test("a Windows bundle holds nothing of the Linux one, and a Linux bundle nothing of Windows", () => {
+  for (const [path, content, problem] of [
+    ["node", elf(), "node is not part of a bundle's layout"],
+    ["whaleshark", "#!/bin/sh", "whaleshark is not part of a bundle's layout"],
+    ["libatomic.so.1", elf(), "libatomic.so.1 is not part of a bundle's layout"],
+    [
+      "node_modules/@koromix/koffi-linux-x64/build/koffi.node",
+      elf(),
+      "node_modules/@koromix/koffi-linux-x64/build/koffi.node is in the package @koromix/koffi-linux-x64, which the bundle does not keep",
+    ],
+    [
+      "node_modules/node-pty/prebuilds/linux-x64/pty.node",
+      elf(),
+      "The folder node_modules/node-pty/prebuilds/linux-x64 names another platform: linux",
+    ],
+    [
+      "node_modules/node-pty/prebuilds/win32-arm64/conpty.node",
+      peFile({ machine: 0xaa64 }),
+      "The folder node_modules/node-pty/prebuilds/win32-arm64 names another platform: arm64",
+    ],
+    ["lib/other.node", elf(), "lib/other.node is not a Windows program"],
+  ] as const) {
+    put({ ...goodWindows, [path]: content });
+    expect(bundleProblem(dir, windows)).toBe(problem);
+    rmSync(join(dir, path));
+  }
+});
+
+test("a Linux bundle holds nothing of Windows", () => {
+  put({ ...good, "node.exe": peFile() });
+  expect(bundleProblem(dir, x64)).toBe("node.exe is not part of a bundle's layout");
+  rmSync(join(dir, "node.exe"));
+  put({ ...good, "node_modules/koffi/win32/koffi.node": peFile() });
+  expect(bundleProblem(dir, x64)).toBe(
+    "The folder node_modules/koffi/win32 names another platform: win32",
+  );
 });

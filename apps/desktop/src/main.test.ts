@@ -20,7 +20,15 @@ import {
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { quitKeyChannels, windowChannels } from "./window-channels";
-import { backgroundChannels, startupSwitch } from "./server-channels";
+import {
+  backgroundChannels,
+  startupSwitch,
+  windowsServerChannels,
+  linuxChannels,
+  machinesChannels,
+  setupChannels,
+  openLogsChannel,
+} from "./server-channels";
 import { identity, linuxImage } from "./update/installation";
 import { keptPath, lastingName } from "./update/images";
 import { UpdateStore } from "./update/store";
@@ -64,6 +72,7 @@ vi.mock("./carried-server", async (original) => ({
   installer,
 }));
 const setApplicationMenu = vi.fn<(menu: { submenu: MenuItemConstructorOptions[] }[]) => void>();
+const openPath = vi.fn(async () => "");
 const show = vi.fn();
 const hide = vi.fn();
 const isVisible = vi.fn(() => true);
@@ -101,6 +110,10 @@ const contents = Object.assign(new EventEmitter(), {
   isDestroyed: () => false,
   send: vi.fn(),
 });
+vi.mock("node:os", async (original) => ({
+  ...(await original<typeof import("node:os")>()),
+  networkInterfaces: () => ({}),
+}));
 vi.mock("electron", () => ({
   app,
   Tray: class extends EventEmitter {
@@ -141,7 +154,7 @@ vi.mock("electron", () => ({
   screen: { getPrimaryDisplay: () => display, getAllDisplays: () => [display] },
   session: {},
   protocol: { registerSchemesAsPrivileged: vi.fn() },
-  shell: {},
+  shell: { openPath },
 }));
 
 const exitListeners = () => new Set(process.listeners("exit"));
@@ -586,9 +599,12 @@ test("quitting the app ends the window's pages", async () => {
 });
 
 test.each([
-  ["win32", false],
-  ["linux", true],
-] as const)("%s starts a local server only where it can run", async (platform, enabled) => {
+  ["win32", "windows"],
+  ["win32", "wsl"],
+  ["linux", undefined],
+  ["darwin", undefined],
+] as const)("%s with mode %s has exactly one local server", async (platform, mode) => {
+  const enabled = platform !== "win32";
   const original = Object.getOwnPropertyDescriptor(process, "platform")!;
   try {
     vi.spyOn(app, "whenReady").mockResolvedValue();
@@ -600,7 +616,15 @@ test.each([
       (await import("./server-connection")).ServerConnection.prototype,
       "start",
     );
-    if (!enabled) vi.stubEnv("SystemRoot", "");
+    const here = vi.spyOn(await import("./wsl/local"), "LinuxHere");
+    const phones = vi.spyOn(await import("./wsl/phones"), "LinuxPhones");
+    const starter = vi.spyOn(await import("./windows-server-start"), "windowsStart");
+    if (!enabled) {
+      vi.stubEnv("SystemRoot", "");
+      const folder = join(root, "app", "whaleshark");
+      mkdirSync(folder, { recursive: true });
+      if (mode === "wsl") writeFileSync(join(folder, "windows-server.json"), '{"mode":"wsl"}');
+    }
     await startPackaged();
     const args = openWindow.mock.calls[0]![0].webPreferences!.additionalArguments!;
     const startup = args.find((arg) => arg.startsWith(startupSwitch))!;
@@ -608,12 +632,43 @@ test.each([
       localServer: true,
       platform: enabled ? "linux" : "windows",
     });
-    expect(JSON.parse(startup.slice(startupSwitch.length)).linux).toBe(enabled ? undefined : true);
+    const data = JSON.parse(startup.slice(startupSwitch.length));
+    expect(data.linux).toBe(mode === "wsl" ? true : undefined);
+    expect(data.windowsServer).toBe(mode);
+    expect(here).toHaveBeenCalledTimes(Number(mode === "wsl"));
+    expect(phones).toHaveBeenCalledTimes(Number(mode === "wsl"));
+    expect(starter).toHaveBeenCalledTimes(Number(mode === "windows" && process.arch === "x64"));
+    const invoke = (channel: string) => handle.mock.calls.find(([key]) => key === channel)?.[1];
+    const own = { sender: contents, senderFrame: contents.mainFrame };
+    expect(invoke(machinesChannels.list)(own)).toMatchObject([{ id: "local", kind: "local" }]);
+    expect(!!invoke(linuxChannels.state)).toBe(mode === "wsl");
+    if (mode === "windows") {
+      const choose = invoke(windowsServerChannels.choose);
+      const selected = invoke(windowsServerChannels.selected);
+      expect(choose({ ...own, senderFrame: {} }, "wsl")).toBeUndefined();
+      expect(choose({ ...own, sender: {} }, "wsl")).toBeUndefined();
+      expect(choose(own, "linux")).toBeUndefined();
+      expect(choose(own, "wsl", true)).toBeUndefined();
+      expect(selected(own)).toBe("windows");
+      expect(choose(own, "wsl")).toEqual({ ok: true });
+      expect(selected(own)).toBe("wsl");
+      expect(here).not.toHaveBeenCalled();
+      await invoke(openLogsChannel)(own);
+      expect(openPath).toHaveBeenCalledWith(join(root, ".whaleshark", "logs"));
+      for (const action of ["install", "update", "rollback", "enableLinger"])
+        expect(await invoke(setupChannels.action)(own, action, "local")).toMatchObject({
+          ok: false,
+        });
+    }
     for (const channel of [backgroundChannels.state, backgroundChannels.set])
-      expect(handle.mock.calls.filter(([name]) => name === channel)).toHaveLength(1);
-    expect(trayCheck.mock.calls.length > 0).toBe(enabled);
+      expect(handle.mock.calls.filter(([name]) => name === channel)).toHaveLength(
+        Number(platform !== "darwin"),
+      );
+    expect(trayCheck.mock.calls.length > 0).toBe(platform === "linux");
     expect(trayMenu).not.toHaveBeenCalled();
-    for (const action of [path, socket, bundle, menu, installer])
+    for (const action of [path, socket])
+      expect(action).toHaveBeenCalledTimes(Number(mode !== "wsl"));
+    for (const action of [bundle, menu, installer])
       expect(action).toHaveBeenCalledTimes(Number(enabled));
     expect(start).toHaveBeenCalledOnce();
     if (!enabled) {

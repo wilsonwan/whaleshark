@@ -44,6 +44,10 @@ import {
   type BuiltFile,
 } from "./server-bundle.ts";
 import { debPackage } from "./test-deb.ts";
+import { peFile, zipFile } from "./test-pe.ts";
+import { licenceText } from "./licences/entries.ts";
+import { checkWindowsBundle } from "./server-bundle-check.ts";
+import { lockedPackage, windowsLauncherText, type LockedPackage } from "./windows-bundle.ts";
 import type { PackOptions } from "./server-tarball.ts";
 
 const { version: serverVersion } = JSON.parse(
@@ -117,6 +121,17 @@ describe("the platform", () => {
     });
   });
 
+  test("Windows is built on Linux x64, where nothing of it runs", () => {
+    expect(parseBundleArgs(["--platform", "win32-x64", "--build", "abc"], "x64")).toEqual({
+      platform: "win32-x64",
+      buildId: "abc",
+      way: undefined,
+    });
+    expect(bundleDir("win32-x64")).toBe(
+      join(checkoutRoot, "apps", "server", "dist", "bundle", "win32-x64"),
+    );
+  });
+
   test("another machine's platform is refused, because its parts must run where they are built", () => {
     expect(parseBundleArgs(["--platform", "linux-arm64"], "x64")).toBe(
       "This machine builds only linux-x64: the native packages and the bundle check must run on the CPU they are for",
@@ -127,7 +142,13 @@ describe("the platform", () => {
   });
 
   test.each([
-    [["--platform", "linux-ia32"], "x64", "The platform is linux-x64 or linux-arm64"],
+    [["--platform", "linux-ia32"], "x64", "The platform is linux-x64, linux-arm64 or win32-x64"],
+    [["--platform", "win32-x64"], "arm64", "win32-x64 is built on linux-x64, and this machine is"],
+    [
+      ["--platform", "win32-x64", "--way", "packed"],
+      "x64",
+      "A bundle for win32-x64 holds no program",
+    ],
     [["--build", "a b"], "x64", "The build id is"],
     [["--other"], "x64", "--other"],
     [["extra"], "x64", "extra"],
@@ -729,4 +750,121 @@ describe("building the whole bundle", () => {
     ).rejects.toThrow("not the pinned");
     expect(readdirSync(join(root, "dist", "bundle"))).toEqual([]);
   }, 60_000);
+
+  test("for Windows holds node.exe, the launcher, the Windows files of the kept packages and nothing of Linux, and passes the check that runs nothing", async () => {
+    const cacheDir = join(root, "cache");
+    const outDir = join(root, "dist", "bundle", "win32-x64");
+    const { videoProgram } = partsIn(cacheDir);
+    const archive = join(cacheDir, `node-v${version}-win-x64.zip`);
+    const program = peFile();
+    writeFileSync(
+      archive,
+      zipFile({
+        [`node-v${version}-win-x64/node.exe`]: program,
+        [`node-v${version}-win-x64/npm.cmd`]: "npm",
+        [`node-v${version}-win-x64/LICENSE`]: licenceText("node.txt"),
+      }),
+    );
+    const node = {
+      version,
+      url: `https://nodejs.org/dist/v${version}/node-v${version}-win-x64.zip`,
+      sha256: createHash("sha256").update(readFileSync(archive)).digest("hex"),
+    };
+    const contents: Record<string, Record<string, string | Buffer>> = {
+      "@koromix/koffi-win32-x64": {
+        "package.json": '{"name":"@koromix/koffi-win32-x64","version":"1.0.0","license":"MIT"}',
+        "win32_x64/koffi.node": peFile(),
+        "win32_x64/koffi.lib": "for linking",
+      },
+      "@transcribe-cpp/win32-x64-cpu-vulkan": {
+        "package.json":
+          '{"name":"@transcribe-cpp/win32-x64-cpu-vulkan","version":"1.0.0","license":"MIT"}',
+        "transcribe.dll": peFile({ imports: ["KERNEL32.dll", "VCRUNTIME140.dll"] }),
+        "ggml.dll": peFile(),
+        "ggml-base.dll": peFile(),
+      },
+    };
+    const fetched: LockedPackage[] = [];
+    const result = await buildServerBundle({
+      checkout: checkoutRoot,
+      outDir,
+      platform: "win32-x64",
+      buildId: "abc123",
+      node,
+      videoProgram,
+      cacheDir,
+      fetchPackage: (locked) => {
+        fetched.push(locked);
+        const folder = join(root, "packages", String(fetched.length));
+        put(join(folder, "package"), contents[locked.name] ?? {});
+        execFileSync("tar", ["-czf", join(folder, "p.tgz"), "-C", folder, "package"]);
+        return Promise.resolve(join(folder, "p.tgz"));
+      },
+      strip: () => Promise.reject(new Error("nothing of a Windows bundle is stripped")),
+    });
+    const lockfile = readFileSync(join(checkoutRoot, "pnpm-lock.yaml"), "utf8");
+    expect(fetched.map(({ name }) => name)).toEqual(Object.keys(contents));
+    for (const { name, version: locked, sha512 } of fetched)
+      expect(lockedPackage(lockfile, name, locked).sha512).toBe(sha512);
+    expect(readdirSync(outDir).sort()).toEqual([
+      "NODE-LICENSE",
+      "NOTICES.txt",
+      "bundle.json",
+      "guest",
+      "lib",
+      "node.exe",
+      "node_modules",
+      "package.json",
+      "scrcpy-server",
+      "whaleshark-server.cmd",
+    ]);
+    expect(readFileSync(join(outDir, "node.exe")).equals(program)).toBe(true);
+    expect(readFileSync(join(outDir, "whaleshark-server.cmd"), "latin1")).toBe(windowsLauncherText);
+    const modules = join(outDir, "node_modules");
+    expect(readdirSync(join(modules, "node-pty", "prebuilds"))).toEqual(["win32-x64"]);
+    expect(readdirSync(join(modules, "node-pty", "prebuilds", "win32-x64")).sort()).toEqual([
+      "conpty",
+      "conpty.node",
+      "conpty_console_list.node",
+    ]);
+    expect(readdirSync(join(modules, "onnxruntime-node", "bin", "napi-v6"))).toEqual(["win32"]);
+    expect(readdirSync(join(modules, "onnxruntime-node", "bin", "napi-v6", "win32"))).toEqual([
+      "x64",
+    ]);
+    expect(readdirSync(join(modules, "@koromix"))).toEqual(["koffi-win32-x64"]);
+    expect(readdirSync(join(modules, "@koromix", "koffi-win32-x64", "win32_x64"))).toEqual([
+      "koffi.node",
+    ]);
+    expect(readdirSync(join(modules, "@transcribe-cpp"))).toEqual(["win32-x64-cpu-vulkan"]);
+    const manifest = readManifest(outDir, "win32");
+    expect(manifest).toMatchObject({
+      version: result.version,
+      platform: "win32",
+      arch: "x64",
+      node: version,
+      entry: "lib/main.js",
+    });
+    expect(verifyBundle(outDir, manifest)).toBeUndefined();
+    const notices = readFileSync(join(outDir, "NOTICES.txt"), "utf8");
+    expect(notices).toContain("Microsoft Visual C++ v14 Redistributable for x64");
+    expect(notices).toContain("  node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/transcribe.dll");
+    expect(notices).toContain("@koromix/koffi-win32-x64");
+    expect(notices).not.toContain("GCC RUNTIME LIBRARY EXCEPTION");
+    expect(notices).not.toContain("linux-x64");
+    expect(result.tarball).toBe(
+      join(root, "dist", "bundle", `whaleshark-server-${result.version}-win32-x64.tar.gz`),
+    );
+    const lines: string[] = [];
+    await checkWindowsBundle({
+      bundle: outDir,
+      nodeVersion: version,
+      tmpRoot: root,
+      log: (line) => lines.push(line),
+    });
+    expect(lines).toHaveLength(7);
+    writeFileSync(join(outDir, "lib", "main.js"), "changed");
+    await expect(
+      checkWindowsBundle({ bundle: outDir, nodeVersion: version, tmpRoot: root, log: () => {} }),
+    ).rejects.toThrow("The bundle does not match its manifest");
+  }, 120_000);
 });

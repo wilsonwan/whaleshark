@@ -19,7 +19,7 @@ describe("the desktop interface", () => {
       onClosed: vi.fn(),
       set: vi.fn(),
     };
-    expect(readDesktop({ platform: "windows", background }).background).toBeUndefined();
+    expect(readDesktop({ platform: "windows", background }).background).toBeDefined();
     expect(
       readDesktop({ platform: "linux", background: { ...background, set: null } }).background,
     ).toBeUndefined();

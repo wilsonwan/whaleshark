@@ -680,6 +680,30 @@ class ConversationRulesTest {
     }
 
     @Test
+    fun aCommandCanOpenItsOwnTurnOnlyWithSavedComparisons() {
+        val source =
+            snapshot(
+                reply,
+                user,
+                command,
+                user.copy(startsTurn = false),
+                reply,
+                user,
+                edit("a"),
+                reply,
+            )
+        for (mode in ReaderMode.entries) {
+            val rows =
+                ConversationPage(source, mode = mode, savedTurns = true)
+                    .shown(connected = true, works = false)
+            assertEquals(listOf(1L, 5L), rows.mapNotNull { it.reviewTurn })
+        }
+        val older = ConversationPage(source).shown(connected = true, works = false)
+        assertEquals(1, older.count { it.part == RowPart.CHANGES })
+        assertTrue(older.none { it.reviewTurn != null })
+    }
+
+    @Test
     fun theThreeModesReadTheSameItemsAndOnlyBalancedGroupsAdjacentCalls() {
         val progress = reply.copy(text = "Checking")
         val done = reply.copy(text = "Complete")

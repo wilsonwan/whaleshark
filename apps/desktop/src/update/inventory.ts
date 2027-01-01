@@ -29,6 +29,8 @@ const helper = "resources/whaleshark-askpass.exe";
 const archive = "resources/app.asar";
 const keyPath = (kind: ReleaseKind) => "resources/" + keyNames[kind];
 const listName = "resources/" + releaseListFileName;
+/** The server for Windows, which the app copies out and starts. Its programs are its own. */
+const serverFolder = "resources/server/";
 
 type Entry = { name: string; size: number; sha256: string };
 
@@ -59,7 +61,7 @@ function regular(path: string) {
 
 function validPart(part: string) {
   return (
-    /^[a-z0-9._ -]+$/i.test(part) &&
+    /^[a-z0-9._ @-]+$/i.test(part) &&
     !/[. ]$/.test(part) &&
     !/^(?:con|prn|aux|nul|com\d|lpt\d) *(?:\.|$)/i.test(part)
   );
@@ -68,6 +70,7 @@ function validPart(part: string) {
 function packagedFile(name: string, version: string) {
   const key = keyPath(releaseKind(version));
   const lower = name.toLowerCase();
+  if (name.startsWith(serverFolder)) return true;
   return (
     lower !== "server" &&
     !lower.startsWith("server/") &&

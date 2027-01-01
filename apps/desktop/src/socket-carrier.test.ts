@@ -2,12 +2,12 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { maxUploadUnsentBytes } from "@whaleshark/protocol";
+import { encodeMessage, preamble, protocolMajor, maxUploadUnsentBytes } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { listenWindows, endpointPath } from "../../../packages/local-server/src/local-server.ts";
 import { standIn } from "../../../packages/local-server/src/test-system.ts";
 import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
-import type { Carrier, CarrierEvents } from "./server-connection";
+import { ServerConnection, type Carrier, type CarrierEvents } from "./server-connection";
 import { maxSocketPathBytes, socketCarrier } from "./socket-carrier";
 
 let folder: string;
@@ -165,6 +165,74 @@ describe("Windows socket carrier", () => {
       message: "Cannot connect to " + path + " (EACCES)",
     });
     listener.close();
+  });
+
+  test("authentication precedes hello and a bad proof stays private across retries", async () => {
+    const { system, records } = standIn();
+    const log = vi.fn();
+    const server = new ServerConnection({
+      app: { name: "whaleshark-desktop", version: "1.0.0" },
+      socket: path,
+      openCarrier: socketCarrier(dataDir, path, system),
+      log,
+    });
+    const accept = vi.fn((line: import("node:net").Socket) => {
+      line.write(preamble);
+      line.write(
+        encodeMessage({
+          type: "hello",
+          protocol: protocolMajor,
+          features: [],
+          app: { name: "whaleshark-server", version: "1.0.0" },
+        }),
+      );
+      line.resume();
+    });
+    const first = await listenWindows(dataDir, system, accept);
+    const record = records.get(path)!;
+    const saved = JSON.parse(record.text);
+    const token = "0".repeat(64);
+    record.text = JSON.stringify({ ...saved, token });
+    const changed = () =>
+      new Promise<void>((resolve) => {
+        const off = server.onStateChange(() => {
+          off();
+          resolve();
+        });
+      });
+    try {
+      const failed = changed();
+      server.start();
+      await failed;
+      expect(server.state).toMatchObject({
+        state: "unavailable",
+        message: expect.stringContaining("EACCES"),
+      });
+      expect(accept).not.toHaveBeenCalled();
+      record.text = JSON.stringify(saved);
+      first.close();
+      const second = await listenWindows(dataDir, system, accept);
+      try {
+        const ready = changed();
+        server.retry("person");
+        await ready;
+        expect(server.state).toMatchObject({ state: "connected", machine: "local" });
+        expect(accept).toHaveBeenCalledOnce();
+        const seen = JSON.stringify([server.state, log.mock.calls]);
+        for (const secret of [
+          token,
+          saved.token,
+          saved.pipe,
+          JSON.parse(records.get(path)!.text).pipe,
+        ])
+          expect(seen).not.toContain(secret);
+      } finally {
+        second.close();
+      }
+    } finally {
+      server.close();
+      first.close();
+    }
   });
 
   test("cancels a pending proof and discards queued writes without reporting a connection", async () => {

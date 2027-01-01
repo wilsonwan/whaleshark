@@ -341,3 +341,18 @@ test("branch review accepts exact local and remote choices and keeps commit read
   }
   methods["git.commits"].result.parse({ scope: "history", base: null, commits: [], more: false });
 });
+
+test("turn reviews take a session and starting sequence, never object ids or paths outside the repository", () => {
+  const list = methods["git.turnChanges"].params;
+  expect(list.parse({ session })).toEqual({ session });
+  expect(list.parse({ session, turn: 3 }).turn).toBe(3);
+  expect(list.safeParse({ session, turn: 0 }).success).toBe(false);
+  expect(list.safeParse({ session, tree: head }).success).toBe(false);
+  const diff = methods["git.turnDiff"].params;
+  const file = { session, turn: 3, path: "src/code.ts" };
+  expect(diff.parse(file)).toEqual(file);
+  for (const path of ["../elsewhere", "/other/file", "a/../b", ""])
+    expect(diff.safeParse({ ...file, path }).success).toBe(false);
+  expect(diff.safeParse({ ...file, commit: head }).success).toBe(false);
+  expect(diff.safeParse({ session, path: file.path }).success).toBe(false);
+});

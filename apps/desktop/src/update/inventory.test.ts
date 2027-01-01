@@ -279,7 +279,6 @@ test("rejects aliases, a second helper, server files and unknown resources at pa
     "foo:bar",
     "a\\b",
     "SHORT~1",
-    "resources/server/node",
     "resources/extra",
     "WHALESHARK-INVENTORY.JSON",
   ]) {
@@ -295,6 +294,17 @@ test("rejects aliases, a second helper, server files and unknown resources at pa
   writeFileSync(join(app, "A"), "one");
   writeFileSync(join(app, "a"), "two");
   await expect(writeInventory(app, version)).rejects.toThrow();
+});
+
+test("the server for Windows is packaged whole, with its own programs and package folders", async () => {
+  const server = join(app, "resources/server");
+  mkdirSync(join(server, "node_modules/@scope/part-win32-x64"), { recursive: true });
+  writeFileSync(join(server, "node.exe"), "node");
+  writeFileSync(join(server, "node_modules/@scope/part-win32-x64/part.dll"), "part");
+  await writeInventory(app, version);
+  await verifyInventory(app, version);
+  writeFileSync(join(server, "node.exe"), "edon");
+  await expect(verifyInventory(app, version)).rejects.toThrow();
 });
 
 test("the 512-byte name and total unpacked limit include their last byte", async () => {

@@ -169,6 +169,62 @@ describe("parseManifest", () => {
   );
 });
 
+describe("a manifest for Windows", () => {
+  const windows = (paths: string[]): unknown => ({ ...withFiles(paths), platform: "win32" });
+
+  test("is accepted only where Windows is asked for, and only for x64", () => {
+    const manifest = windows(["lib/main.js", "node.exe"]);
+    expect(parseManifest(manifest, "win32")).toMatchObject({ platform: "win32", arch: "x64" });
+    expect(() => parseManifest(manifest)).toThrow("The manifest's platform is not linux");
+    expect(() => parseManifest(withFiles(["lib/main.js"]), "win32")).toThrow(
+      "The manifest's platform is not win32",
+    );
+    expect(() => parseManifest({ ...(manifest as object), arch: "arm64" }, "win32")).toThrow(
+      "the only one a Windows bundle is built for",
+    );
+  });
+
+  test.each([
+    ["lib\\main.js"],
+    ["C:/main.js"],
+    ["lib/main.js:stream"],
+    ["lib/a*.js"],
+    ["lib/a?.js"],
+    ["lib/name."],
+    ["lib/name "],
+    ["lib/NUL"],
+    ["lib/con.txt"],
+    ["lib/COM1/x.js"],
+    ["lib/a\u0001.js"],
+  ])("refuses the path %j, which Windows reads as something else", (path) => {
+    expect(() => parseManifest(windows(["lib/main.js", path]), "win32")).toThrow(
+      "is not a plain path on Windows",
+    );
+  });
+
+  test("refuses two paths that differ only in capitals, and keeps ones that Linux also refuses", () => {
+    expect(() => parseManifest(windows(["lib/main.js", "lib/Main.js"]), "win32")).toThrow(
+      "twice, in other capitals",
+    );
+    expect(() => parseManifest(windows(["lib/main.js", "lib/main.js"]), "win32")).toThrow("twice");
+    expect(() => parseManifest(windows(["lib/main.js", "../x"]), "win32")).toThrow("goes up");
+    expect(() => parseManifest(withFiles(["lib/main.js", "lib/Main.js"]))).not.toThrow();
+  });
+
+  test("its files need no permission to run, which Windows does not have", () => {
+    const files = { "node.exe": "program", "lib/main.js": "main\n" };
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text, { mode: 0o644 });
+    }
+    const manifest = { ...manifestOf(files), platform: "win32" as const };
+    writeFileSync(join(root, manifestFileName), JSON.stringify(manifest));
+    expect(readManifest(root, "win32")).toEqual(manifest);
+    expect(verifyBundle(root, manifest)).toBeUndefined();
+    expect(() => readManifest(root)).toThrow("The manifest's platform is not linux");
+  });
+});
+
 describe("readManifest", () => {
   test("reads a bundle's manifest", () => {
     const manifest = writeBundle(root, sample);

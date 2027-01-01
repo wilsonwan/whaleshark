@@ -69,6 +69,7 @@ internal fun ChangesSheet(edits: List<TimelineItem>, close: () -> Unit) {
             Arrangement.spacedBy(12.dp),
         ) {
             ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                Caption("Reported edits only. Commands may have changed other files.")
                 for (item in edits) key(item.id) { item.edit?.let { ConversationDiff(it) } }
             }
         }

@@ -20,6 +20,7 @@ import {
   acpDownloadsFeature,
   customAcpFeature,
   runningJob,
+  sessionWorking,
   deleteSessionFeature,
   fileViewsFeature,
   answerAttachmentsFeature,
@@ -33,6 +34,7 @@ import {
   sessionFolderMoveFeature,
   agentBrowserAccessFeature,
   cloneDetailsFeature,
+  gitTurnChangesFeature,
   restartAgentFeature,
   modelComparisonFeature,
   usageChoiceFeature,
@@ -274,6 +276,7 @@ export interface Call {
 }
 
 export type Handlers = {
+  desktopHeld?: () => boolean;
   offersSessionMoves?: () => boolean;
   offersWindowsShell?: () => boolean;
   offersFolderCommands?: () => boolean;
@@ -2215,9 +2218,16 @@ function serverHandlers(
     () => [...sessions.agentOwners(), ...terminals.sessionShells()],
     counterReader(system),
   );
+  let desktops = 0;
   const toDirectory = directoryHandlers(parts.directory);
   return {
     ...toDirectory,
+    desktopHeld() {
+      if (desktops > 0 || terminals.list().some(runningJob)) return true;
+      const { result, unsubscribe } = parts.directory.subscribe(undefined, () => {});
+      unsubscribe();
+      return result.entities.some(({ kind, data }) => kind === "session" && sessionWorking(data));
+    },
     "directory.subscribe": (params, call) => {
       const subscribe = () => toDirectory["directory.subscribe"](params, call);
       if (supportsWindowsShell && call.features?.includes(windowsShellFeature)) {
@@ -2373,7 +2383,10 @@ function serverHandlers(
         if (open.type === "open-computer") hub.connect(open.computer, request);
         else forwards.open(open, request);
       });
+      const desktop = peer.app === "whaleshark-desktop";
+      if (desktop) desktops++;
       return () => {
+        if (desktop) desktops--;
         if (peer.requester) {
           browser.disconnect(peer.requester);
           visuals.disconnect(peer.requester);
@@ -2875,6 +2888,21 @@ function serverHandlers(
     "git.init": (params) => gitWriter.init(params),
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
+    "git.turnChanges": async ({ session, turn }, call) => {
+      if (!call.features?.includes(gitTurnChangesFeature) || !folderFiles)
+        throw new MethodError(errorCode.unsupported, "This connection cannot review turns.");
+      await gitTargets.folder({ session });
+      return (await folderFiles.comparison(session, turn)).result;
+    },
+    "git.turnDiff": async ({ session, turn, path }, call) => {
+      if (!call.features?.includes(gitTurnChangesFeature) || !folderFiles)
+        throw new MethodError(errorCode.unsupported, "This connection cannot review turns.");
+      await gitTargets.folder({ session });
+      const { result, trees } = await folderFiles.comparison(session, turn, false);
+      if (!trees || !result.files.some((file) => file.path === path))
+        throw new MethodError(errorCode.notFound, "This file is not in the saved comparison.");
+      return git.turnDiff(session, path, trees);
+    },
     "git.commits": (params) => git.commits(params),
     "git.whitespaceOnly": (params) => git.whitespaceOnly(params),
     "git.baseFiles": (params) => git.baseFiles(params),

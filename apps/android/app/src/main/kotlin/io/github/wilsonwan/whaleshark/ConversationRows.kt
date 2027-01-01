@@ -48,6 +48,7 @@ internal data class ConversationRow(
     val stepMode: ReaderMode = ReaderMode.BALANCED,
     /** Whether the activity line opens these steps. */
     val live: Boolean = false,
+    val reviewTurn: Long? = null,
     val pulls: List<PullLink> = emptyList(),
     val words: String = "",
     val lines: List<ThreadLine> = emptyList(),
@@ -216,32 +217,44 @@ internal val ItemContent.beginsTurn
     get() = this is ItemContent.User || this is ItemContent.Notice && startsTurn
 
 /** Puts a line with the changed files after the last answer of each turn that changed some. */
-internal fun List<ConversationRow>.withChanges(): List<ConversationRow> = buildList {
-    val turn = mutableListOf<ConversationRow>()
-    fun close() {
-        val edits = turn.flatMap { it.steps }.filter { it.edit != null }
-        if (edits.isNotEmpty()) {
-            val edited = turn.indexOfLast { row -> row.steps.any { it.edit != null } }
-            val answer = turn.indexOfLast { it.item.content is ItemContent.Agent }
-            turn.add(
-                if (answer > edited) answer + 1 else turn.size,
-                ConversationRow(
-                    edits.first(),
-                    key = "changes-${edits.first().id}",
-                    part = RowPart.CHANGES,
-                    steps = edits,
-                ),
-            )
+internal fun List<ConversationRow>.withChanges(saved: Boolean = false): List<ConversationRow> =
+    buildList {
+        val turn = mutableListOf<ConversationRow>()
+        fun close() {
+            val start = turn.firstOrNull()?.item?.takeIf { saved && it.content.opensTurn }?.seq
+            val edits =
+                turn
+                    .flatMap { it.steps }
+                    .filter {
+                        it.edit != null ||
+                            start != null &&
+                                (it.content as? ItemContent.ToolRun)?.tool is Tool.Command
+                    }
+            if (edits.isNotEmpty()) {
+                val edited = turn.indexOfLast { row -> edits.last() in row.steps }
+                val answer = turn.indexOfLast { it.item.content is ItemContent.Agent }
+                turn.add(
+                    if (answer > edited) answer + 1 else turn.size,
+                    ConversationRow(
+                        edits.first(),
+                        key = "changes-${edits.first().id}",
+                        part = RowPart.CHANGES,
+                        reviewTurn = start,
+                        steps = edits,
+                    ),
+                )
+            }
+            addAll(turn)
+            turn.clear()
         }
-        addAll(turn)
-        turn.clear()
+        for (row in this@withChanges) {
+            val content = row.item.content
+            val starts = if (saved) content.opensTurn else content.beginsTurn
+            if (starts) close()
+            turn += row
+        }
+        close()
     }
-    for (row in this@withChanges) {
-        if (row.item.content.beginsTurn) close()
-        turn += row
-    }
-    close()
-}
 
 internal fun List<ConversationRow>.itemForDay(index: Int): TimelineItem {
     val row = this[index]

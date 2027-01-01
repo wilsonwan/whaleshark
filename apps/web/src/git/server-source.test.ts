@@ -158,6 +158,40 @@ describe("the actions", () => {
     expect(await pending).toEqual({ ok: true, value: outside });
   });
 
+  test("turn reads require negotiation and send only session, sequence and path", async () => {
+    const { fake, source } = await connected();
+    fake.setState(connectedState(1, "1", []));
+    expect((await source.turnChanges!("s1")).ok).toBe(false);
+    expect((await source.turnDiff!("s1", 2, "a")).ok).toBe(false);
+    expect(fake.requests).toHaveLength(0);
+    fake.setState(connectedState(2, "1", ["git-turn-changes"]));
+    const list = source.turnChanges!("s1");
+    expect(fake.requests[0]!.params).toStrictEqual({ session: "s1" });
+    fake.replyTo(
+      "git.turnChanges",
+      result<"git.turnChanges">({
+        turns: [{ turn: 2, number: 1, at: 1 }],
+        selected: 2,
+        files: [{ path: "a", change: "modified", uncertain: true }],
+        state: "ready",
+        more: false,
+      }),
+    );
+    expect(await list).toMatchObject({ ok: true, value: { selected: 2 } });
+    const read = source.turnDiff!("s1", 2, "a");
+    expect(fake.requests[0]!.params).toStrictEqual({ session: "s1", turn: 2, path: "a" });
+    fake.replyTo(
+      "git.turnDiff",
+      result<"git.turnDiff">({
+        diff: { change: "modified", path: "a", binary: false, hunks: [], linesOmitted: 0 },
+        added: 0,
+        removed: 0,
+        shown: true,
+      }),
+    );
+    expect(await read).toMatchObject({ ok: true });
+  });
+
   test("diff sends the path and the side, and the old path only when given", async () => {
     const { fake, source } = await connected();
     const diff: Result<"git.diff"> = {

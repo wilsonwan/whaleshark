@@ -48,7 +48,15 @@ export const microphoneDeniedChannel = "microphone:denied";
 export const openLogsChannel = "logs:open";
 export const releaseNotesChannel = "release-notes:read";
 
+export type WindowsServerMode = "windows" | "wsl";
+
+export const windowsServerChannels = {
+  selected: "windows-server:selected",
+  choose: "windows-server:choose",
+} as const;
+
 export interface Startup {
+  windowsServer?: WindowsServerMode;
   update?: boolean;
   platform?: "linux" | "windows";
   localServer?: boolean;

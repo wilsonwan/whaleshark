@@ -1448,6 +1448,8 @@ class SessionExamplesTest {
                     comparison(),
                     "details" in p,
                 )
+            "git.turnChanges" -> gitTurnChanges(session(), p["turn"]?.jsonPrimitive?.long)
+            "git.turnDiff" -> gitTurnDiff(session(), p.num("turn"), p.str("path"))
             "git.stage" -> gitStage(target(), paths())
             "git.unstage" -> gitUnstage(target(), paths())
             "git.commit" -> gitCommit(target(), p.str("message"))
@@ -1877,6 +1879,8 @@ class SessionExamplesTest {
                 "folderApprovals.revoke",
                 "git.init",
                 "git.status",
+                "git.turnChanges",
+                "git.turnDiff",
                 "git.diff",
                 "git.baseFiles",
                 "git.commits",
@@ -2018,6 +2022,7 @@ class SessionExamplesTest {
                     is PullResult,
                     is RunResult,
                     is ChangedFiles,
+                    is TurnChanges,
                     is ForgeDiff,
                     is LogPage,
                     is LogMatches,

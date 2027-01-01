@@ -35,6 +35,18 @@ import {
   windowsVersion,
 } from "./package-check.ts";
 import { writeServerRelease } from "./server-release.ts";
+import { execFileSync } from "node:child_process";
+import { dirname } from "node:path";
+import { carriedWindowsServer, tarProgram } from "./desktop-package.ts";
+import { checkWindowsServer } from "./package-check.ts";
+import { writeManifest } from "./server-bundle.ts";
+import { peFile } from "./test-pe.ts";
+import {
+  windowsLauncherText,
+  windowsReleaseFileName,
+  windowsRequiredFiles,
+} from "./windows-bundle.ts";
+import { programFiles } from "../apps/server/src/guests/files.ts";
 import { notePassed } from "../apps/desktop/src/smoke-timing.ts";
 
 vi.mock("node:fs", async (original) => {
@@ -111,11 +123,11 @@ test("the exact checked installer carries the build suffix and is a nonempty reg
   expect(() => windowsInstaller(root, "1.0.0", path)).toThrow();
 });
 
-test("the installer accepts 160 MiB and rejects one more byte", ({ onTestFinished }) => {
+test("the installer accepts 256 MiB and rejects one more byte", ({ onTestFinished }) => {
   const path = join(folder(onTestFinished), "installer.exe");
   writeFileSync(path, "installer");
   const stat = lstatSync(path);
-  stat.size = 160 * 1024 * 1024;
+  stat.size = 256 * 1024 * 1024;
   vi.mocked(lstatSync).mockReturnValueOnce(stat);
   expect(checkInstaller(path)).toBe(stat.size);
   stat.size++;
@@ -197,7 +209,7 @@ test("the helper is unique, outside the archive, bounded and identical to the bu
   await expect(check()).rejects.toThrow(/changed/);
   writeFileSync(copy, "data");
   await check();
-  for (const file of ["server", "ssh.exe", "askpass.cjs", "other.exe"]) {
+  for (const file of ["ssh.exe", "askpass.cjs", "other.exe"]) {
     writeFileSync(join(resources, file), "x");
     await expect(check()).rejects.toThrow();
     rmSync(join(resources, file));
@@ -463,4 +475,83 @@ test("uninstalling ends the start at sign-in, and an update keeps it", ({ onTest
     "${endIf}",
     "!macroend",
   );
+});
+
+function windowsServer(root: string, version: string) {
+  const files: Record<string, string | Buffer> = {
+    ...Object.fromEntries(windowsRequiredFiles.map((path) => [path, peFile()])),
+    ...Object.fromEntries(Object.keys(programFiles).map((name) => [`guest/${name}`, "guest"])),
+    "whaleshark-server.cmd": windowsLauncherText,
+    "NODE-LICENSE": "licence",
+    "NOTICES.txt": "notices",
+    "scrcpy-server": "a program for Android",
+    "package.json": "{}",
+    "lib/main.js": "export {};",
+    "node_modules/koffi/package.json": "{}",
+  };
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  }
+  writeManifest(root, {
+    version,
+    platform: "win32",
+    arch: "x64",
+    node: "26.15.1",
+    protocol: 1,
+    entry: "lib/main.js",
+  });
+  return root;
+}
+
+test("the Windows app carries the checked server of its own version, from its folder or its release file", ({
+  onTestFinished,
+}) => {
+  const version = "1.2.3+abc";
+  const root = folder(onTestFinished);
+  const top = windowsReleaseFileName(version).slice(0, -".tar.gz".length);
+  const bundle = windowsServer(join(root, "built", top), version);
+  expect(carriedWindowsServer(bundle, version, join(root, "unused"))).toBe(bundle);
+  expect(() => carriedWindowsServer(bundle, "1.2.4", join(root, "unused"))).toThrow(
+    "The server is version 1.2.3+abc, and the app is 1.2.4",
+  );
+  const packed = join(root, "packed");
+  mkdirSync(packed);
+  execFileSync("tar", [
+    "-czf",
+    join(packed, windowsReleaseFileName(version)),
+    "-C",
+    join(root, "built"),
+    top,
+  ]);
+  const into = join(root, "into");
+  mkdirSync(into);
+  expect(carriedWindowsServer(packed, version, into)).toBe(join(into, top));
+  for (const empty of [join(root, "nothing"), folder(onTestFinished)])
+    expect(() => carriedWindowsServer(empty, version, into)).toThrow(
+      'Build it on Linux x64 with "pnpm bundle:server --platform win32-x64"',
+    );
+  writeFileSync(join(bundle, "lib", "main.js"), "changed!!!");
+  expect(() => carriedWindowsServer(bundle, version, into)).toThrow(
+    "The server for Windows is not whole",
+  );
+});
+
+test("the package check refuses a Windows app without its whole server", ({ onTestFinished }) => {
+  const version = "1.2.3";
+  const resources = folder(onTestFinished);
+  expect(() => checkWindowsServer(resources, version)).toThrow();
+  windowsServer(join(resources, "server"), version);
+  checkWindowsServer(resources, version);
+  expect(() => checkWindowsServer(resources, "1.2.4")).toThrow(
+    "The packaged server is version 1.2.3, and the app is 1.2.4",
+  );
+  rmSync(join(resources, "server", "node.exe"));
+  expect(() => checkWindowsServer(resources, version)).toThrow("The packaged server is not whole");
+});
+
+test("a Windows archive is unpacked by Windows' own tar, which reads a drive letter as a drive", () => {
+  expect(tarProgram("linux")).toBe("tar");
+  expect(tarProgram("win32", "C:\\Windows")).toContain("System32");
+  expect(() => tarProgram("win32", "")).toThrow("SystemRoot");
 });

@@ -59,6 +59,8 @@ class ScriptedFiles {
         if (method == "git.startBranch") put("branch", "add-the-form")
     }
 
+    var turns: (JsonObject) -> JsonObject = { error("Unexpected turn request") }
+    var turnDiff: (JsonObject) -> JsonObject = { error("Unexpected turn diff") }
     var commits: (JsonObject) -> JsonObject = { error("Unexpected commit request") }
 
     internal fun branchChanges() = buildJsonObject {

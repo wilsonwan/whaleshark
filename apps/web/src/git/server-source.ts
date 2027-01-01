@@ -1,6 +1,7 @@
 import { checkoutChanged } from "./publish";
 import {
   errorCode,
+  gitTurnChangesFeature,
   gitSwitchFeature,
   gitBranchReviewFeature,
   gitCommitsFeature,
@@ -55,6 +56,8 @@ type GitMethod =
   | "git.status"
   | "git.diff"
   | "git.commits"
+  | "git.turnChanges"
+  | "git.turnDiff"
   | "git.baseFiles"
   | "git.whitespaceOnly"
   | "git.stage"
@@ -91,6 +94,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
   let stops = false;
   let autoStage = false;
   let checksPublish = false;
+  let reviewsTurns = false;
   let checksPush = false;
   let checksCommit = false;
   let checksCheckout = false;
@@ -106,6 +110,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     stops = state.state === "connected" && state.features.includes("git-stop");
     createBranch = state.state === "connected" && state.features.includes(gitCreateBranchFeature);
     review = state.state === "connected" && state.features.includes(gitBranchReviewFeature);
+    reviewsTurns = state.state === "connected" && state.features.includes(gitTurnChangesFeature);
     switching = state.state === "connected" && state.features.includes(gitSwitchFeature);
     creation = state.state === "connected" && state.features.includes(putOnGitHubFeature);
     checksPublish = state.state === "connected" && state.features.includes("pull-publish-expected");
@@ -134,6 +139,8 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
   ): Promise<Outcome<Result<M>>> {
     if (!review && method.startsWith("git.") && needsBranchReview(params))
       return failed("This server cannot compare branches yet.", errorCode.unknownMethod);
+    if ((method === "git.turnChanges" || method === "git.turnDiff") && !reviewsTurns)
+      return failed(noGitSupport, errorCode.unsupported);
     const outcome = await server.request(
       method,
       params,
@@ -223,6 +230,9 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
         ...(comparison && { comparison }),
         ...(details && { details }),
       }),
+    turnChanges: (session, turn) =>
+      call("git.turnChanges", { session, ...(turn !== undefined && { turn }) }),
+    turnDiff: (session, turn, path) => call("git.turnDiff", { session, turn, path }),
     whitespaceOnly: (session, of) => call("git.whitespaceOnly", { target: { session }, ...of }),
     stage: (session, change): Promise<Outcome<WriteResult>> =>
       call("git.stage", writeParams(session, change), gitWriteTimeoutsMs.stage),

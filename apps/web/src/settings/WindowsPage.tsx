@@ -1,6 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useDesktop } from "../connection";
 import {
+  backgroundOf,
+  type WindowsServer,
+  type WindowsServerMode,
   useBackground,
   usePhonesDoor,
   useSetBackground,
@@ -9,6 +12,7 @@ import {
 } from "../desktop";
 import { GuideLink } from "../help";
 import { Button } from "../ui/Button";
+import { SegmentedControl } from "../ui/SegmentedControl";
 import { Switch } from "../ui/Switch";
 import { ForwardSetting } from "./ForwardSetting";
 import { LeftOut, MachineScope } from "./MachineCaption";
@@ -17,15 +21,90 @@ import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 const notAtSignIn =
   "Windows does not start Whaleshark when you sign in, because that is turned off in the settings of Windows, under Apps, then Startup.";
 
+const modes = [
+  { value: "windows", label: "Windows" },
+  { value: "wsl", label: "Linux in WSL" },
+] as const;
+
+function ServerSetting({ server }: { server: WindowsServer }) {
+  const { window } = useDesktop();
+  const [selected, setSelected] = useState<WindowsServerMode>();
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  useEffect(() => {
+    let current = true;
+    void server.selected().then(
+      (mode) => {
+        if (current) setSelected(mode);
+      },
+      () => {
+        if (current) setFailure("Could not read the saved choice. Reopen Settings to try again.");
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [server]);
+  async function choose(mode: WindowsServerMode) {
+    setBusy(true);
+    setFailure(undefined);
+    const result = await server.choose(mode);
+    if (result.ok) setSelected(mode);
+    else setFailure(result.message);
+    setBusy(false);
+  }
+  const changed = selected !== undefined && selected !== server.active;
+  const active = server.active === "windows" ? "Windows" : "Linux in WSL";
+  return (
+    <SettingsRow
+      name="Run the server in"
+      description="Windows and Linux in WSL each have their own projects, sessions, agents and settings. Switch back to see yours again."
+      lines={[`This computer currently uses ${active}.`]}
+      failure={failure}
+      control={(id) => (
+        <SegmentedControl
+          aria-labelledby={id}
+          options={modes}
+          value={selected ?? server.active}
+          disabled={busy || !selected}
+          onValueChange={(mode) => void choose(mode)}
+        />
+      )}
+      below={
+        changed
+          ? () => (
+              <div className="flex flex-wrap items-center gap-2">
+                <p role="status" className="text-small text-muted">
+                  Your choice takes effect when you restart Whaleshark. Closing to the tray keeps
+                  the current server.
+                </p>
+                {window?.restart && (
+                  <Button size="small" disabled={busy} onClick={() => window.restart?.()}>
+                    Restart Whaleshark
+                  </Button>
+                )}
+              </div>
+            )
+          : undefined
+      }
+    />
+  );
+}
+
 function KeepRunningSetting() {
-  const background = useDesktop().linux?.background;
+  const desktop = useDesktop();
+  const background = backgroundOf(desktop);
   const state = useBackground(background);
   const { busy, failure, set } = useSetBackground(background);
   if (!background) return null;
   return (
     <SettingsRow
       name="Keep running in the background"
-      description="When you close the window, Whaleshark stays next to the clock of Windows, so phones can connect and automations run. It also starts when you sign in. To stop it, right-click its icon there and choose Quit."
+      description={
+        desktop.windowsServer?.active === "windows"
+          ? "When you close the window, Whaleshark and the server keep running. Whaleshark also starts when you sign in. To stop it, right-click its icon next to the clock and choose Quit."
+          : "When you close the window, Whaleshark stays next to the clock of Windows, so phones can connect and automations run. It also starts when you sign in. To stop it, right-click its icon there and choose Quit."
+      }
       lines={state.notAtSignIn ? [notAtSignIn] : undefined}
       failure={failure}
       control={(id) => (
@@ -90,21 +169,26 @@ const whatStays = [
 ];
 
 function Removing() {
+  const native = useDesktop().windowsServer?.active === "windows";
   return (
     <SettingsRow
       name="Uninstall Whaleshark"
       description="In the settings of Windows, under Apps, then Installed apps."
-      lines={whatStays}
-      note={<GuideLink page="docs/remove-from-windows.md">How to delete that too</GuideLink>}
+      lines={native ? ["Your server data stays in your Windows user folder."] : whatStays}
+      note={
+        !native && <GuideLink page="docs/remove-from-windows.md">How to delete that too</GuideLink>
+      }
       control={() => null}
     />
   );
 }
 
 export function WindowsPage() {
+  const { windowsServer } = useDesktop();
   return (
     <SettingsPageBody>
       <SettingsGroup title="This computer">
+        {windowsServer && <ServerSetting server={windowsServer} />}
         <KeepRunningSetting />
         <AgreedNetworks />
       </SettingsGroup>

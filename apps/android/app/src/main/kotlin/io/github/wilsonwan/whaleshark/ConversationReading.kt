@@ -117,6 +117,7 @@ internal class ConversationPage(
     side: Boolean = false,
     foldReports: Boolean = false,
     unfinished: Boolean = false,
+    private val savedTurns: Boolean = false,
 ) {
     val reports =
         if (foldReports && !coordinator && !side && mode != ReaderMode.FULL)
@@ -127,7 +128,7 @@ internal class ConversationPage(
     private val base = conversationRows(snapshot.items, previousKeys, mode, boundary)
     private val turns =
         if (mode == ReaderMode.MINIMAL) base.minimalTurns(previousKeys, boundary) else null
-    private val rows = if (turns != null || side) base else base.withChanges()
+    private val rows = if (turns != null || side) base else base.withChanges(savedTurns)
     val keys =
         buildSet<String> {
             val grouped =
@@ -175,7 +176,8 @@ internal class ConversationPage(
                         turn.show(this, active, active && works, revealed)
                     }
                 }
-        return reading.shown(connected, works, working?.stepId)
+        val listed = if (turns != null && savedTurns) reading.withChanges(true) else reading
+        return listed.shown(connected, works, working?.stepId)
     }
 
     fun opened(key: String, shown: List<ConversationRow>): ConversationRow? {
