@@ -131,13 +131,6 @@ uses.
 what Whaleshark gets first, if anything. Whaleshark saves the installer's script and then runs it, so
 that it cannot stop to ask something.
 
-With two or more updates, press **Update all**. Whaleshark skips agents at work and goes on if one
-fails.
-
-Turn on **Update agents by itself while nothing is running** on a computer to try once a day, when
-no session or Whaleshark update is running. If an update fails, the agent says why and Whaleshark
-leaves that version for you to try again.
-
 If an install fails, it says why. Press **Try again** when you have done what it says. **Details**
 shows the command and what the installer wrote.
 
@@ -156,6 +149,35 @@ Pi and OpenCode can use several companies. They first ask which provider you use
 A sign-in page of OpenAI for OpenCode ends at an address that starts with `http://127.0.0.1`. If the
 agent runs on another computer, that page does not open. Copy its address and paste it into
 Whaleshark.
+
+## Check for agent updates
+
+Each computer checks for stable releases once a day, even when both apps are closed. In
+**Settings → Agents**, you can see when it last checked or press **Check again**. If a publisher
+cannot be reached, you can still use an agent that was ready.
+
+An ↑ beside the installed version means an optional update is available. Open the agent to compare
+the installed version with the latest release found at the last check. If you installed a newer
+version since then, both versions stay visible and no update is offered. You can keep working,
+sign in or press **Update** when available.
+**Needs an update** means the installed version is too old to use. With two or more updates,
+press **Update all**. Whaleshark skips agents at work and goes on if one fails.
+
+**Check for agent updates** starts on. Turning it off can delay new models and pauses automatic
+updates without changing your preference. You can still ask for models and install required updates.
+Custom agents and agents without a known release source keep their usual local checks.
+
+**Update agents by itself while nothing is running** starts off. With it on, a computer waits
+at least 24 hours after first seeing a newer release. Another release during that wait does
+not reset the clock if the first release is still newer than your installed version. The agent's
+installer may install the latest version. If the publisher check fails, a computer can still
+update an agent below the supported minimum.
+
+The computer waits while any session is working or waiting for an answer, another setup is
+running or Whaleshark is updating. That includes sessions kept working between turns,
+background commands, subagents and side chats that are answering.
+If an automatic update fails, the computer tries that release once more after 24 hours, then
+leaves it for you.
 
 ## Name and colour
 

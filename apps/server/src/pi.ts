@@ -10,6 +10,7 @@ import {
   prepareCopy,
   OnlyToolsError,
   type AgentAdapter,
+  type CheckOptions,
   type AdapterOpenOptions,
   type AdapterSession,
 } from "./adapter.ts";
@@ -29,6 +30,11 @@ import {
 } from "./pi-program.ts";
 import { PiLines } from "./pi-rpc.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
+
+function catalogueEnvironment(input: Pick<CheckOptions, "env" | "refreshCatalogue">) {
+  const env = piEnvironment(input.env);
+  return input.refreshCatalogue === false ? { ...env, PI_OFFLINE: "1" } : env;
+}
 
 export function piAdapter(
   locate: (env: AgentEnvironment, system?: Programs) => PiProgram | undefined = installedPi,
@@ -84,13 +90,13 @@ export function piAdapter(
     },
     skills: piSkills(piFolder),
     async title(input) {
-      const options = { ...input, env: piEnvironment(input.env) };
+      const options = { ...input, env: catalogueEnvironment(input) };
       const checked = await piVersion(locate(options.env), options.env, clock, options.signal);
       if (checked.state !== "ready") throw new Error(checked.message);
       return piTitle(checked.program, options, clock);
     },
     async branchName(input) {
-      const options = { ...input, env: piEnvironment(input.env) };
+      const options = { ...input, env: catalogueEnvironment(input) };
       const checked = await piVersion(locate(options.env), options.env, clock, options.signal);
       if (checked.state !== "ready") throw new Error(checked.message);
       return piBranchName(checked.program, options, clock);
@@ -98,14 +104,14 @@ export function piAdapter(
     usesInheritedModel: true,
     cli: piCli,
     async listModels(input) {
-      const options = { ...input, env: piEnvironment(input.env) };
+      const options = { ...input, env: catalogueEnvironment(input) };
       const program = locate(options.env);
       if (!program) throw new Error("Pi is not installed.");
-      await refreshPiModels(program, options, clock);
+      if (input.refreshCatalogue !== false) await refreshPiModels(program, options, clock);
       return listPiModels(program, options, clock);
     },
     async check(input, onModels) {
-      const options = { ...input, env: piEnvironment(input.env) };
+      const options = { ...input, env: catalogueEnvironment(input) };
       const program = locate(options.env, options.system);
       const checked = await checkPi(program, options, clock);
       if (!program || (checked.state !== "ready" && checked.state !== "signed-out")) return checked;
@@ -124,7 +130,7 @@ export function piAdapter(
         : { state: "signed-out", version, message: "You are not signed in to Pi." };
     },
     async open(input) {
-      const open = { ...input, env: piEnvironment(input.env) };
+      const open = { ...input, env: catalogueEnvironment(input) };
       const checked = await piVersion(locate(open.env), open.env, clock, open.openingSignal);
       open.openingSignal?.throwIfAborted();
       if (checked.state !== "ready") throw new Error(checked.message);

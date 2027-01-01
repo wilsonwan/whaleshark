@@ -138,6 +138,7 @@ export const worktreeSetupFeature = "worktree-setup";
 export const worktreeSetupWaitFeature = "worktree-setup-wait";
 export const agentLaunchFeature = "agent-launch";
 export const agentUpdatesFeature = "agent-updates";
+export const agentUpdateChecksFeature = "agent-update-checks";
 export const acpDetailsFeature = "acp-details";
 export const acpDownloadsFeature = "acp-downloads";
 export const acpOffersFeature = "acp-offers";
@@ -430,6 +431,7 @@ export const supportedFeatures: readonly string[] = [
   agentLaunchFeature,
   agentUpdatesFeature,
   acpOffersFeature,
+  agentUpdateChecksFeature,
   customAcpFeature,
   acpDownloadsFeature,
   acpDetailsFeature,
@@ -926,6 +928,7 @@ export const serverFeatures: readonly string[] = [
   computerProcessesFeature,
   agentLaunchFeature,
   agentUpdatesFeature,
+  agentUpdateChecksFeature,
   archiveAfterMergeFeature,
   automaticArchiveFeature,
   resetIdFeature,

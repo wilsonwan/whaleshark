@@ -66,6 +66,7 @@ const privateNames = [
   "agentPreferences",
   "updateByItself",
   "updateAgents",
+  "checkAgentUpdates",
   "quickReplies",
   "usageSources",
   "modelAliases",
@@ -367,6 +368,7 @@ test.each(["default", "widened"])(
             "archiveKeepPullRequests",
             "archiveOnClose",
             "updateAgents",
+            "checkAgentUpdates",
           ].includes(name)
             ? "invalid_input"
             : "not_allowed",

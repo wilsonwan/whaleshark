@@ -227,6 +227,7 @@ describe("compatibility", () => {
       "computer-processes",
       "agent-launch",
       "agent-updates",
+      "agent-update-checks",
       "archive-after-merge",
       "automatic-archive",
       "reset-id",

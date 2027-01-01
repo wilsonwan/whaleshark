@@ -53,11 +53,67 @@ class AgentSetupScreenTest : ShellFixture() {
     private fun secure() = compose.activity.window.attributes.flags and FLAG_SECURE != 0
 
     @Test
+    fun optionalUpdateDoesNotReplaceSignIn() = runTest {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    FakeMachine.session("s1"),
+                    FakeMachine.settings(
+                        "updateAgents" to JsonPrimitive(false),
+                        "checkAgentUpdates" to JsonPrimitive(true),
+                    ),
+                ),
+                agents = setupAgents("signed-out", unattended = true, newer = true),
+            )
+        fake.features += listOf("agent-updates", "agent-update-checks")
+        fake.keepsSettings()
+        fake.setupStart = setupRun(action = INSTALL)
+        openList(fake)
+        openSettings("agents")
+        loaded("check-agent-updates")
+        testScheduler.runCurrent()
+        tag("check-agent-updates").assertIsOn()
+        tap("check-agent-updates")
+        testScheduler.runCurrent()
+        assertEquals(
+            JsonPrimitive(false),
+            fake.params("settings.update").last()["checkAgentUpdates"],
+        )
+        tag("agents-check-updates").assertIsNotEnabled()
+        tap("check-agent-updates")
+        testScheduler.runCurrent()
+        tap("agents-check-updates")
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive(true), fake.params("agents.list").last()["checkUpdates"])
+        tag("agent-list").performScrollToNode(hasTestTag("agent-future7"))
+        tag("agent-future7").assert(hasContentDescription("Update available", substring = true))
+        tap("agent-future7")
+        compose.onNodeWithText("Installed 2.5.1 · Latest 2.6.7").assertExists()
+        tag("setup-signIn-future7").assertExists()
+        tag("setup-install-future7").assertTextEquals("Update")
+        tap("setup-install-future7")
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive("install"), fake.params("agents.setupStart").single()["action"])
+        fake.agents = setupAgents("signed-out", unattended = true, newer = false)
+        fake.setupChange(setupRun(action = INSTALL, state = "succeeded"))
+        testScheduler.runCurrent()
+        compose.onNodeWithText("Installed 2.7.0 · Latest 2.6.7").assertExists()
+        tag("setup-install-future7").assertDoesNotExist()
+        tag("setup-signIn-future7").assertExists()
+        tap("back")
+        tag("agent-list").performScrollToNode(hasText("Last checked", substring = true))
+        compose.onNodeWithText("information unavailable", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun onePressInstallBackAndFreshSignIn() = runTest {
         val fake = open {
             agents = setupAgents("outdated", command = "fixture update")
             setupStart = setupRun(action = INSTALL)
         }
+        tag("check-agent-updates").assertDoesNotExist()
         tag("setup-install-future7")
             .assertTextEquals("Update")
             .assertHeightIsAtLeast(48.dp)

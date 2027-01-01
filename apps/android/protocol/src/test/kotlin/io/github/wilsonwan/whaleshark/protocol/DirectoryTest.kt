@@ -590,6 +590,7 @@ class DirectoryTest {
                         "archiveOnClose":true,
                         "updateByItself":false,
                         "updateAgents":true,
+                        "checkAgentUpdates":false,
                         "usageSources":{"codex":true,"pi":false},
                         "agentDetails":{"codex":{"name":"Night shift","colour":"#7757dc","later":1},
                         "pi":{"removed":true,"colour":"teal"},"grok":{"later":1},"Bad id":{"removed":true}},
@@ -626,6 +627,7 @@ class DirectoryTest {
                 archiveOnClose = true,
                 updateByItself = false,
                 updateAgents = true,
+                checkAgentUpdates = false,
                 onlyHere = setOf(FollowedSetting.BRANCH_PREFIX, FollowedSetting.TITLE_INSTRUCTIONS),
                 usageSources = mapOf("codex" to true, "pi" to false),
                 agentDetails =

@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.sessions
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.connection.Upload
 import io.github.wilsonwan.whaleshark.protocol.ACP_OFFERS
+import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATE_CHECKS
 import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
 import io.github.wilsonwan.whaleshark.protocol.Answer
 import io.github.wilsonwan.whaleshark.protocol.AppOperation
@@ -391,8 +392,12 @@ class SessionActions(
     suspend fun titleApi(connection: Connected) =
         withContext(dispatcher) { client.call(titleApiState(), writeOn = connection) }
 
-    suspend fun agents(connection: Connected? = null) =
-        withContext(dispatcher) { client.call(listAgents(), writeOn = connection) }
+    suspend fun agents(connection: Connected? = null, checkUpdates: Boolean = false) =
+        withContext(dispatcher) {
+            val check =
+                checkUpdates && connection != null && AGENT_UPDATE_CHECKS in connection.features
+            client.call(listAgents(check), writeOn = connection)
+        }
 
     suspend fun queue(connection: Connected, session: String) =
         withContext(dispatcher) { client.call(readQueue(session), writeOn = connection) }

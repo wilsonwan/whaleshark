@@ -558,7 +558,7 @@ export function routed(
       return call(machine, (s) => s.acpOffers(params));
     },
     changeAcp: (machine, change) => call(machine, (s) => s.changeAcp(change)),
-    listAgents: (machine, fresh) => call(machine, (s) => s.listAgents(fresh)),
+    listAgents: (machine, ...args) => call(machine, (s) => s.listAgents(...args)),
     listModels: (machine, ...args) => call(machine, (s) => s.listModels(...args)),
     upload: (machine, ...args) => call(machine, (s) => s.upload(...args)),
     uploadRecording: (machine, ...args) => call(machine, (s) => s.uploadRecording(...args)),
@@ -711,7 +711,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     spendReset: (params) => source.spendReset(machine, params),
     acpOffers: (params) => source.acpOffers(machine, params),
     changeAcp: (change) => source.changeAcp(machine, change),
-    listAgents: (fresh) => source.listAgents(machine, fresh),
+    listAgents: (...args) => source.listAgents(machine, ...args),
     listModels: (...args) => source.listModels(machine, ...args),
     upload: (...args) => source.upload(machine, ...args),
     uploadRecording: (...args) => source.uploadRecording(machine, ...args),

@@ -64,6 +64,7 @@ import type { AgentAdapter } from "./adapter.ts";
 import { programs, type Programs } from "./program.ts";
 import { piEnvironment, piFolder } from "./pi-program.ts";
 import { setupEnvironment } from "./agent-setup/commands.ts";
+import type { ReleaseSource } from "./agent-setup/releases.ts";
 import { AgentSetups } from "./agent-setup/runs.ts";
 import { AgentLaunches } from "./agent-launch.ts";
 import { AgentChecks } from "./agent-checks.ts";
@@ -353,6 +354,7 @@ export interface HandlerOptions {
   sessionClock?: SessionClock;
   idleCloseMs: number;
   checkCacheMs: number;
+  releaseSource?: ReleaseSource;
   environment: EnvironmentReader;
   environmentSystem?: Programs;
   /** Where GitHub's tool comes from. Without it the server uses only a `gh` that is there. */
@@ -553,7 +555,9 @@ function serverHandlers(
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
       if (params.promptSuggestions === false) sessions.withdrawSuggestions();
-      if (params.updateAgents !== undefined) setups.daily.schedule();
+      if (params.checkAgentUpdates !== undefined) setups.releases.schedule();
+      if (params.updateAgents !== undefined || params.checkAgentUpdates !== undefined)
+        setups.daily.schedule();
       if (params.keepAwake !== undefined) awake?.update();
       if (params.keepRecord !== undefined) record.keep(params.keepRecord);
       if (params.usageSources !== undefined) {
@@ -716,7 +720,9 @@ function serverHandlers(
       env: agent === "pi" ? { ...env, PI_CODING_AGENT_DIR: piFolder(lookup) } : env,
     };
   };
+  const autoRefresh = () => settings.values.checkAgentUpdates !== false;
   const checks = new AgentChecks({
+    autoRefresh,
     signInEnvironment,
     adapters: options.adapters,
     modes,
@@ -738,6 +744,7 @@ function serverHandlers(
     log: parts.log,
   });
   const models = new AgentModels({
+    autoRefresh,
     check: (adapter) => checks.get(adapter),
     environment: () => environments.get(),
     variables: readVariables,
@@ -936,6 +943,7 @@ function serverHandlers(
   });
   const sessions: Sessions = new Sessions({
     copilotHome: parts.home,
+    autoRefresh,
     agentLaunched: (session, pid, mark) => servers.launches.agent(session, pid, mark),
     removedAgent: (id) => custom.removedName(id),
     ownAgentName: ownName,
@@ -1273,6 +1281,7 @@ function serverHandlers(
     (chat) => chats.sessionOf(chat),
   );
   const chats = new SideChats({
+    autoRefresh,
     store: new SideChatStore(parts.db),
     epoch: parts.directory.epoch,
     adapters: options.adapters,
@@ -1962,6 +1971,8 @@ function serverHandlers(
     db: parts.db,
     adapters: options.adapters,
     enabled: () => !windows && settings.values.updateAgents === true,
+    checksEnabled: autoRefresh,
+    releaseSource: options.releaseSource,
     removed: wasRemoved,
     signInEnvironment,
     limits,
@@ -2396,14 +2407,20 @@ function serverHandlers(
         ownName,
       );
     },
-    "agents.list": async (_?: unknown, call?: Call) => {
+    "agents.list": async ({ checkUpdates }: ParsedParams<"agents.list"> = {}, call?: Call) => {
+      if (checkUpdates) await setups.releases.refresh(true);
       const { agents, removed } = await agentsByUsualName(
         call?.features?.includes(customAcpFeature) && call.features.includes(acpDownloadsFeature),
       );
       return {
         agents: agents.map((agent) => {
           const name = ownName(agent.id);
-          return name ? { ...agent, name, usualName: agent.name } : agent;
+          const release = setups.releases.result(agent.id, agent);
+          return {
+            ...agent,
+            ...(name && { name, usualName: agent.name }),
+            ...(release && { release }),
+          };
         }),
         removed,
       };

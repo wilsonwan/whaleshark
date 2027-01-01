@@ -225,6 +225,7 @@ export const continueAfterLimit = flag("continueAfterLimit");
 export const snoozeUntilLimit = flag("snoozeUntilLimit");
 export const updateByItself = flag("updateByItself");
 export const updateAgents = flag("updateAgents");
+export const checkAgentUpdates = flag("checkAgentUpdates");
 export const promptSuggestions = flag("promptSuggestions");
 export const keepAwake = flag("keepAwake");
 export const keepRecord = flag("keepRecord");

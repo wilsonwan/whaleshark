@@ -4,6 +4,7 @@ import {
   agentModelSchema,
   agentModelsSchema,
   agentSchema,
+  agentsListParamsSchema,
   agentsListResultSchema,
   agentsModelsResultSchema,
   maxAgents,
@@ -15,6 +16,16 @@ import { encodeMessage } from "./messages.ts";
 const entry = { id: "fake", name: "Fake agent", state: "ready", version: null, message: null };
 
 describe("agents.list", () => {
+  test("a fresh check is opt-in and its result is independent of local health", () => {
+    expect(agentsListParamsSchema.parse({ checkUpdates: true })).toEqual({ checkUpdates: true });
+    expect(agentsListParamsSchema.safeParse({ checkUpdates: false }).success).toBe(false);
+    const release = { latestVersion: null, checkedAt: 1000, newer: false };
+    expect(agentSchema.parse({ ...entry, release })).toEqual({ ...entry, release });
+    expect(
+      agentSchema.safeParse({ ...entry, release: { ...release, checkedAt: -1 } }).success,
+    ).toBe(false);
+  });
+
   test("a state this version does not know is read as unknown", () => {
     expect(agentSchema.parse({ ...entry, state: "rate-limited" }).state).toBe("unknown");
   });

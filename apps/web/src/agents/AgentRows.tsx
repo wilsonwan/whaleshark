@@ -39,6 +39,7 @@ export function AgentRows({
     <div ref={rows} tabIndex={-1} className="flex flex-col outline-none">
       {useUpdateAll(setups, shown)}
       {shown.map((agent) => {
+        const ready = isReady(agent);
         const words = installWords(setups, agent, agents);
         const { install, signIn } = offers(agent);
         const hasButton = setups.status !== "unsupported" && !!(install || signIn);
@@ -53,14 +54,14 @@ export function AgentRows({
             <span className="min-w-24 flex-1 text-ui wrap-anywhere">{agent.name}</span>
             {words ? (
               <InstallState words={words} />
-            ) : isReady(agent) ? (
+            ) : ready ? (
               <span className="text-small text-muted">{states.ready}</span>
             ) : agent.state === "unknown" || !hasButton ? (
               <span className="min-w-0 text-small text-muted wrap-anywhere">
                 {agent.message ?? stateWords(agent)}
               </span>
             ) : null}
-            {!isReady(agent) && (
+            {!ready && (
               <SetupActions
                 agent={agent}
                 agents={agents}
@@ -69,7 +70,13 @@ export function AgentRows({
                 look="single"
               />
             )}
-            <InstallNote agent={agent} setups={setups} look="single" className="basis-full pl-9" />
+            <InstallNote
+              agent={agent}
+              setups={setups}
+              look="single"
+              hasActions={!ready}
+              className="basis-full pl-9"
+            />
           </div>
         );
       })}

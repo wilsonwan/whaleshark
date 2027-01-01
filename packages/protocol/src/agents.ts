@@ -127,6 +127,13 @@ export const agentSchema = z.object({
    */
   signInUnknown: z.literal(true).optional(),
   version: agentText.nullable(),
+  release: z
+    .object({
+      latestVersion: agentText.nullable(),
+      checkedAt: z.int().nonnegative(),
+      newer: z.boolean(),
+    })
+    .optional(),
   /**
    * For any state but `ready`, what is wrong and what the user can do. With `ready`, what the user
    * should know of its sign-in, or `null`.
@@ -145,7 +152,7 @@ export const agentSchema = z.object({
 
 export type Agent = z.output<typeof agentSchema>;
 
-export const agentsListParamsSchema = z.object({});
+export const agentsListParamsSchema = z.object({ checkUpdates: z.literal(true).optional() });
 
 export const agentsListResultSchema = z.object({
   /** One entry per agent the server offers, in the server's order. */

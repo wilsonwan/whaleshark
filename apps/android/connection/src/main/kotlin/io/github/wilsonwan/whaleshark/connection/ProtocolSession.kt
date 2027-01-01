@@ -7,6 +7,7 @@ import io.github.wilsonwan.whaleshark.protocol.AGENT_DESKTOPS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_FIELDS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_LAUNCH
 import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
+import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATE_CHECKS
 import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
 import io.github.wilsonwan.whaleshark.protocol.ARCHIVE_AFTER_MERGE
 import io.github.wilsonwan.whaleshark.protocol.AUTOMATIC_ARCHIVE
@@ -316,6 +317,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         REPLACE_VARIABLE,
         AGENT_UPDATES,
         "acp-offers",
+        AGENT_UPDATE_CHECKS,
         CUSTOM_ACP,
         ACP_DOWNLOADS,
         "acp-details",

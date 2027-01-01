@@ -113,6 +113,7 @@ export type SettingsValues = {
   allowPortForwardStreams?: boolean;
   discoverSessionPorts?: boolean;
   updateAgents?: boolean;
+  checkAgentUpdates?: boolean;
   agentSettingsAccess?: z.output<typeof agentSettingsAccessSchema>;
   agentAnswerScope?: z.output<typeof agentAnswerScopeSchema>;
   agentPreferences?: AgentPreferences;
@@ -207,6 +208,7 @@ export const settingsUpdateParamsSchema = z
     allowPortForwardStreams: z.boolean().optional(),
     discoverSessionPorts: z.boolean().optional(),
     updateAgents: z.boolean().optional(),
+    checkAgentUpdates: z.boolean().optional(),
     agentSettingsAccess: agentSettingsAccessSchema.optional(),
     agentAnswerScope: agentAnswerScopeSchema.optional(),
     /** Replaces the preferences of every agent. */
@@ -267,6 +269,7 @@ export const settingsUpdateParamsSchema = z
       params.allowPortForwardStreams !== undefined ||
       params.discoverSessionPorts !== undefined ||
       params.updateAgents !== undefined ||
+      params.checkAgentUpdates !== undefined ||
       params.agentSettingsAccess !== undefined ||
       params.agentAnswerScope !== undefined ||
       params.agentPreferences !== undefined ||

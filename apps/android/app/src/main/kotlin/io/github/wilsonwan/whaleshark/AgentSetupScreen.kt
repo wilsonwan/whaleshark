@@ -38,7 +38,7 @@ internal fun SetupFailure(setups: AgentSetups) {
 }
 
 private val Agent.installLabel
-    get() = if (state == AgentState.OUTDATED) "Update" else "Install"
+    get() = if (updating) "Update" else "Install"
 private val SetupAction.progress
     get() = if (this == INSTALL) "Installing…" else "Signing in…"
 

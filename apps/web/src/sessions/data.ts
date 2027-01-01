@@ -110,6 +110,7 @@ export interface MachineSettings {
   worktreeSweep?: boolean;
   updateByItself?: boolean;
   updateAgents?: boolean;
+  checkAgentUpdates?: boolean;
   priceOverrides?: PriceRow[];
   modelAliases?: ModelAlias[];
   continueAfterLimit?: boolean;
@@ -188,6 +189,7 @@ export type SettingsChange = {
   | { worktreeSweep: boolean }
   | { updateByItself: boolean }
   | { updateAgents: boolean }
+  | { checkAgentUpdates: boolean }
   | { newSessionAgent: NewSessionAgent | null }
   | { titleWriter: TitleWriter | null }
   | { gitTextWriter: ShortTextWriter | null }
@@ -428,6 +430,7 @@ export interface ForgeSignInSource {
 }
 
 export interface Agent {
+  release?: ProtocolAgent["release"];
   acp?: ProtocolAgent["acp"];
   canWriteTitles?: boolean;
   tools?: boolean;
@@ -1053,7 +1056,9 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     ...args: [...T, params: Params<"agents.acpOffers">]
   ) => Promise<Outcome<Result<"agents.acpOffers">>>;
   changeAcp: (...args: [...T, AcpChange]) => Promise<Outcome<AcpResult>>;
-  listAgents: (...args: [...T, fresh?: boolean]) => Promise<Outcome<readonly Agent[]>>;
+  listAgents: (
+    ...args: [...T, fresh?: boolean, checkUpdates?: boolean]
+  ) => Promise<Outcome<readonly Agent[]>>;
   startComparison: (request: ComparisonRequest) => Promise<Outcome<ComparisonResult>>;
   startSession: (request: StartRequest) => Promise<StartOutcome>;
 }

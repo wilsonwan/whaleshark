@@ -146,6 +146,7 @@ describe("the defaults", () => {
       keepRecord: true,
       updateByItself: true,
       updateAgents: false,
+      checkAgentUpdates: true,
     });
     expect(defaultSettings).toEqual(settings.values);
     expect(directory.get("settings", settingsEntityId)?.data).toEqual({
@@ -233,6 +234,7 @@ describe("an update", () => {
       keepRecord: true,
       updateByItself: true,
       updateAgents: false,
+      checkAgentUpdates: true,
     });
     expect(stored(db)).toEqual([
       { name: "defaultPermissionMode", value: '"accept-edits"' },
@@ -288,6 +290,7 @@ describe("an update", () => {
           keepRecord: true,
           updateByItself: true,
           updateAgents: false,
+          checkAgentUpdates: true,
         },
       },
     ]);
@@ -344,6 +347,7 @@ describe("an update", () => {
       keepRecord: true,
       updateByItself: true,
       updateAgents: false,
+      checkAgentUpdates: true,
     });
     expect(logs).toEqual(["Set the setting defaultProjectTrust to untrusted"]);
     settings.update("person", { defaultProjectTrust: "ask" });
@@ -419,6 +423,7 @@ describe("an update", () => {
       keepRecord: true,
       updateByItself: true,
       updateAgents: false,
+      checkAgentUpdates: true,
     });
     expect(next.logs).toEqual([]);
   });

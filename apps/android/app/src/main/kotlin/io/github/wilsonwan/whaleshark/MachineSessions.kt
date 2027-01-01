@@ -577,9 +577,10 @@ internal class AgentList(private val machine: MachineSessions, private val clock
             refresh(connection)
         } else if (
             snapshot !== previous &&
-                previous.settings()?.agentDetails.let {
-                    it != null && it != snapshot.settings()?.agentDetails
-                }
+                (previous.settings()?.checkAgentUpdates != snapshot.settings()?.checkAgentUpdates ||
+                    previous.settings()?.agentDetails.let {
+                        it != null && it != snapshot.settings()?.agentDetails
+                    })
         ) {
             update(connection)
         } else if (
@@ -614,7 +615,7 @@ internal class AgentList(private val machine: MachineSessions, private val clock
             if (before is SessionResult.Success) {
                 if (
                     read !is SessionResult.Success ||
-                        read.value == before.value && read.value.removed == removed
+                        visible(read.value) == before.value && read.value.removed == removed
                 )
                     return@launch
                 machine.setups.invalidateReview()
@@ -623,23 +624,65 @@ internal class AgentList(private val machine: MachineSessions, private val clock
         }
     }
 
+    var checking by mutableStateOf<Connected?>(null)
+        private set
+
+    var unavailable by mutableStateOf<Connected?>(null)
+        private set
+
+    fun checkUpdates(connection: Connected) {
+        if (connection !== machine.connection || checking === connection) return
+        if (
+            AGENT_UPDATE_CHECKS !in connection.features ||
+                machine.serverSettings.current?.checkAgentUpdates == false
+        ) {
+            refresh(connection, fresh = true)
+            return
+        }
+        checking = connection
+        val before = revision
+        machine.scope.launch {
+            val read = machine.actions.agents(connection, checkUpdates = true)
+            if (checking === connection) checking = null
+            if (machine.connection !== connection) return@launch
+            unavailable = connection.takeIf { read is SessionResult.Failure }
+            if (read !is SessionResult.Success) return@launch
+            if (before != revision) {
+                update(connection)
+                return@launch
+            }
+            machine.setups.invalidateReview()
+            take(read)
+        }
+    }
+
+    private fun visible(agents: ListedAgents): List<Agent> {
+        if (
+            AGENT_UPDATE_CHECKS in source?.features.orEmpty() &&
+                machine.serverSettings.current?.checkAgentUpdates != false
+        )
+            return agents
+        return agents.map { if (it.release == null) it else it.copy(release = null) }
+    }
+
     private fun take(read: SessionResult<ListedAgents>) {
         if (read is SessionResult.Success) {
             removed = read.value.removed
-            cached = read.value
+            val rows = visible(read.value)
+            cached = rows
             val large = machine.lastAttachmentLimits == largeAttachments
             machine.drafts.copies?.let { copies ->
                 machine.scope.launch(machine.worker) {
                     try {
-                        copies.remember(machine.machineId, read.value, large)
+                        copies.remember(machine.machineId, rows, large)
                     } catch (_: java.io.IOException) {
                         return@launch
                     }
                 }
             }
-            machine.newSession.updateAgents(read.value)
-        }
-        result = read
+            machine.newSession.updateAgents(rows)
+            result = SessionResult.Success(rows)
+        } else result = read
         machine.setups.agentsRead()
         machine.models.observe()
     }

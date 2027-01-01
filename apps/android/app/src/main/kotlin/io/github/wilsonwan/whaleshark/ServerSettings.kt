@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.protocol.AGENT_BROWSER_ACCESS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
+import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATE_CHECKS
 import io.github.wilsonwan.whaleshark.protocol.AUTOMATIC_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
@@ -49,7 +50,10 @@ internal class ServerSettings(private val machine: MachineSessions) {
 
     var pendingUpdates by mutableStateOf<Boolean?>(null)
 
+    var pendingChecks by mutableStateOf<Boolean?>(null)
+
     fun applyPendingUpdates() {
+        applyPendingChecks()
         val wanted = pendingUpdates ?: return
         val connection = machine.connection ?: return
         if (AGENT_UPDATES !in connection.features) {
@@ -77,6 +81,19 @@ internal class ServerSettings(private val machine: MachineSessions) {
                 checkingShells = false
             }
         }
+    }
+
+    private fun applyPendingChecks() {
+        val wanted = pendingChecks ?: return
+        val connection = machine.connection ?: return
+        if (AGENT_UPDATE_CHECKS !in connection.features) {
+            pendingChecks = null
+            lastFailure = SaveFailure("Update checks were left out. Update the server.", false)
+            return
+        }
+        val now = current?.checkAgentUpdates ?: return
+        pendingChecks = null
+        if (now != wanted) save(SettingsChange(checkAgentUpdates = wanted))
     }
 
     fun save(change: SettingsChange, saved: () -> Unit = {}) {
@@ -111,6 +128,10 @@ internal class ServerSettings(private val machine: MachineSessions) {
         }
         if (change.agentBrowserAccess != null && AGENT_BROWSER_ACCESS !in connection.features) {
             lastFailure = SaveFailure("Update the server to change Agent browser access.", false)
+            return
+        }
+        if (change.checkAgentUpdates != null && AGENT_UPDATE_CHECKS !in connection.features) {
+            lastFailure = SaveFailure("Update the server to check for agent updates.", false)
             return
         }
         if (

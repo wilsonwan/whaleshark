@@ -79,6 +79,7 @@ export interface HandlerSetupOptions {
   guestsOutside?: HandlerOptions["guestsOutside"];
   environment?: HandlerOptions["environment"];
   environmentSystem?: HandlerOptions["environmentSystem"];
+  releaseSource?: HandlerOptions["releaseSource"];
   gitHubTool?: HandlerOptions["gitHubTool"];
   presenceFiles?: HandlerOptions["presenceFiles"];
   devices?: HandlerOptions["devices"];
@@ -153,6 +154,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       adapters: options.adapters ?? [],
       environment: options.environment ?? serverEnvironmentReader,
       environmentSystem: options.environmentSystem,
+      releaseSource: options.releaseSource ?? (async () => Response.error()),
       gitHubTool: options.gitHubTool,
       dictation: fakeDictation,
       search: testSearch,

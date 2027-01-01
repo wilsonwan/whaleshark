@@ -1711,6 +1711,7 @@ describe("the agents of several computers", () => {
     custom = false,
     remoteFeatures = [] as string[],
     updates = false,
+    checks = false,
     both = false,
     own = false,
     different = false,
@@ -1728,6 +1729,7 @@ describe("the agents of several computers", () => {
               "quick-replies",
               "changed-quick-replies",
               ...(launch ? ["agent-launch"] : []),
+              ...(checks ? ["agent-update-checks"] : []),
             ]
           : limits
             ? ["custom-limits"]
@@ -1742,7 +1744,11 @@ describe("the agents of several computers", () => {
       : connectedState(
           1,
           "1",
-          updates || both ? ["agent-updates"] : custom ? ["custom-acp"] : remoteFeatures,
+          updates || both
+            ? ["agent-updates", ...(checks ? ["agent-update-checks"] : [])]
+            : custom
+              ? ["custom-acp"]
+              : remoteFeatures,
           forgeId,
         );
     const remote = sshSummary(forgeId, long, undefined, { state });
@@ -2186,6 +2192,48 @@ describe("the agents of several computers", () => {
       expect(fake.waiting()).toContain("agents.list");
     }
   });
+
+  test.each([true, false])(
+    "with one computer away, Check again inspects local commands before listing (updates %s)",
+    async (enabled) => {
+      const { user, a, b, listed } = await start({
+        both: true,
+        away: true,
+        checks: true,
+        everySettings: { checkAgentUpdates: enabled },
+      });
+      await listed([
+        { ...capable, acp: { auth: [] } },
+        { ...target, id: "built-in" },
+      ]);
+      while (a.waiting().includes("agents.models"))
+        await act(async () => a.replyTo("agents.models", result({ models: [] })));
+      await user.click(button("Check again"));
+      expect(a.requests.filter((r) => r.method === "agents.models").map((r) => r.params)).toEqual([
+        { agent: "future", refresh: "now" },
+      ]);
+      expect(a.waiting()).not.toContain("agents.list");
+      await act(async () => a.replyTo("agents.models", result({ models: [] })));
+      expect(a.waiting()).toContain("agents.list");
+      expect(a.requests.filter((r) => r.method === "agents.list").at(-1)?.params).toEqual(
+        enabled ? { checkUpdates: true } : {},
+      );
+      expect(b.waiting()).not.toContain("agents.models");
+    },
+  );
+
+  test("local health checks stay available with one computer away and release checks off", async () => {
+    const { user, a, listed } = await start({
+      both: true,
+      away: true,
+      checks: true,
+      everySettings: { checkAgentUpdates: false },
+    });
+    await listed([target]);
+    await user.click(button("Check again"));
+    expect(a.requests.find((r) => r.method === "agents.list")?.params).toEqual({});
+  });
+
   test("checking a custom command can discover its first models", async () => {
     const { user, a, listed } = await start({ both: true });
     await listed([{ ...target, acp: { auth: [] } }], true);
@@ -2216,6 +2264,35 @@ describe("the agents of several computers", () => {
       within(screen.getByRole("region", { name: "desk" })).getByRole("alert").textContent,
     ).toContain("Inspection failed.");
   });
+  test("mixed update checks apply to both computers without changing automatic updates", async () => {
+    const { listed, a, b, user } = await start({
+      both: true,
+      checks: true,
+      remoteSettings: { checkAgentUpdates: false },
+    });
+    await listed([target]);
+    const toggle = screen.getByRole("checkbox", { name: /Check for agent updates/ });
+    expect(toggle.getAttribute("aria-checked")).toBe("mixed");
+    await user.click(toggle);
+    for (const fake of [a, b]) {
+      expect(fake.requests.find((r) => r.method === "settings.update")?.params).toEqual({
+        checkAgentUpdates: true,
+      });
+      await act(async () => fake.replyTo("settings.update", result({})));
+    }
+  });
+
+  test("an older server retains automatic updates and receives ordinary lists", async () => {
+    const { listed, a, b, user } = await start({ both: true });
+    await listed([target]);
+    expect(screen.queryByText("Check for agent updates")).toBeNull();
+    await user.click(button("Check again"));
+    for (const fake of [a, b]) {
+      await waitFor(() => expect(fake.waiting()).toContain("agents.list"));
+      expect(fake.requests.find((r) => r.method === "agents.list")?.params).toEqual({});
+    }
+  });
+
   test("checking desk refreshes its models and agents together", async () => {
     const { user, a, b, listed } = await start({ both: true });
     await listed([capable], true);
@@ -2894,7 +2971,13 @@ test("Update all leaves a busy agent's reason on its row and continues with the 
   const old = { ...target, state: "outdated" as const, setup: sampleSetup };
   const source = sample([
     old,
-    { ...old, id: "second", name: "Second" },
+    {
+      ...old,
+      id: "second",
+      name: "Second",
+      state: "ready",
+      release: { latestVersion: "2.0.0", checkedAt: 10, newer: true },
+    },
     { ...old, id: "manual", setup: undefined },
     { ...target, id: "third" },
   ]);
@@ -3415,4 +3498,68 @@ test("an added agent warns before starting its private terminal and accepts a ke
     run: run.id,
     key: "down",
   });
+});
+
+test("an agent ahead of the last check shows both versions without a warning or update", async () => {
+  const source = sample([
+    {
+      ...target,
+      version: "2.11.0",
+      setup: sampleSetup,
+      release: { latestVersion: "2.10.0", checkedAt: 1000, newer: false },
+    },
+  ]);
+  const { user } = renderApp({ source });
+  act(() => openSettings("agents"));
+  await screen.findByText(/Last checked/);
+  expect(screen.queryByText(/Update information unavailable/)).toBeNull();
+  expect(screen.queryByRole("img", { name: "Update available" })).toBeNull();
+  await user.click(button("Future"));
+  await screen.findByText(/Installed 2.11.0 · Latest 2.10.0/);
+  expect(screen.queryByRole("button", { name: "Update Future" })).toBeNull();
+  expect(button("Sign in to Future")).toBeTruthy();
+});
+
+test("a signed-out agent offers a newer version alongside sign-in and keeps its row during checks", async () => {
+  const source = sample([
+    {
+      ...target,
+      version: "2.5.1",
+      setup: sampleSetup,
+      release: { latestVersion: "2.6.7", checkedAt: 1000, newer: true },
+    },
+  ]);
+  const save = vi.spyOn(source, "updateSettings");
+  const list = vi.spyOn(source, "listAgents");
+  const start = vi.spyOn(source, "setupStart");
+  const { user } = renderApp({ source });
+  act(() => openSettings("agents"));
+  const toggle = await screen.findByRole("switch", { name: "Check for agent updates" });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("img", { name: "Update available" })).toBeTruthy();
+  expect(screen.getByText(/Last checked/)).toBeTruthy();
+  const held = deferred<Outcome<readonly Agent[]>>();
+  list.mockReturnValueOnce(held.promise);
+  await user.click(button("Check again"));
+  expect(list).toHaveBeenCalledWith(true, true);
+  expect(screen.getByText("Checking for updates…")).toBeTruthy();
+  expect(button("Future")).toBeTruthy();
+  await act(async () => held.resolve(failed("Offline")));
+  expect(screen.getByText(/Update information unavailable/)).toBeTruthy();
+  await user.click(toggle);
+  expect(save).toHaveBeenCalledWith({ checkAgentUpdates: false });
+  await screen.findByText("Update checks are off.");
+  expect(button("Check again").disabled).toBe(true);
+  expect(screen.queryByRole("button", { name: "Update Future" })).toBeNull();
+  await user.click(toggle);
+  await screen.findByRole("button", { name: "Update Future" });
+  await user.click(button("Future"));
+  await screen.findByText(/Installed 2.5.1 · Latest 2.6.7/);
+  expect(button("Sign in to Future")).toBeTruthy();
+  await user.click(button("Update Future"));
+  expect(start.mock.calls[0]?.[0]).toEqual({ agent: "future", action: "install" });
+  expect(screen.getByText("Updating…")).toBeTruthy();
+  await act(async () => vi.advanceTimersByTimeAsync(1600));
+  expect(screen.queryByText("Update available")).toBeNull();
+  expect(screen.getByText(/Installed 2.6.7/)).toBeTruthy();
 });

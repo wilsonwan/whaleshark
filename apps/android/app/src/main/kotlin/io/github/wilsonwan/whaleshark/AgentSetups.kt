@@ -9,11 +9,17 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.*
 import kotlinx.coroutines.*
 
+internal val Agent.optionalUpdate
+    get() = release?.newer == true && (state == AgentState.READY || state == AgentState.SIGNED_OUT)
+
+internal val Agent.updating
+    get() = state == AgentState.OUTDATED || optionalUpdate
+
 internal fun Agent.offers(action: SetupAction): Boolean =
     when (action) {
         INSTALL ->
             setup?.install != null &&
-                state in listOf(AgentState.MISSING, AgentState.OUTDATED, AgentState.UNKNOWN)
+                (updating || state == AgentState.MISSING || state == AgentState.UNKNOWN)
         SIGN_IN ->
             setup?.signIn != null && state != AgentState.MISSING && state != AgentState.OUTDATED
     }
@@ -407,7 +413,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
                 active.values
                     .find { it.action == INSTALL && !it.waiting }
                     ?.let { "Waiting for ${machine.agents.name(it.agent).marked()}" } ?: "Waiting…"
-            agent.state == AgentState.OUTDATED -> "Updating…"
+            agent.updating -> "Updating…"
             else -> "Installing…"
         }
     }
@@ -442,7 +448,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
     fun sending(id: String) = id in sending
 
     fun updates(agents: List<Agent>) = agents.filter {
-        it.state == AgentState.OUTDATED &&
+        it.updating &&
             it.unattended &&
             it.setup?.install?.command != null &&
             blocked(it.id, INSTALL) == null
