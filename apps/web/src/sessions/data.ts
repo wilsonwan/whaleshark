@@ -600,6 +600,11 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<void>>;
   moveToWorktree: (session: string, branch?: string) => Promise<Outcome<MoveResult>>;
   worktreeDetails: (session: string) => Promise<Outcome<WorktreeDetails>>;
+  cleanupSetup: (session: string) => Promise<Outcome<Result<"sessions.worktreeSetup">>>;
+  setupAfterCleanup: (session: string, cacheCleanup: string) => SetupResult;
+  cleanCaches: (
+    ...args: [...T, selection: Params<"worktrees.cleanCaches">]
+  ) => Promise<Outcome<Result<"worktrees.cleanCaches">>>;
   worktreeSetup: (session: string) => SetupResult;
   retryWorktreeSetup: (session: string, attempt: string) => SetupResult;
   cancelWorktreeSetup: (session: string, attempt: string) => SetupResult;

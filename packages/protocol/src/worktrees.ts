@@ -6,7 +6,7 @@ import { terminalIdSchema } from "./terminals.ts";
 import { entityIdSchema, worktreeBranchSchema, worktreeStateSchema } from "./directory.ts";
 import { gitCommitIdSchema, gitOperations } from "./git.ts";
 import { boundedText, safeCount } from "./messages.ts";
-import { localPathSchema, maxPathLength, realPathSchema } from "./paths.ts";
+import { gitPathSchema, localPathSchema, maxPathLength, realPathSchema } from "./paths.ts";
 
 export const maxBaseNameBytes = 255;
 export const maxLocalBases = 200;
@@ -291,6 +291,9 @@ export const worktreeSetupStopped =
   "Setup was stopped. A service the command deliberately moved to the background may still be running.";
 
 export const worktreeSetupSchema = z.object({
+  cacheCleanup: entityIdSchema.optional(),
+  /** With `cacheCleanup`: Retry on the first setup started this attempt, so it is shown there. */
+  fromStart: z.boolean().optional(),
   attempt: entityIdSchema,
   command: folderCommandSchema,
   waitForSetup: z.boolean().optional(),
@@ -319,6 +322,7 @@ export const worktreeSetupActionSchema = sessionsWorktreeParamsSchema.extend({
   attempt: entityIdSchema,
 });
 export const sessionsWorktreeSetupResultSchema = z.object({
+  pendingCleanup: entityIdSchema.optional(),
   setup: worktreeSetupSchema.nullable(),
 });
 
@@ -366,31 +370,44 @@ const proposed = z
   ])
   .refine((item) => item.branchKept === (item.unpushed !== undefined));
 
+export const setupAfterCleanupSchema = sessionsWorktreeParamsSchema.extend({
+  cacheCleanup: entityIdSchema,
+});
+
+const cachePaths = z
+  .array(gitPathSchema.refine((path) => !/[\\:\p{Cc}]/u.test(path)))
+  .min(1)
+  .max(100);
+const cacheSize = z.object({ paths: cachePaths, bytes: safeCount() });
+
 export const worktreesCleanupPlanResultSchema = z
   .object({
     plan: entityIdSchema,
     proposed: z.array(proposed).max(100),
     skipped: z
       .array(
-        z.object({
-          session: entityIdSchema,
-          branch: worktreeBranchSchema,
-          reason: z.enum([
-            "working",
-            "starting",
-            "recent",
-            "terminal",
-            "changes",
-            "operation",
-            "locked",
-            "submodules",
-            "not_on_branch",
-            "nested_repository",
-            "check_failed",
-            "not_checked",
-          ]),
-          message: boundedText(200),
-        }),
+        z
+          .object({
+            session: entityIdSchema,
+            branch: worktreeBranchSchema,
+            reason: z.enum([
+              "working",
+              "starting",
+              "recent",
+              "terminal",
+              "changes",
+              "operation",
+              "locked",
+              "submodules",
+              "not_on_branch",
+              "nested_repository",
+              "check_failed",
+              "not_checked",
+            ]),
+            message: boundedText(200),
+            caches: cacheSize.optional(),
+          })
+          .refine((row) => !row.caches || row.reason === "changes"),
       )
       .max(500),
     skippedCount: safeCount(),
@@ -427,6 +444,29 @@ export const worktreesCleanUpResultSchema = z.object({
           code: boundedText(64),
           message: boundedText(500),
         }),
+      ]),
+    )
+    .min(1)
+    .max(100),
+});
+
+export const worktreesCleanCachesParamsSchema = z.strictObject({
+  plan: entityIdSchema,
+  sessions: z.array(entityIdSchema).min(1).max(100).refine(distinct),
+});
+
+export const worktreesCleanCachesResultSchema = z.object({
+  results: z
+    .array(
+      z.discriminatedUnion("outcome", [
+        cleanupResult.extend({
+          outcome: z.literal("cleaned"),
+          ...cacheSize.shape,
+          message: boundedText(500).optional(),
+        }),
+        cleanupResult.extend({ outcome: z.literal("changed") }),
+        cleanupResult.extend({ outcome: z.literal("not_started") }),
+        cleanupResult.extend({ outcome: z.literal("refused"), message: boundedText(500) }),
       ]),
     )
     .min(1)

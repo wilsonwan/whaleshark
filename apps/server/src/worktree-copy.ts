@@ -79,7 +79,7 @@ function codeOf(error: unknown): string | undefined {
   return isSystemError(error) ? error.code : undefined;
 }
 
-function patternMatcher(pattern: string): (name: Buffer) => boolean {
+export function patternMatcher(pattern: string): (name: Buffer) => boolean {
   const wanted = Array.from(pattern);
   return (bytes) => {
     const decoded = decode(bytes);

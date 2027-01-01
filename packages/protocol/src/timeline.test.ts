@@ -25,6 +25,17 @@ test("every example of an item parses to itself", () => {
   for (const item of itemExamples) expect(read(item)).toEqual(item);
 });
 
+test("a cleanup notice carries the ID that lets a session request setup", () => {
+  const notice = {
+    ...envelope,
+    kind: "notice",
+    text: "Cleaned packages",
+    cacheCleanup: "cleanup-1",
+  };
+  expect(read(notice)).toEqual(notice);
+  expect(itemContentSchema.safeParse({ ...notice, cacheCleanup: "" }).success).toBe(false);
+});
+
 test("a browser notice carries only a bounded tab identifier alongside its words", () => {
   const notice = {
     ...envelope,

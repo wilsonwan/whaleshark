@@ -125,6 +125,7 @@ export const worktreeRestoreFeature = "worktree-restore";
 export const worktreeArchiveCommandFeature = "worktree-archive-command";
 export const copilotOptionsFeature = "copilot-options";
 export const gitAutoPullFeature = "git-auto-pull";
+export const worktreeCacheCleanupFeature = "worktree-cache-cleanup";
 export const worktreeSetupFeature = "worktree-setup";
 export const worktreeSetupWaitFeature = "worktree-setup-wait";
 export const agentUpdatesFeature = "agent-updates";
@@ -350,6 +351,7 @@ export const supportedFeatures: readonly string[] = [
   commandPagesFeature,
   worktreeRestoreFeature,
   copilotOptionsFeature,
+  worktreeCacheCleanupFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
   worktreeArchiveCommandFeature,
@@ -577,6 +579,7 @@ export const androidAppName = "whaleshark-android";
  * `command-pages`: a saved command has the address of its page in `page`.
  * `worktree-restore`: a person can send to restore a missing or cleaned worktree.
  * `worktree-archive-command`: run one approved command when the last worktree session is archived.
+ * `worktree-cache-cleanup`: review ignored caches and run approved setup after cleanup.
  * `worktree-setup-wait`: the first agent turn can wait for approved setup to succeed.
  * `worktree-setup`: a folder can run one approved command in a new worktree and track its attempts.
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
@@ -819,6 +822,7 @@ export const serverFeatures: readonly string[] = [
   commandPagesFeature,
   worktreeRestoreFeature,
   copilotOptionsFeature,
+  worktreeCacheCleanupFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
   worktreeArchiveCommandFeature,

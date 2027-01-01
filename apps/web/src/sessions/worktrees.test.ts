@@ -336,6 +336,39 @@ test("a move sends only the opaque id and optional branch, keeps transport failu
   expect(await wrong).toMatchObject({ ok: false, failure: { code: "invalid" } });
 });
 
+test("cache cleanup sends only the review and session IDs, and reinstall needs both features", async () => {
+  const selection = { plan: "review", sessions: ["s"] };
+  const { source, fake } = await liveSource({
+    state: connectedState(1, "1", ["worktree-cache-cleanup", "worktree-setup"]),
+  });
+  const clean = source.cleanCaches(selection);
+  expect(fake.requests[0]).toMatchObject({ method: "worktrees.cleanCaches", params: selection });
+  fake.reply(result({ results: [{ session: "s", outcome: "changed" }] }));
+  expect(await clean).toMatchObject({ ok: true, value: { results: [{ outcome: "changed" }] } });
+  const read = source.cleanupSetup("s");
+  expect(fake.requests[0]).toMatchObject({
+    method: "sessions.worktreeSetup",
+    params: { session: "s" },
+  });
+  fake.reply(result({ setup: null, pendingCleanup: "id" }));
+  expect(await read).toMatchObject({ ok: true, value: { pendingCleanup: "id" } });
+  const run = source.setupAfterCleanup("s", "id");
+  expect(fake.requests[0]).toMatchObject({
+    method: "sessions.setupAfterCleanup",
+    params: { session: "s", cacheCleanup: "id" },
+  });
+  fake.reply({ outcome: "error", code: "conflict", message: "Already used." });
+  expect(await run).toMatchObject({ ok: false, failure: { code: "conflict" } });
+  for (const feature of ["worktree-setup", "worktree-cache-cleanup"]) {
+    const older = await liveSource({ state: connectedState(1, "1", [feature]) });
+    expect((await older.source.setupAfterCleanup("s", "id")).ok).toBe(false);
+    expect((await older.source.cleanupSetup("s")).ok).toBe(false);
+    if (feature === "worktree-setup")
+      expect((await older.source.cleanCaches(selection)).ok).toBe(false);
+    expect(older.fake.waiting()).toEqual([]);
+  }
+});
+
 test("setup is negotiated per connection and terminal reads carry the owning session", async () => {
   const { source, fake } = await liveSource({
     state: connectedState(1, "1", ["worktree-setup", "terminal-read"]),

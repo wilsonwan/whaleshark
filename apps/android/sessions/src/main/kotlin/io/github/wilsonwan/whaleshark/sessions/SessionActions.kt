@@ -114,6 +114,7 @@ import io.github.wilsonwan.whaleshark.protocol.setProjectApart
 import io.github.wilsonwan.whaleshark.protocol.setProjectSecret
 import io.github.wilsonwan.whaleshark.protocol.setProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.setTitleKey
+import io.github.wilsonwan.whaleshark.protocol.setupAfterCleanup as setupAfterCleanupCall
 import io.github.wilsonwan.whaleshark.protocol.snoozeSession
 import io.github.wilsonwan.whaleshark.protocol.spendReset as resetCall
 import io.github.wilsonwan.whaleshark.protocol.startSession
@@ -640,6 +641,11 @@ class SessionActions(
     suspend fun cancelWorktreeSetup(connection: Connected, session: String, attempt: String) =
         withContext(dispatcher) {
             client.call(cancelSetupCall(session, attempt), writeOn = connection)
+        }
+
+    suspend fun setupAfterCleanup(connection: Connected, session: String, cleanup: String) =
+        withContext(dispatcher) {
+            client.call(setupAfterCleanupCall(session, cleanup), writeOn = connection)
         }
 
     suspend fun retryWorktreeSetup(connection: Connected, session: String, attempt: String) =

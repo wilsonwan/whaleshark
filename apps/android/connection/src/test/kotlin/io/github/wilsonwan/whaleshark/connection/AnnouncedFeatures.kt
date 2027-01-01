@@ -152,6 +152,7 @@ internal val announcedFeatures =
         "command-pages",
         "worktree-restore",
         "copilot-options",
+        "worktree-cache-cleanup",
         "worktree-setup",
         "worktree-setup-wait",
         "worktree-archive-command",

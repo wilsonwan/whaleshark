@@ -1,4 +1,5 @@
 import {
+  worktreeCacheCleanupFeature,
   worktreeSetupFeature,
   worktreeSetupStopped,
   type WorktreeSetup,
@@ -192,6 +193,63 @@ function Details({ session, line }: { session: string; line: string }) {
   );
 }
 
+export function CleanupNotice({
+  session,
+  cleanup,
+  text,
+  seq,
+}: {
+  session: string;
+  cleanup: string;
+  text: string;
+  seq: number;
+}) {
+  const [expanded, expand] = useState(false);
+  const connection = useConnection();
+  const id = connectionId(connection);
+  const supported =
+    id !== null &&
+    hasFeature(connection, worktreeCacheCleanupFeature) &&
+    hasFeature(connection, worktreeSetupFeature);
+  return (
+    <div
+      role="note"
+      data-seq={seq}
+      aria-label="Cache cleanup"
+      className="min-w-0 rounded-row bg-fill px-3 py-2 text-small"
+    >
+      <button
+        type="button"
+        className="flex w-full items-center gap-1 text-left"
+        aria-expanded={expanded}
+        onClick={() => expand(!expanded)}
+      >
+        <ChevronDown aria-hidden className={cx("size-4 shrink-0", expanded && "rotate-180")} />
+        <span className="truncate">
+          <Revealed text={text.split("\n")[0]!} />
+        </span>
+      </button>
+      {expanded && (
+        <div className="mt-2 flex flex-col gap-2 wrap-anywhere">
+          <p className="whitespace-pre-wrap select-text">
+            <Revealed text={text.slice(text.indexOf("\n") + 1)} controls ignorables />
+          </p>
+          {supported ? (
+            <LiveSetup
+              key={JSON.stringify([session, id, cleanup])}
+              session={session}
+              cleanup={cleanup}
+              ahead={clockAhead(connection)}
+            />
+          ) : (
+            <p>Reinstall packages or rebuild manually in the worktree.</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function WorktreeSetupCard({ session }: { session: string }) {
   const connection = useConnection();
   const id = connectionId(connection);
@@ -205,8 +263,17 @@ export function WorktreeSetupCard({ session }: { session: string }) {
   );
 }
 
-function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
+function LiveSetup({
+  session,
+  ahead,
+  cleanup,
+}: {
+  session: string;
+  ahead: number;
+  cleanup?: string;
+}) {
   const source = useSource();
+  const [pending, setPending] = useState(false);
   const statusId = useId();
   const [setup, setSetup] = useState<WorktreeSetup | null>(null);
   const [busy, setBusy] = useState(false);
@@ -214,6 +281,10 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
   const [readError, setReadError] = useState("");
   const [details, expand] = useState(false);
   const [editing, edit] = useState(false);
+  const follows = useCallback(
+    (next: WorktreeSetup) => next.cacheCleanup === cleanup || (!cleanup && !!next.fromStart),
+    [cleanup],
+  );
   const shown = useRef<string | undefined>(undefined);
   const showAttempt = useCallback((next: WorktreeSetup | null) => {
     shown.current = next?.attempt;
@@ -229,7 +300,10 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
-      const result = await source.worktreeSetup(session);
+      const result = cleanup
+        ? await source.cleanupSetup(session)
+        : await source.worktreeSetup(session);
+
       if (!active) return;
       if (!result.ok) {
         setReadError(result.failure.message);
@@ -237,10 +311,14 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
         return;
       }
       setReadError("");
-      const next = result.value;
+      const snapshot = result.value && "setup" in result.value ? result.value : undefined;
+      const waiting = !!cleanup && snapshot?.pendingCleanup === cleanup;
+      setPending(waiting);
+      const next = result.value && "setup" in result.value ? result.value.setup : result.value;
+      if (waiting) timer = setTimeout(() => void refresh(), retryRefreshMs);
       if (shown.current === next?.attempt) setSetup(next);
       else showAttempt(next);
-      if (!next) return;
+      if (!next || waiting || !follows(next)) return;
       if (preparingWorktree(next)) timer = setTimeout(() => void refresh(), refreshMs);
       else if (retryable(next.state)) timer = setTimeout(() => void refresh(), retryRefreshMs);
     }
@@ -249,9 +327,52 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
       active = false;
       clearTimeout(timer);
     };
-  }, [source, session, busy, tree, row?.workingSince, showAttempt]);
+  }, [source, session, busy, tree, row?.workingSince, showAttempt, cleanup, follows]);
 
-  if (!setup) return null;
+  if (cleanup && pending) {
+    const command = project?.commands?.find((item) => item.setup);
+    async function run() {
+      if (!cleanup || busy) return;
+      setBusy(true);
+      fail("");
+      const reply = await source.setupAfterCleanup(session, cleanup);
+      if (reply.ok) {
+        setPending(false);
+        showAttempt(reply.value);
+      } else fail(reply.failure.message);
+      setBusy(false);
+    }
+    return (
+      <>
+        {tree === "ready" && row?.archivedAt === null && command ? (
+          <Button
+            size="small"
+            disabled={busy || row.state === "working" || row.state === "needs-you"}
+            onClick={() => void run()}
+          >
+            Run setup again
+          </Button>
+        ) : (
+          <p>
+            {row?.archivedAt != null ? "Unarchive this session to run setup. " : ""}Choose a setup
+            command in the folder’s commands or rebuild manually in an available worktree.
+          </p>
+        )}
+        {(error || readError) && (
+          <p role="alert">
+            <Revealed text={error || readError} />
+          </p>
+        )}
+      </>
+    );
+  }
+  if (cleanup && readError && !setup)
+    return (
+      <p role="alert">
+        <Revealed text={readError} />
+      </p>
+    );
+  if (!setup || !follows(setup)) return null;
   const { attempt, state, command, steps, terminal, started, ended, reason, exitCode } = setup;
   const agent = agentState(setup);
   const agentFailed = agent === "failed" || agent === "cancelled";
@@ -279,8 +400,9 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
     const result = running
       ? await source.cancelWorktreeSetup(session, attempt)
       : await source.retryWorktreeSetup(session, attempt);
-    if (result.ok) showAttempt(result.value);
-    else fail(result.failure.message);
+    if (result.ok) {
+      showAttempt(result.value);
+    } else fail(result.failure.message);
     setBusy(false);
   }
 
@@ -316,7 +438,9 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
             ? "The agent is waiting for setup."
             : "The agent has not started. Retry setup to send your first message."}
         </p>
-      ) : (running || canRetry) && (agent === "succeeded" || agent === "skipped") ? (
+      ) : !setup.cacheCleanup &&
+        (running || canRetry) &&
+        (agent === "succeeded" || agent === "skipped") ? (
         <p className="text-muted">The agent has already started.</p>
       ) : null}
       {((preparing && !complete) || waiting || details) && (

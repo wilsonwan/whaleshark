@@ -6,7 +6,7 @@ import { arrivalWords, requestTitle } from "../requests";
 import type { Session } from "../sessions";
 import { EditCards } from "./EditCards";
 import { FailureLine } from "./FailureLine";
-import { WorktreeSetupCard } from "./WorktreeSetupCard";
+import { CleanupNotice, WorktreeSetupCard } from "./WorktreeSetupCard";
 import { rowKey } from "./keep-rows";
 import { RequestButton } from "./RequestButton";
 import { RowMarks } from "./RowMarks";
@@ -137,12 +137,21 @@ export const RowGroupView = memo(function RowGroupView({
         return (
           <Fragment key={rowKey(row)}>
             {row.mark && <RowMarks mark={row.mark} now={look.now} />}
-            <StepView
-              row={row}
-              {...look}
-              target={row.item.seq === target}
-              firstSince={row.item.id === first?.item ? first.since : null}
-            />
+            {row.item.kind === "notice" && row.item.cacheCleanup ? (
+              <CleanupNotice
+                session={session}
+                cleanup={row.item.cacheCleanup}
+                text={row.item.text}
+                seq={row.item.seq}
+              />
+            ) : (
+              <StepView
+                row={row}
+                {...look}
+                target={row.item.seq === target}
+                firstSince={row.item.id === first?.item ? first.since : null}
+              />
+            )}
             {row.item.id === setupAfter && <WorktreeSetupCard session={session} />}
             {row.item.id === written && (
               <Suggestion

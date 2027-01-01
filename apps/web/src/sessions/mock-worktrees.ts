@@ -208,6 +208,9 @@ export function mockWorktrees(
     | "moveToWorktree"
     | "removeWorktree"
     | "worktreeDetails"
+    | "setupAfterCleanup"
+    | "cleanupSetup"
+    | "cleanCaches"
     | "worktreeSetup"
     | "retryWorktreeSetup"
     | "cancelWorktreeSetup"
@@ -285,6 +288,9 @@ export function mockWorktrees(
         submodules: { count: 1, paths: ["vendor/theme"] },
       });
     },
+    cleanCaches: async () => failed("Make the cleanup plan again."),
+    cleanupSetup: async () => ok({ setup: null }),
+    setupAfterCleanup: async () => failed("No cleanup awaiting setup."),
     worktreeSetup: async () => ok(null),
     retryWorktreeSetup: async () => failed("No setup to retry."),
     cancelWorktreeSetup: async () => failed("No setup to cancel."),

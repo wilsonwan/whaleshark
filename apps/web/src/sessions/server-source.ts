@@ -41,6 +41,7 @@ import {
   computerProcessesFeature,
   checkedSessionActionsFeature,
   checkedReadsFeature,
+  worktreeCacheCleanupFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
   worktreeArchiveCommandFeature,
@@ -2692,6 +2693,18 @@ export function createServerSource(
       });
     },
     worktreeDetails: (session) => call("sessions.worktree", { session }, (result) => result),
+    cleanupSetup: async (session) =>
+      announces(worktreeCacheCleanupFeature) && announces(worktreeSetupFeature)
+        ? call("sessions.worktreeSetup", { session }, (result) => result)
+        : failed("This server does not support setup after cleanup.", errorCode.unsupported),
+    setupAfterCleanup: async (session, cacheCleanup) =>
+      announces(worktreeCacheCleanupFeature) && announces(worktreeSetupFeature)
+        ? call("sessions.setupAfterCleanup", { session, cacheCleanup }, ({ setup }) => setup)
+        : failed("This server does not support setup after cleanup.", errorCode.unsupported),
+    cleanCaches: async (selection) =>
+      announces(worktreeCacheCleanupFeature)
+        ? call("worktrees.cleanCaches", selection, (result) => result, 600_000)
+        : failed("This server does not support cache cleanup.", errorCode.unsupported),
     worktreeSetup: async (session) =>
       announces(worktreeSetupFeature)
         ? call("sessions.worktreeSetup", { session }, ({ setup }) => setup)

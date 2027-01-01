@@ -955,6 +955,7 @@ export class Sessions implements ToolSessions {
   #reserved = 0;
   #restoredSetup = new Map<string, () => void>();
   #removals = new Map<string, { done: Promise<void>; terminals: "close" | "preserve" }>();
+  #cleaningCaches = new Set<string>();
   #worktreeWork = new Map<string, Promise<unknown>>();
   #presence: Pick<WorktreePresence, "present">;
 
@@ -3080,8 +3081,27 @@ export class Sessions implements ToolSessions {
     };
   }
 
+  async cleaningCaches<T>(session: string, work: () => Promise<T>): Promise<T> {
+    return this.inWorktree(session, async () => {
+      this.#cleaningCaches.add(session);
+      try {
+        return await work();
+      } finally {
+        this.#cleaningCaches.delete(session);
+      }
+    });
+  }
+
   checkTerminalCreation(session: string, job: boolean, command?: FolderCommand) {
     this.checkComputerMove(session);
+    if (
+      this.#cleaningCaches.size &&
+      this.#cleaningCaches.has(folderOwner(this.#options.db, session))
+    )
+      throw new MethodError(
+        errorCode.sessionBusy,
+        "This session's packages and caches are being cleaned",
+      );
     if (this.#removals.get(folderOwner(this.#options.db, session))?.terminals === "close")
       throw new MethodError(errorCode.sessionBusy, "This session's worktree is being removed");
     if (command) {

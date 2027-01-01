@@ -15,6 +15,8 @@ import {
   worktreeFolderSchema,
   worktreeSetupActionSchema,
   sessionsWorktreeSetupResultSchema,
+  worktreesCleanCachesParamsSchema,
+  worktreesCleanCachesResultSchema,
   worktreesRemoveParamsSchema,
   worktreesRemoveResultSchema,
 } from "./worktrees.ts";
@@ -323,4 +325,21 @@ test("worktree setup actions identify the attempt and snapshots contain no termi
   expect(result.safeParse({ setup: { ...setup, terminal: "/" } }).success).toBe(false);
   expect(result.safeParse({ setup: { ...setup, started: -1 } }).success).toBe(false);
   expect(result.parse({ setup: null })).toEqual({ setup: null });
+});
+
+test("cache cleanup accepts only distinct sessions and bounded relative results", () => {
+  const params = { plan: "review", sessions: ["s"] };
+  expect(worktreesCleanCachesParamsSchema.parse(params)).toEqual(params);
+  for (const sessions of [[], ["s", "s"], Array.from({ length: 101 }, (_, i) => String(i))])
+    expect(worktreesCleanCachesParamsSchema.safeParse({ ...params, sessions }).success).toBe(false);
+  expect(worktreesCleanCachesParamsSchema.safeParse({ ...params, paths: ["a"] }).success).toBe(
+    false,
+  );
+  const valid = (paths: string[], bytes = 1) =>
+    worktreesCleanCachesResultSchema.safeParse({
+      results: [{ session: "s", outcome: "cleaned", paths, bytes }],
+    }).success;
+  expect(valid(["src/node_modules"])).toBe(true);
+  for (const path of ["../x", "/x", "C:/x", "a/.git"]) expect(valid([path])).toBe(false);
+  for (const bytes of [-1, 0.5, 2 ** 53]) expect(valid(["a"], bytes)).toBe(false);
 });

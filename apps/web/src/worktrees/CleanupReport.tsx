@@ -1,4 +1,4 @@
-import { maxTitleLength } from "@whaleshark/protocol";
+import { maxTitleLength, type Result } from "@whaleshark/protocol";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { projectName, useSourceState, type CleanupPlan, type CleanupResult } from "../sessions";
@@ -55,9 +55,28 @@ function ResultText({ result }: { result: CleanupResult }) {
   }
 }
 
-export type Choice = "remove" | "delete" | "keep";
+export type ReviewResult = CleanupResult | Result<"worktrees.cleanCaches">["results"][number];
+export type Choice = "remove" | "delete" | "keep" | "cache";
+
+function size(bytes: number) {
+  return (bytes / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 2 }) + " MB";
+}
+
+function CacheOutcome({ result }: { result?: ReviewResult }) {
+  if (!result) return <>The outcome is unknown.</>;
+  if (result.outcome === "refused") return <PathText text={result.message} />;
+  if (result.outcome === "cleaned")
+    return (
+      <>
+        Cleaned <PathText text={result.paths.join(", ")} /> · {size(result.bytes)} recovered.{" "}
+        {result.message && <PathText text={result.message} />}
+      </>
+    );
+  return <ResultText result={result} />;
+}
 
 export function CleanupReport({
+  supportsCaches,
   plan,
   choices,
   change,
@@ -65,10 +84,11 @@ export function CleanupReport({
   results,
 }: {
   plan: CleanupPlan;
+  supportsCaches: boolean;
   choices: ReadonlyMap<string, Choice>;
   change: (id: string, choice: Choice) => void;
   removing: boolean;
-  results?: ReadonlyMap<string, CleanupResult>;
+  results?: ReadonlyMap<string, ReviewResult>;
 }) {
   const state = useSourceState();
   const sessions = new Map(state?.sessions.map((session) => [session.id, session]));
@@ -78,13 +98,21 @@ export function CleanupReport({
       .slice(0, maxTitleLength)
       .join("") || branch;
   const frozen = removing || !!results;
+  const hasCaches = supportsCaches && plan.skipped.some((item) => item.caches);
+  const cleaning = [...choices.values()].includes("cache");
+  const saved =
+    results &&
+    [...results.values()].reduce(
+      (sum, item) => (item.outcome === "cleaned" ? sum + item.bytes : sum),
+      0,
+    );
   const proposals = plan.proposed.toSorted(
     (a, b) => Number(a.why === "idle") - Number(b.why === "idle"),
   );
   return (
     <div className="flex flex-col gap-3 wrap-anywhere">
       {proposals.length === 0 ? (
-        <p>No worktree is ready to clean up.</p>
+        !hasCaches && <p>No worktree is ready to clean up.</p>
       ) : (
         <>
           <p>
@@ -165,7 +193,9 @@ export function CleanupReport({
                     <div aria-live="polite" className="font-medium">
                       {removing ? (
                         "Removing…"
-                      ) : result ? (
+                      ) : result &&
+                        result.outcome !== "cleaned" &&
+                        (result.outcome !== "refused" || "code" in result) ? (
                         <ResultText result={result} />
                       ) : (
                         results && "The outcome is unknown."
@@ -185,7 +215,25 @@ export function CleanupReport({
       )}
       {plan.skippedCount > 0 && (
         <section>
-          <h3 className="font-semibold">Not proposed ({plan.skippedCount})</h3>
+          <h3 className="font-semibold">
+            {hasCaches ? "Kept" : "Not proposed"} ({plan.skippedCount})
+          </h3>
+          {hasCaches && (
+            <p>
+              Cleaning keeps your local changes, worktree and branch. You may need to reinstall
+              packages. A compressed recovery copy stays on the server. Choose either cleanup or
+              removal per review.
+            </p>
+          )}
+          {cleaning && (
+            <p role="status">
+              {removing
+                ? "Cleaning packages and caches…"
+                : results
+                  ? "Cleanup finished · " + size(saved ?? 0) + " recovered in total"
+                  : "Ready to clean"}
+            </p>
+          )}
           {plan.skippedCount > plan.skipped.length && <p>Showing {plan.skipped.length}</p>}
           <ul className="divide-y divide-line">
             {plan.skipped.map((item) => (
@@ -195,6 +243,30 @@ export function CleanupReport({
                   <PathText text={item.message} />
                 ) : (
                   reasons[item.reason]
+                )}
+                {supportsCaches && item.caches && (
+                  <div className="my-2 flex flex-col gap-1">
+                    <Checkbox
+                      label="Clean packages and caches"
+                      aria-label={"Clean packages and caches for " + plainText(title(item))}
+                      description={"Estimated size " + size(item.caches.bytes)}
+                      disabled={frozen}
+                      checked={choices.get(item.session) === "cache"}
+                      onCheckedChange={(checked) =>
+                        change(item.session, checked ? "cache" : "keep")
+                      }
+                    />
+                    {item.caches.paths.map((path) => (
+                      <p key={path} className="font-code text-code">
+                        <PathText text={path} />
+                      </p>
+                    ))}
+                    {results && choices.get(item.session) === "cache" && (
+                      <p>
+                        <CacheOutcome result={results.get(item.session)} />
+                      </p>
+                    )}
+                  </div>
                 )}
                 {(item.reason === "nested_repository" || item.reason === "check_failed") && (
                   <>

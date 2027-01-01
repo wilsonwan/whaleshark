@@ -13,6 +13,7 @@ import {
   maxBaseNameBytes,
   type Result,
 } from "@whaleshark/protocol";
+import { findCaches } from "./worktree-caches.ts";
 import { CleanupWindow } from "./cleanup-window.ts";
 import { isSystemError } from "./exit.ts";
 import { systemFiles } from "./files-system.ts";
@@ -61,8 +62,8 @@ export function safeMessage(text: string, max = 200) {
   return Array.from(gitMessage(text)).slice(0, max).join("");
 }
 
-export function blocker(check: WorktreeCheck): Skip | undefined {
-  if (check.changed.count || check.untracked.count || check.ignoredChanged.count)
+export function blocker(check: WorktreeCheck, allowChanges = false): Skip | undefined {
+  if (!allowChanges && (check.changed.count || check.untracked.count || check.ignoredChanged.count))
     return { reason: "changes", message: "The worktree has uncommitted changes." };
   if (check.operation !== null)
     return { reason: "operation", message: "A Git operation is in progress." };
@@ -83,6 +84,7 @@ async function nestedPath(
   path: Buffer,
   prefix: string,
   window: CleanupWindow,
+  device?: bigint,
 ): Promise<string | undefined> {
   window.check();
   const folder = await systemFiles.openFolder(path);
@@ -98,7 +100,9 @@ async function nestedPath(
       if (entry.kind !== undefined && entry.kind !== "folder") continue;
       const child = Buffer.concat([folder.path, slash, entry.name]);
       if (entry.kind === undefined && (await systemFiles.lstat(child)).kind !== "folder") continue;
-      const found = await nestedPath(child, prefix + entry.name.toString() + "/", window);
+      if (device !== undefined && (await lstat(child, { bigint: true })).dev !== device)
+        throw new MethodError(errorCode.gitFailed, unreadable);
+      const found = await nestedPath(child, prefix + entry.name.toString() + "/", window, device);
       if (found) return found;
     }
   } finally {
@@ -141,6 +145,7 @@ async function ignored(
   cwd: string,
   window: CleanupWindow,
   windowsFiles?: WorktreeFiles,
+  device?: bigint,
 ): Promise<Skip | undefined> {
   const listing = await run({
     cwd,
@@ -169,7 +174,7 @@ async function ignored(
   }
   const found = windowsFiles
     ? nestedWindows(windowsFiles.open(cwd, "read"), "", window)
-    : await nestedPath(Buffer.from(cwd), "", window);
+    : await nestedPath(Buffer.from(cwd), "", window, device);
   return found ? nested(found) : undefined;
 }
 
@@ -211,12 +216,17 @@ export class CleanupChecks {
     };
   }
 
+  async caches(record: Candidate, window: CleanupWindow, copies: readonly string[]) {
+    return findCaches(record, copies, this.#run(window, 60000), window);
+  }
+
   async inspect(
     record: Candidate,
     check: WorktreeCheck,
     window: CleanupWindow,
+    allowChanges = false,
   ): Promise<Skip | undefined> {
-    const blocked = blocker(check);
+    const blocked = blocker(check, allowChanges);
     if (blocked && blocked.reason !== "check_failed") return blocked;
     const system = this.#options.system ?? programs;
     localFolder(record.repository, system);
@@ -250,6 +260,7 @@ export class CleanupChecks {
           cwd,
           listing,
           system.windows ? (this.#options.windowsFiles ?? windowsWorktreeFiles) : undefined,
+          allowChanges && !system.windows ? (await lstat(cwd, { bigint: true })).dev : undefined,
         ),
       );
     } catch (error) {

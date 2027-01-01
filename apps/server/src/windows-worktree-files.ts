@@ -236,6 +236,10 @@ class Entry implements WorktreeEntry {
 
   removeEmpty() {
     if (this.kind !== "directory") throw new Error("Expected a directory");
+    this.remove();
+  }
+
+  remove() {
     // FileDispositionInformationEx with DELETE | POSIX_SEMANTICS. Windows requires an empty folder.
     checked(
       this.#nt.NtSetInformationFile(
@@ -254,20 +258,35 @@ class Entry implements WorktreeEntry {
   }
 }
 
-export const windowsWorktreeFiles: WorktreeFiles = {
-  open(path, access) {
-    const drive = path.replaceAll("/", "\\").replace(/^\\\\\?\\/, "");
-    if (hostPathKind(drive) !== "drive") throw new Error("Expected a local drive");
-    const parts = drive.slice(3).split("\\").filter(Boolean);
-    let entry = new Entry(0n, "\\??\\" + drive.slice(0, 3), parts.length ? "inspect" : access);
-    for (const [index, name] of parts.entries()) {
-      const parent = entry;
-      try {
-        entry = parent.open(name, index === parts.length - 1 ? access : "inspect");
-      } finally {
-        parent.close();
-      }
+function openEntry(path: string, access: Access) {
+  const drive = path.replaceAll("/", "\\").replace(/^\\\\\?\\/, "");
+  if (hostPathKind(drive) !== "drive") throw new Error("Expected a local drive");
+  const parts = drive.slice(3).split("\\").filter(Boolean);
+  let entry = new Entry(0n, "\\??\\" + drive.slice(0, 3), parts.length ? "inspect" : access);
+  for (const [index, name] of parts.entries()) {
+    const parent = entry;
+    try {
+      entry = parent.open(name, index === parts.length - 1 ? access : "inspect");
+    } finally {
+      parent.close();
     }
-    return entry;
-  },
-};
+  }
+  return entry;
+}
+
+export const windowsWorktreeFiles: WorktreeFiles = { open: openEntry };
+
+export async function removeCacheEntry(
+  path: string,
+  kind: "directory" | "link" | "file",
+  check: () => Promise<void>,
+) {
+  const entry = openEntry(path, "remove");
+  try {
+    if (entry.kind !== kind) throw new Error("Unexpected cache entry");
+    await check();
+    entry.remove();
+  } finally {
+    entry.close();
+  }
+}

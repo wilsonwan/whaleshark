@@ -50,9 +50,11 @@ data class WorktreeSetup(
     val reason: String?,
     val steps: List<WorktreeSetupStep>,
     val waitForSetup: Boolean = false,
+    val cacheCleanup: String? = null,
+    val fromStart: Boolean = false,
 )
 
-data class WorktreeSetupResult(val setup: WorktreeSetup?)
+data class WorktreeSetupResult(val setup: WorktreeSetup?, val pendingCleanup: String? = null)
 
 private fun Fields.reason() = optional("reason") { value, path -> readText(value, path, 1024) }
 
@@ -79,8 +81,15 @@ internal fun readWorktreeSetup(result: Fields) =
                     )
                 },
                 setup.optional("waitForSetup", ::readBoolean) == true,
+                setup.optional("cacheCleanup") { _, _ ->
+                    setup.text("cacheCleanup", ProtocolLimits.MAX_ENTITY_ID_LENGTH)
+                },
+                setup.optional("fromStart", ::readBoolean) == true,
             )
-        }
+        },
+        result.optional("pendingCleanup") { _, _ ->
+            result.text("pendingCleanup", ProtocolLimits.MAX_ENTITY_ID_LENGTH)
+        },
     )
 
 fun worktreeSetup(session: String) =
@@ -96,3 +105,12 @@ fun cancelWorktreeSetup(session: String, attempt: String) =
 
 fun retryWorktreeSetup(session: String, attempt: String) =
     SessionCall(SessionMethods.retryWorktreeSetup, setupAction(session, attempt))
+
+fun setupAfterCleanup(session: String, cacheCleanup: String) =
+    SessionCall(
+        SessionMethods.setupAfterCleanup,
+        buildJsonObject {
+            put("session", entityId(session))
+            put("cacheCleanup", entityId(cacheCleanup))
+        },
+    )

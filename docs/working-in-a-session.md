@@ -1495,6 +1495,37 @@ A successful command finishes quietly. If it fails, the session stays archived. 
 points you to the conversation in **Archived**, where a notice gives the reason and the last
 lines of output when available. Whaleshark does not retry automatically.
 
+### Free space while keeping local work
+
+On desktop, open **Settings → Worktrees → Clean up now**. A merged or idle worktree with
+local changes can appear under **Kept**. Wait for work and setup to finish, answer outstanding
+questions and close terminals first. A worktree used in the last hour stays untouched.
+
+Check the listed folders and estimated size. **Clean packages and caches** starts unchecked.
+Choosing it clears any selections for whole worktree removal. Confirm the cleanup to keep your
+branch, worktree and local edits. Make a fresh plan for another action or if the checkout changes.
+
+Only directories Git ignores directly qualify. They must be named `node_modules` or carry a
+valid `CACHEDIR.TAG`. Directories with tracked files, local environment files or configured
+copies stay in place. The server saves symbolic links without following them. Hard-linked
+files count toward the saving only once, and only if every link is being removed.
+
+The server verifies a private compressed copy before removing anything. It must save at least
+50 MB per worktree after counting that copy. The result shows the space actually recovered.
+If you lose the connection, check the conversation and make a new plan before trying again.
+
+On desktop or phone, expand **Cleaned packages and caches** in the conversation for the paths,
+space recovered and location of the recovery copy on the computer. To restore files, extract
+the `.tar.gz` into an empty folder and copy the parts you need back to the same relative paths
+in the worktree. Check for newer files first.
+
+For a fresh installation, choose **Run setup again** on the latest cleanup. Unarchive the
+session first if needed. Approve a command under **Run when creating a worktree** in the
+folder’s commands, or reinstall and rebuild manually. You can inspect the output, cancel a run
+and retry after failure or cancellation. This runs only the approved command in the session
+folder. If the original setup failed or was cancelled, **Retry** also handles the latest
+cleanup. Opening the conversation and sending messages never trigger reinstallation.
+
 ## Keep order
 
 On the desktop, Ctrl+K opens search by default. You can find a session, a project and its threads,
