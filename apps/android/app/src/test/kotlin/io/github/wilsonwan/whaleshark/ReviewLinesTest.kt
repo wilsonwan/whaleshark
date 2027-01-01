@@ -52,6 +52,56 @@ class ReviewLinesTest {
         line.inked.map { line.shown.substring(it.start, it.end) to it.ink }
 
     @Test
+    fun aRangeUsesOneSideIncludingContextAndRequiresTheWholePassage() {
+        val reviewed = file("-old", "+new", "+more", " ", " last", start = 5)
+        val rows = reviewed.review()
+        val selection = checkNotNull(reviewed.range(rows.last().place, rows.first()))
+        val old = comment(1).copy(place = selection.place)
+        assertEquals(LinePlace(true, 7, "old\n\nlast", "UNSTAGED 0 4", 5), old.place)
+        assertEquals(
+            setOf(rows[0].key, rows[3].key, rows[4].key),
+            reviewed.selectedRows(selection.place),
+        )
+        assertEquals(null, reviewed.range(rows[0].place, rows[1]))
+        assertEquals(rows[1].place, reviewed.range(rows[1].place, rows[1])?.place)
+        assertEquals(null, reviewed.range(rows[0].place.copy(at = "STAGED 0 0"), rows.last()))
+        val fromFile = old.copy(id = 2, place = old.place.copy(origin = "file"))
+        assertEquals(
+            mapOf(rows.last().key to listOf(old)),
+            placeComments(listOf(old, fromFile), reviewed.items),
+        )
+        val changed = file("-old", " other", " last", start = 5)
+        assertEquals(
+            emptyMap<String, List<LineComment>>(),
+            placeComments(listOf(old), changed.items),
+        )
+    }
+
+    @Test
+    fun rangesKeepIndentationAndBlankLinesAndLimitEachLineSeparately() {
+        val long = "🛒".repeat(400)
+        val range = LinePlace(false, 8, "  first\n\n$long!\n$long!", "8", 5, "file")
+        val removed = LinePlace(true, 3, "one\ntwo", "UNSTAGED 0 1", 2)
+        val message =
+            commentsMessage(
+                listOf(
+                    comment(1, line = 6, code = "unchanged", text = "Single"),
+                    comment(2, text = "Round it.").copy(place = range),
+                    comment(3, text = "Keep both.").copy(place = removed),
+                )
+            )
+        assertEquals(
+            listOf(
+                    "src/checkout.ts, removed lines 2–3\n> one\n> two\n\nKeep both.",
+                    "src/checkout.ts, lines 5–8\n>   first\n> \n> $long…\n> $long…\n\nRound it.",
+                    "src/checkout.ts, line 6\n> unchanged\n\nSingle",
+                )
+                .joinToString("\n\n"),
+            message,
+        )
+    }
+
+    @Test
     fun theMessageIsTheSameAsOnTheDesktop() {
         val message =
             commentsMessage(

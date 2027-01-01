@@ -97,6 +97,8 @@ private fun write(at: Long, batch: Batch) = buildJsonObject {
             put("path", comment.path)
             put("removed", comment.place.removed)
             put("line", comment.place.line)
+            comment.place.startLine?.let { put("startLine", it) }
+            comment.place.origin?.let { put("origin", it) }
             put("code", hideKeys(comment.place.code))
             put("row", comment.place.at)
             put("text", hideKeys(comment.text))
@@ -120,6 +122,8 @@ private fun read(text: String): Batch? =
                         row.of("line").long,
                         row.of("code").content,
                         row.of("row").content,
+                        row["startLine"]?.jsonPrimitive?.long,
+                        row["origin"]?.jsonPrimitive?.content,
                     ),
                     row.of("text").content,
                 )

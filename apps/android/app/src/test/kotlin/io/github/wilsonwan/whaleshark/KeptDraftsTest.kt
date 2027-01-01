@@ -327,6 +327,29 @@ class KeptDraftsTest {
     }
 
     @Test
+    fun oversizedRangesStayWithTheReviewerAndLeaveTheDraftAlone() = runTest {
+        val drafts = load()
+        val comments = ReviewComments(owner(FakeMachine(backgroundScope), drafts), "s", null)
+        val draft = Draft("Mine", attachments = listOf(file("a")))
+        drafts[inSession] = draft
+        comments.start("fee.ts", LinePlace(false, 6, "fee\nrate", "6", 5, "file"))
+        comments.open!!.text = "x".repeat(ProtocolLimits.MAX_MESSAGE_LENGTH)
+        comments.save()
+        val waiting = comments.waiting.single()
+        assertNull(comments.addToMessage { fail("The comments do not fit") })
+        assertTrue(comments.failure!!.contains("too long"))
+        assertEquals(listOf(waiting), comments.waiting)
+        assertSame(draft, drafts[inSession])
+        comments.edit(waiting)
+        comments.open!!.text = "Round"
+        comments.save()
+        checkNotNull(comments.addToMessage {}).join()
+        assertTrue(comments.waiting.isEmpty())
+        assertEquals(draft.attachments, drafts[inSession].attachments)
+        assertEquals("fee.ts, lines 5–6\n> fee\n> rate\n\nRound\n\nMine", drafts[inSession].message)
+    }
+
+    @Test
     fun commentsWaitUntilTheMessageIsSaved() = runTest {
         val drafts = load()
         val machine = owner(FakeMachine(backgroundScope), drafts)

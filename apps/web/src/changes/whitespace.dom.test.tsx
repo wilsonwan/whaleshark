@@ -361,6 +361,7 @@ describe("a way to a hidden file", () => {
     await app.page.findByText(oneHidden);
     app.page.getByRole("button", { name: "Send 1 comment" });
     expect(commentsOf("s1").waiting()).toHaveLength(1);
+    expect(app.page.queryByText(/Some original lines/)).toBeNull();
     const go = async () => {
       await app.user.click(app.page.getByRole("button", { name: "Show the comments" }));
       const list = within(await screen.findByRole("dialog", { name: "Comments" }));

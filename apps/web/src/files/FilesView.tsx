@@ -2,22 +2,25 @@ import type { SelectionArea as QuoteArea } from "../composer";
 import { type ComponentType, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { agentRunning } from "../sessions/current";
 import { type Session, SessionFolder, useSessionFolder } from "../sessions";
+import type { FileReview } from "../changes";
 import { useFiles } from "./context";
 import { useFileMarks } from "./marks";
 import type { RelocateFolder as FolderRecovery } from "../projects";
 import { Search } from "./Search";
 import { Tree } from "./Tree";
-import { type FilePictureProps, Viewer } from "./Viewer";
+import { type FilePictureProps, Viewer, complete, filePassage } from "./Viewer";
 
 export function FilesView({
   session,
   branch,
+  review,
   Picture,
   SelectionArea,
   RelocateFolder,
 }: {
   session: Session;
   branch?: string;
+  review: FileReview;
   Picture: ComponentType<FilePictureProps>;
   SelectionArea: typeof QuoteArea;
   RelocateFolder: typeof FolderRecovery;
@@ -25,6 +28,7 @@ export function FilesView({
   const { store, connection } = useFiles(session.id, branch);
   useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
   const folder = useSessionFolder(session);
+  const { comments, CommentBar } = review;
   const marks = useFileMarks(session);
   const rootFailure = store.folders.get("")?.failure;
   const checkFolder =
@@ -79,10 +83,30 @@ export function FilesView({
       {store.file ? (
         <SelectionArea key={store.file.path} session={session}>
           <SessionFolder value={folder}>
-            <Viewer store={store} file={store.file} session={session.id} Picture={Picture} />
+            <Viewer
+              review={review}
+              store={store}
+              file={store.file}
+              session={session.id}
+              Picture={Picture}
+            />
           </SessionFolder>
         </SelectionArea>
       ) : null}
+      <CommentBar
+        session={session}
+        comments={comments}
+        fileMatches={(comment) => {
+          const file = store.file;
+          if (!file || file.path !== comment.path || comment.line === null) return;
+          if (file.changed) return false;
+          if (!complete(file)) return;
+          return (
+            filePassage(file, comment.startLine ?? comment.line, comment.line)?.code ===
+            comment.code
+          );
+        }}
+      />
     </>
   );
 }

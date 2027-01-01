@@ -32,6 +32,18 @@ class KeptCommentsTest {
     }
 
     @Test
+    fun fileRangesAndOlderDiffCommentsReopenTogetherWithTheRetryKey() = runTest {
+        val place = LinePlace(false, 6, "  fee\n  rate", "6", 5, "file")
+        val both = listOf(comment("Keep"), LineComment(2, "fee.ts", place, "Round it"))
+        val comments = KeptComments(backgroundScope, app, StandardTestDispatcher(testScheduler))
+        comments.keep("m", "s", both, "key")
+        testScheduler.runCurrent()
+        val again = KeptComments(backgroundScope, app).also { it.load() }
+        assertEquals(both, again.on("m", "s"))
+        assertEquals(commentsMessage(both) to "key", again.pending("m", "s"))
+    }
+
+    @Test
     fun theyStayUntilSentWithEveryKeyMasked() = runTest {
         val key = "ghp_" + "a1B2".repeat(9)
         val comments = KeptComments(backgroundScope, app)

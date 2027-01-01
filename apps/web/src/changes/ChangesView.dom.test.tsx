@@ -1539,6 +1539,160 @@ test("comments follow the session file across Git views in a nested project", as
   );
 });
 
+test("a saved comment warns only after its diff confirms a change", async () => {
+  const { user, git } = start();
+  const comment = {
+    id: 1,
+    path: "src/app.ts",
+    section: "unstaged",
+    side: "new",
+    line: 4,
+    code: "earlier",
+    at: "0:0:3",
+    text: "Check this",
+  };
+  localStorage.setItem("whaleshark.comments", JSON.stringify({ s1: [comment] }));
+  git.setHold(["status"]);
+  const panel = await showChanges();
+  await chooseRange(user, panel, "Not committed");
+  await waitFor(() => expect(git.pending()).not.toEqual([]));
+  const page = within(panel);
+  page.getByRole("button", { name: "Send 1 comment" });
+  expect(page.queryByText(/Some original lines/)).toBeNull();
+  await act(async () => {
+    git.setHold(false);
+    for (const call of git.pending()) call.release();
+  });
+  await page.findByText(/Some original lines/);
+  git.setHold(["status"]);
+  replaceRepository(git, "s1", {
+    files: [{ path: "src/app.ts", head: "1", index: "1", worktree: "1\n2\n3\nearlier\n" }],
+  });
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  await waitFor(() => expect(git.pending()).not.toEqual([]));
+  expect(page.queryByText(/Some original lines/)).toBeNull();
+  await act(async () => {
+    git.setHold(["diff"]);
+    for (const call of git.pending()) call.release();
+  });
+  await waitFor(() => expect(git.pending()).not.toEqual([]));
+  expect(page.queryByText(/Some original lines/)).toBeNull();
+  await act(async () => {
+    git.setHold(false);
+    for (const call of git.pending()) call.release();
+  });
+  await page.findByText("Check this");
+  expect(page.queryByText(/Some original lines/)).toBeNull();
+});
+
+test("a comment stays unchecked outside its comparison and until the remaining diff loads", async () => {
+  const { user, git } = start();
+  const panel = await showChanges();
+  const page = within(panel);
+  await chooseRange(user, panel, "Not committed");
+  const file = await page.findByRole("region", { name: "src/app.ts" });
+  await user.click(await within(file).findByRole("button", { name: "Comment on line 4" }));
+  await user.keyboard("Explain this{Enter}");
+  await chooseRange(user, panel, "This session");
+  await page.findByRole("region", { name: "src/first.ts" });
+  expect(page.queryByText(/Some original lines/)).toBeNull();
+  await user.click(page.getByRole("button", { name: "Show the comments" }));
+  const list = within(await screen.findByRole("dialog", { name: "Comments" }));
+  list.getByText("Explain this");
+  expect(list.queryByText(/Original lines unavailable/)).toBeNull();
+  await user.keyboard("{Escape}");
+  replaceRepository(git, "s1", {
+    files: [{ path: "src/app.ts", head: "1", index: "2", worktree: "2" }],
+  });
+  git.setHold(["diff"]);
+  await chooseRange(user, panel, "Not committed");
+  const staged = await page.findByRole("region", { name: "src/app.ts, Staged" });
+  await waitFor(() => expect(git.pending()).not.toEqual([]));
+  expect(page.queryByRole("region", { name: "src/app.ts" })).toBeNull();
+  expect(page.queryByText(/Some original lines/)).toBeNull();
+  await act(async () => {
+    git.setHold(false);
+    for (const call of git.pending()) call.release();
+  });
+  await within(staged).findByRole("button", { name: "Comment on line 1" });
+  await page.findByText(/Some original lines/);
+});
+
+async function commentOnWorktree(range: boolean) {
+  const { user, git } = start();
+  const path = "src/x.ts";
+  const head = "old\n2\n3\n4\n5\n6\n";
+  const worktree = "new\n2\n3\n4\n5\n6\n";
+  replaceRepository(git, "s1", { files: [{ path, head, index: head, worktree }] });
+  const panel = await showChanges();
+  const page = within(panel);
+  await chooseRange(user, panel, "Not committed");
+  await user.click(await page.findByRole("button", { name: "Comment on line 1" }));
+  if (range)
+    fireEvent.click(page.getByRole("button", { name: "Comment on line 2" }), { shiftKey: true });
+  await user.keyboard("Check this{Enter}");
+  page.getByText("Check this");
+  const refresh = async () => {
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+  };
+  const list = async () => {
+    await user.click(page.getByRole("button", { name: "Show the comments" }));
+    return within(await screen.findByRole("dialog", { name: "Comments" }));
+  };
+  return { git, page, path, head, worktree, refresh, list };
+}
+
+test("a single line follows staging without a warning when editing continues elsewhere", async () => {
+  const { git, page, path, head, worktree, refresh, list } = await commentOnWorktree(false);
+  replaceRepository(git, "s1", {
+    files: [{ path, head, index: worktree, worktree: worktree + "later\n" }],
+  });
+  await refresh();
+  const staged = await page.findByRole("region", { name: "src/x.ts, Staged" });
+  await within(staged).findByText("Check this");
+  await page.findByRole("button", { name: "Comment on line 7" });
+  expect(page.getAllByText("Check this")).toHaveLength(1);
+  expect(page.queryByText(/Some original lines/)).toBeNull();
+  expect((await list()).queryByText(/Original lines unavailable/)).toBeNull();
+});
+
+test("a range stays with its original section when the whole file is staged", async () => {
+  const { git, page, path, head, worktree, refresh, list } = await commentOnWorktree(true);
+  replaceRepository(git, "s1", { files: [{ path, head, index: worktree, worktree }] });
+  await refresh();
+  const staged = await page.findByRole("region", { name: "src/x.ts, Staged" });
+  await within(staged).findByRole("button", { name: "Comment on line 1" });
+  expect(page.queryByText("Check this")).toBeNull();
+  page.getByText(/Some original lines/);
+  const saved = await list();
+  saved.getByText("Original lines unavailable or changed.");
+  saved.getByText("Check this");
+  saved.getByText("1  new\n2  2", { collapseWhitespace: false });
+});
+
+test.each([false, true])(
+  "a complete refresh warns when the file leaves Not committed (range %s)",
+  async (range) => {
+    const { git, page, refresh, list } = await commentOnWorktree(range);
+    const files = range ? [{ path: "other.ts", worktree: "other" }] : [];
+    replaceRepository(git, "s1", { files, report: { complete: false } });
+    await refresh();
+    await waitFor(() => expect(page.queryByText("Check this")).toBeNull());
+    expect(page.queryByText(/Some original lines/)).toBeNull();
+    replaceRepository(git, "s1", { files });
+    await refresh();
+    page.getByText(/Some original lines/);
+    page.getByRole("button", { name: "Send 1 comment" });
+    const saved = await list();
+    saved.getByText("Original lines unavailable or changed.");
+    saved.getByText("Check this");
+  },
+);
+
 test("a saved comment without a section appears once on shared lines", async () => {
   const { user } = start();
   const comment = {

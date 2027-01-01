@@ -750,13 +750,27 @@ Tabs in the same browser and windows in the same desktop app share these marks.
 If a diff fails to load, the mark disappears and **Try again** stays visible even when the file is
 folded. The mark returns if the diff is unchanged.
 
-If you do not like a change, comment on its line:
+You can comment on code in **Changes** or in **Files**, even if the agent has never changed that
+file. In Files, wait for the text to finish loading. Choose **Raw** if you see a preview.
 
-1. On the desktop, click the number of the line. On the phone, tap the line.
-2. Write what you want and press **Add**. The comment waits under its line. You can change it, remove
-   it, and add more.
-3. Press **Send comments**. All of them go to the session in one message, each with its file and line.
-   To write more around them, choose **Add to message** instead, in the menu of the page on the phone.
+- On the desktop, click a line number, then Shift-click another number to select both lines and
+  everything between them. You can also focus a number and press Enter or Space. Hold Shift to
+  extend. In Changes, the first click opens the editor and extending keeps what you wrote.
+- On the phone, tap a line to comment, or hold the first line, scroll if needed and tap the last.
+  In Files, use the line numbers so you can still select and copy words.
+
+Either end can come first. In Changes, stay on one side of a single block in the same file and
+staged or unstaged section. Press Escape or go Back to clear a selection.
+
+Choose **Quote** to put the code and its location in the message box. Choose **Comment** to write
+or dictate a note and press **Add**. In Changes the note waits below its last line. Open the
+comments list in either view to review, edit or remove a note. **Undo** brings it back for eight
+seconds. If the lines change, the note keeps the original code.
+
+**Send comments** sends all waiting comments together, including their paths, line numbers and
+code. You can send them without typing anything else. **Add to message** puts them above the
+message box so you can review them, remove them or write more before sending. On the phone you
+can also find **Add to message** in the Changes menu.
 
 On the desktop and in the browser, comments name files from the session folder. Files outside that
 folder use their full path.

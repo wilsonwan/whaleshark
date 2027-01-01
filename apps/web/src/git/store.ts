@@ -80,7 +80,7 @@ export type WriteAction =
 
 export type StatusState =
   | { kind: "loading" }
-  | { kind: "shown"; status: GitStatus }
+  | { kind: "shown"; status: GitStatus; refreshing?: true }
   | { kind: "failed"; failure: Failure; lastShown: GitStatus | null };
 
 export type DiffState =
@@ -560,6 +560,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     reading = true;
     readAgain = false;
     const sentAt = ++statusClock;
+    if (snapshot.status.kind === "shown") set({ status: { ...snapshot.status, refreshing: true } });
     void source.status(session).then((outcome) => {
       reading = false;
       if (disposed) return;

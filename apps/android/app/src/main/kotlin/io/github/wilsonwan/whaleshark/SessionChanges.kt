@@ -131,6 +131,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
      * commit stays.
      */
     fun enter(left: FilesLeft?) {
+        comments.clearSelection()
         leaveHistory(restore = false)
         source = null
         status = null
@@ -232,6 +233,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         get() = if (history) commitFiles.orEmpty() else status?.repository?.entries.orEmpty()
 
     private fun resetFiles() {
+        comments.clearSelection()
         comments.save()
         filesTask?.cancel()
         files.clear()
@@ -394,6 +396,11 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
                 .fold(LineCounts(0, 0)) { sum, file ->
                     LineCounts(sum.added + file.added, sum.removed + file.removed)
                 }
+    }
+
+    fun matches(path: String, place: LinePlace): Boolean? {
+        if (history || place.origin != null || path !in current || path in failures) return null
+        return files[path]?.selectedRows(place)?.isNotEmpty()
     }
 
     fun folded(path: String) =

@@ -18,6 +18,15 @@ class HalfWorkTest {
     private fun HalfWork.ended() = HalfWork().also { it.restore(save()) }
 
     @Test
+    fun anUnfinishedFileRangeKeepsItsOriginalTextAndEdit() {
+        val place = LinePlace(false, 6, "  fee\n  rate", "6", 5, "file")
+        val current = work.copy(comment = WrittenComment("fee.ts", place, "More", 3L to "Old"))
+        val before = HalfWork()
+        before.follow("m", "s") { current }
+        assertEquals(current, before.ended().of("m", "s"))
+    }
+
+    @Test
     fun workComesBackAfterTheAppWasClosed() {
         val before = HalfWork()
         before.follow("m", "s") { work }

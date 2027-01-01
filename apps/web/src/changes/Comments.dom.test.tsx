@@ -1,9 +1,13 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { createMockDictationSource } from "../test/app";
+import { createMockFilesSource } from "../test/files";
+import { showToolsTab } from "../shell";
+import { project, session } from "../test/sessions";
+import { toolItem } from "../test/timeline";
+import { createMockDictationSource, createMockSource, renderApp } from "../test/app";
 import { expect, test, vi } from "vite-plus/test";
 import { writeSavedSetting } from "../saved-settings";
 import { connectedState } from "../test/server";
-import { startWithEdits } from "../test/git";
+import { openSession, startWithEdits } from "../test/git";
 import { commentsMessage, commentsOf, SessionComments } from "./comments";
 import { resetComments } from "./index";
 
@@ -819,4 +823,260 @@ test("a changed list is shown before sending the remaining comments", async () =
   expect(send).not.toHaveBeenCalled();
   await user.click(within(panel).getByRole("button", { name: "Send 1 comment" }));
   expect(send.mock.lastCall?.[1]).toBe("src/a.ts, line 2\n> new two\n\nNote 2");
+});
+
+test("Shift extends the editor in either direction without losing words or crossing sides", async () => {
+  const { user, show, send } = await startWithEdits();
+  const { file, panel } = await show();
+  const button = (name: string) => within(file).getByRole("button", { name });
+  fireEvent.keyDown(button("Comment on line 2"), { key: " " });
+  await user.keyboard("Use both");
+  fireEvent.click(button("Comment on removed line 1"), { shiftKey: true });
+  within(panel).getByText(/same hunk/);
+  fireEvent.keyDown(button("Comment on line 1"), { key: "Enter", shiftKey: true });
+  expect(within(file).getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).value).toBe(
+    "Use both",
+  );
+  expect(file.querySelectorAll("[data-selected]")).toHaveLength(2);
+  expect(new SessionComments("s1").draft()).toMatchObject({
+    line: 2,
+    startLine: 1,
+    code: "new one\nnew two",
+    text: "Use both",
+  });
+  await user.keyboard("{Enter}");
+  const card = button("Change the comment: Use both");
+  expect(card.parentElement?.previousElementSibling?.textContent).toContain("new two");
+  await user.click(button("Fold comment · lines 1–2"));
+  expect(card.hidden).toBe(true);
+  await user.click(button("Show comment · lines 1–2"));
+  await user.click(card);
+  await user.keyboard(" lines{Enter}");
+  await user.click(within(panel).getByRole("button", { name: "Send 1 comment" }));
+  expect(send.mock.lastCall?.[1]).toBe(
+    "src/a.ts, lines 1–2\n> new one\n> new two\n\nUse both lines",
+  );
+});
+
+test("a file passage and a diff range reopen and retry as one message", async () => {
+  const { source, user, send, show, leave } = await startWithEdits();
+  vi.spyOn(source, "getConnection").mockReturnValue({
+    source: "server",
+    state: connectedState(1, undefined, ["message-keys"]),
+    live: true,
+    tooOld: false,
+    machine: "Computer",
+  });
+  const comments = commentsOf("s1");
+  comments.open("cart.ts", {
+    origin: "file",
+    side: "new",
+    startLine: 5,
+    line: 6,
+    at: "6",
+    code: "  price\n  tax",
+  });
+  comments.write("Round this");
+  comments.save();
+  const { file, panel } = await show();
+  await user.click(within(file).getByRole("button", { name: "Comment on line 1" }));
+  fireEvent.click(within(file).getByRole("button", { name: "Comment on line 2" }), {
+    shiftKey: true,
+  });
+  await user.keyboard("Keep both{Enter}");
+  send.mockResolvedValueOnce({
+    ok: false,
+    failure: { code: "connection_lost", message: "Lost reply" },
+  });
+  await user.click(within(panel).getByRole("button", { name: "Send 2 comments" }));
+  await leave();
+  resetComments();
+  const again = await show();
+  await user.click(within(again.panel).getByRole("button", { name: "Send 2 comments" }));
+  const text =
+    "cart.ts, lines 5–6\n>   price\n>   tax\n\nRound this\n\nsrc/a.ts, lines 1–2\n> new one\n> new two\n\nKeep both";
+  expect(send.mock.lastCall?.[1]).toBe(text);
+  expect(send.mock.calls[0]![5]).toBeTruthy();
+  expect(send.mock.lastCall?.[5]).toBe(send.mock.calls[0]![5]);
+  expect(new SessionComments("s1").waiting()).toEqual([]);
+});
+
+test("a batch over the limit stays editable for both delivery actions", async () => {
+  const { show, user, send } = await startWithEdits();
+  const comments = commentsOf("s1");
+  comments.open("a.ts", { origin: "file", side: "new", line: 1, at: "1", code: "x" });
+  comments.write("x".repeat(100_000));
+  comments.save();
+  const { panel } = await show();
+  for (const name of ["Send 1 comment", "Add to message"]) {
+    await user.click(within(panel).getByRole("button", { name }));
+    expect(within(panel).getByRole("alert").textContent).toContain("too long");
+    expect(comments.waiting()).toHaveLength(1);
+  }
+  expect(send).not.toHaveBeenCalled();
+});
+
+test("both passages reach the session and appear again in the conversation", async () => {
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("s1"), session("s2")],
+    timelines: {
+      s1: [
+        toolItem(1, {
+          kind: "edit",
+          changes: [
+            {
+              path: "src/cart.ts",
+              change: "modified",
+              binary: false,
+              hunks: [
+                {
+                  oldStart: 5,
+                  newStart: 5,
+                  lines: ["subtotal", "  **tax**", "total"].map((text) => ({
+                    kind: "added" as const,
+                    text,
+                  })),
+                },
+              ],
+            },
+          ],
+        }),
+      ],
+    },
+  });
+  const files = createMockFilesSource({ "fee.ts": { text: "1\n2\n3\n4\nfee\nrate" } });
+  const send = vi.spyOn(source, "send");
+  const { user } = renderApp({ source, files });
+  await openSession("s1");
+  const tab = async (name: "changes" | "files" | "git") => act(async () => showToolsTab(name));
+  const button = (name: string) => screen.findByRole("button", { name });
+  await tab("files");
+  await user.click(await screen.findByRole("treeitem", { name: /^fee.ts,/ }));
+  await user.click(await button("Select line 5"));
+  fireEvent.click(await button("Select line 6"), { shiftKey: true });
+  await user.click(await button("Comment"));
+  await user.keyboard("Check rates{Enter}");
+  await tab("changes");
+  await user.click(await button("Comment on line 7"));
+  fireEvent.click(await button("Comment on line 5"), { shiftKey: true });
+  await user.keyboard("Round tax{Enter}");
+  const row = (await button("Comment on line 7")).closest("[data-line]");
+  expect(row?.nextElementSibling?.textContent).toContain("Round tax");
+  await tab("git");
+  await openSession("s2");
+  resetComments();
+  await openSession("s1");
+  await tab("changes");
+  await user.click(await button("Send 2 comments"));
+  const expected =
+    "fee.ts, lines 5–6\n> fee\n> rate\n\nCheck rates\n\nsrc/cart.ts, lines 5–7\n> subtotal\n>   **tax**\n> total\n\nRound tax";
+  expect(send).toHaveBeenCalledExactlyOnceWith("s1", expected, "start");
+  await openSession("s2");
+  await openSession("s1");
+  await waitFor(() =>
+    expect(screen.getByRole("article", { name: "You" }).textContent).toContain(expected),
+  );
+});
+
+test("a transferred range can be reviewed and sent from an empty message box", async () => {
+  const { user, show, send } = await startWithEdits();
+  const { file, panel } = await show();
+  await user.click(within(file).getByRole("button", { name: "Comment on line 1" }));
+  fireEvent.click(within(file).getByRole("button", { name: "Comment on line 2" }), {
+    shiftKey: true,
+  });
+  await user.keyboard("Check both{Enter}");
+  await user.click(within(panel).getByRole("button", { name: "Add to message" }));
+  await user.click(screen.getByRole("button", { name: "Review 1 comment" }));
+  const text = "src/a.ts, lines 1–2\n> new one\n> new two\n\nCheck both";
+  expect((await screen.findByRole("dialog", { name: "Comments" })).textContent).toContain(text);
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(send.mock.lastCall?.[1]).toBe(text));
+});
+
+test("a changed first line leaves the original range in the waiting list", async () => {
+  const { show, user } = await startWithEdits();
+  const comments = commentsOf("s1");
+  comments.open("src/a.ts", {
+    side: "new",
+    line: 2,
+    startLine: 1,
+    at: "0:0:2",
+    code: "earlier one\nnew two",
+  });
+  comments.write("Check this pair");
+  comments.save();
+  const { panel, file } = await show();
+  expect(within(file).queryByText("Check this pair")).toBeNull();
+  await user.click(within(panel).getByRole("button", { name: "Show the comments" }));
+  const list = await screen.findByRole("dialog", { name: "Comments" });
+  within(list).getByText("Original lines unavailable or changed.");
+  expect(list.textContent).toContain("1  earlier one\n2  new two");
+  await user.click(within(list).getByRole("button", { name: "Edit comment: Check this pair" }));
+  await user.click(within(panel).getByRole("button", { name: "Cancel" }));
+  await user.click(within(panel).getByRole("button", { name: "Show the comments" }));
+  await user.click(await screen.findByRole("button", { name: "Remove the comment" }));
+  await user.keyboard("{Escape}");
+  await user.click(within(panel).getByRole("button", { name: "Undo" }));
+  expect(comments.waiting()[0]?.code).toBe("earlier one\nnew two");
+});
+
+test("extending a saved comment keeps its words and replaces just that comment", async () => {
+  const { user, show } = await startWithEdits();
+  const { file } = await show();
+  const button = (name: string) => within(file).getByRole("button", { name });
+  await user.click(button("Comment on line 1"));
+  await user.keyboard("Use both{Enter}");
+  await user.click(button("Change the comment: Use both"));
+  fireEvent.click(button("Comment on line 2"), { shiftKey: true });
+  await user.click(button("Save"));
+  expect(new SessionComments("s1").waiting()).toMatchObject([
+    { startLine: 1, line: 2, code: "new one\nnew two", text: "Use both" },
+  ]);
+});
+
+test("a folded diff still matches its comment and the location opens the file", async () => {
+  const { user, show } = await startWithEdits();
+  const { panel, file } = await show();
+  const button = (name: string) => within(panel).getByRole("button", { name });
+  await user.click(within(file).getByRole("button", { name: "Comment on line 1" }));
+  await user.keyboard("Check this{Enter}");
+  await user.click(button("Collapse all"));
+  expect(within(file).queryByText("Check this")).toBeNull();
+  expect(within(panel).queryByText(/Some original lines/)).toBeNull();
+  await user.click(button("Show the comments"));
+  const list = within(await screen.findByRole("dialog", { name: "Comments" }));
+  expect(list.queryByText(/Original lines unavailable/)).toBeNull();
+  await user.click(list.getByRole("button", { name: "src/a.ts, line 1" }));
+  await within(file).findByText("Check this");
+  expect(within(panel).queryByRole("textbox", { name: "Comment" })).toBeNull();
+});
+
+test("Changes can quote a Files passage without reporting a mismatch", async () => {
+  const { user, show } = await startWithEdits();
+  const comments = commentsOf("s1");
+  comments.open("fee.ts", { origin: "file", side: "new", line: 5, code: "fee", at: "5" });
+  comments.write("Check rates");
+  comments.save();
+  const { panel } = await show();
+  await user.click(within(panel).getByRole("button", { name: "Show the comments" }));
+  await user.click(await screen.findByRole("button", { name: "fee.ts, line 5" }));
+  within(panel).getByText("5 fee");
+  expect(within(panel).queryByText(/Original lines unavailable/)).toBeNull();
+  await user.click(within(panel).getByRole("button", { name: "Quote" }));
+  screen.getByRole("group", { name: "Words from fee.ts:5" });
+});
+
+test("Files can edit a diff comment without reporting a mismatch", async () => {
+  const { user, show } = await startWithEdits();
+  const { file } = await show();
+  await user.click(within(file).getByRole("button", { name: "Comment on line 1" }));
+  await user.keyboard("Keep this{Enter}");
+  await act(async () => showToolsTab("files"));
+  await user.click(await screen.findByRole("button", { name: "Show the comments" }));
+  await user.click(await screen.findByRole("button", { name: "Edit comment: Keep this" }));
+  screen.getByText("1 new one");
+  expect(screen.queryByText(/Original lines unavailable/)).toBeNull();
 });

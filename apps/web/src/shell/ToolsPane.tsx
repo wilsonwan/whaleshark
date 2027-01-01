@@ -1,6 +1,6 @@
 import { Button } from "@base-ui/react/button";
 import { Browser, useBrowserTab } from "../browser/Browser";
-import { ChangesView } from "../changes";
+import { ChangesView, useFileReview } from "../changes";
 import { DeviceTab, useShowsDevices, useSessionDesktop, chooseDesktopHere } from "../devices";
 import { FilesView } from "../files";
 import { SelectionArea, sideChatDraft } from "../composer";
@@ -85,6 +85,20 @@ interface ToolsTabEntry {
   ) => ReactNode;
 }
 
+function FilesPanel({ session, branch }: { session: Session; branch?: string }) {
+  const review = useFileReview(session.id);
+  return (
+    <FilesView
+      session={session}
+      branch={branch}
+      review={review}
+      Picture={FilePicture}
+      SelectionArea={SelectionArea}
+      RelocateFolder={RelocateFolder}
+    />
+  );
+}
+
 const toolsTabs: readonly ToolsTabEntry[] = [
   {
     value: "git",
@@ -136,13 +150,10 @@ const toolsTabs: readonly ToolsTabEntry[] = [
     panel: (session, branch, gone) =>
       gone ??
       (session ? (
-        <FilesView
+        <FilesPanel
           key={JSON.stringify([session.id, session.project, branch])}
           session={session}
           branch={branch}
-          Picture={FilePicture}
-          SelectionArea={SelectionArea}
-          RelocateFolder={RelocateFolder}
         />
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its files</div>

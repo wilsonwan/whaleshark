@@ -75,7 +75,7 @@ import { commentsOf, type Section, type SessionComments } from "./comments";
 import { useEarlierEdits, withEarlier } from "./earlier-edits";
 import { CurrentMatch, useFind, useFindFile } from "./Find";
 import { Filling, useDrawn } from "./filling";
-import { CommentedDiffs } from "./LineNotes";
+import { CommentedDiffs, useCommentLocations } from "./LineNotes";
 import {
   changeRanges,
   holdsTurnStart,
@@ -268,6 +268,7 @@ function RecordedSection({ file, look }: { file: RecordedFile; look: Look }) {
     [edits, needed],
   );
   useFindFile(look.find.search, file.key, file.path, changes);
+  useCommentLocations(look.comments, file.commentPath ?? null, changes);
   const body =
     changes && (drawn || look.find.match?.key === file.key) ? (
       <CommentedDiffs
@@ -521,6 +522,7 @@ type DiffRead =
 
 const diffReadsAtOnce = 8;
 const diffFilesPerRequest = 16;
+const noHunks: readonly Hunk[] = [];
 
 const isFromConnection = (outcome: Outcome<unknown>) => !outcome.ok && !outcome.failure.code;
 
@@ -534,7 +536,7 @@ function useDiff(
   diffs: DiffBatcher,
   { seen, drawn }: { seen: boolean; drawn: boolean },
 ) {
-  const [read, setRead] = useState<{ key: string; value: DiffRead }>();
+  const [read, setRead] = useState<{ key: string; asOf: object; value: DiffRead }>();
   const [attempt, setAttempt] = useState(0);
   const key = JSON.stringify(request);
   const inView = useRef(seen);
@@ -555,11 +557,11 @@ function useDiff(
       const show = () =>
         setRead((before) => {
           if (before?.key === key) {
-            if (sameDiff(before.value, value)) return before;
+            if (sameDiff(before.value, value)) return { ...before, asOf };
             if (value.kind === "failed" && isFromConnection(outcome) && "result" in before.value)
-              return { key, value: { ...value, result: before.value.result } };
+              return { key, asOf, value: { ...value, result: before.value.result } };
           }
-          return { key, value };
+          return { key, asOf, value };
         });
       if (inView.current) show();
       else startTransition(show);
@@ -572,6 +574,7 @@ function useDiff(
   const current = read?.key === key;
   return {
     read: current ? read.value : ({ kind: "reading" } as const),
+    fresh: current && read.asOf === asOf && read.value.kind === "read",
     /** What stays in place until the diff is read in another way. */
     former: !current && read && "result" in read.value ? read.value.result : undefined,
     retry:
@@ -734,7 +737,7 @@ function DiffSection({
 }) {
   const { filling } = look;
   const { element, seen, drawn } = useDrawn(filling, sectionKey);
-  const { read, former, retry } = useDiff(session, request, asOf, look.diffs, {
+  const { read, fresh, former, retry } = useDiff(session, request, asOf, look.diffs, {
     seen,
     drawn: drawn || !!look.find.search,
   });
@@ -753,18 +756,20 @@ function DiffSection({
   }, [filling, sectionKey, busy]);
   const section =
     request.side === "staged" || request.side === "unstaged" ? request.side : undefined;
-  const hunks = changes?.[0]?.hunks;
+  const hunks = changes?.[0] && (changes[0].hunks ?? noHunks);
   const commentPath = look.commentPath?.(request.path) ?? null;
+  const canCheck = fresh && (!look.whitespace.ignored || !!hunks?.length);
+  useCommentLocations(look.comments, section ? null : commentPath, canCheck ? changes : undefined);
   useLayoutEffect(() => {
     if (commentPath && section && hunks)
-      return look.comments.showSection(commentPath, section, hunks);
-  }, [look.comments, commentPath, section, hunks]);
-  const fresh = read.kind === "read" ? read.result : undefined;
+      return look.comments.showSection(commentPath, section, hunks, canCheck);
+  }, [look.comments, commentPath, section, hunks, canCheck]);
+  const latest = read.kind === "read" ? read.result : undefined;
   useEffect(() => {
-    if (!counted || !fresh) return;
-    counted(sectionKey, fresh);
+    if (!counted || !latest) return;
+    counted(sectionKey, latest);
     return () => counted(sectionKey, undefined);
-  }, [fresh, counted, sectionKey]);
+  }, [latest, counted, sectionKey]);
   const result = "result" in read ? read.result : former;
   const shown = result ? contentOf(result, request.path, { ...look, section, commentPath }) : null;
   const file: Shown = {
@@ -833,6 +838,7 @@ function GitChanges({
 }) {
   const { session, look } = comparison;
   const { store, status, last, freshStatus, isRead } = useFolderStatus(session, branch);
+  const commentPath = useMemo(() => gitCommentPath(last), [last]);
   const offersInit = hasFeature(useConnection(), gitInitFeature);
   const plain = last?.repository === null && !last.gitDirectory;
   const { setKeys } = comparison.arranged;
@@ -859,7 +865,6 @@ function GitChanges({
         {offersInit && <StartGit target={{ session: session.id }} reload={store.refresh} />}
       </div>
     );
-  const commentPath = gitCommentPath(last);
   const props = { ...comparison, look: { ...look, commentPath } };
   const read = isRead ? freshStatus : undefined;
   const note = last?.repository && last.folder !== last.repository.root && (
@@ -905,6 +910,7 @@ function GitChanges({
         {...props}
         first={last}
         repository={last.repository}
+        refreshing={status.kind === "shown" && !!status.refreshing}
         freshStatus={freshStatus}
         refresh={store.refresh}
       />
@@ -925,12 +931,14 @@ function Uncommitted({
   repository,
   first,
   refresh,
+  refreshing,
   freshStatus,
   failure,
 }: ComparisonProps & {
   repository: NonNullable<GitStatus["repository"]>;
   first: GitStatus;
   refresh: () => void;
+  refreshing: boolean;
   freshStatus: GitStatus | null;
   failure?: string;
 }) {
@@ -985,6 +993,27 @@ function Uncommitted({
     const lists = fileLists(listed);
     return [...lists.conflicts, ...lists.staged, ...lists.changes];
   }, [listed]);
+  const complete =
+    freshStatus === page.first &&
+    !refreshing &&
+    !problem &&
+    !busy &&
+    !page.next &&
+    listed.complete &&
+    !listed.truncated &&
+    listed.unlisted === 0;
+  const { comments, commentPath } = look;
+  useLayoutEffect(() => {
+    if (!complete || !commentPath) return;
+    const paths = new Map<string, Set<Section>>();
+    for (const row of rows) {
+      const path = commentPath(row.path);
+      const sections = paths.get(path) ?? new Set<Section>();
+      sections.add(row.list === "staged" ? "staged" : "unstaged");
+      paths.set(path, sections);
+    }
+    return comments.showWorkingTree(paths);
+  }, [complete, rows, comments, commentPath]);
   const { files, allHidden, line } = useHiddenFiles(
     rows,
     (row) => ({
@@ -992,7 +1021,12 @@ function Uncommitted({
       commentPath: look.commentPath?.(row.path) ?? null,
       side: diffRequest(row).side,
     }),
-    { session: session.id, sides: bothSides, asOf: freshStatus, choice: look.whitespace },
+    {
+      session: session.id,
+      sides: bothSides,
+      asOf: freshStatus,
+      choice: look.whitespace,
+    },
   );
   const { setKeys } = arranged;
   useKeys(files, (row) => row.key, setKeys);

@@ -117,6 +117,8 @@ internal class HalfWork {
                 put("path", it.path)
                 put("removed", it.place.removed)
                 put("line", it.place.line)
+                it.place.startLine?.let { put("startLine", it) }
+                it.place.origin?.let { put("origin", it) }
                 put("code", hideKeys(it.place.code))
                 put("row", it.place.at)
                 put("text", hideKeys(it.text))
@@ -140,6 +142,8 @@ internal class HalfWork {
                         it.getValue("line").jsonPrimitive.long,
                         it.text("code"),
                         it.text("row"),
+                        it["startLine"]?.jsonPrimitive?.long,
+                        it["origin"]?.jsonPrimitive?.content,
                     )
                 val changes =
                     it.getValue("id").jsonPrimitive.longOrNull?.let { id ->

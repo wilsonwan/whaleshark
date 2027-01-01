@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,6 +29,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
@@ -65,8 +67,17 @@ internal fun LazyListScope.review(
 ) {
     val comments = changes.comments
     val paths = entries.readablePaths()
-    val lost = comments.waiting.filter { it.path !in paths || it.path in changes.failures }
-    if (lost.isNotEmpty()) item("lost", "lost") { LostComments(comments, lost) }
+    val lost =
+        comments.waiting.filter {
+            it.place.origin == null && (it.path !in paths || it.path in changes.failures)
+        }
+    item("range-hint", "hint") {
+        Caption(
+            "Tap a line to comment. Hold to select a range.",
+            Modifier.padding(horizontal = reviewSide),
+        )
+    }
+    if (!changes.history && lost.isNotEmpty()) item("lost", "lost") { LostComments(comments, lost) }
     for ((index, entry) in entries.withIndex()) {
         val path = entry.path
         val file = changes.files[path]
@@ -98,15 +109,21 @@ internal fun LazyListScope.review(
         if (folded || file == null) continue
         val own =
             if (path in changes.failures) emptyList()
-            else comments.waiting.filter { it.path == path }
+            else comments.waiting.filter { it.place.origin == null && it.path == path }
         val placed = placeComments(own, file.items)
+        val active =
+            comments.selection?.takeIf { it.path == path }?.place
+                ?: comments.open?.takeIf { it.path == path }?.place
+        val marked = active?.let(file::selectedRows).orEmpty()
         val gone = own - placed.values.flatten().toSet()
-        if (gone.isNotEmpty()) item("lost $path", "lost") { LostComments(comments, gone) }
+        if (!changes.history && gone.isNotEmpty())
+            item("lost $path", "lost") { LostComments(comments, gone) }
         items(file.items, { "$path\n${it.key}" }, { it::class }) { item ->
             when (item) {
                 is SideName -> SideHeading(item.side)
                 is NoLines -> WithoutLines(changes, file, item)
-                is ReviewLine -> LineWithComments(comments, path, item, file.digits, placed)
+                is ReviewLine ->
+                    LineWithComments(comments, path, item, file, placed, item.key in marked)
             }
         }
     }
@@ -269,35 +286,43 @@ private fun LineWithComments(
     comments: ReviewComments,
     path: String,
     line: ReviewLine,
-    digits: Int,
+    file: ReviewedFile,
     placed: Map<String, List<LineComment>>,
+    marked: Boolean,
 ) {
-    val waiting = placed[line.place.at].orEmpty()
-    val open =
-        comments.open?.takeIf { draft ->
-            draft.path == path &&
-                if (draft.changes == null) draft.place == line.place
-                else waiting.any { it.id == draft.changes.id }
-        }
-    if (open == null && waiting.isEmpty())
-        return CodeLine(line, digits) { comments.start(path, line.place) }
     Column {
-        CodeLine(line, digits) { comments.start(path, line.place) }
-        for (comment in waiting) if (open?.changes?.id != comment.id)
+        CodeLine(
+            line,
+            file.digits,
+            marked,
+            comments.busy,
+            comments.selection?.choosingEnd == true,
+            { comments.hold(path, line.place) },
+        ) {
+            comments.choose(path, line.place) { file.range(it, line) }
+        }
+        for (comment in placed[line.key].orEmpty()) if (comments.open?.changes?.id != comment.id)
             WaitingComment(comments, comment)
-        if (open != null) CommentField(comments, open)
     }
 }
 
 private fun ReviewLine.spoken() = buildString {
-    append("Line ${place.line}")
+    append(if (place.line > 0) "Line ${place.line}" else "Line")
     if (kind == LineKind.ADDED) append(", added")
     if (kind == LineKind.REMOVED) append(", removed")
     append(": ${place.code.take(shown.length).trim().ifEmpty { "empty" }}")
 }
 
 @Composable
-private fun CodeLine(line: ReviewLine, digits: Int, comment: () -> Unit) {
+private fun CodeLine(
+    line: ReviewLine,
+    digits: Int,
+    marked: Boolean,
+    busy: Boolean,
+    choosing: Boolean,
+    hold: () -> Unit,
+    comment: () -> Unit,
+) {
     val colors = LocalWhalesharkColors.current
     val muted = colors[ColorTokens.textMuted]
     val text =
@@ -330,14 +355,26 @@ private fun CodeLine(line: ReviewLine, digits: Int, comment: () -> Unit) {
     val style = codeStyle()
     Row(
         Modifier.fillMaxWidth()
-            .background(colors[background])
-            .clickable(onClickLabel = "Comment", onClick = comment)
-            .semantics(mergeDescendants = true) { contentDescription = line.spoken() }
+            .heightIn(min = touchTarget)
+            .background(
+                if (marked) MaterialTheme.colorScheme.primaryContainer else colors[background]
+            )
+            .combinedClickable(
+                enabled = !busy,
+                onClickLabel = if (choosing) "End range" else "Comment",
+                onLongClickLabel = "Start range",
+                onLongClick = hold.takeIf { line.place.line > 0 },
+                onClick = comment,
+            )
+            .semantics(mergeDescendants = true) {
+                contentDescription = line.spoken()
+                selected = marked
+            }
             .padding(start = 12.dp, end = 12.dp, top = 1.dp, bottom = 1.dp),
         Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            line.place.line.toString().padStart(digits),
+            line.place.line.takeIf { it > 0 }?.toString().orEmpty().padStart(digits),
             Modifier.clearAndSetSemantics {},
             color = muted,
             softWrap = false,
