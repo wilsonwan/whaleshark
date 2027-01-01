@@ -205,9 +205,13 @@ describe("going back on a fresh server", () => {
     rmSync(file(".git/hold"));
     expect(await ended).toBe("done");
     await vi.waitFor(() => expect(kept()).toHaveLength(2), 20000);
-    const review = await client.client.call("git.turnChanges", { session });
+    // The copy after the turn is taken without holding the turn back, so the list is pending first.
+    const review = await vi.waitFor(async () => {
+      const changes = await client.client.call("git.turnChanges", { session });
+      expect(changes.state).toBe("ready");
+      return changes;
+    }, 20000);
     const seq = review.selected!;
-    expect(review.state).toBe("ready");
     expect(review.files.map((f) => f.path)).toEqual(["command.ts", "open.ts", "saved.ts"]);
     async function totals(reader: ProtocolClient) {
       let added = 0,
