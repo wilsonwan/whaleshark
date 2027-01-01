@@ -235,13 +235,15 @@ export class ConnectionPool {
     return this.#held.bytes;
   }
 
-  accept(socket: Duplex, phone?: string): void {
+  accept(socket: Duplex, phone?: string, canReadFiles?: (session: string) => boolean): void {
     socket.on("error", () => {});
     const output = new Output(socket, this.#held);
     const connection = new ServerConnection({
       app: this.#options.app,
       log: this.#options.log,
       handlers: this.#options.handlers,
+      canReadFiles: (session) =>
+        this.#sockets.has(socket) && !socket.destroyed && !!canReadFiles?.(session),
       escalate: this.#options.escalate,
       maxHeldOutputBytes: this.#options.maxHeldOutputBytes,
       io: {

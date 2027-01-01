@@ -49,6 +49,48 @@ class SessionFilesTest {
     private fun entry(name: String) = files.listing!!.entries.single { it.name == name }
 
     @Test
+    fun aLinkedBookKeepsItsItemAcrossPagesAndRejectsAnOlderConnection() = runTest {
+        start()
+        files.observe(false, machine.connection)
+        fake.drop()
+        fake.features = listOf(LINKED_FILE_READ)
+        fake.connect()
+        testScheduler.runCurrent()
+        fake.answers("files.readLinked") { request ->
+            if ("offset" !in request) fake.files.page("one\n", next = 4, size = 8)
+            else fake.files.page("two\n", start = 4, size = 8)
+        }
+        val link = FilePlace("/reports/run.md", 2, "part-two")
+        files = SessionFiles(machine, "s", link)
+        files.observe(true, machine.connection)
+        testScheduler.runCurrent()
+        val book = files.book!!
+        assertTrue(book.mark)
+        assertEquals(2L, book.target)
+        assertEquals(true, book.raw)
+        assertEquals("one", book.line(0))
+        assertEquals("two", book.line(1))
+        val calls = fake.params("files.readLinked")
+        assertEquals(2, calls.size)
+        assertEquals(JsonPrimitive(4L), calls.last()["offset"])
+        for (call in calls) {
+            assertEquals(link.item, call.getValue("item").jsonPrimitive.content)
+            assertEquals(link.path, call.getValue("path").jsonPrimitive.content)
+        }
+        val saved = FilesLeft(files = files.left).saved()
+        assertEquals(link, FilesLeft.of(saved).files.file)
+        fake.drop()
+        files.observe(true, null)
+        fake.features = emptyList()
+        fake.connect()
+        files.observe(true, machine.connection)
+        testScheduler.runCurrent()
+        assertNotNull(files.failure)
+        assertEquals(2, fake.params("files.readLinked").size)
+        assertTrue(reads().isEmpty())
+    }
+
+    @Test
     fun browserKeepsEightAncestorsAndOneOutstandingRefresh() = runTest {
         start()
         assertFalse("path" in listings().single())

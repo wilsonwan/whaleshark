@@ -149,6 +149,7 @@ describe("compatibility", () => {
       "build-files",
       "proofs",
       "file-names",
+      "linked-file-read",
       "file-views",
       "media",
       "cancel-upload",

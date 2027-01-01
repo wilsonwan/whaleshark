@@ -304,17 +304,22 @@ export function Viewer({
   review?: FileReview;
   inDialog?: boolean;
 }) {
-  const actions = useFileActions({
-    source: { session, path: file.path },
-    name: file.path.split("/").at(-1)!,
-    version: file.version,
-  });
+  const actions = useFileActions(
+    file.linkedItem
+      ? undefined
+      : {
+          source: { session, path: file.path },
+          name: file.path.split("/").at(-1)!,
+          version: file.version,
+        },
+  );
   const [copyFailed, setCopyFailed] = useState(false);
   const [isEndInSight, setEndInSight] = useState(false);
   const { control, shown } = useFileView(file, store, !inDialog);
   const contents = useCopyContents(file, store);
   const connection = useConnection();
-  const pdf = isPdf(file.path) && file.version !== undefined && pdfConnection(connection);
+  const pdf =
+    !file.linkedItem && isPdf(file.path) && file.version !== undefined && pdfConnection(connection);
   const isLines = !pdf && file.kind === "text" && file.version !== undefined && !shown;
   const hasBar = isLines && !file.fitsInMemory;
   const isOldPage = shown === "html" && file.changed;
@@ -324,7 +329,7 @@ export function Viewer({
   const hidden =
     file.kind === "text" ? null : (
       <p className="px-2">
-        {inDialog && file.kind === "binary"
+        {(inDialog || file.linkedItem) && file.kind === "binary"
           ? "This binary file has no preview."
           : hiddenDiffText[file.kind]}
       </p>
@@ -339,7 +344,10 @@ export function Viewer({
   };
   const content =
     file.kind !== "text" ? (
-      file.kind === "binary" && file.version !== undefined && isPictureName(file.path) ? (
+      file.kind === "binary" &&
+      !file.linkedItem &&
+      file.version !== undefined &&
+      isPictureName(file.path) ? (
         <Picture
           key={file.version}
           session={session}
@@ -408,17 +416,20 @@ export function Viewer({
         inDialog ? "min-h-48" : "min-h-0",
       )}
     >
+      {file.linkedItem && (
+        <p className="px-2 py-1 font-medium">Read only · Outside the session folder</p>
+      )}
       <div
         className={cx(
           "action-row flex items-center gap-2 rounded-card bg-fill px-2 py-1",
-          inDialog && "flex-wrap",
+          (inDialog || file.linkedItem) && "flex-wrap",
         )}
       >
         <strong
           title={plainText(file.path)}
           className={cx(
             "min-w-0 flex-1",
-            inDialog
+            inDialog || file.linkedItem
               ? "max-h-24 overflow-auto select-text wrap-anywhere @max-[28rem]:basis-full"
               : "truncate",
           )}
@@ -444,6 +455,9 @@ export function Viewer({
         {actions.controls}
       </div>
       <div role="status" className="px-2">
+        {file.linkedItem && file.version !== undefined && file.size === 0 && (
+          <p>This file is empty.</p>
+        )}
         {file.loading && file.rest !== "loading" ? (
           <Clock aria-label="Loading" className="size-3.5 text-muted" />
         ) : null}
@@ -473,7 +487,7 @@ export function Viewer({
             connection={pdf}
           />
         )
-      ) : file.version !== undefined && mediaTypeFor(file.path) ? (
+      ) : !file.linkedItem && file.version !== undefined && mediaTypeFor(file.path) ? (
         <div className="min-h-0 overflow-auto p-2">
           <MediaFile
             session={session}

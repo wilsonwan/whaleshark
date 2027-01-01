@@ -33,6 +33,13 @@ class FileNamesTest {
     }
 
     @Test
+    fun closingTagsAreNotFiles() {
+        val text = "Close </div> and </View.Title> then see /div and </tmp/report.md>"
+        assertEquals(listOf("/div", "/tmp/report.md"), words(text))
+        assertEquals(emptyList<String>(), words("</details>", code = true))
+    }
+
+    @Test
     fun aNameMayPointAtALine() {
         assertEquals(
             listOf(FilePlace("src/a.ts", 42), FilePlace("b.ts", 7), FilePlace("c.ts", 12)),
@@ -59,6 +66,32 @@ class FileNamesTest {
             for (piece in listOf("a/", "a.", "(", ")")) words(piece.repeat(100_000) + "x")
         }
         assertTrue("$took ms", took < 2000)
+    }
+
+    @Test
+    fun aCaptionStaysOutOfFileNamesEvenWhenItsLinkCannotOpen() = runTest {
+        for (caption in
+            listOf(
+                "[/tmp/a.md](vscode://file/tmp/a.md)",
+                "[`/tmp/a.md`](vscode://file/tmp/a.md:3)",
+                "[/tmp/a.md](sandbox:/tmp/a.md)",
+                "[/tmp/a.md](#x)",
+                "[/tmp/a.md]()",
+                "[/tmp/a.md](file://host/tmp/a.md)",
+                "[**/tmp/a.md**][ref]\n\n[ref]: #x",
+                "![/tmp/a.md](#x)",
+                "[![/tmp/a.md](/tmp/clip.mp4)](#x)",
+            )) {
+            val blocks = parseMarkdown("See /tmp/b.md and $caption")
+            val text = (blocks.single() as MarkdownBlock.Prose).text
+            assertTrue(caption, text.text.startsWith("See /tmp/b.md and /tmp/a.md"))
+            assertEquals(
+                caption,
+                listOf("/tmp/b.md"),
+                text.getStringAnnotations(NAME, 0, text.length).map { it.item },
+            )
+            assertTrue(caption, text.getStringAnnotations(FILE, 0, text.length).isEmpty())
+        }
     }
 
     @Test

@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { gitPathSchema, gitTargetSchema, isGitPath } from "./git.ts";
 import { boundedText, safeCount } from "./messages.ts";
+import { entityIdSchema } from "./names.ts";
+import { itemIdSchema } from "./timeline.ts";
 import { maxPathLength } from "./paths.ts";
 
 /** The most entries of one folder the server reads. */
@@ -97,6 +99,22 @@ export const filesReadParamsSchema = z.object({
   known: fileVersionSchema.optional(),
 });
 
+export const linkedFileReadFeature = "linked-file-read";
+
+export function isLinkedFilePath(path: string) {
+  const drive = /^[a-z]:[/\\]/i.test(path);
+  if (!drive && (!path.startsWith("/") || path.includes("\\"))) return false;
+  const rest = drive ? path.slice(3).replaceAll("\\", "/") : path.slice(1);
+  return !/[\p{Cc}\p{Cs}]/u.test(path) && isGitPath(rest);
+}
+
+export const filesReadLinkedParamsSchema = filesReadParamsSchema.omit({ target: true }).extend({
+  session: entityIdSchema,
+  item: itemIdSchema,
+  path: boundedText(maxPathLength).refine(isLinkedFilePath, "expected an absolute local file path"),
+});
+export type FilesReadLinkedParams = z.output<typeof filesReadLinkedParamsSchema>;
+
 export const fileContentKinds = ["text", "binary", "not-utf8", "unchanged"] as const;
 
 export const fileContentSchema = z.discriminatedUnion("kind", [
@@ -131,6 +149,7 @@ export const filesReadResultSchema = z
   });
 
 export type FilesReadResult = z.output<typeof filesReadResultSchema>;
+export type FilesReadLinkedResult = FilesReadResult;
 
 /** In characters. */
 export const maxSearchQueryLength = 1000;

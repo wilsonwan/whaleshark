@@ -1,3 +1,4 @@
+import { answerNamesFile } from "@whaleshark/protocol/answer-markdown";
 import { clipboardItems } from "../test/clipboard";
 import userEvent from "@testing-library/user-event";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -397,4 +398,88 @@ test("a sent lock leaves the rest of the message formatted", () => {
   expect(container.querySelectorAll("svg.text-green-600")).toHaveLength(2);
   expect(screen.getByText("🔒TOKEN").tagName).toBe("SPAN");
   expect(screen.getByText("🔒$SECOND").tagName).toBe("SPAN");
+});
+
+test.each([
+  ["/home/me/app/[id]/page.tsx", "/home/me/app/[id]/page.tsx"],
+  ["See /tmp/q&a.md", "/tmp/q&a.md"],
+  ["/srv/notes/2026,report.md", "/srv/notes/2026,report.md"],
+  ["/tmp/release+notes.md", "/tmp/release+notes.md"],
+  ["/tmp/foo=bar.sh", "/tmp/foo=bar.sh"],
+  ["/tmp/a%20b.md", "/tmp/a%20b.md"],
+  ["/tmp/foo+bar.txt", "/tmp/foo+bar.txt"],
+  ["See /tmp/q&a.md#L12.", "/tmp/q&a.md"],
+  ["[/tmp/a.md]", "/tmp/a.md"],
+  ["_/tmp/a.md_", "/tmp/a.md"],
+  ["__/tmp/a.md__", "/tmp/a.md"],
+  ["~~/tmp/a.md~~", "/tmp/a.md"],
+  ["/tmp/my\\_report.md", "/tmp/my_report.md"],
+  ["[r](/tmp/my\\_report.md#L12)", "/tmp/my_report.md"],
+  ["[r](/tmp/a&amp;b.md)", "/tmp/a&b.md"],
+  ["<file:///tmp/a.md>", "/tmp/a.md"],
+  ["![r](/tmp/a.mp4)", "/tmp/a.mp4"],
+  ["One ` then /tmp/a.md", "/tmp/a.md"],
+])("the server accepts exactly the file rendered for %s", (text, path) => {
+  const { container } = draw(
+    <Markdown
+      formulas
+      text={text}
+      FileLink={({ file, preview }) => (preview ? null : <button>{file.name}</button>)}
+    />,
+  );
+  const links = within(container)
+    .getAllByRole("button")
+    .map((link) => link.textContent);
+  expect(links).toEqual([path]);
+  expect(answerNamesFile(text, path)).toBe(true);
+  expect(answerNamesFile(text, path + ".bak")).toBe(false);
+});
+
+test("the server ignores partial paths and link captions that look like files", () => {
+  expect(answerNamesFile("See /tmp/q&a.md", "/tmp/q&")).toBe(false);
+  expect(answerNamesFile("[/tmp/q&a.md](https://example.org)", "/tmp/q&a.md")).toBe(false);
+});
+
+test("only a recording inside the session folder gets a link and preview in a web caption", () => {
+  const text = "[![one](/code/p1/take.wav) ![two](/code/p10/take.wav)](https://example.org/a)";
+  const { container } = draw(
+    <Markdown
+      text={text}
+      sessionFolder="/code/p1"
+      FileLink={({ file, preview }) => (
+        <button>{`${preview ? "Play" : "Open"} ${file.name}`}</button>
+      )}
+    />,
+  );
+  const buttons = within(container).getAllByRole("button");
+  expect(within(container).getByRole("link").textContent).toBe("one two");
+  expect(buttons.map((button) => button.textContent)).toEqual([
+    "Open /code/p1/take.wav",
+    "Play /code/p1/take.wav",
+  ]);
+  expect(answerNamesFile(text, "/code/p10/take.wav")).toBe(false);
+});
+
+test.each([
+  "[/tmp/a.md](vscode://file/tmp/a.md)",
+  "[`/tmp/a.md`](vscode://file/tmp/a.md:3)",
+  "[/tmp/a.md](sandbox:/tmp/a.md)",
+  "[/tmp/a.md](#x)",
+  "[/tmp/a.md]()",
+  "[/tmp/a.md](file://host/tmp/a.md)",
+  "[**/tmp/a.md**][ref]\n\n[ref]: #x",
+  "![/tmp/a.md](#x)",
+  "[![/tmp/a.md](/tmp/clip.mp4)](#x)",
+])("only the path outside the caption counts for %s", (caption) => {
+  const text = `See /tmp/b.md and ${caption}`;
+  const { container } = draw(
+    <Markdown formulas text={text} FileLink={({ file }) => <button>{file.name}</button>} />,
+  );
+  expect(answerNamesFile(text, "/tmp/a.md")).toBe(false);
+  expect(answerNamesFile(text, "/tmp/clip.mp4")).toBe(false);
+  expect(answerNamesFile(text, "/tmp/b.md")).toBe(true);
+  expect(container.textContent).toBe("See /tmp/b.md and /tmp/a.md");
+  expect(within(container).getByRole("button").textContent).toBe("/tmp/b.md");
+  expect(within(container).queryByRole("link")).toBeNull();
+  if (caption.includes("`")) expect(container.querySelector("code")?.textContent).toBe("/tmp/a.md");
 });

@@ -339,6 +339,38 @@ describe("the pool's total", () => {
     return { pool, directory, logs, connect };
   }
 
+  test("a directly paired device keeps its identity and its session file permissions", async () => {
+    const handlers = setupHandlers();
+    const phone = "b".repeat(32);
+    handlers.phoneConnected = (id) => (id === phone ? () => {} : undefined);
+    const checks: unknown[] = [];
+    handlers.ping = (_, call) => {
+      checks.push([call.phone, call.canReadFiles?.("shared"), call.canReadFiles?.("other")]);
+      return {};
+    };
+    const pool = new ConnectionPool({
+      app: { name: "test", version: "1" },
+      log: () => {},
+      handlers,
+    });
+    const socket = new PoolSocket();
+    let allowed = true;
+    pool.accept(socket as unknown as Socket, phone, (session) => allowed && session === "shared");
+    socket.receive(preamble);
+    socket.receive(encodeMessage(clientHello()));
+    await settle();
+    socket.send();
+    socket.receive(ping(1));
+    allowed = false;
+    socket.receive(ping(2));
+    socket.destroy();
+    await settle();
+    expect(checks).toEqual([
+      [phone, true, false],
+      [phone, false, false],
+    ]);
+  });
+
   test("a withdrawn pairing refuses work, sends its reason, and waits for the socket to close", async () => {
     const handlers = setupHandlers();
     const id = "b".repeat(32);

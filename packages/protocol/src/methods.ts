@@ -116,6 +116,7 @@ import {
   filesReadResultSchema,
   filesFindParamsSchema,
   filesFindResultSchema,
+  filesReadLinkedParamsSchema,
   filesLocateParamsSchema,
   filesLocateResultSchema,
   filesSearchParamsSchema,
@@ -652,6 +653,7 @@ export const methods = {
     ]),
   },
   "files.list": { params: filesListParamsSchema, result: filesListResultSchema },
+  "files.readLinked": { params: filesReadLinkedParamsSchema, result: filesReadResultSchema },
   "files.read": { params: filesReadParamsSchema, result: filesReadResultSchema },
   /**
    * Searches the text of the files below a folder of a project's or a session's working folder.

@@ -178,6 +178,7 @@ export async function start(
 
 interface Session {
   pool: Pick<ConnectionPool, "accept" | "stop">;
+  canReadFiles?: (session: string) => boolean;
   finish(): Promise<void>;
 }
 
@@ -212,7 +213,7 @@ export async function serve(
       return { stop() {} };
     }
     opened = session;
-    const accept = (socket: Socket) => session.pool.accept(socket);
+    const accept = (socket: Socket) => session.pool.accept(socket, undefined, session.canReadFiles);
     listener = await step("socket", async () => {
       if (windows) {
         try {
@@ -285,6 +286,11 @@ export async function serve(
     });
   }
   return { stop };
+}
+
+export function sessionFileAccess(db: DatabaseSync) {
+  return (session: string) =>
+    db.prepare("SELECT 1 FROM sessions WHERE id = ?").get(session) !== undefined;
 }
 
 async function openSession(
@@ -384,10 +390,12 @@ async function openSession(
         if (isDamageError(error) || isStorageError(error)) fail(error);
       },
     });
-    if (builtInSsh) builtInSsh.attach = (stream, id) => pool.accept(stream, id);
+    const canReadFiles = sessionFileAccess(db);
+    if (builtInSsh) builtInSsh.attach = (stream, id) => pool.accept(stream, id, canReadFiles);
     const stopWatchingMachine = machine.watch(hostName.checkIntervalMs);
     return {
       pool,
+      canReadFiles,
       finish() {
         stopWatchingMachine();
         const toolsStopped = tools.stop();

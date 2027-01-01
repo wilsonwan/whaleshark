@@ -284,7 +284,7 @@ function AgentMessageView({
       className="group/message flex min-w-0 flex-col gap-1"
     >
       <div data-body data-quote-body="" className="conversation-text min-w-0">
-        <ReplyText item={item.id} text={item.text} streaming={item.streaming} />
+        <ReplyText answer item={item.id} text={item.text} streaming={item.streaming} />
       </div>
       {children}
       {closing && <MessageMeta item={item} now={now} />}

@@ -196,6 +196,7 @@ internal fun FilesScreen(
     val contents = book?.let { key(it) { rememberContentsCopy(files, it) } }
     val numbered = book != null && showsLines(files, book)
     val hasBar = book != null && !book.fitsInMemory && numbered
+    val linked = files.linkedItem != null
     val opened = book?.path ?: (files.returning ?: files.first)?.path
     Page(
         opened?.let { fileLabel(it.substringAfterLast('/')).text } ?: "Files",
@@ -227,22 +228,39 @@ internal fun FilesScreen(
                 thread?.action(),
             ),
         detail = {
-            Text(
-                fileLabel(opened?.takeIf { '/' in it } ?: place.prefixPoints(100)),
-                if (opened == null) Modifier else Modifier.testTag("file-title"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                inlineContent = marks,
-                maxLines = 1,
-                overflow =
-                    if (opened == null) TextOverflow.Ellipsis else TextOverflow.StartEllipsis,
-                style = MaterialTheme.typography.bodySmall,
-            )
+            if (linked)
+                Text(
+                    "Read only · Outside the session folder",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            else
+                Text(
+                    fileLabel(opened?.takeIf { '/' in it } ?: place.prefixPoints(100)),
+                    if (opened == null) Modifier else Modifier.testTag("file-title"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    inlineContent = marks,
+                    maxLines = 1,
+                    overflow =
+                        if (opened == null) TextOverflow.Ellipsis else TextOverflow.StartEllipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                )
         },
     ) {
         Column(
             Modifier.padding(horizontal = filesSide)
                 .padding(top = if (opened != null) cornerRoom() else 12.dp)
         ) {
+            if (linked && opened != null)
+                SelectionContainer {
+                    Text(
+                        fileLabel(opened),
+                        Modifier.testTag("file-title")
+                            .heightIn(max = 100.dp)
+                            .verticalScroll(rememberScrollState()),
+                        inlineContent = marks,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             if (opened == null) FileField(files)
             contents?.Problem()
             val gone = thread?.takeIf { files.failure?.code in goneFiles }
@@ -255,7 +273,7 @@ internal fun FilesScreen(
                         Action("Try again", "files-retry") { files.retry() }
                     }
                 }
-            if (project != null)
+            if (!linked && project != null)
                 RelocateFolder(
                     files.machine,
                     project,
@@ -291,13 +309,14 @@ private fun offeredView(files: SessionFiles, book: FileBook): FileView? {
     val connection = files.pictures.connection
     return book.view()?.takeIf {
         FILE_VIEWS in connection?.features.orEmpty() &&
-            (it != FileView.Svg || files.pictures.offers(connection))
+            (it != FileView.Svg || files.linkedItem == null && files.pictures.offers(connection))
     }
 }
 
 @Composable
 private fun isMedia(files: SessionFiles, book: FileBook) =
-    book.version != null &&
+    files.linkedItem == null &&
+        book.version != null &&
         isMediaName(book.path) &&
         MEDIA in files.pictures.connection?.features.orEmpty()
 
@@ -364,7 +383,8 @@ private fun FileLines(
             }
         val version = book.version
         if (
-            version == null ||
+            files.linkedItem != null ||
+                version == null ||
                 (shown == null && (!isPictureName(book.path) || !store.offers(connection)))
         )
             return notice()

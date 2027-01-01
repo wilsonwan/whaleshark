@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.LINKED_FILE_READ
 import io.github.wilsonwan.whaleshark.protocol.MEDIA
 import io.github.wilsonwan.whaleshark.protocol.MediaSource
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -246,10 +247,11 @@ internal fun rememberMarkdown(
 internal fun Markdown(source: MarkdownSource, cache: MarkdownCache, onParsed: () -> Unit) =
     Markdown(rememberMarkdown(source, cache, onParsed))
 
+private val LocalLinkedAnswer = compositionLocalOf<String?> { null }
 private val LocalAnswerFiles = compositionLocalOf<NamedFiles?> { null }
 
 @Composable
-internal fun Markdown(parsed: ParsedMarkdown) {
+internal fun Markdown(parsed: ParsedMarkdown, agent: Boolean = false) {
     val source = parsed.source
     val blocks = parsed.blocks
     val folder = LocalSessionFolder.current
@@ -258,7 +260,14 @@ internal fun Markdown(parsed: ParsedMarkdown) {
         LaunchedEffect(files, blocks) {
             files.locate(folder.names(blocks.fileWords(!source.streaming)))
         }
-    CompositionLocalProvider(LocalAnswerFiles provides files) { MarkdownBody(source, blocks) }
+    val connection =
+        if (agent && !source.streaming)
+            files?.machine?.link?.state?.collectAsState()?.value as? Connected
+        else null
+    val answer = source.id.takeIf { LINKED_FILE_READ in connection?.features.orEmpty() }
+    CompositionLocalProvider(LocalAnswerFiles provides files, LocalLinkedAnswer provides answer) {
+        MarkdownBody(source, blocks)
+    }
 }
 
 internal val LocalAnswerLink = compositionLocalOf<((String) -> Boolean)?> { null }
@@ -532,27 +541,37 @@ private fun List<MarkdownBlock>.fileWords(named: Boolean): List<AnnotatedString.
         }
     }
 
-private fun AnnotatedString.fileWords(named: Boolean) =
-    getStringAnnotations(FILE, 0, length) +
-        if (named) getStringAnnotations(NAME, 0, length) else emptyList()
+private fun AnnotatedString.fileWords(named: Boolean): List<AnnotatedString.Range<String>> {
+    val links =
+        getStringAnnotations(FILE, 0, length) + getStringAnnotations(CAPTION_FILE, 0, length)
+    if (!named) return links
+    val names = getStringAnnotations(NAME, 0, length)
+    return links + names + getStringAnnotations(CAPTION_NAME, 0, length)
+}
 
-/** A file that a tap opens needs no path after its caption. */
-private fun AnnotatedString.withoutPathsOf(opened: Set<String>): AnnotatedString {
+private fun AnnotatedString.withFileLinks(opened: Set<String>): AnnotatedString {
+    val nested = getStringAnnotations(CAPTION_FILE, 0, length).filter { it.item in opened }
     val captions =
-        getStringAnnotations(FILE, 0, length)
+        (getStringAnnotations(FILE, 0, length) + nested)
             .filter { it.item in opened }
             .mapTo(HashSet()) {
                 it.end
             }
     val paths = getStringAnnotations(TARGET, 0, length).filter { it.start in captions }
-    if (paths.isEmpty()) return this
+    if (paths.isEmpty() && nested.isEmpty()) return this
     return buildAnnotatedString {
         var at = 0
         for (path in paths.sortedBy { it.start }) {
-            append(this@withoutPathsOf.subSequence(at, path.start))
+            append(this@withFileLinks.subSequence(at, path.start))
             at = path.end
         }
-        append(this@withoutPathsOf.subSequence(at, this@withoutPathsOf.length))
+        append(this@withFileLinks.subSequence(at, this@withFileLinks.length))
+        for (file in nested.distinctBy { it.item }) {
+            append("\n")
+            val start = length
+            append(file.item)
+            addStringAnnotation(FILE, file.item, start, length)
+        }
     }
 }
 
@@ -631,11 +650,15 @@ private fun RichText(
 ) {
     val folder = LocalSessionFolder.current
     val files = LocalAnswerFiles.current
+    val answer = LocalLinkedAnswer.current
     val words = remember(original, named) { original.fileWords(named) }
     val places =
         words
             .mapNotNull { word ->
-                folder.place(word.item, word.tag == FILE, files)?.let { word.item to it }
+                val place =
+                    if (word.tag == CAPTION_FILE) folder.place(word.item, true, files)
+                    else folder.place(word.item, word.tag == FILE, files, answer)
+                place?.let { word.item to it }
             }
             .toMap()
     val threads = LocalChatThreads.current
@@ -644,7 +667,7 @@ private fun RichText(
     val text =
         remember(marked, reveal, places, linked) {
             marked
-                .withoutPathsOf(places.keys)
+                .withFileLinks(places.filterValues { it.item == null }.keys)
                 .let { if (reveal) markedText(it) else it }
                 .withSigns(linked.keys)
         }
@@ -657,8 +680,20 @@ private fun RichText(
             val links =
                 text.getStringAnnotations("address", 0, text.length).map { it to open } +
                     text.fileWords(named).mapNotNull { link ->
+                        if (link.tag == CAPTION_FILE) return@mapNotNull null
                         val place = places[link.item] ?: return@mapNotNull null
-                        link to { _: String -> folder.open?.invoke(place) ?: Unit }
+                        val origin =
+                            if (place.item == null) place
+                            else if (link.tag == CAPTION_NAME) return@mapNotNull null
+                            else {
+                                val item =
+                                    text
+                                        .getStringAnnotations(ANSWER_PART, link.start, link.end)
+                                        .firstOrNull()
+                                        ?.item
+                                place.copy(item = item ?: place.item)
+                            }
+                        link to { _: String -> folder.open?.invoke(origin) ?: Unit }
                     } +
                     text.getStringAnnotations(THREAD, 0, text.length).mapNotNull { link ->
                         val session = linked[link.item]?.session ?: return@mapNotNull null
@@ -718,7 +753,7 @@ private fun RichText(
             }
         }
     if (files != null)
-        for (path in places.values.map { it.path }.distinct()) {
+        for (path in places.values.filter { it.item == null }.map { it.path }.distinct()) {
             if (isMediaName(path))
                 MediaFile(files.machine, MediaSource.File(files.session, path), path)
         }

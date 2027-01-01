@@ -1,4 +1,4 @@
-import { filesFindParamsSchema } from "@whaleshark/protocol";
+import { filesFindParamsSchema, linkedFileReadFeature } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import { connectedState, fakeServer, result } from "../test/server";
 import { appFailures, type Outcome } from "../sessions";
@@ -180,4 +180,25 @@ test("sample searches count matching lines, cut context and bound files and line
   expect(lines.files).toHaveLength(20);
   expect(lines.files[0].lines).toHaveLength(100);
   expect(lines.files[0].more).toBe(10);
+});
+
+test("ties every linked page to the connection that offered the method", async () => {
+  const fake = fakeServer(connectedState(1, undefined, [linkedFileReadFeature]));
+  const files = createFilesServerSource(fake.server);
+  const path = "/reports/run.txt";
+  const read = () => files.read("s", path, 5, "v", "i");
+  const pending = read();
+  await Promise.resolve();
+  expect(fake.requests[0]).toMatchObject({
+    method: "files.readLinked",
+    options: { connection: 1 },
+    params: { session: "s", item: "i", path, offset: 5, known: "v" },
+  });
+  fake.reply(
+    result({ version: "v", start: 5, size: 5, next: null, content: { kind: "unchanged" } }),
+  );
+  expect((await pending).ok).toBe(true);
+  fake.setState(connectedState(2, undefined, []));
+  expect((await read()).ok).toBe(false);
+  expect(fake.requests).toHaveLength(0);
 });

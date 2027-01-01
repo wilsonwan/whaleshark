@@ -174,6 +174,8 @@ internal const val TARGET = "target"
 
 /** Marks the caption of a link to a file on the computer. */
 internal const val FILE = "file"
+internal const val CAPTION = "caption"
+internal const val CAPTION_FILE = "caption-file"
 
 /** Marks what stands as code among words. */
 internal const val CODE = "code"
@@ -445,7 +447,9 @@ private class MarkdownReader(
 
     private fun AnnotatedString.Builder.link(node: ASTNode, image: Boolean) {
         val title = title(node)
-        val url = destination(node)?.let { guide?.resolve(it)?.toString() ?: it }
+        val url =
+            destination(node)?.let { guide?.resolve(it)?.toString() ?: it }
+                ?: if (node.type == Block.INLINE_LINK) "" else null
         if (title == null || url == null) {
             append(node.raw)
             return
@@ -464,15 +468,23 @@ private class MarkdownReader(
         if (image || !url.isWebAddress()) {
             val from = length
             caption()
-            if (length == from && isMediaName(url) && filePlace(url) != null) {
+            val media = isMediaName(url)
+            val tag =
+                when {
+                    (image && !media) || filePlace(url) == null -> CAPTION
+                    generateSequence(node.parent) { it.parent }
+                        .any { it.type == Block.LINK_TEXT || it.type == Block.LINK_LABEL } ->
+                        CAPTION_FILE
+                    else -> FILE
+                }
+            if (length == from && media && tag != CAPTION) {
                 append(url)
-                addStringAnnotation(FILE, url, from, length)
+                addStringAnnotation(tag, url, from, length)
                 return
             }
             val start = length
-            if ((!image || isMediaName(url)) && start > from && filePlace(url) != null)
-                addStringAnnotation(FILE, url, from, start)
-            if (inline(title.children.drop(1).dropLast(1)).text == url) return
+            if (start > from) addStringAnnotation(tag, url, from, start)
+            if (url.isEmpty() || inline(title.children.drop(1).dropLast(1)).text == url) return
             append(" ")
             address(url) { append(url) }
             addStringAnnotation(TARGET, "", start, length)

@@ -37,6 +37,7 @@ export type Rest = "untouched" | "loading" | "stopped" | "failed" | "loaded" | "
 
 export class OpenFile {
   readonly path: string;
+  readonly linkedItem?: string;
   version?: string;
   size = 0;
   /** Where the next page of the beginning starts, or null when the beginning is here. */
@@ -73,7 +74,8 @@ export class OpenFile {
   #beginning?: { length: number; held: number; crlf: boolean };
   #joined = { length: 0, text: "" };
 
-  constructor(path: string, hit?: SearchLine, destination = hit?.line) {
+  constructor(path: string, hit?: SearchLine, destination = hit?.line, linkedItem?: string) {
+    this.linkedItem = linkedItem;
     this.path = path;
     this.hit = hit;
     this.destination = destination;

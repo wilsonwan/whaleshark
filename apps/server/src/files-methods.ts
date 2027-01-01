@@ -12,6 +12,7 @@ import { isSystemError } from "./exit.ts";
 import { Abandoned, FileCall, filesTimeLimitMs, privateDataPath } from "./files-call.ts";
 import { type FileListing, FileListings } from "./files-find.ts";
 import { bestMatches } from "./files-find-match.ts";
+import { readLinkedFile } from "./files-linked.ts";
 import { locate } from "./files-locate.ts";
 import { readImageFile, type ImagePage, type ImageStart } from "./images.ts";
 import { listFolder } from "./files-list.ts";
@@ -53,6 +54,7 @@ type FilesMethod =
   | "images.read"
   | "media.read"
   | "files.list"
+  | "files.readLinked"
   | "files.read"
   | "files.search"
   | "files.find"
@@ -145,6 +147,25 @@ export class Files {
         unloggedCode: errorCode.notFound,
       },
       (call) => readFile(call, params, maxBytes, opened),
+    );
+  }
+
+  readLinked(
+    params: ParsedParams<"files.readLinked">,
+    authorize: () => void,
+  ): Promise<FilesReadResult> {
+    return this.#call(
+      "files.readLinked",
+      { session: params.session },
+      {
+        timeLimitMs: filesTimeLimitMs,
+        timedOutMessage: "The file took longer than 10 seconds to read.",
+        unloggedCode: errorCode.notFound,
+      },
+      (call) => {
+        authorize();
+        return readLinkedFile(call, params, this.#options.dataDir);
+      },
     );
   }
 

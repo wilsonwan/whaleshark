@@ -1,6 +1,6 @@
 import { createAgentSource } from "../test/agents";
 import { startupDesktop } from "../desktop";
-import { fileViewsFeature, mediaFeature } from "@whaleshark/protocol";
+import { linkedFileReadFeature, fileViewsFeature, mediaFeature } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import type { MachineState } from "../desktop";
@@ -15,6 +15,7 @@ import {
   item,
   page,
   setup,
+  shortcut,
   start,
   tree,
   type,
@@ -83,6 +84,54 @@ test("an answer that is still written has no such links", async () => {
   const body = await read(answer, {}, true);
   expect(links(body)).toEqual([]);
   expect(body.textContent).toContain("the guide");
+});
+
+test("a dropped link can still name a session file but cannot open an outside file", async () => {
+  const path = "src/pay/retry.ts";
+  const absolute = "/code/p1/" + path;
+  const locate = vi.fn<FilesSource["locate"]>(async (_, names) =>
+    ok(names.map((name) => (name === path || name === absolute ? path : null))),
+  );
+  const body = await read(
+    [
+      "[src/pay/retry.ts](vscode://file/code/p1/src/pay/retry.ts:2)",
+      "[src/pay/retry.ts:2](#L2)",
+      "[`src/pay/retry.ts`](sandbox:/src/pay/retry.ts)",
+      "[src/pay/retry.ts]()",
+      "[**/code/p1/src/pay/retry.ts** and /reports/a.md](#x)",
+    ].join(" "),
+    { locate },
+  );
+  expect(links(body)).toEqual([
+    `${path}: Open ${path}`,
+    `${path}:2: Open ${path}:2`,
+    `${path}: Open ${path}`,
+    `${path}: Open ${path}`,
+    `${absolute}: Open ${path}`,
+  ]);
+  expect(locate.mock.calls.flatMap(([, names]) => names)).toEqual([path, absolute]);
+  await click(within(body).getByRole("button", { name: path + ":2" }));
+  expect(viewer(path).querySelector('[aria-current="location"]')?.textContent).toContain("two");
+});
+
+test("image text can open a session file when the image cannot be shown", async () => {
+  const names = ["chart.png", "out/chart.png", "src/app.ts", "docs/plan.pdf"];
+  const locate = vi.fn<FilesSource["locate"]>(async (_, wanted) =>
+    ok(wanted.map((name) => (names.includes(name) ? name : null))),
+  );
+  const body = await read(
+    [
+      "![chart.png](sandbox:/mnt/data/chart.png)",
+      "![chart.png](attachment:chart.png)",
+      "![out/chart.png]()",
+      "![src/app.ts](#x)",
+      "![docs/plan.pdf](docs/plan.pdf)",
+      "![/reports/chart.png](#x)",
+    ].join(" "),
+    { locate },
+  );
+  expect(links(body)).toEqual(["chart.png", ...names].map((name) => `${name}: Open ${name}`));
+  expect(locate.mock.calls.flatMap(([, wanted]) => wanted)).toEqual(names);
 });
 
 test("a server that cannot find files leaves plain words", async () => {
@@ -180,6 +229,7 @@ async function onServer(data: Parameters<typeof setup>[0], text: string) {
   return {
     files,
     user,
+    become,
     connect,
     wait: (number: number) => become(connectedState(number, undefined, fileFeatures), false),
     drop: () =>
@@ -669,3 +719,136 @@ test("only a verified working file can be revealed or opened in an editor", asyn
   await screen.findByText("Save as…");
   expect(screen.queryByText("Open in editor")).toBeNull();
 });
+
+const outsideLabel = "Read only · Outside the session folder";
+
+test("outside files have no working folder actions on the link or in either reader", async () => {
+  const path = "/reports/summary.md";
+  const body = await read(path, { read: async () => ok(page("Report")) });
+  const link = within(body).getByRole("button", { name: path });
+  expect(fireEvent.contextMenu(link)).toBe(true);
+  await click(link);
+  expect(within(viewer(path)).queryByRole("button", { name: "File actions" })).toBeNull();
+  await click(screen.getByRole("button", { name: "Open in Files" }));
+  expect(within(viewer(path)).queryByRole("button", { name: "File actions" })).toBeNull();
+  expect(fireEvent.contextMenu(viewer(path))).toBe(true);
+});
+
+test("outside destinations are read on activation with their answer and line, also after transfer", async () => {
+  const first = "/reports/a/summary.md";
+  const second = "/reports/b/summary.md";
+  const request = vi.fn<FilesSource["read"]>(async () => ok(page("one\ntwo\nthree")));
+  const locate = vi.fn<FilesSource["locate"]>();
+  const body = await read("[summary.md](" + first + "#L2) and [summary.md](" + second + ":3)", {
+    read: request,
+    locate,
+  });
+  expect(request).not.toHaveBeenCalled();
+  expect(locate).not.toHaveBeenCalled();
+  const link = within(body).getByRole("button", { name: /summary.md.*reports\/a/ });
+  expect(within(body).getByRole("button", { name: /summary.md.*reports\/b/ })).toBeTruthy();
+  await click(link);
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByText(outsideLabel)).toBeTruthy();
+  expect(dialog.querySelector("strong")?.textContent).toBe(first);
+  expect(request).toHaveBeenCalledWith("s1", first, 0, undefined, "i2");
+  expect(viewer(first).querySelector('[aria-current="location"]')?.textContent).toContain("two");
+  await click(within(dialog).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(document.activeElement).toBe(link));
+  await click(link);
+  await click(screen.getByRole("button", { name: "Open in Files" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText(outsideLabel)).toBeTruthy();
+  expect(document.querySelector("[data-files-tree], [data-files-search]")).toBeNull();
+  expect(viewer(first).querySelector('[aria-current="location"]')?.textContent).toContain("two");
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(request).toHaveBeenLastCalledWith("s1", first, 0, undefined, "i2");
+});
+
+test("an unavailable linked report keeps its path and retries without loading neighbours", async () => {
+  const path = "/reports/my page.html";
+  const request = vi
+    .fn<FilesSource["read"]>()
+    .mockResolvedValueOnce(failed("Gone", "not_found"))
+    .mockResolvedValue(ok(page('<img src="near.png"><script>run()</script><p>Review</p>')));
+  const body = await read("[Review](/reports/my%20page.html)", { read: request });
+  await click(within(body).getByRole("button", { name: /Review/ }));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.querySelector("strong")?.textContent).toBe(path);
+  expect(within(dialog).getByText(outsideLabel)).toBeTruthy();
+  await click(within(dialog).getByRole("button", { name: "Try again" }));
+  const frame = dialog.querySelector("iframe")!;
+  expect(frame.srcdoc).toContain("Review");
+  expect(frame.srcdoc).toContain("img-src data:;");
+  expect(frame.getAttribute("sandbox")).toBe("");
+  expect(frame.srcdoc).not.toContain("run()");
+  expect(request.mock.calls).toEqual(
+    Array.from({ length: 2 }, () => ["s1", path, 0, undefined, "i2"]),
+  );
+});
+
+test("outside plain and inline code names become links only on supporting connections", async () => {
+  const text = "Read /reports/a.txt:2 and `/reports/b.txt#L3`";
+  const { files, become, connect } = await onServer({}, text);
+  const conversation = screen.getByRole("region", { name: "Conversation" });
+  await waitFor(() => expect(conversation.textContent).toContain("/reports/a.txt:2"));
+  expect(within(conversation).queryByRole("button", { name: /reports/ })).toBeNull();
+  await become(connectedState(2, undefined, [linkedFileReadFeature]), true);
+  expect(within(conversation).getAllByRole("button", { name: /reports/ })).toHaveLength(2);
+  await connect(3);
+  expect(within(conversation).queryByRole("button", { name: /reports/ })).toBeNull();
+  expect(files.read).not.toHaveBeenCalled();
+});
+
+test("a linked PDF stays in the read-only reader with the binary explanation", async () => {
+  const path = "/reports/notes.pdf";
+  const body = await read(path, {
+    read: async () => ok(page("", { content: { kind: "binary" }, size: 100 })),
+  });
+  await click(within(body).getByRole("button", { name: path }));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByText(outsideLabel)).toBeTruthy();
+  expect(within(dialog).getByText("This binary file has no preview.")).toBeTruthy();
+  expect(dialog.querySelector("iframe, img, video, audio")).toBeNull();
+});
+
+test("linked pages never combine different versions and reload still carries the original item", async () => {
+  const path = "/reports/run.txt";
+  const request = vi
+    .fn<FilesSource["read"]>()
+    .mockResolvedValueOnce(ok(page("one\n", { next: 4, size: 8 })))
+    .mockResolvedValueOnce(ok(page("two\n", { version: "next", start: 4, size: 8 })))
+    .mockResolvedValueOnce(ok(page("new\n", { version: "next" })));
+  const body = await read(path + ":2", { read: request });
+  await click(within(body).getByRole("button", { name: path + ":2" }));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.textContent).toContain("This file changed on disk.");
+  expect(dialog.textContent).not.toContain("two");
+  await click(within(dialog).getByRole("button", { name: "Reload" }));
+  expect(dialog.textContent).toContain("new");
+  expect(request.mock.calls).toEqual(
+    [0, 4, 0].map((offset) => ["s1", path, offset, undefined, "i2"]),
+  );
+});
+
+test("closing tags in prose and inline code stay text beside a real outside path", async () => {
+  const body = await read("Close the `</div>` tag. <details>x</details> See /reports/a.md");
+  expect(links(body)).toEqual(["/reports/a.md: Open /reports/a.md"]);
+});
+
+test.each([false, true])(
+  "search leaves the outside reader, switched tabs %s",
+  async (switchTab) => {
+    const path = "/reports/summary.txt";
+    const body = await read(path, { read: async () => ok(page("Report")) });
+    await click(within(body).getByRole("button", { name: path }));
+    await click(screen.getByRole("button", { name: "Open in Files" }));
+    expect(screen.getByText(outsideLabel)).toBeTruthy();
+    if (switchTab) await showTool("git");
+    else document.getSelection()!.selectAllChildren(viewer(path).querySelector("[data-line]")!);
+    await shortcut("f");
+    expect(screen.queryByText(outsideLabel)).toBeNull();
+    expect(document.activeElement).toBe(field());
+    expect(field().value).toBe("");
+  },
+);

@@ -29,7 +29,10 @@ async function show(features: string[], message = "Watch [the clip](lake.webm)."
   );
   const app = renderApp({
     source: Object.assign(source, { openMedia }),
-    files: createMockFilesSource({ "lake.webm": { hidden: "binary", size: 5_000_000_000 } }),
+    files: createMockFilesSource({
+      "lake.webm": { hidden: "binary", size: 5_000_000_000 },
+      "docs/a.md": { text: "Notes" },
+    }),
   });
   await openSession();
   const link = await screen.findByTitle("Open lake.webm");
@@ -104,11 +107,25 @@ test("a draft can play and still remove a video after upload", async () => {
 
 test.each([
   "# [Lake](lake.webm)",
+  "![lake.webm](sandbox:/mnt/lake.webm)",
   "| Lake |\n| --- |\n| [Film](lake.webm) |",
   "| [Lake](lake.webm) |\n| --- |\n| Film |",
 ])("plays a file in %s", async (message) => {
   await show(["media"], message);
   expect(await screen.findByLabelText("lake.webm")).toBeTruthy();
+});
+
+test.each([
+  ["[![demo](lake.webm)](https://example.org/a)", "https://example.org/a"],
+  ["[**run** ![demo](lake.webm)](docs/a.md)", "Open docs/a.md"],
+])("the recording in %s opens separately from the surrounding link", async (message, title) => {
+  const { link, user } = await show(["media"], message);
+  expect(await screen.findByLabelText("lake.webm")).toBeTruthy();
+  const outer = screen.getByTitle(title);
+  expect(outer.textContent).toContain("demo");
+  expect(outer.contains(link)).toBe(false);
+  await user.click(link);
+  expect(await screen.findByRole("region", { name: "lake.webm" })).toBeTruthy();
 });
 
 test("a WebM can play before its duration is known", async () => {

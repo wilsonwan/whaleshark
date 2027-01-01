@@ -93,6 +93,7 @@ import io.github.wilsonwan.whaleshark.protocol.HubMcp
 import io.github.wilsonwan.whaleshark.protocol.IMAGE_READ
 import io.github.wilsonwan.whaleshark.protocol.KEEP_RUNS
 import io.github.wilsonwan.whaleshark.protocol.LARGE_ATTACHMENTS
+import io.github.wilsonwan.whaleshark.protocol.LINKED_FILE_READ
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
@@ -341,6 +342,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         REPLACE_SIDE_CHAT,
         SIDE_CHAT_KEYS,
         FILE_NAMES,
+        LINKED_FILE_READ,
         FILE_VIEWS,
         MEDIA,
         GO_ON,

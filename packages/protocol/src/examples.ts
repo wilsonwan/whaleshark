@@ -10225,6 +10225,29 @@ export const methodExamples: Record<
   ...forgeExamples,
   "files.list": filesList,
   "files.read": filesRead,
+  "files.readLinked": {
+    params: [
+      { session: sessionId, item: "answer-1", path: "/reports/build notes.md" },
+      {
+        session: sessionId,
+        item: "answer-1",
+        path: "/reports/build notes.md",
+        offset: 8,
+        known: fileVersion,
+      },
+    ],
+    result: [
+      {
+        version: fileVersion,
+        size: 8,
+        start: 0,
+        next: null,
+        content: { kind: "text", text: "# Notes\n" },
+      },
+      { version: fileVersion, size: 8, start: 8, next: null, content: { kind: "unchanged" } },
+      { version: runVersion, size: 24, start: 0, next: null, content: { kind: "binary" } },
+    ],
+  },
   "files.search": filesSearch,
   "files.find": filesFind,
   "files.locate": filesLocate,

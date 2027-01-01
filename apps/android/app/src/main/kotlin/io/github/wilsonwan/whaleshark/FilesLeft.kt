@@ -28,6 +28,7 @@ internal data class FilesLeft(
             files.only,
             listOfNotNull(files.file?.path, files.file?.line).toCollection(ArrayList()),
             project.orEmpty(),
+            files.file?.item.orEmpty(),
         )
 
     companion object {
@@ -47,7 +48,13 @@ internal data class FilesLeft(
                     flag(9),
                     flag(10),
                     flag(11),
-                    file.firstOrNull()?.let { FilePlace(it as String, file.getOrNull(1) as Long?) },
+                    file.firstOrNull()?.let {
+                        FilePlace(
+                            it as String,
+                            file.getOrNull(1) as Long?,
+                            (saved.getOrNull(14) as? String)?.takeIf(String::isNotEmpty),
+                        )
+                    },
                 ),
                 (saved.getOrNull(13) as? String)?.ifEmpty { null },
             )

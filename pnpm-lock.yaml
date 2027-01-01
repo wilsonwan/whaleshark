@@ -376,6 +376,9 @@ importers:
 
   packages/protocol:
     dependencies:
+      markdown-it:
+        specifier: 15.2.1
+        version: 15.2.1
       zod:
         specifier: 4.6.7
         version: 4.6.7
