@@ -202,6 +202,7 @@ internal val announcedFeatures =
         "model-comparison",
         "message-keys",
         "large-attachments",
+        "message-secrets",
         "skills",
         "skill-text",
     )

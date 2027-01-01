@@ -254,6 +254,34 @@ Choose **No folder** for a new, empty private folder. Moving from there to an ex
 folder leaves your private files behind. To take those files into a new named folder,
 choose **Make it a folder** instead.
 
+## Give the agent a secret
+
+In a new or existing conversation, choose **+** → **Add secret** or pick `/secret` from the
+suggestions. Enter the value on one line and give it a name such as `BUILD_TOKEN`. The box shows
+a green lock and the name. Write on either side of it or remove the reference before sending.
+
+- **24 hours** is the default. Send up to eight temporary secrets with a message while connected
+  and the agent is idle. The agent gets private files on the computer running the session.
+  Access ends a day after the message is accepted, even across a server restart. The lock
+  remains in the conversation. Before sending, the values are held in memory only. If you
+  close the app, add them again. Temporary secrets cannot go in a queue, a scheduled message,
+  a replacement or a message that steers a running agent. If the agent could not start,
+  **Send again** cannot supply temporary values. Use **Add secret** in a new message instead.
+- **Keep for this folder** saves a private variable immediately. The message shows a lock and
+  `$BUILD_TOKEN`. Subsequent agent runs throughout that folder can use the variable. Removing
+  the reference from the message leaves the saved variable in place. On Android, open the folder
+  on the chosen computer and tap **Saved secrets** to remove or restore it. Remove a current
+  variable before restoring an older value with the same name. Older servers support only
+  the folder choice.
+
+When you paste keys, put each on its own line, alone or after a name and an equals sign.
+Review each recognised key above the box. For a duplicate name, keep the earlier value,
+replace it or rename the new one. Choose **Protect all** to insert the references among
+the other lines. If saving fails, correct the entry and try again before sending.
+
+**Paste as is** asks for confirmation because the literal value can stay in the draft and
+conversation. **Ctrl+Shift+V** or **Cmd+Shift+V** pastes plain text directly.
+
 ## Choose how much work to see
 
 On your phone, open **Settings → Appearance → What to show**. On the desktop or web, open

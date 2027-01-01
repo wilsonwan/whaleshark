@@ -100,6 +100,7 @@ import io.github.wilsonwan.whaleshark.protocol.MCP_COMMAND_STARTUP
 import io.github.wilsonwan.whaleshark.protocol.MCP_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MEDIA
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
+import io.github.wilsonwan.whaleshark.protocol.MESSAGE_SECRETS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_FOLDER_ASKS
@@ -441,6 +442,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         MODEL_COMPARISON,
         MESSAGE_KEYS,
         LARGE_ATTACHMENTS,
+        MESSAGE_SECRETS,
         SKILLS,
         SKILL_TEXT,
         visuals?.let { VisualChecks.FEATURE },

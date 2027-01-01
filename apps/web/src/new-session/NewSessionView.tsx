@@ -329,8 +329,11 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
           : selected.length < 2
             ? "Choose two to four models to compare."
             : undefined;
+  const secretWarning = inputs.secrets.textProblem(draft, withExcerpts(excerpts, message));
   const reason =
     comparisonProblem ??
+    secretWarning ??
+    inputs.secrets.problem(connection, !!automation) ??
     (archivedDraft ? archivedFolderText : undefined) ??
     offline ??
     (unable ? `${chosenAgent.name} cannot make automations` : undefined) ??
@@ -523,7 +526,8 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
         ? { ...seat.request, model: windows.id, contextTier }
         : seat.request;
     if (archivedDestination(source, project, connection)) return archivedFolderText;
-    if (inBackground) {
+    if (inputs.secrets.busy || inputs.secrets.textProblem(text, request.text)) return notReadyText;
+    if (inBackground && !inputs.secrets.values.length) {
       const computer = machineOf(seat.source.getConnection());
       const result = startInBackground(box, seat.source, request, computer, keepTried);
       void result?.then((stage) => {
@@ -531,7 +535,12 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       });
       return result ? null : notReadyText;
     }
-    const outcome = await startNewSession(seat.source, request, keepTried, machine);
+    const outcome = await startNewSession(
+      seat.source,
+      inputs.secrets.values.length ? { ...request, secrets: inputs.secrets.values } : request,
+      keepTried,
+      machine,
+    );
     if (outcome?.outcome !== "not-started") return outcome ? null : notReadyText;
     const { code, message } = outcome.failure;
     if (tree.connection === source.getConnection()) {
@@ -635,6 +644,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             </div>
           )}
           <MessageField
+            secretWarning={secretWarning}
             fieldRef={field}
             key={machine}
             draft={inputs}
@@ -646,6 +656,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             onChange={(next, files) => {
               if (!source.forMachine) {
                 clearNewSessionAttachments(next ? inputs : undefined);
+                inputs.secrets.follow(next);
                 remember({ draft: next });
               }
               inputs.update({

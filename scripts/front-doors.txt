@@ -304,7 +304,6 @@ git/model.ts <- changes/ChangesView.tsx
 git/model.ts <- files/Viewer.tsx
 git/model.ts <- forge/Files.tsx
 git/paths.ts <- changes/ChangesView.tsx
-git/paths.ts <- composer/KeyDialog.tsx
 git/paths.ts <- diff/DiffView.tsx
 git/paths.ts <- files/Tree.tsx
 git/paths.ts <- files/Viewer.tsx

@@ -234,7 +234,7 @@ internal fun SentWords(
                     val session = linked[link.item]?.session ?: return@mapNotNull null
                     link to { _: String -> threads?.open(session) ?: Unit }
                 }
-            words.withLinks(links, accent)
+            words.withLinks(links, accent).secretMarks()
         }
     Text(
         shown,

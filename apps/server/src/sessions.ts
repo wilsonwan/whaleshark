@@ -138,6 +138,7 @@ import type { PageInput } from "./tools/show-page.ts";
 import { cleanIssue, cleanPull } from "./link-text.ts";
 import { TextCleaner } from "./clean-text.ts";
 import type { GitTextRules } from "./git-text-rules.ts";
+import { MessageSecrets } from "./message-secrets.ts";
 import { GivenSecrets, maxGivenSecrets, secretMark, type ScrubOptions } from "./given-secrets.ts";
 import { deleteSessionRecords, previousFolderKey, projectSessionIds } from "./project-records.ts";
 import { quote } from "./log.ts";
@@ -894,6 +895,7 @@ export class Sessions implements ToolSessions {
   #titles: TitleQueue;
   readonly #writers: TextWriters;
   #clock: SessionClock;
+  #messageSecrets: MessageSecrets;
   #findAdapter(id: string) {
     return this.#options.adapters.find((adapter) => adapter.id === id);
   }
@@ -973,6 +975,11 @@ export class Sessions implements ToolSessions {
     this.#restingLines = new RestingLines(options.db, this.#shortenPaths);
     this.#clock = options.clock ?? systemSessionClock;
     this.folderApprovals = new FolderApprovals(options.db, () => this.#clock.now());
+    this.#messageSecrets = new MessageSecrets(
+      options.pages.dataDir,
+      options.pages.uid,
+      this.#clock,
+    );
     this.#continues = new ContinueTimer(
       options.db,
       this.#clock,
@@ -1934,6 +1941,7 @@ export class Sessions implements ToolSessions {
    */
   send(
     params: ParsedParams<"sessions.send"> & {
+      secrets?: ParsedParams<"sessions.sendWithSecrets">["secrets"];
       [missionAnswer]?: () => void;
       [jobDelivery]?: JobDelivery;
       [watchDelivery]?: WatchDelivery;
@@ -1968,6 +1976,11 @@ export class Sessions implements ToolSessions {
           throw new MethodError(errorCode.notAllowed, "Update the app to edit all attachments.");
       }
     }
+    if (params.again && /🔒[A-Za-z_]/u.test(params.text))
+      throw new MethodError(
+        errorCode.invalidParams,
+        "This message needs temporary values. Use Add secret in a new message to supply them again.",
+      );
     this.#refuseSource(live);
     const source = activeSender(params);
     const isReport = source?.push !== undefined || job !== undefined;
@@ -1979,6 +1992,11 @@ export class Sessions implements ToolSessions {
     if (cut && live.turn) throw changeInProgress();
     const instead = this.#cutOff.instead(params.session);
     const behindDenial = !live.turn && !cut && !params[deferredDenial] && instead !== undefined;
+    if (params.secrets && (live.turn || behindDenial || held || live.record.archivedAt !== null))
+      throw new MethodError(
+        errorCode.sessionBusy,
+        "Temporary secrets need an idle connected session.",
+      );
     if (behindDenial && !held && !this.#goOnHolds.has(params.session)) {
       const { pending } = this.send({
         session: params.session,
@@ -2075,6 +2093,8 @@ export class Sessions implements ToolSessions {
     if (live.turn === undefined && !waiting) {
       this.#options.attachments.requireFiles(attachments);
       const naming = this.#naming(live, text, cut?.start);
+      const temporary = params.secrets;
+      const access = { instructions: "" };
       this.#startTurn(
         live,
         adapter,
@@ -2086,6 +2106,16 @@ export class Sessions implements ToolSessions {
           asks,
           report: source?.push?.id,
           key: params.key,
+          ...(temporary && {
+            access,
+            accepted: () => {
+              access.instructions = this.#messageSecrets.give(
+                params.session,
+                temporary,
+                live.secrets,
+              );
+            },
+          }),
           replacingDenial: params[deferredDenial] && instead !== undefined,
           refusalAnswer: params[refusalAnswer],
           quotes: params.quotes,
@@ -4708,6 +4738,7 @@ export class Sessions implements ToolSessions {
     });
     for (const claim of this.#claims.values()) claim.cancel();
     for (const removed of this.#removed.values()) removed.dispose();
+    this.#messageSecrets.close();
     this.#continues.close();
     const scheduledWork = this.#schedules?.close();
     this.#clock.clearTimeout(this.#wakeTimer);
@@ -4745,6 +4776,7 @@ export class Sessions implements ToolSessions {
     }
     const feed = new TimelineFeed(record.id, this.#options.directory.epoch);
     const secrets = new GivenSecrets();
+    this.#messageSecrets.recover(record.id, secrets);
     const timeline = new Timeline({
       sessionId: record.id,
       store: this.#store,
@@ -6736,11 +6768,17 @@ export class Sessions implements ToolSessions {
         }
         if (turn.filesNewer && !message.startsWith("/")) prompt = filesNewerNote + "\n\n" + prompt;
         if (turn.cutOff) prompt = turn.cutOff.text + "\n\n" + prompt;
-        const list = !isNew && prompt.startsWith("/") ? this.#commands.get(id) : undefined;
+        const startsWithSlash = prompt.startsWith("/");
+        const list = !isNew && startsWithSlash ? this.#commands.get(id) : undefined;
         const deferBrief = list && (!list.known || commandFor(prompt, list.commands));
         const brief = deferBrief ? undefined : this.#options.brief?.(id, isNew);
         turn.briefed = true;
+        const commandFirst = startsWithSlash && agent !== "codex";
+        if (input.access && !commandFirst) prompt = input.access.instructions + "\n\n" + prompt;
         if (brief !== undefined) prompt = brief + "\n\n" + prompt;
+        const replay = input.left?.byPerson ? input.left.message : undefined;
+        const messageStart = prompt.length - (replay?.text ?? message).length;
+        if (input.access && commandFirst) prompt += "\n\n" + input.access.instructions;
         const attachments = [
           ...(turn.cutOff?.attachments ?? []),
           ...(turn.missed?.attachments ?? []),
@@ -6752,8 +6790,6 @@ export class Sessions implements ToolSessions {
         this.#join(live, turn, adapter, { text: lead.join("\n\n"), attachments });
         const joined = turn.together?.joined ?? [];
         const files = this.#handed([...attachments, ...joined.flatMap((one) => one.attachments)]);
-        const replay = input.left?.byPerson ? input.left.message : undefined;
-        const messageStart = prompt.length - (replay?.text ?? message).length;
         const context = replay && this.#restartContext(id, prompt, replay, handover);
         const taker = opened;
         await turn.record.step("send_message", async () =>

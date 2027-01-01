@@ -2446,3 +2446,40 @@ test("sends only one comparison request to a server that announced it", async ()
   expect(await answer).toEqual({ ok: true, value: result });
   expect(fake.waiting()).not.toContain("sessions.send");
 });
+
+test("temporary values travel only in a keyed immediate send on a supporting connection", async () => {
+  const key = "80bc97bd-fa23-4e55-a004-42237331e603";
+  const secrets = [{ name: "TOKEN", value: "made up value" }];
+  for (const supported of [false, true]) {
+    const { fake, source } = await liveSource({
+      state: connectedState(1, "0.0.0", supported ? ["message-secrets"] : []),
+    });
+    fake.requests.length = 0;
+    const send = (delivery: "start" | "queue") =>
+      source.send(
+        "s1",
+        "use 🔒TOKEN",
+        delivery,
+        undefined,
+        undefined,
+        key,
+        undefined,
+        undefined,
+        undefined,
+        secrets,
+      );
+    expect((await send("queue")).ok).toBe(false);
+    expect(fake.requests).toHaveLength(0);
+    const sent = send("start");
+    if (supported) {
+      expect(fake.requests).toMatchObject([
+        {
+          method: "sessions.sendWithSecrets",
+          params: { session: "s1", key, text: "use 🔒TOKEN", secrets },
+        },
+      ]);
+      fake.replyTo("sessions.sendWithSecrets", resultOf({}));
+    } else expect(fake.requests).toHaveLength(0);
+    expect((await sent).ok).toBe(supported);
+  }
+});

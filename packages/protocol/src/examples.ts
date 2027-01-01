@@ -9999,6 +9999,22 @@ export const methodExamples: Record<
     ],
   },
   "sessions.start": sessionsStart,
+  "sessions.sendWithSecrets": {
+    params: [
+      {
+        session: sessionId,
+        key: "80bc97bd-fa23-4e55-a004-42237331e603",
+        text: "Use 🔒TOKEN",
+        secrets: [{ name: "TOKEN", value: "example-value" }],
+      },
+    ],
+    result: [{}],
+  },
+  "projects.retiredSecrets": { params: [{ project: apiId }], result: [{ entries: [] }] },
+  "projects.restoreSecret": {
+    params: [{ project: apiId, id: "80bc97bd-fa23-4e55-a004-42237331e603" }],
+    result: [{}],
+  },
   "sessions.send": sessionsSend,
   "sessions.stop": sessionsStop,
   "sessions.stopSubagent": sessionsStopSubagent,

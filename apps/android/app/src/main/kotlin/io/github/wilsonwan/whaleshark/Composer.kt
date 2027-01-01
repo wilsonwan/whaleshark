@@ -138,7 +138,14 @@ internal fun Composer(
         }
     val blocked = !editing && (recovery.blocked || session.worktreeBlocked && restore == null)
     fun send(chosen: SendAction, accepted: (() -> Unit)? = null) {
-        if (blocked || !editing && recovery.blocked) return
+        if (
+            blocked ||
+                !editing && recovery.blocked ||
+                controls.input.secretProblem(
+                    chosen != SendAction.SEND || resume || controls.replacing != null
+                ) != null
+        )
+            return
         if (repeat) {
             if (connection != null) recovery.resume(connection)
             return
@@ -158,24 +165,33 @@ internal fun Composer(
             if (resume) "Resume" else action.label,
             "send",
             disabled =
-                when {
-                    blocked -> "Check the session’s folder before sending."
-                    editing && !controls.held.changes && offline != null -> offline
-                    reserved -> "Updating the queued message."
-                    sending -> "Saving the message."
-                    controls.sendsWhenWritten -> "Writing the last words, then sending."
-                    repeat && controls.busy(Operation.AGAIN) -> "Resuming the message."
-                    repeat -> offline
-                    warning != null -> warning
-                    problem != null -> problem
-                    !listening && !draft.sendable -> "Enter a message."
-                    else -> null
-                },
+                controls.input.secretProblem(
+                    action != SendAction.SEND || resume || controls.replacing != null
+                )
+                    ?: when {
+                        blocked -> "Check the session’s folder before sending."
+                        editing && !controls.held.changes && offline != null -> offline
+                        reserved -> "Updating the queued message."
+                        sending -> "Saving the message."
+                        controls.sendsWhenWritten -> "Writing the last words, then sending."
+                        repeat && controls.busy(Operation.AGAIN) -> "Resuming the message."
+                        repeat -> offline
+                        warning != null -> warning
+                        problem != null -> problem
+                        !listening && !draft.sendable -> "Enter a message."
+                        else -> null
+                    },
             effect = "end dictation and send".takeIf { listening },
             working = sending || controls.sendsWhenWritten,
             alternatives =
                 buildList {
-                    if (resume || blocked) return@buildList
+                    if (
+                        resume ||
+                            blocked ||
+                            controls.input.review != null ||
+                            controls.input.temporary.isNotEmpty()
+                    )
+                        return@buildList
                     if (available == SendAction.STEER) {
                         add(
                             Alternative(

@@ -390,3 +390,11 @@ test("a PNG draws the entire table independent of the visible width", async () =
     blob.mockRestore();
   }
 });
+
+test("a sent lock leaves the rest of the message formatted", () => {
+  const { container } = render(<Markdown secretMarks text="**Use** 🔒TOKEN and 🔒$SECOND" />);
+  expect(container.querySelector("strong")?.textContent).toBe("Use");
+  expect(container.querySelectorAll("svg.text-green-600")).toHaveLength(2);
+  expect(screen.getByText("🔒TOKEN").tagName).toBe("SPAN");
+  expect(screen.getByText("🔒$SECOND").tagName).toBe("SPAN");
+});

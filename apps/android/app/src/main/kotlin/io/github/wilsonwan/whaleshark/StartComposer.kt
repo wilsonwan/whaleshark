@@ -112,10 +112,12 @@ internal fun StartComposer(
     val warning = draft.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)
     val offline = offline(machine.name, state)
     val agent = choices.agent
+    val secretProblem = form.input.secretProblem()
     val blocked =
         form.comparison.problem(connection, choices)
             ?: when {
                 busy -> "Starting the session."
+                secretProblem != null -> secretProblem
                 offline != null -> offline.text
                 archived -> ARCHIVED_DRAFT
                 choices.project == null -> "Choose a folder."

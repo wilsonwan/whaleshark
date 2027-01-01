@@ -185,6 +185,45 @@ async function choose(user: Rendered["user"], picker: HTMLElement, name: string 
   await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
 }
 
+async function withTemporarySecret() {
+  const { user, source } = start();
+  vi.spyOn(source, "getConnection").mockReturnValue({
+    source: "server",
+    live: true,
+    machine: "test machine",
+    tooOld: false,
+    state: connectedState(1, undefined, ["message-secrets"]),
+  });
+  const create = vi.spyOn(source, "startSession");
+  await listed();
+  await user.click(screen.getByRole("button", { name: "Add to the message" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Add secret" }));
+  const form = within(await screen.findByRole("dialog", { name: "Add secret" }));
+  await user.type(form.getByLabelText("Secret value"), "admin");
+  await user.type(form.getByLabelText("Variable name"), "PASSWORD");
+  await user.click(form.getByRole("button", { name: "Add secret" }));
+  expect(field().value).toBe("🔒PASSWORD");
+  return { user, create };
+}
+
+test("replacing a new task removes its temporary value from the start request", async () => {
+  const { create } = await withTemporarySecret();
+  fireEvent.change(field(), { target: { value: "nothing secret" } });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(create.mock.calls[0]![0].secrets).toBeUndefined();
+});
+
+test("a conflicting value can be edited before creating a session", async () => {
+  const { user, create } = await withTemporarySecret();
+  fireEvent.change(field(), { target: { value: "Log in as admin with 🔒PASSWORD" } });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  expect(create).not.toHaveBeenCalled();
+  expect(screen.getByText(/Remove the secret value/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "PASSWORD" }));
+  expect(await screen.findByLabelText("Secret value")).toHaveProperty("value", "admin");
+});
+
 describe("opening the New session view", () => {
   test("is what the app shows with no session open, with its question, and Send works once the message has text", async () => {
     const { user } = start();

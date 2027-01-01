@@ -2328,6 +2328,14 @@ function serverHandlers(
     "sessions.continueWithoutFolder": (params) =>
       continueWithoutFolder(parts.dataDir, projects, sessions, params),
     "sessions.send": send,
+    "sessions.sendWithSecrets": (params, call) => {
+      browser.apps.used(call?.requester);
+      const deliver = sessions.beforeStop(
+        params.session,
+        () => sessions.send(params).pending ?? {},
+      );
+      return sessions.inWorktree(params.session, deliver, params);
+    },
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.points": (params) => sessions.sessionPoints(params),
     "sessions.goBack": (params) => sessions.goBack(params),
@@ -2546,7 +2554,18 @@ function serverHandlers(
       }
       return {};
     },
-    "projects.setSecret": ({ project, name, value, replace }) => {
+    "projects.retiredSecrets": ({ project }) => ({ entries: projectVariables.retired(project) }),
+    "projects.restoreSecret": ({ project, id }) => {
+      projectVariables.restore(project, id);
+      reopenProjectSessions(project);
+      return {};
+    },
+    "projects.setSecret": ({ project, name, value, replace, onlyIfAbsent }) => {
+      if (onlyIfAbsent && projects.get(project)?.env.some((row) => row.name === name))
+        throw new MethodError(
+          errorCode.alreadyExists,
+          "The variable already exists. Review its name.",
+        );
       projectVariables.setSecret(project, name, value, replace);
       reopenProjectSessions(project);
       return {};

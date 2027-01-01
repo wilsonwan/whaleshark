@@ -457,4 +457,33 @@ class ProjectsScreenTest : ShellFixture() {
         assertTrue(fake.params("projects.removal").isEmpty())
         assertTrue(fake.params("projects.remove").isEmpty())
     }
+
+    @Test
+    fun savedSecretsCanBeWithdrawnAndRestoredOnThisComputer() = runTest {
+        val fake =
+            openProjects(
+                FakeMachine.project(secrets = listOf("TOKEN")),
+                features = listOf("message-secrets"),
+            )
+        tap("project-row-p")
+        tap("saved-secrets")
+        fun awaitAction(name: String) {
+            compose.waitUntil(10000) {
+                testScheduler.runCurrent()
+                compose
+                    .onAllNodes(hasTestTag(name) and isEnabled())
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+        }
+        awaitAction("remove-secret-TOKEN")
+        tap("remove-secret-TOKEN")
+        awaitAction("restore-secret-0")
+        assertEquals(JsonNull, fake.params("projects.setSecret").single()["value"])
+        tag("remove-secret-TOKEN").assertDoesNotExist()
+        tap("restore-secret-0")
+        awaitAction("remove-secret-TOKEN")
+        assertEquals(JsonPrimitive("p"), fake.params("projects.restoreSecret").single()["project"])
+        tag("restore-secret-0").assertDoesNotExist()
+    }
 }

@@ -102,6 +102,7 @@ describe("compatibility", () => {
       "queued-file-reuse",
       "model-comparison",
       "message-keys",
+      "message-secrets",
       "changed-variables",
       "changed-settings",
       "changed-quick-replies",

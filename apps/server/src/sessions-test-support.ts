@@ -35,6 +35,7 @@ export const tick = () => new Promise((resolve) => setImmediate(resolve));
 export function setup(
   options: {
     db?: DatabaseSync;
+    dataDir?: string;
     agent?: string;
     copilotHome?: string;
     clock?: TestClock;
@@ -129,7 +130,7 @@ export function setup(
     }),
     clock,
     attachments,
-    pages: testPages,
+    pages: options.dataDir ? { ...testPages, dataDir: options.dataDir } : testPages,
   });
   sessions.recover();
   projects.load();

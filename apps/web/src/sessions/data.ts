@@ -496,6 +496,7 @@ export interface Model {
 export interface StartRequest {
   contextTier?: string;
   copilotAgent?: string;
+  secrets?: { name: string; value: string }[];
   ultracode?: boolean;
   fast?: boolean;
   worktree?: { base: Base; branch?: string };
@@ -766,6 +767,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     replaces?: string,
     quotes?: QuoteLink[],
     replaceThrough?: number,
+    secrets?: StartRequest["secrets"],
   ) => Promise<Outcome<void>>;
   /** What can be done from the person's messages. None from a server that cannot go back. */
   sessionPoints: (session: string) => Promise<Outcome<readonly SessionPoint[]>>;
@@ -956,12 +958,13 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     env: AgentVariable[],
     changed: string[],
   ) => Promise<Outcome<void>>;
-  /** Saves the value of a secret variable of a project, or deletes it with a null value. */
+  /** Saves a secret variable of a project, or withdraws it with a null value. */
   setProjectSecret: (
     id: string,
     name: string,
     value: string | null,
     replace?: string,
+    onlyIfAbsent?: boolean,
   ) => Promise<Outcome<void | "replaced">>;
   /** What removing the project would stop and delete now, as its server counts it. */
   projectRemoval: (id: string) => Promise<Outcome<ProjectRemoval>>;

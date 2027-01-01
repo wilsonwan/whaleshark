@@ -1,12 +1,12 @@
 import { useFollowUpDelivery } from "../delivery";
 import { useSendKey } from "./return-key";
 import { AgentPicker } from "../agent-line";
-import { withNotes, joinExcerpts, hasComment } from "./excerpts";
+import { quoteLinks, withNotes, joinExcerpts, hasComment } from "./excerpts";
 import { useBoxSend } from "./comment";
 import { HeldMessages, heldRows, nameOfHeld } from "./HeldMessages";
 import { tooLong } from "./length";
 import { answerFromBox, type BoxAnswer } from "./box-answer";
-import { arrivedAs, useUnsent } from "./unsent";
+import { fullText, arrivedAs, useUnsent } from "./unsent";
 import type { UnsentMessage } from "./unsent-store";
 import { Menu, MenuItem } from "../ui/Menu";
 import { ArrowRight, ArrowUp, ChevronDown, Clock, MessageSquare, Square } from "lucide-react";
@@ -248,7 +248,20 @@ export function Composer({
         (ordinary && canRestoreWorktree(current, source.getConnection())))
     );
   };
+  const secretWarning = draft.secrets.textProblem(
+    text,
+    draft.secrets.values.length
+      ? fullText({ text: message, command, excerpts, files: readyFiles(chips) })
+      : message,
+  );
+  const secretProblem =
+    secretWarning ??
+    draft.secrets.problem(
+      connection,
+      running || archived || resume || !!replaces || !!answers || !!sentBefore(chips)?.length,
+    );
   const reason =
+    secretProblem ??
     blocked ??
     (resume && offline ? "Reconnect before resuming." : undefined) ??
     (!retryTurn ? blockedBy(sending ? [] : chips, capabilities, source) : undefined) ??
@@ -335,6 +348,51 @@ export function Composer({
     next = false,
     spoken?: (failure: string | null) => void,
   ) => {
+    if (draft.secrets.busy) return;
+    const warning = draft.secrets.textProblem(text, text);
+    if (warning) {
+      spoken?.(warning);
+      return;
+    }
+    if (draft.secrets.values.length) {
+      if (secretProblem || delivery !== "start" || again?.length || replaces || spoken) return;
+      const body = fullText({ text, command, excerpts, files });
+      const secrets = draft.secrets;
+      const key = secrets.retry?.text === body ? secrets.retry.key : newKey();
+      secrets.retry = { key, text: body };
+      secrets.sending = true;
+      draft.update({ taking: "send", failure: null });
+      const links = quoteLinks(excerpts, command);
+      void source
+        .send(
+          id,
+          body,
+          "start",
+          files.length ? files.map((f) => f.id) : undefined,
+          undefined,
+          key,
+          undefined,
+          links.length ? links : undefined,
+          undefined,
+          secrets.values,
+        )
+        .catch(() => ({ ok: false }))
+        .then((result) => {
+          secrets.sending = false;
+          if (!result.ok) {
+            draft.update({
+              taking: null,
+              failure: "Could not send the protected message. Check the session and retry.",
+            });
+            return;
+          }
+          secrets.retry = undefined;
+          draft.update({ taking: null, text: "", chips: [], excerpts: [], failure: null });
+          onSent();
+          if (next) openAfterSend(session);
+        });
+      return;
+    }
     const at = Date.now();
     const recordings = draft.read().chips.filter((chip) => chip.clip);
     const saved = unsent.add(
@@ -436,6 +494,8 @@ export function Composer({
   };
 
   const sendSpoken = async (text: string) => {
+    if (draft.secrets.busy || draft.secrets.values.length)
+      return "Finish reviewing and sending the secrets first.";
     const state = recovery.read();
     if (folderBlocked(state)) return keepSpoken(text, "Check the session’s folder before sending.");
     if (state?.phase === "ready" && state.attempt.kind === "turn" && state.attempt.retry)
@@ -505,7 +565,15 @@ export function Composer({
 
   const submit = (delivery: Delivery, next = false, to = answers) => {
     const current = draft.read();
-    if (current.taking || to?.isBusy || blocked || folderBlocked(recovery.read())) return;
+    if (
+      draft.secrets.busy ||
+      secretProblem ||
+      current.taking ||
+      to?.isBusy ||
+      blocked ||
+      folderBlocked(recovery.read())
+    )
+      return;
     if (resume) {
       if (offline || recovery.read() !== recovering) return;
       if (retryTurn) {
@@ -803,6 +871,7 @@ export function Composer({
         <SubagentWait key={session.id} session={session} />
       )}
       <MessageField
+        secretWarning={secretWarning}
         key={machine}
         draft={draft}
         target={{ session: id }}

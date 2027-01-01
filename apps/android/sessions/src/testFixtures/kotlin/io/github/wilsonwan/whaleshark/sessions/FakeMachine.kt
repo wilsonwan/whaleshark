@@ -321,6 +321,7 @@ class FakeMachine(
     }
 
     val calls = mutableListOf<Request>()
+    private val retiredNames = mutableMapOf<String, String>()
     var features = emptyList<String>()
 
     /** The id of the project that was added last. */
@@ -1479,12 +1480,29 @@ class FakeMachine(
                 }
                 return ok(buildJsonObject { kept() })
             }
+            "projects.retiredSecrets" ->
+                return ok(
+                    buildJsonObject {
+                        putJsonArray("entries") {
+                            for ((id, name) in retiredNames) addJsonObject {
+                                put("id", id)
+                                put("name", name)
+                            }
+                        }
+                    }
+                )
+            "projects.restoreSecret",
             "projects.setSecret" -> {
                 val old =
                     entries[EntityKey("project", params.string("project"))]
                         ?: return refused("not_found")
                 val data = old.getValue("data").jsonObject
-                val name = params.string("name")
+                val restore = params["id"]?.jsonPrimitive?.content
+                val name =
+                    if (restore == null) params.string("name")
+                    else retiredNames.remove(restore) ?: return refused("not_found")
+                val removing = params["value"] == JsonNull
+                if (removing) retiredNames[java.util.UUID.randomUUID().toString()] = name
                 val kept =
                     data["env"]?.jsonArray.orEmpty().filter {
                         it.jsonObject.string("name") != name
@@ -1495,7 +1513,12 @@ class FakeMachine(
                 }
                 change(
                     old.updated {
-                        put("data", data.updated { put("env", JsonArray(kept + listed)) })
+                        put(
+                            "data",
+                            data.updated {
+                                put("env", JsonArray(if (removing) kept else kept + listed))
+                            },
+                        )
                     }
                 )
                 return ok()
@@ -2026,6 +2049,7 @@ class FakeMachine(
                     )
                 setQueue(id, rows.map { if (it === row) changed else it })
             }
+            "sessions.sendWithSecrets",
             "sessions.send" -> {
                 val key = params["key"]?.jsonPrimitive?.content?.takeIf { MESSAGE_KEYS in features }
                 if (key != null && key in taken) return ok()

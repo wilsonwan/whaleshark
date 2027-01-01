@@ -3275,18 +3275,215 @@ describe("a pasted key", () => {
     });
   }
 
-  async function start() {
-    const app = startApp({ sessions: [session("a")] });
+  async function start(before = "use  now") {
+    const app = startApp({ sessions: [session("a")], features: ["message-secrets"] });
     await openSession();
-    fireEvent.change(messageField(), { target: { value: "use  now" } });
+    fireEvent.change(messageField(), { target: { value: before } });
     messageField().setSelectionRange(4, 4);
     return app;
   }
 
-  test("only a lone key asks; storing it saves a project secret and puts $NAME where the paste went, and Paste as is puts it in unchanged", async () => {
+  test("a temporary lock inserted before a word keeps its name and value", async () => {
+    const { source, user } = await start("use now");
+    paste("TOKEN=" + key);
+    await user.click(within(await dialog()).getByRole("button", { name: "Add secret" }));
+    expect(messageField().value).toBe("use 🔒TOKEN now");
+    fireEvent.keyDown(messageField(), { key: "Enter" });
+    await waitFor(() => expect(source.send).toHaveBeenCalledOnce());
+    expect(vi.mocked(source.send).mock.lastCall?.at(-1)).toEqual([{ name: "TOKEN", value: key }]);
+  });
+
+  test("typing against a temporary lock keeps the value and the caret with the new word", async () => {
+    const { source, user } = await start();
+    paste("TOKEN=" + key);
+    await user.click(within(await dialog()).getByRole("button", { name: "Add secret" }));
+    await user.click(messageField());
+    const at = "use 🔒TOKEN".length;
+    messageField().setSelectionRange(at, at);
+    await user.keyboard("x{Backspace}go");
+    expect(messageField().value).toBe("use 🔒TOKEN go now");
+    expect(messageField().selectionStart).toBe("use 🔒TOKEN go".length);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(source.send).toHaveBeenCalledOnce());
+    expect(vi.mocked(source.send).mock.lastCall?.at(-1)).toEqual([{ name: "TOKEN", value: key }]);
+  });
+
+  test("a reviewed paste right after a lock stays separate from its name and keeps its value", async () => {
+    const { source, user } = await start("use now");
+    paste("TOKEN=" + key);
+    await user.click(within(await dialog()).getByRole("button", { name: "Add secret" }));
+    const at = "use 🔒TOKEN".length;
+    messageField().setSelectionRange(at, at);
+    paste("and deploy with\nOTHER=" + key);
+    await user.click(within(await dialog()).getByRole("button", { name: "Add secret" }));
+    expect(messageField().value).toBe("use 🔒TOKEN and deploy with\n🔒OTHER now");
+    messageField().setSelectionRange(at, at);
+    paste("THIRD=" + key);
+    await user.click(within(await dialog()).getByRole("button", { name: "Paste as is" }));
+    await user.click(screen.getByRole("button", { name: "Paste literal value" }));
+    expect(messageField().value).toBe(`use 🔒TOKEN THIRD=${key} and deploy with\n🔒OTHER now`);
+    expect(screen.queryByText(/Add the secret value again/)).toBeNull();
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("a folder lock stays separate from existing and newly typed text", async () => {
+    const { user } = await start("use now");
+    paste("TOKEN=" + key);
+    await user.click(within(await dialog()).getByLabelText("Keep for this folder"));
+    await user.click(screen.getByRole("button", { name: "Store as variable" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(messageField().value).toBe("use 🔒$TOKEN now");
+    await user.click(messageField());
+    const at = "use 🔒$TOKEN".length;
+    messageField().setSelectionRange(at, at);
+    await user.keyboard("2");
+    expect(messageField().value).toBe("use 🔒$TOKEN 2 now");
+  });
+
+  test("replacing a selected lock with a longer name drops its value", async () => {
+    const { user } = await start("use ");
+    paste("TOKEN=" + key);
+    await user.click(within(await dialog()).getByRole("button", { name: "Add secret" }));
+    await user.click(messageField());
+    messageField().setSelectionRange(4, messageField().value.length);
+    await user.paste("🔒TOKEN_TWO");
+    expect(messageField().value).toBe("use 🔒TOKEN_TWO");
+    expect(screen.getByText(/Add the secret value again/)).toBeTruthy();
+  });
+
+  test("a restored temporary reference needs its value again, unlike a folder variable", async () => {
+    const { source } = await start();
+    fireEvent.change(messageField(), { target: { value: "use 🔒TOKEN now" } });
+    fireEvent.keyDown(messageField(), { key: "Enter" });
+    expect(source.send).not.toHaveBeenCalled();
+    expect(screen.getByText(/Add the secret value again/)).toBeTruthy();
+    fireEvent.change(messageField(), { target: { value: "use 🔒$TOKEN now" } });
+    fireEvent.keyDown(messageField(), { key: "Enter" });
+    await waitFor(() => expect(source.send).toHaveBeenCalledOnce());
+  });
+
+  test("a value in the message blocks sending and similarly named locks do not share values", async () => {
+    const { source, user } = await start();
+    paste(key);
+    await user.click(within(await dialog()).getByRole("button", { name: "Add secret" }));
+    fireEvent.change(messageField(), { target: { value: key + " 🔒OPENROUTER_API_KEY" } });
+    fireEvent.keyDown(messageField(), { key: "Enter" });
+    expect(source.send).not.toHaveBeenCalled();
+    expect(screen.getByText(/Remove the secret value/)).toBeTruthy();
+    fireEvent.change(messageField(), { target: { value: "🔒OPENROUTER_API_KEY_TWO" } });
+    expect(screen.queryByRole("button", { name: "OPENROUTER_API_KEY" })).toBeNull();
+    expect(screen.getByText(/Add the secret value again/)).toBeTruthy();
+  });
+
+  test("the plus menu and slash command share validation and keep surrounding words", async () => {
+    const { user, source } = await start();
+    await user.click(screen.getByRole("button", { name: "Add to the message" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Add secret" }));
+    const form = await screen.findByRole("dialog", { name: "Add secret" });
+    const secret = within(form).getByLabelText("Secret value");
+    expect(secret).toHaveProperty("type", "password");
+    const add = within(form).getByRole("button", { name: "Add secret" });
+    await user.type(secret, "abc");
+    await user.type(within(form).getByLabelText("Variable name"), "1bad");
+    expect(add).toHaveProperty("disabled", true);
+    await user.keyboard("{Escape}");
+    expect(messageField().value).toBe("use  now");
+    fireEvent.change(messageField(), {
+      target: { value: "use /secret now", selectionStart: 11, selectionEnd: 11 },
+    });
+    await user.click(await screen.findByRole("option", { name: /secret/i }));
+    const again = await screen.findByRole("dialog", { name: "Add secret" });
+    await user.type(within(again).getByLabelText("Secret value"), "made-up value");
+    await user.type(within(again).getByLabelText("Variable name"), "TOKEN");
+    await user.click(within(again).getByRole("button", { name: "Add secret" }));
+    expect(messageField().value).toBe("use 🔒TOKEN now");
+    expect(document.querySelector("[data-named-words] svg.text-green-600")).toBeTruthy();
+    expect(JSON.stringify(localStorage)).not.toContain("made-up value");
+    fireEvent.keyDown(messageField(), { key: "Enter" });
+    await waitFor(() => expect(source.send).toHaveBeenCalled());
+    expect(vi.mocked(source.send).mock.lastCall?.at(-1)).toEqual([
+      { name: "TOKEN", value: "made-up value" },
+    ]);
+  });
+
+  test("a protected send keeps a refused value in memory and retries with the same key", async () => {
+    const { source, user } = await start();
+    vi.mocked(source.send).mockResolvedValueOnce({ ok: false, failure: { message: key } });
+    paste(key);
+    await user.click(within(await dialog()).getByRole("button", { name: "Add secret" }));
+    fireEvent.keyDown(messageField(), { key: "Enter" });
+    await screen.findByText(/Could not send the protected message/);
+    expect(document.body.textContent).not.toContain(key);
+    expect(JSON.stringify(localStorage)).not.toContain(key);
+    expect(messageField().value).toBe("use 🔒OPENROUTER_API_KEY now");
+    fireEvent.keyDown(messageField(), { key: "Enter" });
+    await waitFor(() => expect(messageField().value).toBe(""));
+    const attempts = vi.mocked(source.send).mock.calls;
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0]?.[5]).toBeTruthy();
+    expect(attempts[1]).toEqual(attempts[0]);
+  });
+
+  test("older servers offer a folder variable and plain paste skips review", async () => {
+    const { user, source } = startApp({ sessions: [session("a")], features: [] });
+    await openSession();
+    for (const modifier of ["ctrlKey", "metaKey"]) {
+      fireEvent.keyDown(messageField(), { key: "v", shiftKey: true, [modifier]: true });
+      expect(paste(key)).toBe(true);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+    paste(key);
+    const form = await dialog();
+    expect(within(form).getByLabelText("24 hours")).toHaveProperty("disabled", true);
+    expect(form.textContent).toContain("Update the server");
+    const save = vi.spyOn(source, "setProjectSecret");
+    await user.click(within(form).getByRole("button", { name: "Store as variable" }));
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(messageField().value).toBe("🔒$OPENROUTER_API_KEY");
+  });
+  test("reviewing three keys precedes attachment conversion, blocks Enter and resolves duplicates", async () => {
+    const { source, user } = await start();
+    paste(
+      [
+        "begin",
+        "ONE=" + key,
+        "ONE=" + key + "1",
+        "TWO=" + key,
+        "end",
+        ...Array(82).fill("line"),
+      ].join("\n"),
+    );
+    fireEvent.keyDown(messageField(), { key: "Enter" });
+    expect(source.send).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Protect all (3)" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    await user.click(screen.getByRole("button", { name: /ONE · duplicate/ }));
+    await user.click(within(await dialog()).getByRole("button", { name: "Replace" }));
+    await user.click(screen.getByRole("button", { name: "Protect all (2)" }));
+    expect(messageField().value).toContain("begin\n🔒ONE\n🔒TWO\nend");
+    expect(JSON.stringify(localStorage)).not.toContain(key);
+  });
+  test("a refused folder save keeps the form for retry", async () => {
+    const { source, user } = await start();
+    vi.spyOn(source, "setProjectSecret").mockResolvedValueOnce({
+      ok: false,
+      failure: { message: key },
+    });
+    paste(key);
+    await user.click(within(await dialog()).getByLabelText("Keep for this folder"));
+    await user.click(screen.getByRole("button", { name: "Store as variable" }));
+    expect((await screen.findByRole("alert")).textContent).not.toContain(key);
+    expect(messageField().value).toBe("use  now");
+    await user.click(screen.getByRole("button", { name: "Store as variable" }));
+    await waitFor(() => expect(messageField().value).toContain("🔒$OPENROUTER_API_KEY"));
+  });
+
+  test("saving a key inserts a folder reference and a literal paste needs confirmation", async () => {
     const { source, user } = await start();
     const store = vi.spyOn(source, "setProjectSecret");
-    for (const text of [`${key}\n${key}`, `export KEY=${key}`, "hello world"]) {
+    for (const text of [`export KEY=${key}`, "hello world"]) {
       expect(paste(text)).toBe(true);
       expect(screen.queryByRole("dialog")).toBeNull();
     }
@@ -3298,15 +3495,18 @@ describe("a pasted key", () => {
       "value",
       "OPENROUTER_API_KEY",
     );
+    await user.click(within(shown).getByLabelText("Keep for this folder"));
     await user.click(within(shown).getByRole("button", { name: "Store as variable" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(store).toHaveBeenCalledExactlyOnceWith("p1", "OPENROUTER_API_KEY", key);
-    expect(messageField().value).toBe("use $OPENROUTER_API_KEY now");
-    expect(messageField().selectionStart).toBe("use $OPENROUTER_API_KEY".length);
+    expect(store).toHaveBeenCalledExactlyOnceWith("p1", "OPENROUTER_API_KEY", key, undefined, true);
+    expect(messageField().value).toBe("use 🔒$OPENROUTER_API_KEY now");
+    expect(messageField().selectionStart).toBe("use 🔒$OPENROUTER_API_KEY".length);
 
     paste(` ${key}`);
     await user.click(within(await dialog()).getByRole("button", { name: "Paste as is" }));
-    expect(messageField().value).toBe(`use $OPENROUTER_API_KEY ${key} now`);
+    expect(messageField().value).not.toContain(key);
+    await user.click(screen.getByRole("button", { name: "Paste literal value" }));
+    expect(messageField().value).toBe(`use 🔒$OPENROUTER_API_KEY ${key} now`);
     expect(store).toHaveBeenCalledOnce();
   });
 
@@ -3319,9 +3519,10 @@ describe("a pasted key", () => {
     const store = vi.spyOn(source, "setProjectSecret");
     await waitFor(() => expect(newSessionView()).toBeTruthy());
     paste(key);
+    await user.click(within(await dialog()).getByLabelText("Keep for this folder"));
     await user.click(within(await dialog()).getByRole("button", { name: "Store as variable" }));
-    await waitFor(() => expect(messageField().value).toBe("$OPENROUTER_API_KEY"));
-    expect(store).toHaveBeenCalledExactlyOnceWith("p2", "OPENROUTER_API_KEY", key);
+    await waitFor(() => expect(messageField().value).toBe("🔒$OPENROUTER_API_KEY"));
+    expect(store).toHaveBeenCalledExactlyOnceWith("p2", "OPENROUTER_API_KEY", key, undefined, true);
   });
 });
 

@@ -20,8 +20,10 @@ import io.github.wilsonwan.whaleshark.protocol.GitComparison
 import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.protocol.ImageSource
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
+import io.github.wilsonwan.whaleshark.protocol.MESSAGE_SECRETS
 import io.github.wilsonwan.whaleshark.protocol.McpMethods
 import io.github.wilsonwan.whaleshark.protocol.MediaSource
+import io.github.wilsonwan.whaleshark.protocol.MessageSecret
 import io.github.wilsonwan.whaleshark.protocol.ModelsRefresh
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_REMOVAL_COUNT
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
@@ -109,6 +111,7 @@ import io.github.wilsonwan.whaleshark.protocol.searchConversations as searchCall
 import io.github.wilsonwan.whaleshark.protocol.searchFiles
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
 import io.github.wilsonwan.whaleshark.protocol.sendQueuedMessage
+import io.github.wilsonwan.whaleshark.protocol.sendWithSecrets
 import io.github.wilsonwan.whaleshark.protocol.setMode as modeChange
 import io.github.wilsonwan.whaleshark.protocol.setModel as modelChange
 import io.github.wilsonwan.whaleshark.protocol.setProjectApart
@@ -719,6 +722,7 @@ class SessionActions(
         attachments: List<Attachment> = emptyList(),
         from: StartedFrom? = null,
         key: String? = null,
+        secrets: List<MessageSecret> = emptyList(),
         onCreated: (String) -> Unit = {},
         projectCurrent: (String) -> Boolean = { true },
         eligible: () -> Boolean = { true },
@@ -779,8 +783,12 @@ class SessionActions(
                                             id,
                                             text,
                                             attachments = attachments,
+                                            secrets = secrets,
                                             key =
-                                                key.takeIf { MESSAGE_KEYS in connection.features },
+                                                key.takeIf {
+                                                    secrets.isNotEmpty() ||
+                                                        MESSAGE_KEYS in connection.features
+                                                },
                                         )
                             }
                         StartResult.Started(id, sent as? Failure)
@@ -866,11 +874,30 @@ class SessionActions(
             replaces: String? = null,
             replaceThrough: Long? = null,
             quotes: List<QuoteLink> = emptyList(),
+            secrets: List<MessageSecret> = emptyList(),
         ): SessionResult<Unit> {
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
             if (!validAttachments(attachments, attachmentLimits(connection.features)))
                 return Failure("Check the message attachments.")
             val ids = attachments.takeIf { it.isNotEmpty() }?.map { it.id }
+            if (secrets.isNotEmpty()) {
+                if (
+                    key == null ||
+                        MESSAGE_SECRETS !in connection.features ||
+                        delivery != null ||
+                        again ||
+                        replaces != null
+                )
+                    return Failure("Temporary secrets require an idle connected session.")
+                val reply =
+                    client.call(
+                        sendWithSecrets(session, text, key, ids, places(quotes), secrets),
+                        writeOn = connection,
+                    )
+                return if (reply is Failure)
+                    Failure("Could not send the protected message. Check the session and retry.")
+                else reply
+            }
             val sending = client.measure(AppOperation.SEND, session)
             return client
                 .call(
@@ -1052,8 +1079,12 @@ class SessionActions(
                 writeOn = connection,
             )
 
-        suspend fun saveSecret(project: String, name: String, value: String) =
-            client.call(setProjectSecret(project, name, value), writeOn = connection)
+        suspend fun saveSecret(
+            project: String,
+            name: String,
+            value: String,
+            onlyIfAbsent: Boolean = false,
+        ) = client.call(setProjectSecret(project, name, value, onlyIfAbsent), writeOn = connection)
 
         suspend fun secret(
             session: String,

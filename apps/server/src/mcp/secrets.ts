@@ -97,6 +97,7 @@ export function shortCredential(value: string) {
 export interface SecretsPlace {
   /** The folders under the data folder that hold one folder per owner. */
   root: readonly string[];
+  retired?: readonly string[];
   /** The error message when a folder or file is not private. It names no value. */
   refusal: string;
 }
@@ -222,12 +223,49 @@ export class Secrets {
     return listed;
   }
 
+  retired(id: string) {
+    if (!this.#place.retired) return [];
+    const folder = this.#folder(id, false, this.#place.retired);
+    if (!folder) return [];
+    return readdirSync(folder).flatMap((file) => {
+      const parts = /^([a-f0-9-]{36})-([A-Za-z_][A-Za-z0-9_]{0,127})$/.exec(file);
+      return parts && privateFile(lstatSync(join(folder, file)), this.#uid)
+        ? [{ id: parts[1]!, name: parts[2]! }]
+        : [];
+    });
+  }
+
+  restore(id: string, token: string, name: string) {
+    if (!this.#place.retired) this.#unsafe();
+    const folder = this.#folder(id, false, this.#place.retired);
+    if (!folder) this.#unsafe();
+    const source = join(folder, token + "-" + name);
+    const target = join(this.#folder(id, true)!, "env-" + name);
+    if (!privateFile(lstatSync(source), this.#uid) || lstatSync(target, { throwIfNoEntry: false }))
+      this.#unsafe();
+    renameSync(source, target);
+    return () => renameSync(target, source);
+  }
+
+  #retire(id: string, path: string, file: string) {
+    if (!this.#place.retired || !/^env-[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(file)) return;
+    const old = lstatSync(path, { throwIfNoEntry: false });
+    if (!old) return;
+    if (!privateFile(old, this.#uid)) this.#unsafe();
+    const retired = join(
+      this.#folder(id, true, this.#place.retired)!,
+      randomUUID() + "-" + file.slice(4),
+    );
+    renameSync(path, retired);
+    return () => renameSync(retired, path);
+  }
+
   set(id: string, kind: string, name: string, value: string | null) {
     const folder = this.#folder(id, value !== null);
     if (!folder) return;
     const path = join(folder, kind + "-" + name);
     if (value === null) {
-      rmSync(path, { force: true });
+      if (!this.#retire(id, path, kind + "-" + name)) rmSync(path, { force: true });
       return;
     }
     if (!mcpSecretSchema.safeParse(value).success) this.#unsafe();
@@ -244,7 +282,13 @@ export class Secrets {
       } finally {
         closeSync(fd);
       }
-      renameSync(temp, path);
+      const undo = this.#retire(id, path, kind + "-" + name);
+      try {
+        renameSync(temp, path);
+      } catch (error) {
+        undo?.();
+        throw error;
+      }
     } finally {
       rmSync(temp, { force: true });
     }
@@ -524,12 +568,14 @@ export class Secrets {
 
   remove(id: string) {
     const folder = this.#folder(id, false);
+    if (folder && this.#place.retired)
+      for (const file of readdirSync(folder)) this.#retire(id, join(folder, file), file);
     if (folder) rmSync(folder, { recursive: true });
   }
 
   /**
-    Deletes every saved file that `kept` does not name, by owner folder, and the folders of owners
-    it leaves out. Only folders whose names `owner` accepts are touched.
+    Withdraws unlisted values, keeping retired copies where configured. Only folders whose names
+    `owner` accepts are touched.
   */
   retain(kept: ReadonlyMap<string, ReadonlySet<string>>, owner: (name: string) => boolean) {
     if (windowsFiles()) return;
@@ -546,7 +592,8 @@ export class Secrets {
         const folder = this.#folder(id, false);
         if (!folder) continue;
         for (const file of readdirSync(folder))
-          if (!files.has(file)) rmSync(join(folder, file), { force: true });
+          if (!files.has(file) && !this.#retire(id, join(folder, file), file))
+            rmSync(join(folder, file), { force: true });
       }
     } catch {
       this.#log("Cannot clean up a private credential folder.");

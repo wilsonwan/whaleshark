@@ -541,11 +541,12 @@ private fun Question(state: SideChatState, link: MachineState?, room: Dp) {
                 "Send",
                 "send-side-chat",
                 disabled =
-                    when {
-                        offline != null -> offline.text
-                        !listening && !draft.sendable -> "Enter a question."
-                        else -> null
-                    },
+                    state.input.secretProblem()
+                        ?: when {
+                            offline != null -> offline.text
+                            !listening && !draft.sendable -> "Enter a question."
+                            else -> null
+                        },
                 effect = "end dictation and send".takeIf { listening },
                 working = state.sending || state.sendsWhenWritten,
             ) {

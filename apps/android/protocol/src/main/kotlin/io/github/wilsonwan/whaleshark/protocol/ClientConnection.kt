@@ -523,7 +523,11 @@ private fun ReplyError.forSecret(method: String): ReplyError {
         }
     return ReplyError(
         safe,
-        if (method == "agents.acp") "Could not add the agent. Check the command and variables."
-        else "The answer could not be sent.",
+        when (method) {
+            "agents.acp" -> "Could not add the agent. Check the command and variables."
+            "projects.setSecret" -> "Could not update the saved secret."
+            "sessions.sendWithSecrets" -> "Could not send the protected message."
+            else -> "The answer could not be sent."
+        },
     )
 }

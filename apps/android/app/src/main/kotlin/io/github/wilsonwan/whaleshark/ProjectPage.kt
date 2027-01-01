@@ -209,6 +209,17 @@ internal fun ProjectPage(
             contentPadding = PaddingValues(vertical = 8.dp),
         ) {
             if (busy) item("busy") { LinearProgressIndicator(side.fillMaxWidth()) }
+            if (!data.withoutFolder)
+                item("saved-secrets") {
+                    Column(side) {
+                        SavedSecrets(
+                            checkNotNull(machine.sessions),
+                            connection,
+                            checkNotNull(project.on(machine.entry.id)).id,
+                            data,
+                        )
+                    }
+                }
             if (!several && connection != null)
                 item("relocate") {
                     Column(side) { RelocateFolder(checkNotNull(machine.sessions), sheet.id) }
