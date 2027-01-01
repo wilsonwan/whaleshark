@@ -119,7 +119,7 @@ export function AnswerLinks({
           });
           return;
         }
-        const result = await git.commits(id, 0, link.lookup);
+        const result = await git.commits(id, 0, undefined, link.lookup);
         if (!current()) return;
         const commit = result.ok && result.value.commits[0];
         if (!commit || !commit.id.startsWith(link.lookup)) return external(true);

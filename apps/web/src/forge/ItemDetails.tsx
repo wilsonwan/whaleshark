@@ -375,7 +375,6 @@ export function ClosingDetails({ row }: { row: ForgeIssue | ForgePullRequest }) 
 export function PullChain({ pull, repository, ...props }: StackProps & { repository: string }) {
   const { view } = useForge();
   return (
-<<<<<<< HEAD
     <>
       {pull.chain && (
         <nav
@@ -393,6 +392,7 @@ export function PullChain({ pull, repository, ...props }: StackProps & { reposit
                   ...view,
                   repository,
                   origin: undefined,
+                  answerUrl: item.number === pull.number ? view.answerUrl : undefined,
                   item: String(item.number),
                   job: undefined,
                   redirected: undefined,
@@ -404,29 +404,6 @@ export function PullChain({ pull, repository, ...props }: StackProps & { reposit
       )}
       <StackMerge pull={pull} {...props} />
     </>
-=======
-    <nav aria-label="Pull request chain" className="flex flex-wrap items-center gap-1 text-muted">
-      {pull.chain.map((item) => (
-        <RelatedRow
-          key={item.number}
-          item={item}
-          pull
-          current={item.number === pull.number}
-          onOpen={() =>
-            showView({
-              ...view,
-              repository,
-              origin: undefined,
-              answerUrl: item.number === pull.number ? view.answerUrl : undefined,
-              item: String(item.number),
-              job: undefined,
-              redirected: undefined,
-            })
-          }
-        />
-      ))}
-    </nav>
->>>>>>> 8300bfc966 (Open local commits and pull requests directly from answers)
   );
 }
 

@@ -111,11 +111,11 @@ export interface GitSource {
   subscribeConnection: (listener: () => void) => () => void;
   status: (session: string, after?: GitStatus["next"]) => Promise<Outcome<GitStatus>>;
   diff: (session: string, request: DiffRequest) => Promise<Outcome<GitDiff>>;
-<<<<<<< HEAD
   commits: (
     session: string,
     offset: number,
     comparison?: GitComparison,
+    lookup?: string,
   ) => Promise<Outcome<BranchCommits>>;
   baseFiles: (
     session: string,
@@ -123,10 +123,6 @@ export interface GitSource {
     comparison?: GitComparison,
     details?: true,
   ) => Promise<Outcome<BaseFiles>>;
-=======
-  commits: (session: string, offset: number, lookup?: string) => Promise<Outcome<BranchCommits>>;
-  baseFiles: (session: string, commit?: string) => Promise<Outcome<BaseFiles>>;
->>>>>>> 8300bfc966 (Open local commits and pull requests directly from answers)
   whitespaceOnly: (session: string, of: WhitespaceSide) => Promise<Outcome<WhitespaceOnly>>;
   stage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;
   unstage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;

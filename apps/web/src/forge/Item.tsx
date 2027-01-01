@@ -490,7 +490,7 @@ export function Item({
           </Writes>
         </ItemSlots.Provider>
       )}
-      {mismatch && !load.busy && !load.error && (
+      {mismatch && (!view.answerUrl || (!load.busy && !load.error)) && (
         <p role="alert">
           Could not match this item to its original repository. The link has not changed.
         </p>

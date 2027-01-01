@@ -78,18 +78,17 @@ export type GitCall =
       session: string;
       params: Record<string, never>;
     }
-<<<<<<< HEAD
   | { action: "branches"; session: string; params: { forComparison?: true } }
-  | { action: "commits"; session: string; params: { offset: number; comparison?: GitComparison } }
+  | {
+      action: "commits";
+      session: string;
+      params: { offset: number; comparison?: GitComparison; lookup?: string };
+    }
   | {
       action: "baseFiles";
       session: string;
       params: { commit?: string; comparison?: GitComparison; details?: true };
     }
-=======
-  | { action: "commits"; session: string; params: { offset: number; lookup?: string } }
-  | { action: "baseFiles"; session: string; params: { commit?: string } }
->>>>>>> 8300bfc966 (Open local commits and pull requests directly from answers)
   | { action: "whitespaceOnly"; session: string; params: WhitespaceSide }
   | { action: "diff"; session: string; params: DiffRequest }
   | { action: "stage" | "unstage"; session: string; params: PathsChange }
@@ -314,23 +313,13 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
             : { ...answer, more: more.map((file) => diffOf(repository, { ...first, ...file })) },
         );
       }),
-<<<<<<< HEAD
-    commits: (session, offset, comparison) =>
-      run(
-        { action: "commits", session, params: { offset, ...(comparison && { comparison }) } },
-        (repository) =>
-          ok({
-            base: repository.remote ? "origin/main" : null,
-            commits:
-              repository.remote && !offset
-                ? [{ id: "a".repeat(40), subject: "Add a welcome note", at: 1700000000000 }]
-                : [],
-            more: false,
-          }),
-=======
-    commits: (session, offset, lookup) =>
+    commits: (session, offset, comparison, lookup) =>
       run<BranchCommits>(
-        { action: "commits", session, params: { offset, ...(lookup && { lookup }) } },
+        {
+          action: "commits",
+          session,
+          params: { offset, ...(comparison && { comparison }), ...(lookup && { lookup }) },
+        },
         (repository) =>
           lookup && !"a".repeat(40).startsWith(lookup)
             ? failed("Commit unavailable", errorCode.notFound)
@@ -342,7 +331,6 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
                     : [],
                 more: false,
               }),
->>>>>>> 8300bfc966 (Open local commits and pull requests directly from answers)
       ),
     baseFiles: (session, commit, comparison, details) =>
       run<BaseFiles>(

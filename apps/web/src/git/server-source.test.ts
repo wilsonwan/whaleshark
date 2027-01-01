@@ -690,7 +690,7 @@ test("only servers with both commit features receive lookup", async () => {
     const source = createGitServerSource(fake.server);
     await flush();
     const lookup = "abc0000";
-    const read = source.commits("s1", 0, lookup);
+    const read = source.commits("s1", 0, undefined, lookup);
     if (features.length === 2) {
       expect(fake.requests).toMatchObject([
         { method: "git.commits", params: { target, offset: 0, lookup } },

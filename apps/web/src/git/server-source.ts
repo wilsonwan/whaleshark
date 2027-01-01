@@ -207,9 +207,15 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
         ...(request.ignoreWhitespace ? { ignoreWhitespace: true } : {}),
         ...(request.more === undefined ? {} : { more: [...request.more] }),
       }),
-<<<<<<< HEAD
-    commits: (session, offset, comparison) =>
-      call("git.commits", { target: { session }, offset, ...(comparison && { comparison }) }),
+    commits: (session, offset, comparison, lookup) =>
+      lookup !== undefined && !lookupAvailable
+        ? Promise.resolve(failed<never>(noGitSupport, errorCode.unsupported))
+        : call("git.commits", {
+            target: { session },
+            offset,
+            ...(comparison && { comparison }),
+            ...(lookup !== undefined && { lookup }),
+          }),
     baseFiles: (session, commit, comparison, details): Promise<Outcome<BaseFiles>> =>
       call("git.baseFiles", {
         target: { session },
@@ -217,18 +223,6 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
         ...(comparison && { comparison }),
         ...(details && { details }),
       }),
-=======
-    commits: (session, offset, lookup) =>
-      lookup !== undefined && !lookupAvailable
-        ? Promise.resolve(failed<never>(noGitSupport, errorCode.unsupported))
-        : call("git.commits", {
-            target: { session },
-            offset,
-            ...(lookup !== undefined && { lookup }),
-          }),
-    baseFiles: (session, commit): Promise<Outcome<BaseFiles>> =>
-      call("git.baseFiles", { target: { session }, ...(commit ? { commit } : {}) }),
->>>>>>> 8300bfc966 (Open local commits and pull requests directly from answers)
     whitespaceOnly: (session, of) => call("git.whitespaceOnly", { target: { session }, ...of }),
     stage: (session, change): Promise<Outcome<WriteResult>> =>
       call("git.stage", writeParams(session, change), gitWriteTimeoutsMs.stage),
