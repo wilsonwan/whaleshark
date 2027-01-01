@@ -303,7 +303,7 @@ test("an imported theme, its copy and automatic selection keep the terminal pale
       "terminal.ansiRed": "#cc0000",
     },
   });
-  const file = { text: async () => source };
+  const file = { name: "estuary.json", text: async () => source };
   fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
   await screen.findByRole("region", { name: "Theme editor" });
   expect(panel().getByLabelText("Theme name")).toHaveProperty("value", "Estuary");

@@ -1035,8 +1035,9 @@ test("an approval belongs to one watch version and only an approved stop adds a 
   expect(await notices()).toMatchObject([{ text: "Stopped watching #42 at the agent's request." }]);
 });
 test("the watch timer skips slow and missed checks, realigns after jumps and clears on shutdown", async () => {
-  const { watch, gh, clock, responses, db, session, close } = await linked();
+  const { watch, gh, clock, responses, db, session, close, handlers, call } = await linked();
   const store = new SessionStore(db);
+  await handlers["settings.update"]({ checkAgentUpdates: false }, call);
   const before = clock.pending;
   gh.answer(none, { ...responses, Watch: state() });
   await watch();

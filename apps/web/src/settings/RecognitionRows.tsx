@@ -112,7 +112,7 @@ export function RecognitionRows({
           />
         </div>
       )}
-      <SettingsMore label="Advanced">
+      <SettingsMore label="More recognition options">
         {switches.map(([field, label]) => {
           if (cloud && (field === "translateToEnglish" || field === "liveText")) return null;
           const limit =

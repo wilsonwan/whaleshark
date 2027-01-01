@@ -127,6 +127,8 @@ const defaultSettings = {
   keepRecord: true,
   updateByItself: true,
   updateAgents: false,
+  checkAgentUpdates: true,
+  agentBrowserAccess: true,
 };
 
 const sessionCount = async (client: ProtocolClient) =>
