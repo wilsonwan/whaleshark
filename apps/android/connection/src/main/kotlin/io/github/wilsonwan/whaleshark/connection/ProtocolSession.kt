@@ -6,6 +6,7 @@ import io.github.wilsonwan.whaleshark.protocol.AGENT_FIELDS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
 import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
 import io.github.wilsonwan.whaleshark.protocol.ARCHIVE_AFTER_MERGE
+import io.github.wilsonwan.whaleshark.protocol.AUTOMATIC_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.AUTOMATION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.AppRecord
 import io.github.wilsonwan.whaleshark.protocol.BACKGROUND_REQUESTS
@@ -296,6 +297,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         "acp-details",
         ACP_UPDATE_TARGET,
         ARCHIVE_AFTER_MERGE,
+        AUTOMATIC_ARCHIVE,
         RESET_ID,
         CLI_CONVERSATIONS,
         Guests.FEATURE,

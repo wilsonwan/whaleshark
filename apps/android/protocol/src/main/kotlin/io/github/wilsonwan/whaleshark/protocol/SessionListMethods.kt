@@ -14,6 +14,7 @@ const val MANUAL_WAKE = "manual-wake"
 const val UNTIL_WOKEN = 8_640_000_000_000_000L
 const val SUGGEST_NAME = "suggest-name"
 const val ARCHIVE_AFTER_MERGE = "archive-after-merge"
+const val AUTOMATIC_ARCHIVE = "automatic-archive"
 const val DELETE_SESSION = "delete-session"
 
 const val PRIVATE_FILES = "delete-session-files"
@@ -73,6 +74,26 @@ internal fun readDeletedWorktree(fields: Fields) =
 private const val MAX_KEPT_REASON = 200
 
 const val KEEP_RUNS = "keep-runs"
+
+fun setAutoArchive(session: String, neverAutoArchive: Boolean) =
+    SessionCall(
+        SessionMethods.setAutoArchive,
+        buildJsonObject {
+            put("session", entityId(session))
+            put("neverAutoArchive", neverAutoArchive)
+        },
+    )
+
+fun previewArchive(active: Boolean, days: Int, keepPullRequests: Boolean) =
+    SessionCall(
+        SessionMethods.previewArchive,
+        buildJsonObject {
+            require(days in 1..365)
+            put("archiveInactive", active)
+            put("archiveIdleDays", days)
+            put("archiveKeepPullRequests", keepPullRequests)
+        },
+    )
 
 fun unsentSessions(device: String, sessions: List<String>) =
     SessionCall(

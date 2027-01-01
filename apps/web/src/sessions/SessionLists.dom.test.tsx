@@ -1748,6 +1748,7 @@ describe("row actions", () => {
       expect(menuItems()).toEqual([
         ...places,
         "Pin",
+        "Automatic archive",
         "Rename",
         "Suggest a new name",
         "Mark as unread",
@@ -1761,6 +1762,7 @@ describe("row actions", () => {
       expect(menuItems()).toEqual([
         ...places,
         "Pin",
+        "Automatic archive",
         "Rename",
         "Suggest a new name",
         "Mark as read",
@@ -1790,6 +1792,7 @@ describe("row actions", () => {
       await openMenu("Asleep");
       expect(menuItems()).toEqual([
         ...places,
+        "Automatic archive",
         "Rename",
         "Suggest a new name",
         "Mark as unread",
@@ -1805,6 +1808,7 @@ describe("row actions", () => {
       await openMenu("Gone");
       expect(menuItems()).toEqual([
         ...places,
+        "Automatic archive",
         "Rename",
         "Suggest a new name",
         "Mark as unread",

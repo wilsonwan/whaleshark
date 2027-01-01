@@ -94,6 +94,10 @@ export type SettingsValues = {
   subagentFailures?: number;
   continueAfterLimit?: boolean;
   archiveAfterMerge?: ArchiveAfterMerge;
+  archiveInactive?: boolean;
+  archiveIdleDays?: number;
+  archiveKeepPullRequests?: boolean;
+  archiveOnClose?: boolean;
   snoozeUntilLimit?: boolean;
   worktreeSweep?: boolean;
   worktreeIdleDays?: number;
@@ -179,6 +183,10 @@ export const settingsUpdateParamsSchema = z
     subagentFailures: subagentSettings.subagentFailures.optional(),
     continueAfterLimit: z.boolean().optional(),
     archiveAfterMerge: archiveAfterMergeSchema.optional(),
+    archiveInactive: z.boolean().optional(),
+    archiveIdleDays: z.int().min(1).max(365).optional(),
+    archiveKeepPullRequests: z.boolean().optional(),
+    archiveOnClose: z.boolean().optional(),
     snoozeUntilLimit: z.boolean().optional(),
     worktreeSweep: z.boolean().optional(),
     worktreeIdleDays: z.int().min(1).max(365).optional(),
@@ -220,6 +228,10 @@ export const settingsUpdateParamsSchema = z
       params.subagentFailures !== undefined ||
       params.continueAfterLimit !== undefined ||
       params.archiveAfterMerge !== undefined ||
+      params.archiveInactive !== undefined ||
+      params.archiveIdleDays !== undefined ||
+      params.archiveKeepPullRequests !== undefined ||
+      params.archiveOnClose !== undefined ||
       params.snoozeUntilLimit !== undefined ||
       params.worktreeSweep !== undefined ||
       params.worktreeIdleDays !== undefined ||

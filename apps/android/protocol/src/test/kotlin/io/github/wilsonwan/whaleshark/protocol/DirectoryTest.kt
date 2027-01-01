@@ -72,6 +72,12 @@ class DirectoryTest {
 
     @Test
     fun listFieldsAreOptionalAndTimesAreNullableSafeCounts() {
+        assertEquals(false, readSession().neverAutoArchive)
+        assertEquals(
+            true,
+            readSession(""","archivedAt":3,"neverAutoArchive":true""").neverAutoArchive,
+        )
+        assertLeftOut(session(""","neverAutoArchive":1"""))
         val old = readSession()
         assertEquals(false, old.unread)
         assertEquals(
@@ -552,6 +558,10 @@ class DirectoryTest {
                         "dropAgentCredit":false,"continueAfterLimit":true,
                         "snoozeUntilLimit":false,"promptSuggestions":true,"keepAwake":false,"keepRecord":false,"worktreeSweep":false,
                         "worktreeIdleDays":14,
+                        "archiveInactive":true,
+                        "archiveIdleDays":7,
+                        "archiveKeepPullRequests":false,
+                        "archiveOnClose":true,
                         "updateByItself":false,
                         "updateAgents":true,
                         "usageSources":{"codex":true,"pi":false},
@@ -584,6 +594,10 @@ class DirectoryTest {
                 keepRecord = false,
                 worktreeSweep = false,
                 worktreeIdleDays = 14,
+                archiveInactive = true,
+                archiveIdleDays = 7,
+                archiveKeepPullRequests = false,
+                archiveOnClose = true,
                 updateByItself = false,
                 updateAgents = true,
                 onlyHere = setOf(FollowedSetting.BRANCH_PREFIX, FollowedSetting.TITLE_INSTRUCTIONS),

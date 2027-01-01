@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.hub.SessionAt
+import io.github.wilsonwan.whaleshark.protocol.AUTOMATIC_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.DeletionCheck
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NOTICES
@@ -69,6 +70,7 @@ private val tiles = SessionView.entries - SessionView.LINKED
 
 internal enum class MenuStep(val title: String?) {
     MAIN(null),
+    AUTO_ARCHIVE("Automatic archive"),
     ARCHIVE("Archive this session and its subagents?"),
     MOVE("Move to another computer"),
     PROJECT("Move into a project"),
@@ -214,6 +216,7 @@ internal fun SessionMenu(
                     { go(MenuStep.FOLDER) },
                     { go(MenuStep.PROJECT) },
                     { go(MenuStep.MOVE) },
+                    { go(MenuStep.AUTO_ARCHIVE) },
                     select,
                     arrange,
                 ) {
@@ -230,6 +233,11 @@ internal fun SessionMenu(
                     }
                 }
             MenuStep.MESSAGES -> YourMessages(sessions, row.id, target?.connection, dismiss)
+            MenuStep.AUTO_ARCHIVE ->
+                Rows {
+                    if (target != null)
+                        ArchiveChoices(target, row.session.neverAutoArchive, enabled, dismiss)
+                }
             MenuStep.ARCHIVE ->
                 Rows {
                     target?.archiveWarning()?.let { Text(it) }
@@ -396,6 +404,7 @@ private fun ColumnScope.Main(
     promote: () -> Unit,
     intoProject: () -> Unit,
     move: () -> Unit,
+    automaticArchive: () -> Unit,
     select: (() -> Unit)?,
     arrange: (() -> Unit)?,
     choose: (RowAction?) -> Unit,
@@ -513,6 +522,14 @@ private fun ColumnScope.Main(
                     choose(action)
                 }
             }
+            if (target != null && AUTOMATIC_ARCHIVE in target.connection.features)
+                MenuRow(
+                    "Automatic archive",
+                    LineIcons.archive,
+                    "menu-auto-archive",
+                    enabled,
+                    choose = automaticArchive,
+                )
             MenuRow("Copy session ID", LineIcons.copy, "menu-copy-session-id") {
                 dismiss()
                 announce(

@@ -139,6 +139,21 @@ test("only the owner restarts its agent, even with the same session ID elsewhere
   expect(localRestart).not.toHaveBeenCalled();
 });
 
+test("previews use the selected computer and an exemption only changes its own conversation", async () => {
+  const { source, parts } = await mock();
+  const local = vi.spyOn(parts[0]!, "previewArchive");
+  const remote = vi.spyOn(parts[1]!, "previewArchive").mockResolvedValue(ok(3));
+  const proposal = { archiveInactive: true, archiveIdleDays: 1, archiveKeepPullRequests: true };
+  const owner = source.forMachine(forgeId);
+  expect(await owner.previewArchive(proposal)).toEqual(ok(3));
+  expect(remote).toHaveBeenCalledExactlyOnceWith(proposal);
+  expect(local).not.toHaveBeenCalled();
+  expect(await owner.setAutoArchive(key, true)).toEqual(ok(undefined));
+  await tick();
+  expect(source.getState()!.sessions.find((row) => row.id === key)?.neverAutoArchive).toBe(true);
+  expect(parts[0]!.getState()!.sessions[0]!.neverAutoArchive).toBeFalsy();
+});
+
 test("manual snooze and wake affect only the computer that owns the row", async () => {
   const { source, parts } = await mock();
   const owner = source.forMachine(forgeId);

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ArchiveAfterMerge, ParsedParams } from "@whaleshark/protocol";
+import type { ParsedParams, SettingsValues } from "@whaleshark/protocol";
 import { MethodError } from "./method-error.ts";
 import type { Sessions } from "./sessions.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -11,12 +11,13 @@ const delay = { now: 0, day, week: 7 * day };
 const mergedLink = "json_array(session_id,forge,lower(host),lower(owner),lower(name),number)";
 
 export function restored(db: DatabaseSync, id: string, now: number, manual = false) {
+  if (manual) activity(db, id, now);
   const merged = manual
     ? db
         .prepare(`WITH RECURSIVE tree(id) AS (
         SELECT ? UNION SELECT sessions.id FROM sessions JOIN tree ON sessions.parent_id=tree.id
       ) SELECT json_group_array(${mergedLink}) AS links FROM session_pull_requests
-      WHERE session_id IN (SELECT id FROM tree) AND state='merged' HAVING count(*)>0`)
+      WHERE session_id IN (SELECT id FROM tree) AND state IN ('merged','closed') HAVING count(*)>0`)
         .get(id)?.links
     : undefined;
   db.prepare(
@@ -40,7 +41,15 @@ export function clearManualRestore(db: DatabaseSync, id: string, addedLink?: num
       ON p.id=? AND j.value=${mergedLink})`).run(id, addedLink ?? null);
 }
 
+function activity(db: DatabaseSync, id: string, now: number) {
+  db.prepare("INSERT OR REPLACE INTO settings(name,value) VALUES(?,?)").run(
+    "activity/" + id,
+    String(now),
+  );
+}
+
 export function archiveActivity(db: DatabaseSync, id: string, now: number) {
+  activity(db, id, now);
   db.prepare(`${sessionAndParents} INSERT OR REPLACE INTO settings(name,value)
   SELECT 'merged/'||session_id,? FROM session_pull_requests
   WHERE session_id IN (SELECT id FROM tree)
@@ -64,8 +73,15 @@ export function recordMerge(db: DatabaseSync, id: string, now: number, previous:
 interface Options {
   db: DatabaseSync;
   clock: SessionClock;
-  sessions: Pick<Sessions, "canArchiveAfterMerge" | "archive">;
-  choice: () => ArchiveAfterMerge | undefined;
+  sessions: Pick<Sessions, "canArchiveAfterMerge" | "canAutomaticallyArchive" | "archive">;
+  settings: () => Pick<
+    SettingsValues,
+    | "archiveAfterMerge"
+    | "archiveInactive"
+    | "archiveIdleDays"
+    | "archiveKeepPullRequests"
+    | "archiveOnClose"
+  >;
   refresh: (session: string) => void;
   fail: (error: unknown) => void;
 }
@@ -75,6 +91,7 @@ export class MergeArchive {
   #timer: unknown;
   #started = false;
   #last = new Map<string, number>();
+  #recentRefreshes: number[] = [];
   constructor(options: Options) {
     this.#options = options;
   }
@@ -87,9 +104,10 @@ export class MergeArchive {
     this.#options.clock.clearTimeout(this.#timer);
   }
   changed() {
-    const { clock, choice } = this.#options;
-    clock.clearTimeout(this.#timer);
-    if (this.#started && choice() && choice() !== "off") this.#schedule(0);
+    if (!this.#started) return;
+    this.#options.clock.clearTimeout(this.#timer);
+    const { archiveAfterMerge = "off", archiveInactive, archiveOnClose } = this.#options.settings();
+    if (archiveAfterMerge !== "off" || archiveInactive || archiveOnClose) this.#schedule(0);
   }
   #schedule(ms: number) {
     const { clock, fail } = this.#options;
@@ -132,14 +150,13 @@ export class MergeArchive {
             if (!(error instanceof MethodError)) fail(error);
           });
     }
+    this.changed();
     return {};
   }
-  #check() {
-    const { db, clock, choice, sessions, refresh, fail } = this.#options;
-    const when = choice();
-    if (!when || when === "off") return;
-    const now = clock.now();
-    const unsent = new Set(
+
+  #unsent() {
+    const { db } = this.#options;
+    return new Set(
       db
         .prepare(
           "SELECT j.value AS id FROM settings s,json_each(s.value) j WHERE s.name GLOB 'unsent/*'",
@@ -147,6 +164,40 @@ export class MergeArchive {
         .all()
         .map((row) => String(row.id)),
     );
+  }
+
+  #roots() {
+    return this.#options.db
+      .prepare(
+        "SELECT id FROM sessions WHERE parent_id IS NULL AND archived_at IS NULL AND pinned_at IS NULL",
+      )
+      .all()
+      .map((row) => String(row.id));
+  }
+
+  #inactive(
+    id: string,
+    proposal: ParsedParams<"sessions.previewArchive">,
+    unsent: ReadonlySet<string>,
+  ) {
+    return (
+      proposal.archiveInactive &&
+      this.#options.sessions.canAutomaticallyArchive(
+        id,
+        this.#options.clock.now() - proposal.archiveIdleDays * day,
+        unsent,
+        proposal.archiveKeepPullRequests ? "without-pulls" : "inactive",
+      )
+    );
+  }
+
+  preview(proposal: ParsedParams<"sessions.previewArchive">) {
+    const unsent = this.#unsent();
+    return { count: this.#roots().filter((id) => this.#inactive(id, proposal, unsent)).length };
+  }
+
+  #refresh(now: number) {
+    const { db, refresh } = this.#options;
     const rows = db
       .prepare(`SELECT s.id, s.parent_id, min(p.state='merged') AS merged, max(p.checked_at) AS checked FROM sessions s JOIN session_pull_requests p ON p.session_id=s.id
       WHERE s.archived_at IS NULL AND s.pinned_at IS NULL
@@ -157,21 +208,46 @@ export class MergeArchive {
     const checked = (row: Record<string, unknown>) =>
       Math.max(Number(row.checked), this.#last.get(String(row.id)) ?? 0);
     rows.sort((a, b) => checked(a) - checked(b));
-    let budget = 4;
+    const merged = new Set<string>();
+    this.#recentRefreshes = this.#recentRefreshes.filter((at) => now - at < minute);
     for (const row of rows) {
       const id = String(row.id);
       if (!row.merged) {
-        if (budget && now - checked(row) >= 5 * minute) {
+        if (this.#recentRefreshes.length < 4 && now - checked(row) >= 5 * minute) {
           this.#last.set(id, now);
-          budget--;
+          this.#recentRefreshes.push(now);
           refresh(id);
         }
         continue;
       }
       this.#last.delete(id);
-      if (row.parent_id !== null) continue;
-      const cutoff = now - delay[when];
-      if (!sessions.canArchiveAfterMerge(id, cutoff, unsent)) continue;
+      if (row.parent_id === null) merged.add(id);
+    }
+    return merged;
+  }
+
+  #check() {
+    const { db, clock, sessions, fail } = this.#options;
+    const settings = this.#options.settings();
+    const when = settings.archiveAfterMerge;
+    const now = clock.now();
+    const merge = when && when !== "off" ? now - delay[when] : undefined;
+    const merged =
+      merge !== undefined || settings.archiveOnClose ? this.#refresh(now) : new Set<string>();
+    const unsent = this.#unsent();
+    const proposal = {
+      archiveInactive: settings.archiveInactive ?? false,
+      archiveIdleDays: settings.archiveIdleDays ?? 7,
+      archiveKeepPullRequests: settings.archiveKeepPullRequests ?? false,
+    };
+    const candidates = proposal.archiveInactive || settings.archiveOnClose ? this.#roots() : merged;
+    for (const id of candidates) {
+      if (
+        !this.#inactive(id, proposal, unsent) &&
+        !(settings.archiveOnClose && sessions.canAutomaticallyArchive(id, now, unsent, "close")) &&
+        !(merge !== undefined && merged.has(id) && sessions.canArchiveAfterMerge(id, merge, unsent))
+      )
+        continue;
       void sessions
         .archive({ session: id, archived: true }, () => {
           db.prepare(

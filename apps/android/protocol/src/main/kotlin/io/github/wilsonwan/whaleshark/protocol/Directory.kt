@@ -145,6 +145,7 @@ sealed interface EntityData {
         val unconfirmedCommands: Boolean = false,
         val worktreeCleaned: Boolean = false,
         val piStatus: List<String>? = null,
+        val neverAutoArchive: Boolean = false,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -208,6 +209,10 @@ sealed interface EntityData {
         val dropAgentCredit: Boolean? = null,
         val continueAfterLimit: Boolean? = null,
         val archiveAfterMerge: String? = null,
+        val archiveInactive: Boolean? = null,
+        val archiveIdleDays: Int? = null,
+        val archiveKeepPullRequests: Boolean? = null,
+        val archiveOnClose: Boolean? = null,
         val snoozeUntilLimit: Boolean? = null,
         val promptSuggestions: Boolean? = null,
         val keepAwake: Boolean? = null,
@@ -527,6 +532,16 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                     dropAgentCredit = data.optional("dropAgentCredit", ::readBoolean),
                     continueAfterLimit = data.optional("continueAfterLimit", ::readBoolean),
                     archiveAfterMerge = data.optional("archiveAfterMerge", ::readString),
+                    archiveInactive = data.optional("archiveInactive", ::readBoolean),
+                    archiveIdleDays =
+                        data.optional("archiveIdleDays") { value, path ->
+                            val days = readCount(value, path)
+                            if (days !in 1..365) invalid(path, "expected 1 to 365 days")
+                            days.toInt()
+                        },
+                    archiveKeepPullRequests =
+                        data.optional("archiveKeepPullRequests", ::readBoolean),
+                    archiveOnClose = data.optional("archiveOnClose", ::readBoolean),
                     snoozeUntilLimit = data.optional("snoozeUntilLimit", ::readBoolean),
                     promptSuggestions = data.optional("promptSuggestions", ::readBoolean),
                     keepAwake = data.optional("keepAwake", ::readBoolean),
@@ -655,6 +670,7 @@ internal fun readSession(data: Fields): EntityData.Session {
         search = readSessionSearch(data),
         links = data.nullable("links") { _, _ -> readLinkSummary(data.fields("links")) },
         pinnedAt = data.nullable("pinnedAt", ::readCount).takeIf { archived == null },
+        neverAutoArchive = data.optional("neverAutoArchive", ::readBoolean) ?: false,
         snoozedUntil = data.nullable("snoozedUntil", ::readCount).takeIf { archived == null },
         project = data.text("project", ProtocolLimits.MAX_ENTITY_ID_LENGTH),
         agent = agent,

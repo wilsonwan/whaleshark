@@ -244,7 +244,7 @@ export const settingsItems: readonly SettingsItem[] = [
   {
     page: "sessions",
     name: "Archive a session after its pull request was merged",
-    terms: "automatic merge",
+    terms: "automatic merge inactive days without activity keep sessions closes without merging",
     needsMergeArchive: true,
   },
   { page: "sessions", name: "Keep awake while an agent works", terms: "sleep suspend power" },

@@ -147,6 +147,10 @@ data class SettingsChange(
     val dropAgentCredit: Boolean? = null,
     val continueAfterLimit: Boolean? = null,
     val archiveAfterMerge: String? = null,
+    val archiveInactive: Boolean? = null,
+    val archiveIdleDays: Int? = null,
+    val archiveKeepPullRequests: Boolean? = null,
+    val archiveOnClose: Boolean? = null,
     val snoozeUntilLimit: Boolean? = null,
     val promptSuggestions: Boolean? = null,
     val keepAwake: Boolean? = null,
@@ -222,6 +226,10 @@ data class SettingsChange(
         dropAgentCredit?.let { put("dropAgentCredit", it) }
         continueAfterLimit?.let { put("continueAfterLimit", it) }
         archiveAfterMerge?.let { put("archiveAfterMerge", it) }
+        archiveInactive?.let { put("archiveInactive", it) }
+        archiveIdleDays?.let { put("archiveIdleDays", it) }
+        archiveKeepPullRequests?.let { put("archiveKeepPullRequests", it) }
+        archiveOnClose?.let { put("archiveOnClose", it) }
         snoozeUntilLimit?.let { put("snoozeUntilLimit", it) }
         promptSuggestions?.let { put("promptSuggestions", it) }
         keepAwake?.let { put("keepAwake", it) }
@@ -253,6 +261,7 @@ fun changeSettings(change: SettingsChange): SessionCall<Unit> {
     require(!(change.clearProjectsFolder && change.projectsFolder != null))
     change.projectsFolder?.let { require(validClientPath(it)) }
     change.worktreeIdleDays?.let { require(it in 1..365) }
+    change.archiveIdleDays?.let { require(it in 1..365) }
     change.gitTextRules?.let { require(validGitTextRules(it)) }
     change.titleInstructions?.let { require(validGitTextRules(it)) }
     change.newSessionAgent?.let { require(agentId.matches(it.agent)) }

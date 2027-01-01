@@ -16,7 +16,7 @@ import {
 import { createMockSource, sampleSettings, type MockSource } from "../sessions/mock";
 import { openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
-import { liveSource, onLocal, result } from "../test/server";
+import { connectedState, liveSource, onLocal, result } from "../test/server";
 import { project, session } from "../test/sessions";
 import { deferred } from "../test/agents";
 import { TitleWriterSetting } from "./TitleWriter";
@@ -881,6 +881,68 @@ describe("Sessions page", () => {
     expect(mode(group).hasAttribute("disabled")).toBe(false);
     act(() => source.put({ settings: { ...sampleSettings, defaultPermissionMode: "plan" } }));
     expect(mode(group).textContent).toBe("plan");
+  });
+
+  test("inactivity needs a current preview, accepts zero, and cancels without writing", async () => {
+    const source = createMockSource({ projects: [project("p1")], sessions: [] });
+    const stale = deferred<Outcome<number>>();
+    const preview = vi
+      .spyOn(source, "previewArchive")
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce(failed("Computer offline"));
+    const write = vi.spyOn(source, "updateSettings");
+    const { user } = renderApp({ source });
+    await act(async () => openSettings("sessions"));
+    const enable = screen.getByRole("switch", { name: "Archive inactive sessions" });
+    const days = () => screen.getByRole("textbox", { name: "Days without activity" });
+    await user.click(enable);
+    expect(preview).toHaveBeenCalledWith({
+      archiveInactive: true,
+      archiveIdleDays: 7,
+      archiveKeepPullRequests: false,
+    });
+    for (const value of ["0", "1.5", "366", ""]) {
+      fireEvent.change(days(), { target: { value } });
+      expect(screen.getByText("Enter a whole number from 1 to 365.")).toBeTruthy();
+    }
+    expect(preview).toHaveBeenCalledTimes(1);
+    fireEvent.change(days(), { target: { value: "10" } });
+    expect(await screen.findByText(/Computer offline/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await act(async () => stale.resolve({ ok: true, value: 99 }));
+    expect(screen.getByText("0 sessions would move to Archived now.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(enable.getAttribute("aria-checked")).toBe("false");
+    await user.click(enable);
+    await user.click(screen.getByRole("switch", { name: "Keep sessions with pull requests" }));
+    expect(write).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(write).toHaveBeenLastCalledWith({
+      archiveInactive: true,
+      archiveIdleDays: 7,
+      archiveKeepPullRequests: true,
+    });
+    await user.click(
+      screen.getByRole("switch", { name: "Archive when a pull request closes without merging" }),
+    );
+    expect(write).toHaveBeenLastCalledWith({ archiveOnClose: true });
+  });
+
+  test("a server with only merge support gets no inactivity controls or requests", async () => {
+    const source = createMockSource({ projects: [project("p1")], sessions: [] });
+    const preview = vi.spyOn(source, "previewArchive");
+    vi.spyOn(source, "getConnection").mockReturnValue({
+      source: "server",
+      state: connectedState(1, undefined, ["archive-after-merge"]),
+      machine: "local",
+      live: true,
+      tooOld: false,
+    });
+    renderApp({ source });
+    await act(async () => openSettings("sessions"));
+    expect(screen.queryByText("Archive inactive sessions")).toBeNull();
+    expect(screen.queryByText(/closes without merging/)).toBeNull();
+    expect(preview).not.toHaveBeenCalled();
   });
 
   test("a computer can archive after a merge only when it offers the setting", async () => {

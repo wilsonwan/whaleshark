@@ -1345,6 +1345,7 @@ const sessionData = (
   state,
   created: 1765450800000,
   lastActivity,
+  neverAutoArchive: false,
   ...(state === "working" && { workingSince: lastActivity }),
   request,
   ...(mode === undefined ? {} : { mode }),
@@ -1392,7 +1393,13 @@ const listedSession = (
   state: string,
   fields: Partial<
     Record<
-      keyof typeof listFields | "worktree" | "pullRequest" | "links" | "parent" | "move",
+      | keyof typeof listFields
+      | "worktree"
+      | "pullRequest"
+      | "links"
+      | "parent"
+      | "move"
+      | "neverAutoArchive",
       unknown
     >
   >,
@@ -3949,6 +3956,12 @@ const settingsUpdate = {
     { displayIcon: "" },
     { continueAfterLimit: true, snoozeUntilLimit: true },
     { archiveAfterMerge: "week" },
+    {
+      archiveInactive: true,
+      archiveIdleDays: 28,
+      archiveKeepPullRequests: true,
+      archiveOnClose: true,
+    },
     { worktreeSweep: true, worktreeIdleDays: 30 },
     { promptSuggestions: false },
     { keepAwake: false },
@@ -4009,6 +4022,17 @@ const sessionsRename = {
   result: [{}],
 };
 
+const sessionsSetAutoArchive = {
+  params: [
+    { session: sessionId, neverAutoArchive: true },
+    { session: sessionId, neverAutoArchive: false },
+  ],
+  result: [{}],
+};
+const sessionsPreviewArchive = {
+  params: [{ archiveInactive: true, archiveIdleDays: 7, archiveKeepPullRequests: false }],
+  result: [{ count: 2 }],
+};
 const sessionsUnsent = {
   params: [
     { device: "phone", sessions: [sessionId] },
@@ -4121,7 +4145,13 @@ const sessionsArchived = {
       epoch,
       sessions: [
         archivedSession(30, sessionId, "Fix the build", archivedAt + 60_000),
-        archivedSession(30, otherSessionId, "Old spike", archivedAt),
+        listedSession(
+          30,
+          otherSessionId,
+          "done",
+          { archivedAt, neverAutoArchive: true },
+          "Old spike",
+        ),
       ],
       next: archivedPlace,
     },
@@ -8488,6 +8518,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.suggestName", 1005, sessionsSuggestName.params),
     ...requests("sessions.rename", 1000, sessionsRename.params),
     ...requests("sessions.unsent", 19010, sessionsUnsent.params),
+    ...requests("sessions.setAutoArchive", 19014, sessionsSetAutoArchive.params),
+    ...requests("sessions.previewArchive", 19018, sessionsPreviewArchive.params),
     ...requests("sessions.pin", 1010, sessionsPin.params),
     ...requests("sessions.keep", 1015, sessionsKeep.params),
     ...requests("sessions.snooze", 1020, sessionsSnooze.params),
@@ -8741,6 +8773,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(1005, sessionsSuggestName.result),
     ...replies(1000, sessionsRename.result),
     ...replies(19010, sessionsUnsent.result),
+    ...replies(19014, sessionsSetAutoArchive.result),
+    ...replies(19018, sessionsPreviewArchive.result),
     ...replies(1010, sessionsPin.result),
     ...replies(1015, sessionsKeep.result),
     ...replies(1020, sessionsSnooze.result),
@@ -10020,6 +10054,8 @@ export const methodExamples: Record<
   "sessions.suggestName": sessionsSuggestName,
   "sessions.rename": sessionsRename,
   "sessions.unsent": sessionsUnsent,
+  "sessions.setAutoArchive": sessionsSetAutoArchive,
+  "sessions.previewArchive": sessionsPreviewArchive,
   "sessions.pin": sessionsPin,
   "sessions.keep": sessionsKeep,
   "sessions.snooze": sessionsSnooze,

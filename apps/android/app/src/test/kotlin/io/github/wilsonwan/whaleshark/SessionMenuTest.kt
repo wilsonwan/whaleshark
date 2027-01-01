@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import io.github.wilsonwan.whaleshark.protocol.AUTOMATIC_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.RESTART_AGENT
@@ -26,6 +27,46 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 class SessionMenuTest : ComputersFixture() {
+    @Test
+    fun automaticArchiveInTheListAndConversationShowsTheSameExemption() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features += AUTOMATIC_ARCHIVE
+        openList(fake)
+        more("s1")
+        tag("menu-auto-archive").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        tag("archive-computer").assertIsSelected()
+        tag("archive-never").assertIsNotSelected().assertHeightIsAtLeast(48.dp).performClick()
+        flush()
+        assertEquals(
+            JsonPrimitive(true),
+            fake.params("sessions.setAutoArchive").single()["neverAutoArchive"],
+        )
+        compose.onNodeWithTag("row-archive-exempt", useUnmergedTree = true).assertExists()
+        tap("session-s1")
+        loaded("message")
+        compose.onNodeWithTag("conversation-archive-exempt", useUnmergedTree = true).assertExists()
+        compose
+            .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("conversation")))
+            .performClick()
+        tag("menu-auto-archive").performScrollTo().performClick()
+        tag("archive-never").assertIsSelected()
+        tag("archive-computer").assertIsNotSelected().performClick()
+        flush()
+        assertEquals(
+            JsonPrimitive(false),
+            fake.params("sessions.setAutoArchive").last()["neverAutoArchive"],
+        )
+    }
+
+    @Test
+    fun anOlderComputerGetsNoAutomaticArchiveChoice() = runTest {
+        val fake = openList()
+        more("s1")
+        tag("menu-auto-archive").assertDoesNotExist()
+        assertTrue(fake.params("sessions.setAutoArchive").isEmpty())
+    }
+
     private fun clipboardText(): String {
         val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
         val clip = checkNotNull(clipboard.primaryClip)

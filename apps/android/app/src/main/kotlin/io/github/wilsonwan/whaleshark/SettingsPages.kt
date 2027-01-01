@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.protocol.AUTOMATIC_ARCHIVE
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 internal val branchNames =
@@ -424,9 +425,14 @@ internal fun NewSessionsPage(
             }
             ReturnKey(phone)
         }
+        if (
+            !all &&
+                (settings.archiveAfterMerge != null ||
+                    targets.supporting(AUTOMATIC_ARCHIVE) != null)
+        )
+            Group("Archive")
         if (!all)
             settings.archiveAfterMerge?.let { choice ->
-                Group("Archive")
                 PickRow(
                     "Archive a session after its pull request was merged",
                     "archive-after-merge",
@@ -437,10 +443,12 @@ internal fun NewSessionsPage(
                         PickEntry("week", "After a week"),
                     ),
                     choice,
+                    detail = "Wait for all linked pull requests to merge and for work to stop.",
                 ) {
                     if (enabled) targets.save(SettingsChange(archiveAfterMerge = it))
                 }
             }
+        if (!all) AutomaticArchive(targets)
         if (settings.continueAfterLimit != null || settings.snoozeUntilLimit != null) {
             Group("When a limit stops an agent")
             settings.continueAfterLimit?.let {

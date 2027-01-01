@@ -83,6 +83,7 @@ export function routed(
       entity(params.session, (source, session) => source.links(method, { ...params, session })),
     keep: (id, kept) => entity(id, (s, key) => s.keep(key, kept)),
     pin: (id, ...args) => entity(id, (s, key) => s.pin(key, ...args)),
+    setAutoArchive: (id, never) => entity(id, (s, key) => s.setAutoArchive(key, never)),
     unpin: (id) => entity(id, (s, key) => s.unpin(key)),
     suggestName: (id, title) => entity(id, (s, key) => s.suggestName(key, title)),
     rename: (id, ...args) => entity(id, (s, key) => s.rename(key, ...args)),
@@ -528,6 +529,8 @@ export function routed(
     checkTitleApi: (machine, params) => call(machine, (source) => source.checkTitleApi(params)),
     setTitleKey: (machine, params) => call(machine, (source) => source.setTitleKey(params)),
     removeTitleKey: (machine) => call(machine, (source) => source.removeTitleKey()),
+    previewArchive: (machine, proposal) =>
+      call(machine, (source) => source.previewArchive(proposal)),
     updateSettings: (machine, change) =>
       call(machine, async (source) => {
         if ("priceOverrides" in change) {
@@ -657,6 +660,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     freeName: (input) => source.freeName(machine, input),
     bringProject: (what) => source.bringProject(machine, what),
     updateSettings: (change) => source.updateSettings(machine, change),
+    previewArchive: (proposal) => source.previewArchive(machine, proposal),
     followSharedSettings: (names) => source.followSharedSettings(machine, names),
     titleApiState: () => source.titleApiState(machine),
     checkTitleApi: (params) => source.checkTitleApi(machine, params),

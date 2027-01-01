@@ -123,6 +123,7 @@ interface SessionFields {
   unread: boolean;
   unreadRevision?: number;
   pinnedAt: number | null;
+  neverAutoArchive?: boolean;
   snoozedUntil: number | null;
   archivedAt: number | null;
   /** When its snooze last ended by the clock. Absent otherwise, and from older servers. */

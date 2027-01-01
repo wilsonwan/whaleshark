@@ -124,6 +124,34 @@ test.each([true, false])(
     });
   },
 );
+
+test("automatic archive calls and directory flags follow the connected server", async () => {
+  const proposal = { archiveInactive: true, archiveIdleDays: 8, archiveKeepPullRequests: true };
+  const old = await connected();
+  const before = old.fake.requests.length;
+  expect((await old.source.previewArchive(proposal)).ok).toBe(false);
+  expect((await old.source.setAutoArchive("s", true)).ok).toBe(false);
+  expect((await old.source.updateSettings(proposal)).ok).toBe(false);
+  expect(old.fake.requests).toHaveLength(before);
+  const { fake, source } = await connected(["automatic-archive"]);
+  fake.subscribed(1, {
+    epoch: "e1",
+    seq: 1,
+    reset: true,
+    entities: [sessionEntity("s", 1, { neverAutoArchive: true })],
+  });
+  await flush();
+  expect(source.getState()?.sessions[0]?.neverAutoArchive).toBe(true);
+  const preview = source.previewArchive(proposal);
+  expect(fake.requests.at(-1)?.params).toEqual(proposal);
+  fake.replyTo("sessions.previewArchive", resultOf({ count: 2 }));
+  expect(await preview).toEqual({ ok: true, value: 2 });
+  const save = source.setAutoArchive("s", false);
+  expect(fake.requests.at(-1)?.params).toEqual({ session: "s", neverAutoArchive: false });
+  fake.replyTo("sessions.setAutoArchive", resultOf({}));
+  expect((await save).ok).toBe(true);
+});
+
 test("private file checks and deletion use the session id and only send an explicit choice", async () => {
   const { source, fake } = await connected(["delete-session", "delete-session-files"]);
   const folder = { path: "/data/without-folder/work", bytes: 4, shared: false };

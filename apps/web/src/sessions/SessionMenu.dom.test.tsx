@@ -38,6 +38,50 @@ const menuButton = () => screen.getByRole("button", { name: "Session menu" });
 const items = () => screen.getAllByRole("menuitem").map((item) => item.textContent);
 const main = () => within(screen.getByRole("main"));
 
+test("sending once from Archived brings the conversation back without another request", async () => {
+  const { source, user } = await start();
+  const unarchive = vi.spyOn(source, "unarchive");
+  const send = vi.spyOn(source, "send");
+  act(() => source.put({ sessions: [session("a", { archivedAt: T0 })] }));
+  await user.click(menuButton());
+  expect(screen.getByText("Archived ·")).toBeTruthy();
+  expect(await screen.findByRole("menuitem", { name: "Unarchive" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  const field = await main().findByRole("textbox", { name: "Message" });
+  await user.type(field, "Continue here{Enter}");
+  await waitFor(() =>
+    expect(source.getState()?.sessions.find((row) => row.id === "a")?.archivedAt).toBeNull(),
+  );
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(unarchive).not.toHaveBeenCalled();
+});
+
+test("a session can opt out of automatic archive and return to the computer choice", async () => {
+  const { user, source } = await start();
+  const set = vi.spyOn(source, "setAutoArchive");
+  const computer = "Use computer settings";
+  const never = "Never archive automatically";
+  for (const [current, next] of [
+    [computer, never],
+    [never, computer],
+  ] as const) {
+    await user.click(menuButton());
+    const trigger = await screen.findByRole("menuitem", { name: "Automatic archive" });
+    act(() => trigger.focus());
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("menuitemradio", { name: current, checked: true })).toBeTruthy();
+    const choice = screen.getByRole("menuitemradio", { name: next, checked: false });
+    act(() => choice.focus());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(set).toHaveBeenLastCalledWith("a", next === never));
+    await user.keyboard("{Escape}{Escape}");
+    await waitFor(() => expect(screen.queryAllByRole("menu")).toHaveLength(0));
+    expect(
+      !!screen.queryByRole("button", { name: /Fix the build,.*never archive automatically/ }),
+    ).toBe(next === never);
+  }
+});
+
 async function choose(user: Awaited<ReturnType<typeof start>>["user"], name: string) {
   await user.click(menuButton());
   await user.click(await screen.findByRole("menuitem", { name }));
@@ -61,6 +105,7 @@ test("the header offers what the row in the sidebar offers, and the items of its
     "Linked PRs and issues",
     "Subagents",
     "Pin",
+    "Automatic archive",
     "Rename",
     "Suggest a new name",
     "Mark as unread",
@@ -297,6 +342,7 @@ test("an older server offers Rename alone", async () => {
   await screen.findByRole("menu");
   expect(items()).toContain("Rename");
   expect(items()).not.toContain("Suggest a new name");
+  expect(items()).not.toContain("Automatic archive");
 });
 
 test("the session menu hides suggestions without a writer", async () => {

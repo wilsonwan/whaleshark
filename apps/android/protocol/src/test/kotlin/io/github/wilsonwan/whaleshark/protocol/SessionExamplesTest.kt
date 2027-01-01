@@ -1147,6 +1147,13 @@ class SessionExamplesTest {
                     p.getValue("sessions").jsonArray.map { it.jsonPrimitive.content },
                 )
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))
+            "sessions.setAutoArchive" -> setAutoArchive(session(), p.flag("neverAutoArchive"))
+            "sessions.previewArchive" ->
+                previewArchive(
+                    p.flag("archiveInactive"),
+                    p.num("archiveIdleDays").toInt(),
+                    p.flag("archiveKeepPullRequests"),
+                )
             "sessions.privateFiles" -> privateFiles(session())
             "sessions.delete" ->
                 deleteSession(
@@ -1589,6 +1596,8 @@ class SessionExamplesTest {
                 "sessions.rename",
                 "sessions.keep",
                 "sessions.unsent",
+                "sessions.setAutoArchive",
+                "sessions.previewArchive",
                 "sessions.pin",
                 "sessions.privateFiles",
                 "sessions.delete",
@@ -1725,6 +1734,10 @@ class SessionExamplesTest {
                             raw.getValue("missing").jsonArray.map { it.jsonObject.str("folder") },
                             result.missing,
                         )
+                    }
+                    is Long -> {
+                        assertEquals(SessionMethods.previewArchive, method)
+                        assertEquals(raw.num("count"), result)
                     }
                     is Boolean ->
                         assertEquals(
@@ -2587,6 +2600,10 @@ private val changeKeys =
         "dropAgentCredit",
         "continueAfterLimit",
         "archiveAfterMerge",
+        "archiveInactive",
+        "archiveIdleDays",
+        "archiveKeepPullRequests",
+        "archiveOnClose",
         "snoozeUntilLimit",
         "promptSuggestions",
         "keepAwake",
@@ -2646,6 +2663,10 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
         dropAgentCredit = flag("dropAgentCredit"),
         continueAfterLimit = flag("continueAfterLimit"),
         archiveAfterMerge = text("archiveAfterMerge"),
+        archiveInactive = flag("archiveInactive"),
+        archiveIdleDays = p["archiveIdleDays"]?.jsonPrimitive?.int,
+        archiveKeepPullRequests = flag("archiveKeepPullRequests"),
+        archiveOnClose = flag("archiveOnClose"),
         snoozeUntilLimit = flag("snoozeUntilLimit"),
         promptSuggestions = flag("promptSuggestions"),
         keepAwake = flag("keepAwake"),

@@ -356,6 +356,10 @@ export const sampleSettings: MachineSettings = {
   usageSources: Object.fromEntries(sampleUsageSources.map(({ agent }) => [agent, true])),
   promptSuggestions: true,
   archiveAfterMerge: "off",
+  archiveInactive: false,
+  archiveIdleDays: 7,
+  archiveKeepPullRequests: false,
+  archiveOnClose: false,
   keepAwake: true,
   keepRecord: true,
   onlyHere: [],
@@ -2194,6 +2198,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         change(entry, { kept: kept || undefined }),
       ),
     pin: (id, restore) => pin(id, true, restore),
+    setAutoArchive: (id, neverAutoArchive) =>
+      gated("change automatic archive for", id, (entry) => change(entry, { neverAutoArchive })),
+    previewArchive: () => Promise.resolve(ok(0)),
     unpin: (id) => pin(id, false),
     canWriteTitles: (id) =>
       agents.some((agent) => agent.id === id && agent.state === "ready" && agent.canWriteTitles),

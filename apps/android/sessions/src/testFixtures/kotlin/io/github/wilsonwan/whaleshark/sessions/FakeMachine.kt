@@ -1228,6 +1228,7 @@ class FakeMachine(
             "sessions.archived" -> return ok(archived(params))
             "sessions.search" -> return ok(places(params))
             "sessions.unsent" -> return ok()
+            "sessions.previewArchive" -> return ok(buildJsonObject { put("count", 0) })
             "sessions.get" -> {
                 val ids = params.getValue("sessions").jsonArray
                 fun entry(id: JsonElement) = entries[EntityKey("session", id.jsonPrimitive.content)]
@@ -1789,6 +1790,8 @@ class FakeMachine(
             }
             "sessions.keep" ->
                 update(id) { put("kept", params.getValue("kept").jsonPrimitive.boolean) }
+            "sessions.setAutoArchive" ->
+                update(id) { put("neverAutoArchive", params.getValue("neverAutoArchive")) }
             "sessions.pin",
             "sessions.snooze" -> {
                 if (data(id)["archivedAt"]?.let { it != JsonNull } == true)

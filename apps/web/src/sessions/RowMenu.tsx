@@ -1,6 +1,11 @@
 import { MoveItem } from "../session-move";
 import { IntoProjectItem } from "../missions";
-import { deleteSessionFeature, keepRunsFeature, noFolderFeature } from "@whaleshark/protocol";
+import {
+  automaticArchiveFeature,
+  deleteSessionFeature,
+  keepRunsFeature,
+  noFolderFeature,
+} from "@whaleshark/protocol";
 import {
   Archive,
   ArchiveRestore,
@@ -28,7 +33,7 @@ import { showToolsTab, toolTabIcons, type ToolTab } from "../shell";
 import { openTerminals } from "../terminals";
 import { cx } from "../ui/classes";
 import { WorktreeItems } from "../worktrees/SessionWorktree";
-import { MenuItem, MenuSeparator, MenuSubmenu } from "../ui/Menu";
+import { MenuChoice, MenuItem, MenuSeparator, MenuSubmenu } from "../ui/Menu";
 import { readMark } from "./opening";
 import { isWithoutFolder, useSourceState, type RowAction, type SessionSource } from "./data";
 import { showDetails } from "./details";
@@ -150,6 +155,23 @@ export function RowMenuItems({
         )
       ) : null}
       {pinMoves}
+      {hasFeature(source.getConnection(), automaticArchiveFeature) && (
+        <MenuSubmenu label="Automatic archive" icon={<Archive />} disabled={busy}>
+          <MenuChoice
+            label="Automatic archive"
+            value={session.neverAutoArchive ? "never" : "computer"}
+            options={[
+              { value: "computer", label: "Use computer settings" },
+              { value: "never", label: "Never archive automatically" },
+            ]}
+            onChange={(value) =>
+              run("change automatic archive for", () =>
+                source.setAutoArchive(id, value === "never"),
+              )
+            }
+          />
+        </MenuSubmenu>
+      )}
       <MenuItem icon={<Pencil />} hint={renameKey} disabled={busy} onClick={onRename}>
         Rename
       </MenuItem>
