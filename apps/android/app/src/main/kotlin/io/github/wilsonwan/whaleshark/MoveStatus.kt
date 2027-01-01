@@ -129,7 +129,8 @@ private fun MoveDraftsFrom(source: HomeSource, sources: List<HomeSource>) {
     val before = rememberLeftOff { machine.moving.savedChoices() } as List<*>?
     if (before != null) LaunchedEffect(machine) { machine.moving.restoreChoices(before) }
     val drafts = machine.drafts
-    val waiting = drafts.waitingSessions(source.id)
+    val waiting =
+        (drafts.waitingSessions(source.id) + machine.comments.waitingSessions(source.id)).distinct()
     if (waiting.isEmpty()) return
     val directory = source.directory
     val connection = source.connected
@@ -158,12 +159,101 @@ private fun MoveDraftsFrom(source: HomeSource, sources: List<HomeSource>) {
         val other = sources.find { it.computer == done.computer.computer } ?: continue
         val from = DraftKey(source.id, id)
         val to = DraftKey(other.id, done.session)
-        LaunchedEffect(from, to) {
+        LaunchedEffect(from, to, connection, other.connected) {
             snapshotFlow { drafts[from] }
                 .collect {
                     snapshotFlow { drafts.canMoveText(from, to) }.first { it }
-                    drafts.moveText(from, to)
+                    val remote = other.sessions
+                    val there = other.connected
+                    if (
+                        remote != null &&
+                            connection != null &&
+                            there != null &&
+                            SESSION_MOVE_PROPOSALS in connection.features &&
+                            SESSION_MOVE_PROPOSALS in there.features
+                    ) {
+                        val comments = machine.comments.on(source.id, id)
+                        val extra = comments.map {
+                            Excerpt(
+                                ExcerptKind.CITED,
+                                it.path + ", " + it.place.name,
+                                it.place.code,
+                                comment = it.text,
+                            )
+                        }
+                        val copies =
+                            transferDraftFiles(machine, connection, remote, there, from, to)
+                        drafts.moveText(from, to, copies, extra)
+                        if (
+                            comments.isNotEmpty() &&
+                                drafts[to].excerpts.containsAll(extra) &&
+                                machine.comments.on(source.id, id) == comments
+                        )
+                            machine.comments.keep(source.id, id, emptyList())
+                        val left = drafts[from].chips
+                        if (left.isNotEmpty())
+                            drafts.notes[to] =
+                                "Open the original session for " +
+                                    left.joinToString { it.name } +
+                                    "."
+                    } else drafts.moveText(from, to)
                 }
+        }
+    }
+}
+
+@Composable
+internal fun MoveProposalCard(
+    machine: MachineSessions,
+    row: SessionRow,
+    connection: Connected?,
+    review: () -> Unit,
+) {
+    val moving = machine.moving
+    val id = row.id
+    val proposal = row.session.moveProposal
+    val progress = moving.preparing[id]
+    val destination = LocalServers.current.find { it.serverId == proposal?.computer }
+    val accepted = proposal?.state == "accepted"
+    val enabled = connection != null && !moving.busy(id)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        if (proposal != null) {
+            Text(
+                "Move from " +
+                    machine.name +
+                    " to " +
+                    (if (proposal.computer == null) "another computer"
+                    else destination?.name ?: proposal.computer)
+            )
+            Text(proposal.reason)
+        }
+        if (progress != null) Text(progress)
+        else if (accepted)
+            Text(
+                if (row.session.running) "Approved · Waiting for the answer to finish…"
+                else "Move approved"
+            )
+        Row {
+            if (progress == null)
+                Action(
+                    if (accepted) "Resume" else "Review",
+                    "move-review",
+                    enabled = enabled,
+                    onClick = review,
+                )
+            Action(
+                if (accepted || progress != null) "Cancel" else "Decline",
+                "move-decline",
+                enabled = enabled || progress != null,
+            ) {
+                moving.cancel(id)
+                if (proposal != null && connection != null)
+                    moving.submit(
+                        connection,
+                        id,
+                        SessionMoves.decide(id, proposal.id, if (accepted) "cancel" else "decline"),
+                    )
+            }
         }
     }
 }

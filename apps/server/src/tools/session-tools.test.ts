@@ -53,6 +53,7 @@ test("all session tools load through find_tools and have strict bounded schemas"
     "session_queue",
     "session_unqueue",
     "session_answer",
+    "session_propose_move",
     "session_move_to_worktree",
     "worktree_list",
   ]);
@@ -60,7 +61,7 @@ test("all session tools load through find_tools and have strict bounded schemas"
     expect(entry).toMatchObject({
       area: "sessions",
       core: false,
-      needsTurn: entry.name === "session_move_to_worktree",
+      needsTurn: entry.name === "session_move_to_worktree" || entry.name === "session_propose_move",
       askFirst: [
         "session_start",
         "session_send",
@@ -1372,4 +1373,26 @@ test("a session of a project reaches no session of another project", async () =>
   await h.ask("sessions.archive", { session: other, archived: true });
   expect(await found("Secret page", shop.chief)).toEqual([]);
   expect(await found("Secret page", h.caller)).toMatchObject([{ id: other }]);
+});
+
+test("a proposal belongs to this turn and gives no authority to move", async () => {
+  const { running, data, result, call } = setup();
+  const session = await running();
+  for (const args of [
+    { reason: " " },
+    { reason: "x".repeat(501) },
+    { reason: "ok", session },
+    { reason: "ok", computer: "Desk" },
+    { reason: "ok", approve: true },
+  ])
+    expect(await call("session_propose_move", args, session)).toHaveProperty("error");
+  expect(
+    await result("session_propose_move", { reason: "  Run the build there  " }, session),
+  ).toEqual({ pending: true });
+  expect(data(session).moveProposal).toMatchObject({
+    reason: "Run the build there",
+    state: "offered",
+  });
+  expect(data(session).move).toBeUndefined();
+  expect(data(session).state).toBe("working");
 });

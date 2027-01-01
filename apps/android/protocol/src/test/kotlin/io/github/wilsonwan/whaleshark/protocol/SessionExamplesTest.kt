@@ -1361,6 +1361,8 @@ class SessionExamplesTest {
             "sideChats.delete" -> SideChats.delete(p.str("chat"))
             "sideChats.restore" -> SideChats.restore(p.str("chat"))
             "sessions.inspectMove" -> SessionMoves.inspect(session())
+            "sessions.decideMove" ->
+                SessionMoves.decide(session(), p.str("id"), p.str("decision"), p.str("computer"))
             "sessions.startMove" ->
                 SessionMoves.start(session(), p.str("computer"), p.str("ticket"), p.flag("code"))
             "sessions.stopMove" -> SessionMoves.stop(session())
@@ -1813,6 +1815,7 @@ class SessionExamplesTest {
                 "sideChats.restore",
                 "sessions.inspectMove",
                 "sessions.expectMove",
+                "sessions.decideMove",
                 "sessions.startMove",
                 "sessions.stopMove",
                 "sessions.reclaimMove",

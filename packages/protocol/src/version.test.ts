@@ -188,6 +188,7 @@ describe("compatibility", () => {
       "suggest-name",
       "session-move",
       "session-move-history",
+      "session-move-proposals",
       "session-move-settings",
       "delete-session",
       "delete-session-files",

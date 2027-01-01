@@ -388,7 +388,12 @@ internal class Drafts(
 
     fun canMoveText(from: DraftKey, to: DraftKey) = from != to && !protected(from) && canEdit(to)
 
-    suspend fun moveText(from: DraftKey, to: DraftKey) {
+    suspend fun moveText(
+        from: DraftKey,
+        to: DraftKey,
+        uploads: Map<UploadChip, Attachment> = emptyMap(),
+        extra: List<Excerpt> = emptyList(),
+    ) {
         if (!canMoveText(from, to)) return
         fun failed() {
             notes[from] = "Could not save the moved draft. Free up space and try again."
@@ -403,19 +408,39 @@ internal class Drafts(
             snapshotFlow { canMoveText(from, to) }.first { it }
         }
         val before = this[from]
-        val files = before.chips.isNotEmpty()
+        val copied = mutableMapOf<UploadChip, Attachment>()
+        for (chip in before.chips) {
+            val uploaded = uploads[chip] ?: continue
+            if (
+                uploaded.id != chip.ready?.id &&
+                    validAttachments(this[to].attachments + copied.values + uploaded)
+            )
+                copied[chip] = uploaded
+        }
+        val remaining = before.chips.filterNot { it in copied }
+        val files = remaining.isNotEmpty()
         val note = "Uploaded files stayed in the old draft."
-        if (before.text.isEmpty() && before.excerpts.isEmpty()) {
+        if (
+            before.text.isEmpty() &&
+                before.excerpts.isEmpty() &&
+                copied.isEmpty() &&
+                extra.isEmpty()
+        ) {
             if (files) notes[to] = note
             return
         }
-        val rest = Draft(chips = before.chips)
+        val rest = Draft(chips = remaining)
         if (!rest.empty && to !in entries && !canReserve(to)) return
         val warning = warnings[from]
         val source = draftFileName(from)
         val destination =
             this[to].append(
-                Draft(before.text, excerpts = before.excerpts, command = before.command)
+                Draft(
+                    before.text,
+                    excerpts = (before.excerpts + extra).distinctExcerpts(),
+                    command = before.command,
+                    attachments = copied.values.toList(),
+                )
             )
         reserved += from
         try {

@@ -94,6 +94,7 @@ export type SessionState = (typeof sessionStates)[number];
 
 interface SessionFields {
   comparison?: { id: string; agent: string; model: string };
+  moveProposal?: SessionEntity["data"]["moveProposal"];
   move?: SessionEntity["data"]["move"];
   machine: string;
   id: string;

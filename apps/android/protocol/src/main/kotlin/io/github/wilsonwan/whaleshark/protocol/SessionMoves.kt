@@ -9,6 +9,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
 const val SESSION_MOVE_SETTINGS = "session-move-settings"
+const val SESSION_MOVE_PROPOSALS = "session-move-proposals"
 const val SESSION_MOVE_HISTORY = "session-move-history"
 const val SESSION_MOVE = "session-move"
 const val MAX_SESSION_MOVE_BYTES = 1_000_000_000L
@@ -16,6 +17,28 @@ const val SESSION_MOVE_TICKET_MS = 600_000L
 const val MAX_SESSION_MOVES = 2
 
 private val ticketForm = Regex("[0-9a-f]{64}")
+
+private val proposalForm =
+    Regex(
+        "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}"
+    )
+
+data class MoveProposal(
+    val id: String,
+    val reason: String,
+    val computer: String?,
+    val state: String,
+)
+
+internal fun readMoveProposal(f: Fields): MoveProposal {
+    val computer = if ("computer" in f.json) f.matching("computer", serverId) else null
+    val state = f.string("state")
+    if (state != "offered" && (state != "accepted" || computer == null))
+        invalid(f.path, "invalid proposal state")
+    val reason = f.text("reason", 500).trim()
+    if (reason.isEmpty()) invalid(f.path, "empty reason")
+    return MoveProposal(f.matching("id", proposalForm), reason, computer, state)
+}
 
 enum class MoveDirection {
     TO,
@@ -122,6 +145,7 @@ data class MoveStays(
     val sideChats: Long,
     val guestLinks: Long,
     val automations: Long,
+    val branches: Long? = null,
 )
 
 sealed interface MoveInspection
@@ -217,6 +241,7 @@ private fun readInspection(f: Fields): MoveInspection {
                 count("sideChats"),
                 count("guestLinks"),
                 count("automations"),
+                optional("branches", ::readCount),
             )
         }
     return MovePreview(
@@ -263,11 +288,12 @@ private fun JsonObjectBuilder.writeChoice(wanted: MoveChoice) {
 object SessionMoves {
     private val inspect = SessionMethod("sessions.inspectMove", ::readInspection)
     private val expect = SessionMethod("sessions.expectMove", ::readOffer)
+    private val decide = SessionMethod("sessions.decideMove") { Unit }
     private val start = SessionMethod("sessions.startMove") { Unit }
     private val stop = SessionMethod("sessions.stopMove") { Unit }
     private val reclaim = SessionMethod("sessions.reclaimMove") { Unit }
 
-    internal val methods = listOf(inspect, expect, start, stop, reclaim)
+    internal val methods = listOf(inspect, expect, decide, start, stop, reclaim)
 
     fun inspect(session: String) = call(inspect, session)
 
@@ -278,6 +304,25 @@ object SessionMoves {
     private fun <T> call(method: SessionMethod<T>, session: String) =
         SessionCall(method, buildJsonObject { put("session", entityId(session)) })
 
+    fun decide(session: String, id: String, decision: String, computer: String? = null) =
+        SessionCall(
+            decide,
+            buildJsonObject {
+                require(
+                    proposalForm.matches(id) &&
+                        decision in listOf("accept", "decline", "cancel") &&
+                        (decision != "accept" || computer != null)
+                )
+                put("session", entityId(session))
+                put("id", id)
+                put("decision", decision)
+                if (computer != null) {
+                    require(serverId.matches(computer))
+                    put("computer", computer)
+                }
+            },
+        )
+
     fun expect(
         computer: String,
         session: String,
@@ -286,6 +331,7 @@ object SessionMoves {
         code: Boolean,
         bytes: Long,
         children: List<MoveChild> = emptyList(),
+        resume: Boolean = false,
     ) =
         SessionCall(
             expect,
@@ -295,6 +341,7 @@ object SessionMoves {
                 put("session", entityId(session))
                 put("project", entityId(project))
                 put("bytes", bytes)
+                if (resume) put("resume", true)
                 put("code", code)
                 putJsonObject("wanted") { writeChoice(wanted) }
                 if (children.isNotEmpty())
@@ -313,6 +360,7 @@ object SessionMoves {
         ticket: String,
         code: Boolean,
         compareHistory: Boolean = false,
+        proposal: String? = null,
     ) =
         SessionCall(
             start,
@@ -321,6 +369,10 @@ object SessionMoves {
                 put("session", entityId(session))
                 put("computer", computer)
                 put("ticket", ticket)
+                if (proposal != null) {
+                    require(proposalForm.matches(proposal))
+                    put("proposal", proposal)
+                }
                 if (compareHistory) put("compareHistory", true)
                 put("code", code)
             },

@@ -460,6 +460,7 @@ export class ImportConversation {
         id,
         new GivenSecrets(),
         this.#options.usualAgentName,
+        true,
       );
       const agent = (id: string) => ({
         id,

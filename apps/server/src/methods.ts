@@ -1863,8 +1863,7 @@ function serverHandlers(
       },
       project: (id) => {
         try {
-          sessions.checkProject(id);
-          return !folderMissing(projects, id);
+          return !sessions.checkProject(id).withoutFolder && !folderMissing(projects, id);
         } catch {
           return false;
         }

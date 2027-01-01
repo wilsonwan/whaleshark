@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.protocol.LinkedTo
 import io.github.wilsonwan.whaleshark.protocol.NamedComputer
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_HISTORY
+import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_PROPOSALS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.ShareTurn
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -35,6 +36,7 @@ private const val CONTROLS_ALL =
 
 class WorkOnOthersTest : ComputersFixture() {
     private var moveSettings = false
+    private var moveProposals = false
     private val ids = linkedMapOf("Kiln" to KILN, "Lamp" to LAMP, "Attic" to ATTIC)
     private val on = mutableMapOf<String, MutableSet<String>>()
 
@@ -148,6 +150,7 @@ class WorkOnOthersTest : ComputersFixture() {
             if (move != null && name != old)
                 fake.features += listOf(SESSION_MOVE, SESSION_MOVE_HISTORY)
             if (moveSettings) fake.features += SESSION_MOVE_SETTINGS
+            if (moveProposals && name != old) fake.features += SESSION_MOVE_PROPOSALS
             fake.answers("hub.subscribe") { hubState(id) }
             fake.answers("computerLinks.subscribe") { linkState(id, move != null) }
             fake.answers("computerLinks.switch") { params ->
@@ -364,6 +367,53 @@ class WorkOnOthersTest : ComputersFixture() {
         row("move-to-$other").performClick()
         settle()
         tag("confirm-move").assertExists()
+    }
+
+    @Test
+    fun liveProgressKeepsTheMoveReviewAndInvitationOpen() = runTest {
+        moveProposals = true
+        fun working(step: Int) =
+            FakeMachine.session("s").sessionData {
+                put("state", "working")
+                putJsonObject("moveProposal") {
+                    put("id", "44444444-4444-4444-8444-444444444444")
+                    put("reason", "More room")
+                    put("computer", LAMP)
+                    put("state", "offered")
+                }
+                putJsonObject("context") {
+                    put("used", 100 + step)
+                    put("limit", 1000)
+                }
+                putJsonArray("plan") {
+                    addJsonObject {
+                        put("text", "Check file $step")
+                        put("state", "doing")
+                    }
+                }
+                putJsonObject("line") {
+                    put("kind", "step")
+                    put("text", "Step $step")
+                }
+            }
+        val (source, destination) = moveMenu { here, _ -> here.change(working(0)) }
+        repeat(5) {
+            source.change(working(it + 1))
+            settle()
+            tag("confirm-move").assertIsEnabled()
+        }
+        assertEquals(1, source.params("sessions.inspectMove").size)
+        assertEquals(
+            JsonPrimitive(true),
+            destination.params("sessions.expectMove").single()["resume"],
+        )
+
+        source.change(working(5).sessionData { put("model", "large") })
+        settle()
+        assertEquals(2, source.params("sessions.inspectMove").size)
+        val offers = destination.params("sessions.expectMove")
+        assertEquals(2, offers.size)
+        assertEquals(JsonPrimitive("large"), offers.last().getValue("wanted").jsonObject["model"])
     }
 
     @Test

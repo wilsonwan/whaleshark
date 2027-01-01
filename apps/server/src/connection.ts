@@ -32,6 +32,7 @@ import {
   copilotOptionsFeature,
   sessionMoveFeature,
   moveHistoryFeature,
+  moveProposalsFeature,
   moveSettingsFeature,
   sessionMoveMethods,
   type EventData,
@@ -200,6 +201,7 @@ export class ServerConnection {
           (!desktopFeatures.includes(feature) || process.platform === "linux") &&
           ((feature !== sessionMoveFeature &&
             feature !== moveHistoryFeature &&
+            feature !== moveProposalsFeature &&
             feature !== moveSettingsFeature) ||
             !!options.handlers.offersSessionMoves?.()) &&
           ((feature !== folderCommandsFeature &&
@@ -401,6 +403,12 @@ export class ServerConnection {
     if (
       !isMethodName(method) ||
       (method === "copilot.agents" && !this.#features.includes(copilotOptionsFeature)) ||
+      (!this.#features.includes(moveProposalsFeature) &&
+        (method === "sessions.decideMove" ||
+          (request.params &&
+            typeof request.params === "object" &&
+            ((method === "sessions.startMove" && "proposal" in request.params) ||
+              (method === "sessions.expectMove" && "resume" in request.params))))) ||
       (Object.hasOwn(sessionMoveMethods, method) && !this.#features.includes(sessionMoveFeature))
     ) {
       return this.#replyError(id, {

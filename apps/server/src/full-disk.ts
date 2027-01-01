@@ -231,6 +231,7 @@ const bringing = [
   "sessions.setupAfterCleanup",
   "worktrees.cleanCaches",
   "sessions.retryWorktreeSetup",
+  "sessions.decideMove",
   "sessions.startMove",
   "sessions.expectMove",
   "sessions.reclaimMove",

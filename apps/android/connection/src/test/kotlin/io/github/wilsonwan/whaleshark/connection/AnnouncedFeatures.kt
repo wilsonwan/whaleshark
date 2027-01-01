@@ -115,6 +115,7 @@ internal val announcedFeatures =
         "delete-session",
         "session-move",
         "session-move-history",
+        "session-move-proposals",
         "session-move-settings",
         "delete-session-files",
         "delete-session-worktree",

@@ -39,6 +39,12 @@ internal class KeptComments(
 
     fun unsaved(machine: String, session: String) = key(machine, session) in failed
 
+    fun waitingSessions(machine: String) =
+        all.filterValues { it.comments.isNotEmpty() }
+            .keys
+            .filter { it.startsWith("$machine\n") }
+            .map { it.substringAfter('\n') }
+
     fun on(machine: String, session: String) = all[key(machine, session)]?.comments.orEmpty()
 
     fun pending(machine: String, session: String): Pair<String, String>? {

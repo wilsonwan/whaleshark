@@ -337,6 +337,14 @@ private fun ConversationBody(
                 val move = row?.session?.move
                 val moving = sessions?.moving
                 if (
+                    sessions != null &&
+                        moving != null &&
+                        row != null &&
+                        !move.blocksWriting &&
+                        (row.session.moveProposal != null || id in moving.preparing)
+                )
+                    MoveProposalCard(sessions, row, connection) { menu = MenuStep.MOVE }
+                if (
                     moving != null &&
                         (move != null || moving.busy(id) || moving.failure(id) != null)
                 )

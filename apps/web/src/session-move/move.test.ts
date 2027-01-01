@@ -143,6 +143,8 @@ test("an SSH address and a local clone with the same name need an explicit choic
     true,
     true,
   );
-  expect(manual).toEqual({ folders: [local], manual: true });
-  expect(destination(here, desk, source, [local], undefined, true, false).action).toBe("folder");
+  expect(manual).toEqual({ folders: [local], manual: true, clone: source.address });
+  expect(destination(here, desk, source, [local], undefined, true, false).clone).toBe(
+    source.address,
+  );
 });
