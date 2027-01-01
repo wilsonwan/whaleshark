@@ -9,7 +9,8 @@ import { standIn } from "../../../packages/local-server/src/test-system.ts";
 import { checkServer } from "./check.ts";
 import { connectWaiting } from "./attach.ts";
 import { exitCode } from "./exit.ts";
-import { agentWorks, hold } from "./hold.ts";
+import { systemSessionClock } from "./timeline.ts";
+import { agentWorks, hold, watchDesktop } from "./hold.ts";
 import { entryPath } from "./paths.ts";
 import {
   fakeServer,
@@ -158,3 +159,37 @@ test("Windows hold and status authenticate before the ordinary hello and calls",
     listener.close();
   }
 });
+
+test.each(["end", "close", "error"] as const)(
+  "desktop input %s waits for jobs and another desktop to finish",
+  (event) => {
+    vi.useFakeTimers();
+    const input = new PassThrough();
+    const stop = vi.fn();
+    let working = true;
+    let reopened = false;
+    const needed = vi.fn(() => working || reopened);
+    const cancel = watchDesktop(input, needed, stop, systemSessionClock);
+    try {
+      vi.advanceTimersByTime(120_000);
+      expect(needed).not.toHaveBeenCalled();
+      input.emit(event);
+      vi.advanceTimersByTime(120_000);
+      expect(needed).toHaveBeenCalledTimes(24);
+      expect(stop).not.toHaveBeenCalled();
+      working = false;
+      vi.advanceTimersByTime(55_000);
+      reopened = true;
+      vi.advanceTimersByTime(65_000);
+      reopened = false;
+      vi.advanceTimersByTime(59_999);
+      expect(stop).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(stop).toHaveBeenCalledOnce();
+    } finally {
+      cancel();
+      input.destroy();
+      vi.useRealTimers();
+    }
+  },
+);

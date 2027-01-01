@@ -6,6 +6,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import {
   browserChannels,
   linuxChannels,
+  windowsServerChannels,
   backgroundChannels,
   linuxPhonesChannels,
   mcpSignInChannels,
@@ -148,6 +149,15 @@ contextBridge.exposeInMainWorld("whaleshark", {
   },
   platform: startup?.platform,
   ...(startup?.platform === "linux" && { background }),
+  ...(startup?.platform === "windows" &&
+    startup.windowsServer && {
+      background,
+      windowsServer: {
+        active: startup.windowsServer,
+        selected: () => ipcRenderer.invoke(windowsServerChannels.selected),
+        choose: (mode: unknown) => ipcRenderer.invoke(windowsServerChannels.choose, mode),
+      },
+    }),
   localServer: startup?.localServer,
   ...(startup?.sandboxOff && { sandboxOff: true }),
   ...(startup?.platform === "windows" && {

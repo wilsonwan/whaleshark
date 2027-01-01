@@ -36,6 +36,7 @@ export interface StoreData {
   chosen?: string;
   /** The id the server of this computer told. */
   localServerId?: string;
+  nativeWindows?: true;
   known?: KnownComputer[];
   removed?: string[];
   /** The ids of the servers that the hub last led to. */
@@ -83,6 +84,7 @@ export function parseStore(text: string, platform: Platform = linux): StoreData 
     machines,
     "chosen-machine": chosen,
     "local-server": localServerId,
+    "windows-server": windowsServerId,
     known,
     removed,
     "led-to": ledTo,
@@ -105,7 +107,9 @@ export function parseStore(text: string, platform: Platform = linux): StoreData 
   return {
     machines: accepted,
     ...(chosen !== undefined && { chosen }),
-    ...(isServerId(localServerId) && { localServerId }),
+    ...(isServerId(windowsServerId)
+      ? { localServerId: windowsServerId, nativeWindows: true as const }
+      : isServerId(localServerId) && { localServerId }),
     ...(Array.isArray(known) && {
       known: known.flatMap((one) => readKnown(one, platform) ?? []).slice(-maxKnown),
     }),
@@ -117,7 +121,8 @@ export function parseStore(text: string, platform: Platform = linux): StoreData 
 export function serializeStore(data: StoreData): string {
   const body: Record<string, unknown> = { machines: data.machines };
   if (data.chosen !== undefined) body["chosen-machine"] = data.chosen;
-  if (data.localServerId !== undefined) body["local-server"] = data.localServerId;
+  if (data.localServerId !== undefined)
+    body[data.nativeWindows ? "windows-server" : "local-server"] = data.localServerId;
   if (data.known?.length) body.known = data.known.slice(-maxKnown);
   if (data.removed?.length) body.removed = data.removed;
   if (data.ledTo?.length) body["led-to"] = data.ledTo;

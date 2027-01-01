@@ -265,7 +265,7 @@ function AppContent({
     [workspace],
   );
   useRetainHistory(source, forge);
-  useStartGate(source);
+  useStartGate(source, !!desktop.windowsServer);
   useLinuxSetupGate(desktop?.linux);
   const readAloud = useMemo(() => {
     const sourceFor = (computer: string) => {

@@ -15,9 +15,10 @@ import {
 import { Server as HttpServer } from "node:http";
 import { production } from "./production.ts";
 import { checkServer } from "./check.ts";
+import { PassThrough } from "node:stream";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { encodeFrame } from "@whaleshark/protocol";
+import { ClientConnection, encodeFrame } from "@whaleshark/protocol";
 import { afterAll, beforeAll, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { exitCode } from "./exit.ts";
 import * as lock from "./lock.ts";
@@ -397,6 +398,58 @@ describe("Windows transport", () => {
   } as const;
   const path = endpointPath(folder.path, "win32");
 
+  test.each([true, false])(
+    "desktop lifetime is opt-in and stops cleanly (held %s)",
+    async (held) => {
+      vi.useFakeTimers();
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const { system, records, listeners } = standIn();
+      const input = new PassThrough();
+      let busy = true;
+      const exit = vi.fn();
+      const finish = vi.fn(async () => {});
+      const stop = vi.fn();
+      const running = await serve(
+        folder,
+        system,
+        async () => ({
+          pool: { accept: vi.fn(), stop },
+          desktopHeld: () => busy,
+          finish,
+        }),
+        exit,
+        held ? input : undefined,
+      );
+      try {
+        input.destroy();
+        await vi.advanceTimersByTimeAsync(90_000);
+        expect(stop).not.toHaveBeenCalled();
+        busy = false;
+        await vi.advanceTimersByTimeAsync(55_000);
+        busy = true;
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(exit).not.toHaveBeenCalled();
+        busy = false;
+        await vi.advanceTimersByTimeAsync(60_000);
+        if (!held) {
+          expect(stop).not.toHaveBeenCalled();
+          expect(records.has(path)).toBe(true);
+          running.stop("SIGINT");
+          await vi.advanceTimersByTimeAsync(0);
+        }
+        expect(exit).toHaveBeenCalledExactlyOnceWith(0);
+        expect(stop).toHaveBeenCalledBefore(finish);
+        expect(finish).toHaveBeenCalledBefore(exit);
+        expect(records.size).toBe(0);
+        expect(listeners.size).toBe(0);
+      } finally {
+        running.stop("SIGINT");
+      }
+    },
+  );
+
   test("only the winner opens storage, publishes after binding and holds the lock through shutdown", async () => {
     const { system, records, listeners } = standIn();
     const accept = vi.fn();
@@ -629,6 +682,25 @@ test("Windows runs the production handlers, answers ping and restarts after Ctrl
         expect.any(Function),
       );
       expect((await checkServer(path, 2000, system)).kind).toBe("answers");
+      const held = handlers.mock.results[i]!.value.desktopHeld!;
+      expect(held()).toBe(false);
+      const reopened = await connectLocalServer(path, system);
+      const desktop = new ClientConnection({
+        app: { name: "whaleshark-desktop", version: "1.0.0" },
+        write: (bytes) => {
+          reopened.write(bytes);
+        },
+        close: () => reopened.end(),
+      });
+      reopened.on("data", (chunk: Buffer) => desktop.receive(chunk));
+      reopened.on("close", () => desktop.streamClosed());
+      desktop.open();
+      await desktop.ready;
+      await desktop.call("ping");
+      expect(held()).toBe(true);
+      desktop.close();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(held()).toBe(false);
       await expect(start(path, setup, () => undefined, host, system)).rejects.toMatchObject({
         exitCode: 3,
       });

@@ -11,12 +11,14 @@ export type StartDecision = "wait" | "show" | "finished";
  * once the server on this computer is known to hold no project, not to be installed or not to run.
  * Sample data decides nothing.
  */
-export function startDecision(source: SessionSource): StartDecision {
+export function startDecision(source: SessionSource, canChooseServer = false): StartDecision {
   const state = source.getState();
   if (state && state.projects.length > 0) return "finished";
   const status = (source.forMachine?.(localMachine) ?? source).getConnection();
   if (status.source !== "server") return "wait";
   const { state: server } = status;
+  if (canChooseServer && (server.state === "unavailable" || server.state === "incompatible"))
+    return "show";
   if (server.state === "not-installed" || server.state === "not-running") return "show";
   if (server.state === "connected" && status.live && state) return "show";
   return "wait";
@@ -36,13 +38,13 @@ export function useLinuxSetupGate(linux: DesktopLinux | undefined) {
 }
 
 /** Opens Getting started on a first start, or marks it finished for someone who has projects. */
-export function useStartGate(source: SessionSource) {
+export function useStartGate(source: SessionSource, canChooseServer = false) {
   useEffect(() => {
     if (gettingStartedDone()) return;
     let decided = false;
     const decide = () => {
       if (decided || gettingStartedDone()) return;
-      const decision = startDecision(source);
+      const decision = startDecision(source, canChooseServer);
       if (decision === "wait") return;
       decided = true;
       if (decision === "finished") finishGettingStarted();
@@ -55,5 +57,5 @@ export function useStartGate(source: SessionSource) {
       stopState();
       stopConnection();
     };
-  }, [source]);
+  }, [source, canChooseServer]);
 }

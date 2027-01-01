@@ -160,6 +160,7 @@ export type MachineServers = MachineRegistry["server"];
 
 export interface RegistryOptions {
   local?: ServerConnection;
+  nativeWindows?: boolean;
   store: MachineStore;
   gate: Pick<OpenSshGate, "refresh">;
   /** Returns a connection that is not started. */
@@ -267,7 +268,10 @@ export class MachineRegistry {
     if (options.local) this.#addLink({ id: localMachine, connection: options.local, active: true });
     for (const entry of read.data.machines) this.#addEntry(entry, entry.connectAtStart);
     this.#current = this.#links.get(read.data.chosen ?? "");
-    if (!this.#current && read.data.chosen !== undefined) this.#persist(this.#entries(), undefined);
+    if (this.#localServerId && !!read.data.nativeWindows !== !!options.nativeWindows)
+      this.changeLocal();
+    else if (!this.#current && read.data.chosen !== undefined)
+      this.#persist(this.#entries(), undefined);
   }
 
   #addLink(
@@ -402,6 +406,7 @@ export class MachineRegistry {
         machines,
         chosen,
         localServerId: this.#localServerId,
+        ...(this.#options.nativeWindows && { nativeWindows: true }),
         known: [...this.#known.values()],
         removed: [...removed],
         ledTo: this.#options.hubWays?.ledTo,

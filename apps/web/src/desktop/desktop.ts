@@ -32,6 +32,43 @@ export interface DesktopWindow {
 const platforms = ["linux", "windows", "macos"] as const;
 export type DesktopPlatform = (typeof platforms)[number];
 
+export type WindowsServerMode = "windows" | "wsl";
+
+export interface WindowsServer {
+  active: WindowsServerMode;
+  selected(): Promise<WindowsServerMode>;
+  choose(mode: WindowsServerMode): Promise<{ ok: true } | { ok: false; message: string }>;
+}
+
+function readWindowsServer(value: unknown): WindowsServer | undefined {
+  const { active, selected, choose } = record(value) ?? {};
+  if ((active !== "windows" && active !== "wsl") || !callable(selected) || !callable(choose))
+    return;
+  return {
+    active,
+    async selected() {
+      const mode = await selected();
+      if (mode === "windows" || mode === "wsl") return mode;
+      throw new Error("Could not read the saved server choice.");
+    },
+    async choose(mode) {
+      const reply = record(
+        await Promise.resolve()
+          .then(() => choose(mode))
+          .catch(() => undefined),
+      );
+      if (reply?.ok === true) return { ok: true };
+      return {
+        ok: false,
+        message:
+          reply?.ok === false && textField(reply.message)
+            ? reply.message
+            : "Could not save the server choice. Try again.",
+      };
+    },
+  };
+}
+
 export interface Desktop {
   fileAction?: (...args: unknown[]) => unknown;
   media?: (...args: unknown[]) => unknown;
@@ -41,7 +78,8 @@ export interface Desktop {
   platform?: DesktopPlatform;
   localServer?: boolean;
   droppedPath?: (file: File) => Promise<string>;
-  /** Present on Windows, where the server of this computer runs in Linux. */
+  windowsServer?: WindowsServer;
+  /** Present when this computer’s server runs in WSL. */
   linux?: DesktopLinux;
   background?: DesktopBackground;
   sandboxOff?: boolean;
@@ -173,7 +211,9 @@ export function readDesktop(source: unknown): Desktop {
     "localServer",
   );
   const linux = part(readLinux, "linux");
-  const background = platform === "linux" && part(readBackground, "background");
+  const windowsServer = platform === "windows" && part(readWindowsServer, "windowsServer");
+  const background =
+    (platform === "linux" || platform === "windows") && part(readBackground, "background");
   const path = part((value) => (callable(value) ? value : undefined), "droppedPath");
   const denied = part((value) => (callable(value) ? value : undefined), "microphoneDenied");
   const carriedServer =
@@ -220,6 +260,7 @@ export function readDesktop(source: unknown): Desktop {
     }),
     ...(part((value) => value === true, "sandboxOff") && { sandboxOff: true }),
     ...(localServer === undefined ? {} : { localServer }),
+    ...(windowsServer && { windowsServer }),
     ...(linux && { linux }),
     ...(background && { background }),
     ...(platform === "windows" &&

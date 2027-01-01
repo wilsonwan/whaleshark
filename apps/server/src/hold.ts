@@ -10,6 +10,7 @@ import type { Readable } from "node:stream";
 import { setTimeout } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { ClientConnection, runningJob, sessionWorking } from "@whaleshark/protocol";
+import type { SessionClock } from "./timeline.ts";
 import { serverApp } from "./app.ts";
 import { errorLine } from "./attach.ts";
 import { exitCode } from "./exit.ts";
@@ -59,6 +60,41 @@ export async function agentWorks(
     client.close();
     socket.destroy();
   }
+}
+
+export function watchDesktop(
+  input: Readable,
+  needed: () => boolean,
+  stop: () => void,
+  clock: SessionClock,
+) {
+  let timer: unknown;
+  let ended = false;
+  let lastNeeded = 0;
+  function check() {
+    const now = clock.now();
+    if (needed() || now < lastNeeded) lastNeeded = now;
+    if (now - lastNeeded >= holdTimes.idleMs) return stop();
+    timer = clock.setTimeout(check, holdTimes.checkMs);
+  }
+  function released() {
+    if (ended) return;
+    ended = true;
+    lastNeeded = clock.now();
+    timer = clock.setTimeout(check, holdTimes.checkMs);
+  }
+  input.once("end", released);
+  input.once("error", released);
+  input.once("close", released);
+  if (input.destroyed || input.readableEnded) released();
+  else input.resume();
+  return () => {
+    ended = true;
+    clock.clearTimeout(timer);
+    input.off("end", released);
+    input.off("error", released);
+    input.off("close", released);
+  };
 }
 
 /** The newest hold names itself in a file, and an older one ends when it reads another name. */
