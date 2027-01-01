@@ -7,6 +7,7 @@ import {
 import { entityKinds, maxSessionQueue } from "./directory.ts";
 import { maxFrameLength } from "./frame.ts";
 import { encodeMessage } from "./messages.ts";
+import { timelineWords } from "./timeline-find.ts";
 import {
   maxMessageLength,
   maxQueueEntryIdLength,
@@ -19,10 +20,86 @@ import {
   sessionsSendQueuedParamsSchema,
   sessionsSendParamsSchema,
   sessionsSetModelParamsSchema,
+  startComparisonSchema,
+  comparisonResultSchema,
   sessionsStartParamsSchema,
+  timelineFindParamsSchema,
+  timelineFindResultSchema,
 } from "./sessions.ts";
 
 const session = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
+test("Copilot session choices preserve omission and an explicit reset, and refuse a file path", () => {
+  const start = {
+    project: "p",
+    agent: "copilot",
+    model: "two",
+    contextTier: "large",
+    copilotAgent: "a".repeat(64),
+  };
+  expect(sessionsStartParamsSchema.parse(start)).toEqual(start);
+  expect(sessionsStartParamsSchema.safeParse({ ...start, copilotAgent: "/agent.md" }).success).toBe(
+    false,
+  );
+  const change = { session, model: "two", thinkingLevel: "low" };
+  expect(sessionsSetModelParamsSchema.parse(change)).toEqual(change);
+  expect(sessionsSetModelParamsSchema.parse({ ...change, contextTier: null })).toHaveProperty(
+    "contextTier",
+    null,
+  );
+  expect(sessionsSetModelParamsSchema.safeParse({ ...change, contextTier: "bad id" }).success).toBe(
+    false,
+  );
+});
+
+test("timeline.find keeps underscores within names and removes emphasis around them", () => {
+  const text = "_Set_ MAX_RETRY_COUNT in __my_app_config.ts__ and 漢_字_名.";
+  const shown = ["Set MAX_RETRY_COUNT in my_app_config.ts and 漢_字_名."];
+  for (const kind of ["agent", "thinking"]) expect(timelineWords({ kind, text })).toEqual(shown);
+  expect(
+    timelineWords({
+      kind: "request",
+      details: { kind: "question", questions: [{ text, header: null }] },
+    }),
+  ).toEqual(shown);
+});
+
+test("timeline.find joins soft wraps only inside Markdown paragraphs", () => {
+  const text =
+    "A line\nwrapped here\r\n  again\n\n## Title\nNext  \nline\n- one\n- two\n~~~\na\nb\n~~~";
+  expect(timelineWords({ kind: "agent", text })).toEqual([
+    "A line wrapped here again\n\nTitle\nNext  \nline\none\ntwo\n\na\nb\n",
+  ]);
+  expect(timelineWords({ kind: "user", text })).toEqual([text]);
+});
+
+test("timeline.find joins wrapped lines within each list item and quote paragraph", () => {
+  const text =
+    "- item one\n  wrapped here\n- next\n10. step ten\n    continued\n11. end\n" +
+    "> quote a\n> quote b\n>\n> another  \n> line\n\n~~~\n> raw\n- code\n~~~";
+  expect(timelineWords({ kind: "agent", text })).toEqual([
+    "item one wrapped here\nnext\nstep ten continued\nend\nquote a quote b\n\nanother  \nline\n\n\n> raw\n- code\n",
+  ]);
+});
+
+test("timeline.find accepts literal queries and bounded pages of positive counts", () => {
+  const valid = { session, query: "🐋".repeat(200), before: 1 };
+  expect(timelineFindParamsSchema.parse(valid)).toEqual(valid);
+  for (const change of [
+    { session: "" },
+    { query: "  " },
+    { query: valid.query + "!" },
+    { before: 0 },
+  ])
+    expect(timelineFindParamsSchema.safeParse({ ...valid, ...change }).success).toBe(false);
+  const hit = { item: "a", seq: 1, rev: 2, count: 2 };
+  expect(timelineFindResultSchema.parse({ matches: [hit] })).toEqual({ matches: [hit] });
+  expect(timelineFindResultSchema.safeParse({ matches: Array(51).fill(hit) }).success).toBe(false);
+  for (const change of [{ item: "" }, { seq: 0 }, { rev: 0 }, { count: 0 }])
+    expect(timelineFindResultSchema.safeParse({ matches: [{ ...hit, ...change }] }).success).toBe(
+      false,
+    );
+});
+
 test("an empty expected title guards the first rename", () => {
   const params = { session, title: "Mine", expected: "" };
   expect(sessionsRenameParamsSchema.parse(params)).toEqual(params);
@@ -135,6 +212,16 @@ describe("the session's queue field", () => {
     request: null,
   };
 
+  test("comparison membership preserves the original model independently of the current one", () => {
+    const comparison = { id: session, agent: "fake", model: "small" };
+    expect(
+      entityKinds.session.data.parse({ ...data, comparison, model: "large" }).comparison,
+    ).toEqual(comparison);
+    expect(
+      entityKinds.session.data.safeParse({ ...data, comparison: { ...comparison, id: "bad" } })
+        .success,
+    ).toBe(false);
+  });
   test("a session with a queue keeps count and version, and drops unknown fields", () => {
     const parsed = entityKinds.session.data.parse({
       ...data,
@@ -213,4 +300,39 @@ describe("sessions.setModel", () => {
       false,
     );
   });
+});
+
+test("comparison requires two to four distinct pairs, a base and ordinary message text", () => {
+  const a = { agent: "fake", model: "small" },
+    b = { agent: "other", model: "small" };
+  const request = {
+    key: session,
+    project: "p",
+    base: { kind: "current" },
+    text: "try",
+    choices: [a, b],
+  };
+  expect(startComparisonSchema.parse(request)).toEqual(request);
+  for (const change of [
+    { text: " " },
+    { text: "x".repeat(maxMessageLength + 1) },
+    { base: null },
+    { key: "bad" },
+    { choices: [a] },
+    { choices: [a, { ...a, fast: true }] },
+    { choices: [a, { ...b, model: "" }] },
+    { choices: [1, 2, 3, 4, 5].map((i) => ({ ...a, model: String(i) })) },
+  ])
+    expect(startComparisonSchema.safeParse({ ...request, ...change }).success).toBe(false);
+  const error = { code: "failed", message: "Try again" };
+  const results = [
+    { state: "started", session },
+    { state: "not-started", error },
+    { state: "not-sent", session, error },
+  ];
+  expect(comparisonResultSchema.parse({ results })).toEqual({ results });
+  expect(
+    comparisonResultSchema.safeParse({ results: [...results, { state: "not-sent", error }] })
+      .success,
+  ).toBe(false);
 });

@@ -343,6 +343,107 @@ class SessionMovingTest {
     }
 
     @Test
+    fun reuploadedFilesAndCommentsMergeOnceAndOversizedFilesStayNamed() = runTest {
+        val drafts = Drafts()
+        val from = DraftKey("old", "one")
+        val to = DraftKey("new", "two")
+        val file = Attachment("local", AttachmentKind.FILE, "notes.txt", 12, null)
+        val chip = UploadChip(file)
+        val big = UploadChip(file.copy(id = "large", name = "large.txt", size = 60_000_000))
+        drafts[from] = Draft("one", chips = listOf(chip, big))
+        assertTrue(drafts[from].moveSummary(true)!!.contains("large.txt"))
+        drafts[to] = Draft("two")
+        val line = Excerpt(ExcerptKind.CITED, "main.kt, line 9", "val a=1", comment = "Change this")
+        repeat(2) {
+            drafts.moveText(from, to, mapOf(chip to file.copy(id = "remote")), listOf(line))
+        }
+        assertEquals("two\n\none", drafts[to].text)
+        assertEquals(listOf(line), drafts[to].excerpts)
+        assertEquals("remote", drafts[to].attachments.single().id)
+        assertEquals(listOf(big), drafts[from].chips)
+    }
+
+    @Test
+    fun missingFolderFollowsTheReturnedProjectAndCancellationIgnoresALateClone() = runTest {
+        val url = "https://example.org/team/demo.git"
+        val sender = FakeMachine(backgroundScope)
+        val receiver = FakeMachine(backgroundScope)
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val here =
+            MachineSessions(sender, "office", backgroundScope, MutableStateFlow(null), dispatcher)
+        val there =
+            MachineSessions(receiver, "home", backgroundScope, MutableStateFlow(null), dispatcher)
+        sender.features += SESSION_MOVE
+        receiver.features += listOf(SESSION_MOVE, SHARED_PROJECTS)
+        receiver.answers("clones.subscribe") { clonesOf() }
+        receiver.answers("projects.bring") { buildJsonObject { put("clone", cloneId(1)) } }
+        sender.answers("sessions.inspectMove") {
+            buildJsonObject {
+                put("state", "ready")
+                put("bytes", 10)
+                put("repository", JsonNull)
+                putJsonObject("stays") {
+                    for (field in
+                        listOf(
+                            "terminals",
+                            "previews",
+                            "background",
+                            "sideChats",
+                            "guestLinks",
+                            "automations",
+                        )) put(field, 0)
+                }
+            }
+        }
+        sender.answers("sessions.startMove") { buildJsonObject {} }
+        receiver.answers("sessions.expectMove") { request ->
+            buildJsonObject {
+                put("state", "ready")
+                put("ticket", "a".repeat(64))
+                put("expires", System.currentTimeMillis() + 600000)
+                put("chosen", request.getValue("wanted"))
+            }
+        }
+        sender.connect()
+        receiver.connect()
+        testScheduler.runCurrent()
+        val snapshot = sender.directory.snapshot.value
+        val row = SessionRow("s", snapshot.session("s")!!.data as EntityData.Session, "Demo")
+        val target =
+            RowTarget(here, here.connection!!, snapshot.cursor!!.epoch, row, Section.SESSIONS)
+        val plan =
+            MovePreparation(
+                target,
+                there,
+                there.connection!!,
+                "11111111-1111-4111-8111-111111111111",
+                MoveSelection(HOME, "", "fake", false),
+                row.session.wantedForMove("fake", false)!!,
+                emptyList(),
+                address = url,
+            )
+        here.moving.prepare(plan)
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive(url), receiver.params("projects.bring").single()["address"])
+        here.moving.cancel("s")
+        receiver.emit(Event(CLONES_CHANGED, clonesOf(cloneOf(url, cloneId(1), "done", "added"))))
+        testScheduler.runCurrent()
+        assertTrue(sender.params("sessions.startMove").isEmpty())
+        receiver.failNext("projects.bring", "not_found", "No access")
+        here.moving.prepare(plan)
+        testScheduler.runCurrent()
+        assertTrue(here.moving.failure("s")!!.message.contains("No access"))
+        receiver.answers("projects.bring") { buildJsonObject { put("project", "added") } }
+        here.moving.prepare(plan)
+        testScheduler.runCurrent()
+        assertEquals(
+            JsonPrimitive("added"),
+            receiver.params("sessions.expectMove").single()["project"],
+        )
+        assertEquals(1, sender.params("sessions.startMove").size)
+    }
+
+    @Test
     fun treatsUnknownMethodAsAnOlderServerForThisConnection() = runTest {
         val fake = FakeMachine(backgroundScope)
         fake.features += SESSION_MOVE
@@ -425,6 +526,35 @@ class SessionMoveScreenTest : ComputersFixture() {
     }
 
     @Test
+    fun reviewDoesNotAcceptAndDeclineUsesTheOfferedId() = runTest {
+        val offered =
+            FakeMachine.session("s").sessionData {
+                putJsonObject("moveProposal") {
+                    put("id", HOME)
+                    put("state", "offered")
+                    put("reason", "Run a longer build")
+                }
+            }
+        val fake =
+            computers("Here" to listOf(FakeMachine.project(), offered)) {
+                    features += listOf(SESSION_MOVE, SESSION_MOVE_PROPOSALS)
+                    answers("sessions.decideMove") { buildJsonObject {} }
+                }
+                .getValue("Here")
+        press("session-s")
+        loaded("message")
+        press("move-review")
+        tag("move-settings").assertExists()
+        tag("confirm-move").assertIsNotEnabled()
+        dismissSheet()
+        assertTrue(fake.params("sessions.decideMove").isEmpty())
+        press("move-decline")
+        val decision = fake.params("sessions.decideMove").single()
+        assertEquals(JsonPrimitive(HOME), decision["id"])
+        assertEquals(JsonPrimitive("decline"), decision["decision"])
+    }
+
+    @Test
     fun theArchivedOriginalCannotTakeMoreWordsAfterMoving() = runTest {
         val fake =
             computers("Here" to listOf(FakeMachine.project(), FakeMachine.session("s"))) {
@@ -464,7 +594,7 @@ class SessionMoveScreenTest : ComputersFixture() {
     }
 
     @Test
-    fun noMenuWithOneComputerButAnExistingMoveCanStillBeStoppedOrReclaimed() = runTest {
+    fun oneComputerOffersSettingsAndExistingMovesCanStillBeStoppedOrReclaimed() = runTest {
         val fake =
             computers("Here" to listOf(FakeMachine.project(), FakeMachine.session("s"))) {
                     features += SESSION_MOVE
@@ -473,7 +603,9 @@ class SessionMoveScreenTest : ComputersFixture() {
                 }
                 .getValue("Here")
         more("s")
-        tag("menu-move").assertDoesNotExist()
+        press("menu-move")
+        tag("move-settings").assertExists()
+        tag("confirm-move").assertIsNotEnabled()
         dismissSheet()
         press("session-s")
         loaded("message")

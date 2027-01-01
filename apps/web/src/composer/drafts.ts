@@ -1,3 +1,4 @@
+import { MessageSecrets } from "./message-secrets";
 import { answerPlaces, clearAnswers, savedAnswers } from "./answer-store";
 import type { PastedText } from "./paste";
 import { forgetCorrections } from "./learning";
@@ -42,6 +43,7 @@ import { joinExcerpts, pickedCommand, sameExcerpt, type Excerpt } from "./excerp
 import { readUnsent, unsentPlaces, writeUnsent } from "./unsent-store";
 
 export const sideChatPrefix = "side-chat:";
+export const sideChatParent = (key: string) => key.slice(sideChatPrefix.length).split("\n")[0]!;
 
 /** The key the New session composer registers under, which no session's id can equal. */
 export const newSessionKey = "";
@@ -55,7 +57,7 @@ export interface Clip {
   wav: Uint8Array;
 }
 
-export type Chip = { paste?: PastedText; pasteId?: string } & (
+export type Chip = { picture?: File; paste?: PastedText; pasteId?: string } & (
   | { state: "uploading"; file: FileInfo; controller: AbortController; clip?: Clip }
   | {
       state: "ready";
@@ -78,7 +80,7 @@ export interface FileInfo {
 }
 
 export const goneAttachmentText =
-  "The server no longer has this attachment. The message goes without it.";
+  "The server no longer has this attachment. Reattach or remove it before sending.";
 export const archivedText = "This session was archived, so the message was not sent.";
 export const hiddenKeyText = "A key in this message was not kept. Add it again before you send it.";
 
@@ -423,6 +425,7 @@ const omittedPaste = "There is not enough space to keep all pasted text after yo
 
 /** What a person writes in one place, saved at each change. Without a place it is never saved. */
 export class Draft {
+  readonly secrets = new MessageSecrets();
   #state: DraftState = {
     kept: [],
     spans: [],
@@ -772,6 +775,7 @@ export class Draft {
   };
 
   update(change: Partial<DraftState>, start = Infinity, movedTo?: string) {
+    if (change.text !== undefined) this.secrets.follow(change.text);
     const { restored, replaces } = this.#state;
     const follow = <T extends Replaced>(message: T) => {
       if (change.text === undefined || !message.text || message.changed) return message;
@@ -1010,6 +1014,7 @@ export class Draft {
     }
     const completed = {
       ...result,
+      ...(chip.picture && { picture: chip.picture }),
       ...(chip.paste && { paste: chip.paste }),
       ...(result.state === "ready" && { since: Date.now() }),
       announcement: ++this.#announcement,
@@ -1043,9 +1048,7 @@ export function draftSessions(machine: string) {
   }
   sessions.delete(newSessionKey);
   return new Set(
-    [...sessions].map((key) =>
-      key.startsWith(sideChatPrefix) ? key.slice(sideChatPrefix.length) : key,
-    ),
+    [...sessions].map((key) => (key.startsWith(sideChatPrefix) ? sideChatParent(key) : key)),
   );
 }
 
@@ -1201,7 +1204,14 @@ function savedOn(machine: string) {
 export function dropSessionDrafts(machine: string, session: string) {
   clearAnswers({ machine, session });
   dropDraft({ machine, session });
-  dropDraft({ machine, session: sideChatPrefix + session });
+  const prefix = sideChatPrefix + session;
+  const known = new Set([
+    prefix,
+    ...(drafts.get(machine)?.keys() ?? []),
+    ...savedOn(machine).map((place) => place.session),
+  ]);
+  for (const key of known)
+    if (key === prefix || key.startsWith(prefix + "\n")) dropDraft({ machine, session: key });
   writeUnsent({ machine, session }, []);
 }
 

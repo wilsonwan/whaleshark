@@ -79,6 +79,8 @@ sealed interface KnownEvent {
 
     data class DevicesChanged(val change: DeviceChange) : KnownEvent
 
+    data class TerminalPageRequested(val page: TerminalPage) : KnownEvent
+
     data class TerminalRedrawn(val snapshot: TerminalOutput.Snapshot) : KnownEvent
 
     /** A known event named [name] could not be read at [path] and was left out. */
@@ -521,7 +523,11 @@ private fun ReplyError.forSecret(method: String): ReplyError {
         }
     return ReplyError(
         safe,
-        if (method == "agents.acp") "Could not add the agent. Check the command and variables."
-        else "The answer could not be sent.",
+        when (method) {
+            "agents.acp" -> "Could not add the agent. Check the command and variables."
+            "projects.setSecret" -> "Could not update the saved secret."
+            "sessions.sendWithSecrets" -> "Could not send the protected message."
+            else -> "The answer could not be sent."
+        },
     )
 }

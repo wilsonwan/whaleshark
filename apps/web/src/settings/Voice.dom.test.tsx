@@ -95,7 +95,7 @@ describe("Dictation page", () => {
         within(page)
           .getAllByRole("heading", { level: 3 })
           .map((title) => title.textContent),
-      ).toEqual(["Models", "Options"]);
+      ).toEqual(["Models", "Options", "Advanced"]);
       expect(within(page).queryByRole("combobox", { name: "Computer" })).toBeNull();
       expect(within(page).getByText("Sound goes to this server and no further.")).toBeTruthy();
       expect(
@@ -266,12 +266,98 @@ describe("Dictation page", () => {
     });
   });
 
+  test("advanced recognition follows the confirmed state and reports a rejected update beside its switch", async () => {
+    const { dictation } = mockDictation();
+    const configure = vi.spyOn(dictation, "configure");
+    const { user } = await openPage(dictation);
+    const language = screen.getByRole("combobox", { name: "Spoken language" });
+    expect(language.textContent).toBe("Automatic");
+    const advanced = screen.getByText("More recognition options");
+    expect(advanced.closest("details")?.open).toBe(false);
+    await user.click(language);
+    await user.click(await screen.findByRole("option", { name: "French" }));
+    expect(configure).toHaveBeenCalledWith({ language: "fr" });
+    await user.click(advanced);
+    const toggle = (name: string) => screen.getByRole("switch", { name });
+    expect(toggle("Translate speech into English").getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByText("This model cannot translate speech into English.")).toBeTruthy();
+    expect(screen.getByText("This model does not show words while you speak.")).toBeTruthy();
+    expect(toggle("Filter silence").getAttribute("aria-checked")).toBe("true");
+    expect(toggle("Remove hesitation words").getAttribute("aria-checked")).toBe("true");
+    expect(
+      screen.getByText("Removes “um” and “uh” when the speech is clearly English."),
+    ).toBeTruthy();
+    dictation.failNext("Cannot save this setting.");
+    await user.click(toggle("Filter silence"));
+    expect(await screen.findByText("Cannot save this setting.")).toBeTruthy();
+    expect(toggle("Filter silence").getAttribute("aria-checked")).toBe("true");
+    const delay = screen.getByRole("combobox", { name: "Free model memory after" });
+    expect(delay.textContent).toBe("15 minutes");
+    await user.click(delay);
+    await user.click(await screen.findByRole("option", { name: "Never" }));
+    expect(configure).toHaveBeenCalledWith({ unloadAfterMinutes: null });
+    act(() =>
+      dictation.update({
+        model: "parakeet-unified-en",
+        language: null,
+        filterSilence: false,
+        engine: { state: "ready" },
+        dictating: true,
+      }),
+    );
+    expect(language.textContent).toBe("English");
+    expect(screen.getByText("This model recognises only English.")).toBeTruthy();
+    expect(toggle("Show words while speaking").getAttribute("aria-checked")).toBe("true");
+    expect(toggle("Filter silence").getAttribute("aria-checked")).toBe("false");
+    const unload = vi.spyOn(dictation, "unload");
+    await user.click(action("Unload now"));
+    expect(unload).not.toHaveBeenCalled();
+    act(() => dictation.update({ dictating: false, engineBusy: true }));
+    await user.click(action("Unload now"));
+    expect(unload).not.toHaveBeenCalled();
+    act(() => dictation.update({ engineBusy: false, engine: { state: "loading" } }));
+    expect(screen.getByText("Loading the model.")).toBeTruthy();
+    await user.click(action("Unload now"));
+    expect(unload).not.toHaveBeenCalled();
+    act(() => dictation.update({ engine: { state: "ready" } }));
+    await user.click(action("Unload now"));
+    expect(unload).toHaveBeenCalledOnce();
+    expect(await screen.findByText("No model loaded.")).toBeTruthy();
+  });
+  test("a multilingual model can translate directly, and automatic sends an explicit null", async () => {
+    const { dictation } = mockDictation();
+    const status = dictation.state();
+    if (status.status !== "available") throw new Error("Expected a model");
+    const model = {
+      ...status.state.models[0]!,
+      languageCodes: ["en", "fr"],
+      canTranslateToEnglish: true,
+    };
+    dictation.update({ models: [model], language: "fr" });
+    const configure = vi.spyOn(dictation, "configure");
+    const { user } = await openPage(dictation);
+    await user.click(screen.getByRole("combobox", { name: "Spoken language" }));
+    await user.click(await screen.findByRole("option", { name: "Automatic" }));
+    await user.click(screen.getByText("More recognition options"));
+    await user.click(screen.getByRole("switch", { name: "Translate speech into English" }));
+    expect(configure.mock.calls).toEqual([[{ language: null }], [{ translateToEnglish: true }]]);
+  });
+  test("an older server shows upgrade advice and receives no new settings", async () => {
+    const source = createMockDictationSource({ ticker: manualTicker().ticker, options: false });
+    const configure = vi.spyOn(source, "configure");
+    const { user } = await openPage(source);
+    await user.click(screen.getByText("More recognition options"));
+    expect(screen.getAllByText(/Update the server on this computer/).length).toBeGreaterThan(1);
+    await user.click(screen.getByRole("switch", { name: "Filter silence" }));
+    expect(configure).not.toHaveBeenCalled();
+  });
   describe("the compute device", () => {
     test("shows a line for each state of the engine and the GPU, Try the GPU again calls resetGpu, and choosing a device calls configure once", async () => {
       const { dictation } = mockDictation();
       const resetGpu = vi.spyOn(dictation, "resetGpu");
       const configure = vi.spyOn(dictation, "configure");
       const { user } = await openPage(dictation);
+      await user.click(screen.getByText("More recognition options"));
       const line = (text: string) => screen.getByText(text);
       expect(line("Starts when you dictate.")).toBeTruthy();
       act(() => dictation.update({ engine: { state: "loading" }, using: "gpu" }));
@@ -296,10 +382,10 @@ describe("Dictation page", () => {
       expect(resetGpu).toHaveBeenCalledOnce();
       expect(screen.getByText("Starts when you dictate.")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Try the GPU again" })).toBeNull();
-      expect(pressed("Runs on")).toBe("Auto");
+      expect(pressed("Run the model on")).toBe("Auto");
       await user.click(screen.getByRole("button", { name: "GPU" }));
       expect(configure).toHaveBeenCalledExactlyOnceWith({ device: "gpu" });
-      await waitFor(() => expect(pressed("Runs on")).toBe("GPU"));
+      await waitFor(() => expect(pressed("Run the model on")).toBe("GPU"));
     });
   });
 
@@ -378,6 +464,35 @@ describe("Dictation page", () => {
   describe("Clean-up by model", () => {
     const toggle = () => screen.getByRole("switch", { name: "Clean-up by model" });
 
+    test("advanced choices persist on the computer and can return to the built-in behaviour", async () => {
+      const { dictation } = mockDictation();
+      const { user } = await openPage(dictation);
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      screen.getByText(/nearby draft text, never audio, and may charge for usage/);
+      const field = (name: string) => screen.getByRole("textbox", { name });
+      await user.type(field("Instructions"), "Use sentence case");
+      await user.click(screen.getAllByRole("button", { name: "Save" })[0]!);
+      await user.type(field("Correction phrase"), "try again");
+      await user.click(screen.getAllByRole("button", { name: "Save" })[1]!);
+      expect(dictation.state()).toMatchObject({
+        state: { cleanUpInstructions: "Use sentence case", correctionPhrase: "try again" },
+      });
+      await user.click(screen.getByRole("button", { name: "Use built-in instructions" }));
+      await user.click(screen.getByRole("button", { name: "Clear phrase" }));
+      expect(dictation.state()).toMatchObject({
+        state: { cleanUpInstructions: "", correctionPhrase: "" },
+      });
+    });
+
+    test("an older computer still offers its clean-up switch alone", async () => {
+      const { dictation } = mockDictation();
+      dictation.update({ cleanUpInstructions: undefined, correctionPhrase: undefined });
+      await openPage(dictation);
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      expect(screen.queryByText("Correction phrase")).toBeNull();
+      expect(screen.queryByText(/nearby draft text/)).toBeNull();
+    });
+
     test("the model API writer note tells people where clean-up text goes", async () => {
       const source = createMockSource({ projects: [], sessions: [] });
       await source.updateSettings({ titleWriter: "api" });
@@ -455,6 +570,19 @@ describe("Dictation page", () => {
       expect(readSavedSetting("dictation.with")).toBeNull();
     });
 
+    test("recognition changes go to the selected computer and its subscription updates the controls", async () => {
+      const { user, here, there } = await open();
+      const local = vi.spyOn(here, "configure");
+      const remote = vi.spyOn(there, "configure");
+      await choose(user, /^build-linux/);
+      await user.click(screen.getByText("More recognition options"));
+      const silence = () => screen.getByRole("switch", { name: "Filter silence" });
+      await user.click(silence());
+      expect(remote).toHaveBeenCalledWith({ filterSilence: false });
+      expect(local).not.toHaveBeenCalled();
+      act(() => there.update({ filterSilence: true }));
+      expect(silence().getAttribute("aria-checked")).toBe("true");
+    });
     test("a cloud service on another computer is set up there, with its key and the consent", async () => {
       const { user, here, there } = await open();
       const setKey = vi.spyOn(there, "setKey");

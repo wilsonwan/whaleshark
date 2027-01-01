@@ -378,8 +378,8 @@ class PlusSheetTest : ConversationFixture() {
     }
 
     @Test
-    fun withoutAConnectionPromptsStillWorkAndFilesSayWhyNot() = runTest {
-        val machine = open(1) { capabilities("files", "commands") }
+    fun withoutAConnectionPromptsAndLocalFilesStayAvailable() = runTest {
+        val machine = open(1) { capabilities("images", "files", "commands") }
         settle()
         machine.drop()
         settle()
@@ -387,8 +387,9 @@ class PlusSheetTest : ConversationFixture() {
         tag("add-project-file").assertDoesNotExist()
         tag("add-skill").assertDoesNotExist()
         tag("add-prompt").assertExists()
-        tap("attach-file")
-        text("Files can be attached when test is connected.").assertExists()
+        tag("attach-file").assertExists()
+        tag("attach-photo").assertExists()
+        tag("attach-camera").assertExists()
     }
 
     /** The folders of a computer where the session `s` works in `/demo`. */

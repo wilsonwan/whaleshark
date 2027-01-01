@@ -1,20 +1,38 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { openSession } from "./open-session";
 import { beginClone, finishClone } from "./followed-clones";
 import { draftFor, uploaded } from "../composer";
 import { createWorkspace } from "../machines/workspace";
-import { getMemory, memoryFor, newSessionKey, remember } from "../new-session";
+import {
+  getMemory,
+  memoryFor,
+  newSessionKey,
+  proposalBlocked,
+  proposeMessage,
+  remember,
+} from "../new-session";
 import { unknownClone, type Clone, SourceProvider } from "../sessions";
 import { createServerSource } from "../sessions/server-source";
 import { ProjectsPage } from "../settings/ProjectsPage";
 import { getOverlays, openAddProject, openSettings } from "../shell/overlays";
-import { currentView, getHistory, renderApp, toggleSidebar } from "../test/app";
+import { currentView, getHistory, renderApp, showView, toggleSidebar } from "../test/app";
 import { changed, done, input, refused, running } from "../test/clones";
 import { machinesConnected } from "../test/connections";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
-import { connectedState, fakeServer, result, type FakeServer } from "../test/server";
+import {
+  agent,
+  sessionEntity,
+  onLocal,
+  connectedState,
+  fakeServer,
+  result,
+  type FakeServer,
+} from "../test/server";
 import { restoreRealTimers } from "../test/timers";
 
+const strip = () => within(document.querySelector<HTMLElement>("[data-clone-strip]")!);
+const message = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 const form = () => within(screen.getByRole("dialog", { name: "Add folder" }));
 const field = () => form().getByLabelText<HTMLInputElement>("A folder, or owner/name on GitHub");
 const button = (name: string) => form().getByRole<HTMLButtonElement>("button", { name });
@@ -33,22 +51,31 @@ const folderListing = {
 };
 const newerEndings = Array.from({ length: 8 }, (_, i) => refused(10 - i));
 const directory = { epoch: "e", seq: 1, reset: true, entities: [] };
-const reveal = (fake: FakeServer) =>
+const revealOther = (fake: FakeServer) =>
   fake.changed(1, "e", 1, 2, [
     {
       kind: "project",
-      id: done.project,
+      id: "other",
       seq: 2,
+      data: { name: "Other", path: "/other", trust: "ask" },
+    },
+  ]);
+const reveal = (fake: FakeServer, previous = 1) =>
+  fake.changed(1, "e", previous, previous + 1, [
+    {
+      kind: "project",
+      id: done.project,
+      seq: previous + 1,
       data: { name: "repo", path: "/real/repo", trust: "ask" },
     },
   ]);
 const started = (fake: FakeServer) => fake.replyTo("projects.clone", result({ clone: done.id }));
 const refresh = async (fake: FakeServer, jobs: Clone[]) => act(async () => changed(fake, jobs));
 
-async function desktop(subscribe = true) {
-  const fake = fakeServer(connectedState(1, "0", [], "local"), true);
+async function desktop(subscribe = true, features: string[] = []) {
+  const fake = fakeServer(connectedState(1, "0", features, "local"), true);
   const source = createServerSource(fake.server);
-  renderApp({ source, desktop: {} });
+  const { user } = renderApp({ source, desktop: {} });
   await act(async () => {});
   await act(async () => {
     fake.subscribed(1, directory);
@@ -56,7 +83,7 @@ async function desktop(subscribe = true) {
     openAddProject();
   });
   change(field(), " " + input.url + " ");
-  return { fake, source };
+  return { fake, source, user };
 }
 
 /** An older server does not choose the folder, so the app asks where home is. */
@@ -92,6 +119,253 @@ test("an address with a login in it is refused and never sent", async () => {
   expect(fake.requests.some((r) => r.method === "projects.clone")).toBe(false);
 });
 
+test("the clone draft has immediate focus and a speed-only change does not hide a stall", async () => {
+  const { fake } = await desktop();
+  await press(fake);
+  await act(async () => started(fake));
+  expect(document.activeElement).toBe(message());
+  change(message(), "Plan a change");
+  vi.useFakeTimers();
+  const job = {
+    ...running(),
+    name: "repo-2",
+    phase: "receiving" as const,
+    percent: 20,
+    received: 2048,
+    bytesPerSecond: 1024,
+  };
+  await refresh(fake, [job]);
+  expect(screen.getByLabelText("Incoming folder").textContent).toBe("repo-2");
+  expect(strip().getByText("Downloading · 20% · 2 KiB · 1 KiB/s")).toBeTruthy();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(9000);
+  });
+  await refresh(fake, [{ ...job, bytesPerSecond: 2048 }]);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  expect(strip().getByText(/No progress/)).toBeTruthy();
+  await refresh(fake, [{ ...job, percent: 21 }]);
+  expect(strip().queryByText(/No progress/)).toBeNull();
+  await refresh(fake, []);
+  expect(strip().getByText(unknownClone)).toBeTruthy();
+  expect(message().value).toBe("Plan a change");
+});
+
+async function queued(features: string[] = []) {
+  const { fake, source } = await desktop(true, features);
+  await press(fake);
+  await act(async () => started(fake));
+  await refresh(fake, [{ ...running(), phase: "receiving", percent: 20 }]);
+  await act(async () => {
+    for (const method of fake.waiting())
+      if (method === "agents.list")
+        fake.replyTo(method, result({ agents: [agent("fake", "Agent")] }));
+  });
+  change(message(), "First words");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(false);
+  await act(async () => {
+    enter(message());
+    enter(message());
+  });
+  expect(strip().getByText(/Will send/)).toBeTruthy();
+  expect(fake.waiting()).not.toContain("sessions.start");
+  return { fake, source };
+}
+
+test.each([true, false])(
+  "the first message waits at 20 percent, directory first %s",
+  async (first) => {
+    const { fake, source } = await queued();
+    const starts = vi.spyOn(source, "startSession");
+    if (first) await act(async () => reveal(fake));
+    else await refresh(fake, [done]);
+    expect(starts).not.toHaveBeenCalled();
+    if (first) await refresh(fake, [done]);
+    else await act(async () => reveal(fake));
+    await refresh(fake, [done]);
+    expect(starts).toHaveBeenCalledTimes(1);
+    expect(fake.requests.filter((r) => r.method === "sessions.start").map((r) => r.params)).toEqual(
+      [expect.objectContaining({ project: done.project, agent: "fake" })],
+    );
+    const session = sessionEntity("new", 3);
+    await act(async () => fake.replyTo("sessions.start", result({ session })));
+    expect(fake.requests.filter((r) => r.method === "sessions.send").map((r) => r.params)).toEqual([
+      expect.objectContaining({ session: "new", text: "First words" }),
+    ]);
+    await act(async () => {
+      fake.changed(1, "e", 2, 3, [session]);
+      fake.replyTo("sessions.send", result({}));
+    });
+    expect(currentView(getHistory())).toMatchObject({ kind: "session" });
+  },
+);
+
+test.each(["folder", "local folder", "second clone", "issue"])(
+  "opening New session keeps the first clone's waiting send (%s)",
+  async (route) => {
+    const { fake, source } = await queued();
+    const starts = vi.spyOn(source, "startSession");
+    await act(async () => revealOther(fake));
+    const second = { ...running(2), url: "git@host:team/next.git", name: "next" };
+    if (route === "second clone") {
+      act(() => openAddProject());
+      change(field(), second.url);
+      await press(fake);
+      await act(async () => fake.replyTo("projects.clone", result({ clone: second.id })));
+      await refresh(fake, [running(), second]);
+    } else if (route === "issue") {
+      const reason = proposalBlocked("local");
+      act(() =>
+        proposeMessage(source, "local", "other", {
+          text: "Fix issue 7",
+          from: { project: "other", kind: "issue", number: 7 },
+        }),
+      );
+      expect(reason).toContain("Edit");
+    } else {
+      await act(async () => openSession("other", route === "local folder" ? "local" : undefined));
+    }
+    expect(screen.getByLabelText("Incoming folder").textContent).toBe(input.name);
+    expect(strip().getByText(/Will send/)).toBeTruthy();
+    expect(message().value).toBe("First words");
+    await refresh(fake, [done]);
+    await act(async () => reveal(fake, 2));
+    expect(starts).toHaveBeenCalledTimes(1);
+    expect(fake.requests.find((r) => r.method === "sessions.start")?.params).toMatchObject({
+      project: done.project,
+    });
+    const session = sessionEntity("new", 4);
+    await act(async () => fake.replyTo("sessions.start", result({ session })));
+    expect(fake.requests.filter((r) => r.method === "sessions.send").map((r) => r.params)).toEqual([
+      expect.objectContaining({ session: "new", text: "First words" }),
+    ]);
+    await act(async () => {
+      fake.changed(1, "e", 3, 4, [session]);
+      fake.replyTo("sessions.send", result({}));
+    });
+  },
+);
+
+test("Edit allows a proposal in another folder and the clone can finish separately", async () => {
+  const { fake, source } = await queued();
+  await act(async () => revealOther(fake));
+  fireEvent.click(strip().getByRole("button", { name: "Edit" }));
+  expect(proposalBlocked("local")).toBeUndefined();
+  const from = { project: "other", kind: "pullRequest" as const, number: 7 };
+  act(() => proposeMessage(source, "local", "other", { text: "Review pull request 7", from }));
+  await refresh(fake, [done]);
+  await act(async () => reveal(fake, 2));
+  expect(screen.queryByLabelText("Incoming folder")).toBeNull();
+  expect(getMemory().project).toBe("other");
+  expect(message().value).toBe("Review pull request 7");
+  expect(draftFor(newSessionKey, "local").read().from).toEqual(from);
+  expect(fake.waiting()).not.toContain("sessions.start");
+});
+
+test("a notice returns to the draft and completion leaves another session open", async () => {
+  const { fake } = await queued();
+  await act(async () => fake.changed(1, "e", 1, 2, [sessionEntity("old", 2)]));
+  await act(async () => showView({ kind: "session", id: "old" }));
+  const notice = card(within(screen.getByRole("complementary", { name: "Sidebar" })));
+  fireEvent.click(notice.getByRole("button", { name: /Open draft/ }));
+  expect(message().value).toBe("First words");
+  expect(strip().getByText(/Will send/)).toBeTruthy();
+  await act(async () => showView({ kind: "session", id: "old" }));
+  const other = draftFor("old", "local");
+  act(() => other.update({ text: "Unrelated draft" }));
+  await refresh(fake, [done]);
+  await act(async () =>
+    fake.changed(1, "e", 2, 3, [
+      { kind: "project", id: "p1", seq: 3, data: { name: "repo", path: "/repo", trust: "ask" } },
+    ]),
+  );
+  const session = sessionEntity("background", 4);
+  await act(async () => fake.replyTo("sessions.start", result({ session })));
+  await act(async () => {
+    fake.changed(1, "e", 3, 4, [session]);
+    fake.replyTo("sessions.send", result({}));
+  });
+  expect(currentView(getHistory())).toMatchObject({ kind: "session", id: "old" });
+  expect(other.read().text).toBe("Unrelated draft");
+  expect(getMemory().draft).toBe("");
+});
+
+test("a background clone keeps Open draft until trust is answered", async () => {
+  const { fake, source } = await queued(["project-places"]);
+  const check = vi.spyOn(source, "holdsSomethingToTrust");
+  await act(async () => fake.changed(1, "e", 1, 2, [sessionEntity("old", 2)]));
+  await act(async () => showView({ kind: "session", id: "old" }));
+  await refresh(fake, [done]);
+  await act(async () => reveal(fake, 2));
+  await act(async () => fake.replyTo("projects.toTrust", result({ holds: true })));
+  expect(currentView(getHistory())).toMatchObject({ kind: "session", id: "old" });
+  expect(screen.queryByRole("dialog", { name: "Trust this folder?" })).toBeNull();
+  expect(fake.waiting()).not.toContain("sessions.start");
+  const notice = card(within(screen.getByRole("complementary", { name: "Sidebar" })));
+  expect(notice.getByText("Needs your answer")).toBeTruthy();
+  fireEvent.click(notice.getByRole("button", { name: /Open draft/ }));
+  const trust = screen.getByRole("dialog", { name: "Trust this folder?" });
+  expect(trust.textContent).toContain("/real/repo");
+  expect(fake.waiting()).not.toContain("projects.setTrust");
+  fireEvent.click(within(trust).getByRole("button", { name: "Don't trust" }));
+  expect(fake.requests.find((r) => r.method === "projects.setTrust")?.params).toEqual({
+    project: done.project,
+    trust: "untrusted",
+  });
+  expect(fake.waiting()).not.toContain("sessions.start");
+  await act(async () => fake.replyTo("projects.setTrust", result({})));
+  expect(screen.queryByRole("region", { name: /^Clone of/ })).toBeNull();
+  expect(check).toHaveBeenCalledExactlyOnceWith(done.project);
+  expect(fake.requests.filter((r) => r.method === "sessions.start").map((r) => r.params)).toEqual([
+    expect.objectContaining({ project: done.project }),
+  ]);
+  const session = sessionEntity("new", 4);
+  await act(async () => fake.replyTo("sessions.start", result({ session })));
+  expect(fake.requests.filter((r) => r.method === "sessions.send").map((r) => r.params)).toEqual([
+    expect.objectContaining({ session: "new", text: "First words" }),
+  ]);
+  await act(async () => {
+    fake.changed(1, "e", 3, 4, [session]);
+    fake.replyTo("sessions.send", result({}));
+  });
+});
+
+test("a reconnect needs a fresh clone snapshot and an absent job keeps the words", async () => {
+  const { fake } = await queued();
+  await act(async () => fake.setState({ ...onLocal, state: "connecting" }));
+  expect(strip().getByText("Disconnected")).toBeTruthy();
+  await act(async () => fake.setState(connectedState(2)));
+  await act(async () => fake.subscribed(2, directory));
+  expect(fake.waiting()).not.toContain("sessions.start");
+  await act(async () => fake.replyTo("clones.subscribe", result({ clones: [] }, 2)));
+  expect(strip().getByText(unknownClone)).toBeTruthy();
+  expect(message().value).toBe("First words");
+  await act(async () => changed(fake, [done], 2));
+  expect(fake.waiting()).not.toContain("sessions.start");
+});
+
+test("Edit withdraws a send and cancellation leaves a retry editable", async () => {
+  const { fake } = await queued();
+  fireEvent.click(strip().getByRole("button", { name: "Edit" }));
+  change(message(), "Changed words");
+  await act(async () => enter(message()));
+  expect(strip().getByText(/Will send/)).toBeTruthy();
+  fireEvent.click(strip().getByRole("button", { name: "Cancel" }));
+  await refresh(fake, [{ ...running(), state: "cancelled", endedAt: 2 }]);
+  expect(message().readOnly).toBe(false);
+  fireEvent.click(strip().getByRole("button", { name: "Try again" }));
+  await act(async () => fake.replyTo("projects.clone", result({ clone: running(2).id })));
+  await refresh(fake, [done]);
+  expect(strip().queryByText(unknownClone)).toBeNull();
+  await refresh(fake, [done, { ...refused(2), gitDetails: "one\ntwo" }]);
+  await act(async () => reveal(fake));
+  expect(message().value).toBe("Changed words");
+  expect(fake.waiting()).not.toContain("sessions.start");
+  fireEvent.click(strip().getByRole("button", { name: "Details" }));
+  expect(screen.getByRole("dialog", { name: "Clone details" }).textContent).toContain("one\ntwo");
+});
+
 test("a finished clone closes the dialog and is chosen in New session, with its draft kept", async () => {
   const { fake } = await desktop();
   const draft = draftFor(newSessionKey, "local");
@@ -118,8 +392,8 @@ test("a clone left alone shows its progress and Cancel in the sidebar, then its 
   await press(fake);
   await act(async () => started(fake));
   await refresh(fake, [{ ...running(), phase: "receiving", percent: 40 }]);
-  expect(card(form()).getByText("40%")).toBeTruthy();
-  fireEvent.click(button("Close"));
+  expect(strip().getByText("Downloading · 40%")).toBeTruthy();
+  expect(getOverlays().addProject).toBeNull();
   expect(fake.waiting()).not.toContain("clones.cancel");
   const sidebar = within(screen.getByRole("complementary", { name: "Sidebar" }));
   expect(card(sidebar).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("40");
@@ -139,18 +413,62 @@ test("a clone left alone shows its progress and Cancel in the sidebar, then its 
   expect(screen.queryByRole("region", { name: /^Clone of/ })).toBeNull();
 });
 
-test("a clone that ends elsewhere does not change the project of a session being written", async () => {
-  const { fake } = await desktop();
+test.each(["running", "failed", "cancelled", "unknown"])(
+  "opening another folder moves the editable draft away from the clone (%s)",
+  async (state) => {
+    const { fake } = await desktop();
+    await press(fake);
+    await act(async () => started(fake));
+    await act(async () => revealOther(fake));
+    await refresh(fake, [running()]);
+    if (state === "failed") await refresh(fake, [refused()]);
+    if (state === "cancelled")
+      await refresh(fake, [{ ...running(), state: "cancelled", endedAt: 2 }]);
+    if (state === "unknown") await refresh(fake, []);
+    change(message(), "mine");
+    const chips = uploaded([{ id: "u", name: "note", size: 1, kind: "file", mediaType: null }]);
+    const draft = draftFor(newSessionKey, "local");
+    act(() => draft.update({ chips }));
+    await act(async () => openSession("other", state === "running" ? "local" : undefined));
+    expect(screen.queryByLabelText("Incoming folder")).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Folder" }).textContent).toContain("Other");
+    await refresh(fake, [done]);
+    await act(async () => reveal(fake, 2));
+    expect(getMemory().project).toBe("other");
+    expect(message().value).toBe("mine");
+    expect(draft.read().chips).toEqual(chips);
+    expect(fake.waiting()).not.toContain("sessions.start");
+  },
+);
+
+test("the folder picker can retarget an unknown clone without losing the message", async () => {
+  const { fake, user } = await desktop();
   await press(fake);
   await act(async () => started(fake));
-  fireEvent.click(button("Close"));
-  act(() => {
-    remember({ project: "original" });
-    draftFor(newSessionKey, "local").update({ text: "mine" });
-  });
+  await refresh(fake, [running()]);
+  change(message(), "Keep this");
+  await refresh(fake, []);
   await act(async () => reveal(fake));
-  await refresh(fake, [done]);
-  expect(getMemory().project).toBe("original");
+  expect(strip().getByText(unknownClone)).toBeTruthy();
+  await user.click(screen.getByRole("combobox", { name: "Folder" }));
+  await user.click(await screen.findByRole("option", { name: "repo" }));
+  expect(screen.queryByLabelText("Incoming folder")).toBeNull();
+  expect(getMemory().project).toBe("p1");
+  expect(message().value).toBe("Keep this");
+  await act(async () => {
+    fake.replyTo("worktrees.bases", {
+      outcome: "error",
+      code: "not_a_repository",
+      message: "Not a repository",
+    });
+    for (const method of fake.waiting())
+      if (method === "agents.list")
+        fake.replyTo(method, result({ agents: [agent("fake", "Agent")] }));
+  });
+  await act(async () => enter(message()));
+  expect(fake.requests.find((call) => call.method === "sessions.start")?.params).toMatchObject({
+    project: "p1",
+  });
 });
 
 test("with the sidebar hidden, a running clone shows above the page", async () => {
@@ -169,8 +487,7 @@ test("a failure says why, and Try again starts the same clone and removes it", a
   await press(fake);
   await act(async () => started(fake));
   await refresh(fake, [refused()]);
-  fireEvent.click(button("Close"));
-  const failed = () => card(within(screen.getByRole("complementary", { name: "Sidebar" })));
+  const failed = strip;
   expect(failed().getByRole("alert").textContent).toBe("Git could not finish.");
   fireEvent.click(failed().getByRole("button", { name: "Try again" }));
   expect(fake.requests.findLast((r) => r.method === "projects.clone")?.params).toEqual(input);
@@ -187,20 +504,23 @@ test("a failure says why, and Try again starts the same clone and removes it", a
   expect(source.getClones().dismissed).toEqual(new Set([refused().id]));
 });
 
-test("a failure in the dialog leads back to the address, also when newer clones pushed it out", async () => {
+test("a cancelled clone retries the same address and keeps the diagnosis after newer clones push it out", async () => {
   const { fake } = await desktop();
   await press(fake);
   await act(async () => started(fake));
   await refresh(fake, [{ ...running(), state: "cancelled", endedAt: 2 }]);
-  expect(field().value.trim()).toBe(input.url);
-  await press(fake);
+  expect(strip().getByText(/Cloning stopped/)).toBeTruthy();
+  fireEvent.click(strip().getByRole("button", { name: "Try again" }));
+  expect(fake.requests.findLast((r) => r.method === "projects.clone")?.params).toEqual(input);
   const failure = { ...refused(20), message: "🐋".repeat(500) };
   await act(async () => fake.replyTo("projects.clone", result({ clone: failure.id })));
   await refresh(fake, [failure]);
   await refresh(fake, newerEndings);
-  expect(form().getByText(failure.message)).toBeTruthy();
-  fireEvent.click(button("Back"));
-  expect(field().value.trim()).toBe(input.url);
+  expect(strip().getByText(failure.message)).toBeTruthy();
+  fireEvent.click(strip().getByRole("button", { name: "Details" }));
+  expect(screen.getByRole("dialog", { name: "Clone details" }).textContent).toContain(
+    failure.message,
+  );
 });
 
 test("only failures seen here are news, and the settings list the others until dismissed", async () => {

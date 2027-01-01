@@ -1,23 +1,34 @@
 import type { DictationEnded } from "@whaleshark/protocol";
 import type { Sessions } from "../sessions.ts";
 import { cleanUpDeadline, type CleanUpResult } from "../title-queue.ts";
-import { boundedAnswer, checkRevision, type Discard, type Revision } from "./revision.ts";
+import {
+  checkFinalRevision,
+  boundedAnswer,
+  checkRevision,
+  type Discard,
+  type Revision,
+} from "./revision.ts";
 
 export interface CleanUpOptions {
   entries: readonly { term: string }[];
+  final?: boolean;
+  context?: { before: string; after: string };
+  correctionPhrase?: string;
   writer: () => ReturnType<Sessions["dictationWriter"]>;
 }
 
 function checkedAnswer(
   text: string,
   raw: string,
-  entries: CleanUpOptions["entries"],
+  options: CleanUpOptions,
   safe: (value: string) => boolean,
 ): Revision {
   const answer = boundedAnswer(raw);
   if (answer === undefined) return "too_long";
   if (!safe(answer)) return "invalid";
-  const checked = checkRevision(text, entries, answer);
+  const checked = options.final
+    ? checkFinalRevision(text, options.entries, answer, options.correctionPhrase)
+    : checkRevision(text, options.entries, answer);
   if (typeof checked !== "string" && !safe(checked.revised)) return "invalid";
   return checked;
 }
@@ -40,6 +51,10 @@ export class CleanUp {
     if (!options.writer()) this.#counts.failure = "No clean-up agent is available";
   }
 
+  skip() {
+    this.#counts.skipped++;
+  }
+
   submit(
     text: string,
     sent: number,
@@ -47,7 +62,7 @@ export class CleanUp {
     now: () => number,
     done: (revision?: string) => void,
   ) {
-    const { entries } = this.#options;
+    const { context, final } = this.#options;
     const writer = this.#options.writer();
     const counts = this.#counts;
     if (!this.#controller.signal.aborted)
@@ -59,6 +74,11 @@ export class CleanUp {
     this.pending++;
     const complete = (result: CleanUpResult) => {
       this.pending--;
+      if (final && result === "skipped" && !this.#controller.signal.aborted)
+        counts.failure =
+          now() >= cleanUpDeadline(sent, finishDeadline)
+            ? "The writer could not finish clean-up in time"
+            : "The writer could not clean up the text";
       if (result === "failed") {
         counts.failure = "The agent could not clean up the text";
         this.#controller.abort();
@@ -67,9 +87,11 @@ export class CleanUp {
         counts.skipped++;
         return done();
       }
-      const revision = checkedAnswer(text, result.answer, entries, writer.safe);
-      if (now() >= cleanUpDeadline(sent, finishDeadline)) counts.skipped++;
-      else if (typeof revision !== "string") {
+      const revision = checkedAnswer(text, result.answer, this.#options, writer.safe);
+      if (now() >= cleanUpDeadline(sent, finishDeadline)) {
+        counts.skipped++;
+        if (final) counts.failure = "The writer could not finish clean-up in time";
+      } else if (typeof revision !== "string") {
         counts.revised++;
         return done(revision.revised);
       } else if (revision === "unchanged") counts.unchanged++;
@@ -79,7 +101,18 @@ export class CleanUp {
       }
       done();
     };
-    writer.submit(text, sent, this.#controller.signal, complete, finishDeadline);
+    if (
+      context &&
+      (!writer.safe(context.before) || !writer.safe(context.after) || !writer.safe(text))
+    )
+      return complete("skipped");
+    writer.submit(
+      context ? JSON.stringify({ transcript: text, ...context }) : text,
+      sent,
+      this.#controller.signal,
+      complete,
+      finishDeadline,
+    );
   }
 
   end(log: (line: string) => void) {

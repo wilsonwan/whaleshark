@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -124,6 +125,7 @@ internal class HomeActions(
     val openDraft: (connection: String) -> Unit = {},
     val newSession: (() -> Unit)? = null,
     val refresh: Refresh? = null,
+    val palette: PaletteActions = PaletteActions(),
     /** Opens a project, at a page of it when that is given. */
     val openMission: (connection: String, id: String, page: String?) -> Unit = { _, _, _ -> },
 )
@@ -244,9 +246,11 @@ internal fun HomePane(
     val across = sources.across()
     val extended =
         sources.filter { SESSION_SEARCH in it.connected?.features.orEmpty() }.map { it.id }.toSet()
+    val saved = LocalReading.current.sessionPinOrder
+    val pins = remember(sources, saved) { sources.pinOrder(saved) }
     val list =
-        remember(rows, now, search, across, extended) {
-            homeList(rows, now, search.orEmpty(), across, extended)
+        remember(rows, now, search, across, extended, pins) {
+            homeList(rows, now, search.orEmpty(), across, extended, pins)
         }
     val words = search?.let(::searchWords).orEmpty()
     val further = rememberWordSearch(words, shown, filter)
@@ -319,8 +323,6 @@ internal fun HomePane(
             ?: sections.groups.firstOrNull()?.folder?.id
             ?: list.all.firstOrNull()?.key,
     )
-    fun headerActions(vararg buttons: HeaderAction?) =
-        if (selecting) emptyList() else buttons.filterNotNull()
     val menu = actions.menu
     val swipes = rememberSwipes(view.listState)
     var filtering by rememberSaveable { mutableStateOf(false) }
@@ -329,9 +331,12 @@ internal fun HomePane(
             actions.filter(it)
             view.toTop()
         }
+    val palette = paletteButton(frame, sources, view, actions)
     TabPage(
         frame,
-        headerActions(
+        sessionActions(
+            selecting,
+            palette,
             if (!composing) selection.headerAction() else null,
             actions.newSession?.let {
                 HeaderAction(LineIcons.plus, "New session", "new-session", onClick = it)
@@ -362,6 +367,7 @@ internal fun HomePane(
                             view.listState.requestScrollToItem(0)
                         },
                         chips = {
+                            palette.button(CircleShape)
                             selection.SearchAction()
                             SearchChips(sources, filter) {
                                 actions.filter(it)
@@ -393,7 +399,10 @@ internal fun HomePane(
                     ThreadFailure(source.sessions?.missions?.threads)
                 }
                 if (search == null) FilterChips(sources, filter, actions.filter)
-                ListNotices(notice)
+                ListNotices {
+                    for (source in sources) key(source.id) { WaitingListLine(source) }
+                    notice()
+                }
                 if (opening) SlimText("Opening the session…")
                 Box(Modifier.weight(1f).testTag("home").endsAboveUndo()) {
                     if (nothing) {
@@ -776,4 +785,56 @@ private fun SessionAnnouncements(
                 visible = keys.toSet()
             }
     }
+}
+
+@Composable
+private fun WaitingListLine(source: HomeSource) {
+    val changes = source.sessions?.listChanges ?: return
+    val entries = changes.waiting
+    if (entries.isEmpty() && (source.connected != null || !changes.available)) return
+    val status =
+        when (source.state) {
+            is MachineState.Connecting,
+            is MachineState.Reconnecting -> "Reconnecting"
+            is MachineState.Connected -> "Connected"
+            else -> "Disconnected"
+        }
+    val count = if (entries.size == 1) "1 change waiting" else "${entries.size} changes waiting"
+    val message = "${source.name} · $status · $count"
+    if (entries.isEmpty()) {
+        SlimText(message)
+        return
+    }
+    var inspecting by remember { mutableStateOf(false) }
+    SlimLine(message, "Review", "waiting-list-${source.id}", announced = true, maxLines = 4) {
+        inspecting = true
+    }
+    if (inspecting)
+        Sheet("Waiting changes on ${source.name}", { inspecting = false }) {
+            LazyColumn(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                items(entries) { change ->
+                    val title =
+                        source.directory
+                            .session(change.session)
+                            ?.let(source.directory::sessionRow)
+                            ?.isolatedTitle ?: change.session
+                    val until =
+                        change.until?.let {
+                            if (it == io.github.wilsonwan.whaleshark.protocol.UNTIL_WOKEN)
+                                "Until I wake it"
+                            else rememberTimeWords().day(it, System.currentTimeMillis())
+                        }
+                    SlimLine(
+                        "${change.action.label} · $title",
+                        "Cancel",
+                        "cancel-${change.property}-${change.session}",
+                        change.action.icon,
+                        enabled = changes.dispatching != change,
+                        under = until,
+                    ) {
+                        changes.cancel(change)
+                    }
+                }
+            }
+        }
 }

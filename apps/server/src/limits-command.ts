@@ -33,7 +33,7 @@ export async function limitsCommand(
   try {
     signal.throwIfAborted();
     const env = environment(folder);
-    const start = system.start(command, args, env);
+    const start = system.start(command, args, env, folder);
     const tree = startTree(
       system,
       start,

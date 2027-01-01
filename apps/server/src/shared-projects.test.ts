@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { writeFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -73,9 +73,10 @@ function computer() {
       void saved.handlers["savedSettings.put"]({ settings }, { transfers: {} } as Call),
     value: (list: ProjectList, key: string) =>
       kept().find(({ name }) => name === serverSettingName(list, key))?.value,
-    async add(path: string, origin?: string) {
+    async add(path: string, origin?: string, defaults?: object) {
       const real = join(root, path);
       mkdirSync(real, { recursive: true });
+      if (defaults) writeFileSync(join(real, "whaleshark.json"), JSON.stringify(defaults));
       if (origin !== undefined) origins.set(real, origin);
       const { id } = projects.add(real);
       await shared.ready();
@@ -230,6 +231,26 @@ test("the agent, the model and the icon count on every computer, and so does tak
   carry(office, laptop);
   expect(office.kept()).toEqual(settled);
   expect(laptop.kept()).toEqual(settled);
+});
+
+test("automatic updates stay on the computer that chose them when other choices travel", async () => {
+  const office = computer();
+  const laptop = computer();
+  const here = await office.add("atlas", "https://example.org/team/atlas");
+  const there = await laptop.add("atlas", "https://example.org/team/atlas");
+  await office.shared.setChoices({
+    project: here,
+    gitAutoPull: true,
+    titleInstructions: "Be brief.",
+  });
+  carry(office, laptop);
+  expect(laptop.entity(there)).toMatchObject({ titleInstructions: "Be brief." });
+  expect(laptop.entity(there)).not.toHaveProperty("gitAutoPull");
+  await laptop.shared.setChoices({ project: there, gitAutoPull: false, titleInstructions: "" });
+  carry(office, laptop);
+  expect(office.entity(here)).toMatchObject({ gitAutoPull: true });
+  expect(office.entity(here)).not.toHaveProperty("titleInstructions");
+  expect(laptop.entity(there)).toMatchObject({ gitAutoPull: false });
 });
 
 test("a folder's title instructions travel separately from Git rules, including a clear", async () => {
@@ -483,4 +504,30 @@ test("a moved folder keeps its choices when another computer already shares the 
   check();
   await office.restart();
   check();
+});
+
+test("only personal choices travel and reset follows each clone’s file", async () => {
+  const office = computer();
+  const laptop = computer();
+  const url = "https://github.com/acme/atlas";
+  const project = await office.add("one", url, {
+    worktreeByDefault: true,
+    icon: "",
+    commands: [{ name: "Test", line: "test" }],
+  });
+  expect(office.startsInWorktree(project)).toBe(true);
+  expect(office.kept()).toEqual([]);
+  const other = await laptop.add("two", url, { worktreeByDefault: false });
+  carry(office, laptop);
+  expect(laptop.startsInWorktree(other)).toBe(false);
+  expect(laptop.project(other).choices?.icon).toBeUndefined();
+  await laptop.shared.setWorktreeSettings({ project: other, worktreeByDefault: false });
+  carry(laptop, office);
+  expect(office.startsInWorktree(project)).toBe(false);
+  await office.restart();
+  expect(office.startsInWorktree(project)).toBe(false);
+  await laptop.shared.setWorktreeSettings({ project: other, worktreeByDefault: null });
+  carry(laptop, office);
+  expect(office.startsInWorktree(project)).toBe(true);
+  expect(laptop.startsInWorktree(other)).toBe(false);
 });

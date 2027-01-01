@@ -31,10 +31,12 @@ const safe = (mode: PermissionMode): mode is Webhook["mode"] =>
 
 export function Editor({
   original,
+  extended,
   save,
   busy,
 }: {
   original: Webhook | undefined;
+  extended: boolean;
   save: (value: Definition) => void;
   busy: boolean;
 }) {
@@ -49,12 +51,14 @@ export function Editor({
   const [prompt, write] = useState(original?.prompt ?? "");
   const [folder, choose] = useState(original ? whole(source, original.project) : projects[0]?.id);
   const { bases, failure, reload } = useBases(folder ?? null, "new-session");
+  const [path, group] = useState(original?.coalesce?.path ?? "");
+  const [seconds, wait] = useState(String(original?.coalesce?.seconds ?? 120));
   const [limit, setLimit] = useState(String(original?.perHour ?? defaultWebhookRuns));
   const [eventNames, setEventNames] = useState(original?.filter?.events ?? []);
   const [eventText, setEventText] = useState<string>();
   const separateLines = sender === "other" || eventNames.some((name) => name.includes(","));
   const [conditions, change] = useState(original?.filter?.conditions ?? []);
-  const from = useStartingAgent("webhooks");
+  const from = useStartingAgent("webhooks", folder);
   const [selected, select] = useState<MissionAgent | undefined>(original);
   const value = selected ?? from.starting;
   const agent = agentIn(from, value);
@@ -89,6 +93,11 @@ export function Editor({
       return report("Use up to 10 event names of up to 256 characters each.");
     if (conditions.some((c) => !validWebhookPath(c.path)))
       return report("Use a path like issue.labels.0.name for each condition.");
+    const grouping = extended && path.trim() !== "";
+    if (grouping && !validWebhookPath(path))
+      return report("Use a path like issue.id to group deliveries.");
+    if (grouping && (!/^\d+$/.test(seconds) || Number(seconds) < 10 || Number(seconds) > 3600))
+      return report("Wait must be 10 to 3,600 whole seconds.");
     const parsed = source.webhooks!.parse({
       name: name.trim(),
       enabled,
@@ -100,6 +109,7 @@ export function Editor({
       mode: permission,
       sender,
       perHour,
+      ...(extended && { coalesce: grouping ? { path, seconds: Number(seconds) } : null }),
       filter: list.length || conditions.length ? { events: list, conditions } : null,
     });
     if (!parsed.success)
@@ -275,6 +285,33 @@ export function Editor({
           </Button>
         </div>
       </Part>
+      {extended && (
+        <Part title="Group updates">
+          <Line label="Group by" hint="Leave blank to start immediately">
+            <Input
+              aria-label="Group by"
+              placeholder="issue.id"
+              value={path}
+              onChange={(e) => group(e.target.value)}
+            />
+          </Line>
+          <Line label="Wait (seconds)">
+            <Input
+              aria-label="Wait (seconds)"
+              className="w-24!"
+              type="number"
+              min={10}
+              max={3600}
+              value={seconds}
+              onChange={(e) => wait(e.target.value)}
+            />
+          </Line>
+          <p className="text-small text-muted">
+            The wait starts with the first matching delivery. The newest update with the same value
+            supplies the data.
+          </p>
+        </Part>
+      )}
       <FieldError error={error} />
       <div className="flex justify-end">
         <Button variant="primary" disabled={busy} onClick={submit}>

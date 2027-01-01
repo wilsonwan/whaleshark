@@ -3,13 +3,17 @@ import type { PlacedRow } from "./card-places";
 /** How many places of the conversation one group covers. */
 const places = 32;
 
+export type DisplayRow =
+  | PlacedRow
+  | { kind: "reports"; seq: number; id: string; count: number; open: boolean };
+
 export interface RowGroup {
   key: number;
-  rows: readonly PlacedRow[];
+  rows: readonly DisplayRow[];
 }
 
 /** Null for a row that stays with the one before it, wherever that is. */
-export function placeOf(row: PlacedRow): number | null {
+export function placeOf(row: DisplayRow): number | null {
   switch (row.kind) {
     case "entry":
       return row.item.seq;
@@ -19,6 +23,7 @@ export function placeOf(row: PlacedRow): number | null {
       return placeOf(row.steps[0]!);
     case "news":
       return placeOf(row.rows[0]!);
+    case "reports":
     case "request":
       return row.seq;
     case "changes":
@@ -30,7 +35,7 @@ export function placeOf(row: PlacedRow): number | null {
   }
 }
 
-const same = (a: readonly PlacedRow[], b: readonly PlacedRow[]) =>
+const same = (a: readonly DisplayRow[], b: readonly DisplayRow[]) =>
   a.length === b.length && a.every((row, index) => row === b[index]);
 
 /**
@@ -39,8 +44,8 @@ const same = (a: readonly PlacedRow[], b: readonly PlacedRow[]) =>
 */
 export function createRowGrouper() {
   let held: ReadonlyMap<number, RowGroup> = new Map();
-  return (rows: readonly PlacedRow[]): readonly RowGroup[] => {
-    const groups: Array<{ key: number; rows: PlacedRow[] }> = [];
+  return (rows: readonly DisplayRow[]): readonly RowGroup[] => {
+    const groups: Array<{ key: number; rows: DisplayRow[] }> = [];
     for (const row of rows) {
       const last = groups.at(-1);
       const place = placeOf(row);

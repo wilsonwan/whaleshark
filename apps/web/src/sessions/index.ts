@@ -1,3 +1,5 @@
+export { SessionFolder, useSessionFolder } from "./folder";
+export { useFileActions, SentAttachment } from "./FileActions";
 export { ConversationProject, OriginLine, useOrigin } from "./Origin";
 export { connectionId } from "./connection-id";
 export { terminalWorking } from "./terminal-activity";
@@ -126,6 +128,7 @@ export {
   type Session,
   type SessionState,
 } from "./model";
+export { sessionPins } from "./session-pins";
 export { showDetails, useAskedDetails } from "./details";
 export {
   Dot,

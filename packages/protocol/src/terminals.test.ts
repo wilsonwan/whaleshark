@@ -19,6 +19,7 @@ import {
   terminalInputSchema,
   terminalSchema,
   terminalsAttachParamsSchema,
+  terminalsOpenPageSchema,
   terminalsCreateParamsSchema,
 } from "./terminals.ts";
 
@@ -32,6 +33,13 @@ const terminal = (fields: Record<string, unknown> = {}) => ({
 
 const accepts = (schema: { safeParse(value: unknown): { success: boolean } }, value: unknown) =>
   schema.safeParse(value).success;
+
+test("terminals carry an optional bounded shell warning outside their output", () => {
+  const shellWarning = "Git Bash is no longer installed. Using Automatic (PowerShell 7).";
+  expect(terminalSchema.parse(terminal({ shellWarning })).shellWarning).toBe(shellWarning);
+  expect(terminalSchema.parse(terminal()).shellWarning).toBeUndefined();
+  expect(accepts(terminalSchema, terminal({ shellWarning: "x".repeat(129) }))).toBe(false);
+});
 
 test("job names count code points and belong to a session", () => {
   const valid = { target, cols: 80, rows: 24, job: "🐋".repeat(60) };
@@ -254,4 +262,43 @@ describe("a message reader and data frames", () => {
     expect(reader.next()).toEqual({ kind: "protocol_error", problem: "a data frame is invalid" });
     expect(seen).toEqual(["data 2:3"]);
   });
+});
+
+test("opening a terminal page preserves the complete address and uses a valid attachment", () => {
+  const link = "https://example.org:4321/π?from=terminal#continue";
+  const event = { terminal: "t-1", transfer: maxTransfer, url: link };
+  expect(terminalsOpenPageSchema.parse(event)).toEqual(event);
+  for (const url of [
+    "http://localhost:4321/?q=a|b",
+    "http://localhost:4321/#/x?y={z}",
+    "http://localhost:4321/#a#b",
+    "http://dev_box:3000/",
+    "http://%6cocalhost:4321/",
+    "https://münchen.de/",
+  ])
+    expect(terminalsOpenPageSchema.parse({ ...event, url }).url).toBe(url);
+  const prefix = "http://[::1]/";
+  const full = prefix + "🐋".repeat(2048 - prefix.length);
+  expect(terminalsOpenPageSchema.parse({ ...event, url: full }).url).toBe(full);
+  for (const url of [
+    full + "x",
+    "ftp://localhost",
+    "http:///test",
+    "https://@site",
+    "http://user:x@site",
+    "http://host:",
+    "http://host:0",
+    "http://host:65536",
+    "http://host:x",
+    "https://host/\\",
+    "https://host/\n",
+    "http://host/ a",
+    "http://host/\u0085",
+    "http://host/%GG",
+    "https://[::",
+  ]) {
+    expect(accepts(terminalsOpenPageSchema, { ...event, url }), url).toBe(false);
+  }
+  for (const bad of [{ transfer: 0 }, { transfer: maxTransfer + 1 }, { terminal: "bad/id" }])
+    expect(accepts(terminalsOpenPageSchema, { ...event, ...bad })).toBe(false);
 });

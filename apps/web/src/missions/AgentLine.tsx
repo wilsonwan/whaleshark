@@ -7,9 +7,9 @@ import { useSource, type Agent } from "../sessions";
 import { Line } from "../schedules";
 
 /** The agent and model new sessions start with here, and the agents there are. */
-export function useStartingAgent(page = "missions") {
+export function useStartingAgent(page = "missions", project?: string) {
   const source = useSource();
-  const { list, reload } = useOfferedAgents(source);
+  const { list, reload } = useOfferedAgents(source, undefined, project);
   useListAgentsWhenShown(source, page);
   const agents = list.status === "listed" ? list.agents : null;
   const preset = usePreset(source, agents);
@@ -67,16 +67,17 @@ export function AgentLine({
   const source = useSource();
   const agent = agentIn(from, value);
   const models = useModelsOf(source, agent, from.preset);
+  const shown = from.list.status === "listed" && from.list.folder && !agent ? null : value;
   return (
     <Line label={label} hint={hint} error={error}>
       <div className="max-w-full min-w-0 rounded-full bg-control [&>button]:ml-0!">
         <ComposerPicker
           list={from.list}
           agent={agent}
-          chosen={value?.agent}
+          chosen={shown?.agent}
           models={models.list}
-          model={value?.model ?? null}
-          level={value?.thinkingLevel ?? null}
+          model={shown?.model ?? null}
+          level={shown?.thinkingLevel ?? null}
           mode={null}
           arrow
           disabled={false}

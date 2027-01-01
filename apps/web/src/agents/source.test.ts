@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vite-plus/test";
 import { type SetupEvent, ok } from "../sessions";
 import { createMockSource, sampleAgents } from "../sessions/mock";
-import { liveSource, result } from "../test/server";
+import { connectedState, liveSource, result } from "../test/server";
 import { sampleSetup } from "./mock";
 
 test("the server source carries the offers, run UUIDs, refusals and only current events", async () => {
@@ -120,3 +120,18 @@ test("the sample keeps the last eight results for ten minutes", async () => {
     vi.useRealTimers();
   }
 });
+
+test.each([true, false])(
+  "release requests and results follow the server announcement (%s)",
+  async (supported) => {
+    const { source, fake } = await liveSource({
+      state: connectedState(1, "1", supported ? ["agent-update-checks"] : []),
+    });
+    const list = source.listAgents(true, true);
+    expect(fake.requests[0]?.params).toEqual(supported ? { checkUpdates: true } : {});
+    const release = { latestVersion: "2.10.0", checkedAt: 1000, newer: true };
+    fake.replyTo("agents.list", result({ agents: [{ ...sampleAgents[0]!, release }] }));
+    const reply = await list;
+    expect(reply.ok && reply.value[0]?.release).toEqual(supported ? release : undefined);
+  },
+);

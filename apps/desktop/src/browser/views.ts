@@ -1,6 +1,8 @@
 import {
+  websiteAddress,
   agentIdSchema,
   browserPreview,
+  pageMarkCommand,
   browserOpenInput,
   type BrowserPreview,
   BrowserReadError,
@@ -12,7 +14,7 @@ import {
   type BrowserOpenResult,
   type BrowserReadResult,
 } from "@whaleshark/protocol";
-import { picture, pointedAt } from "./point";
+import { markPicture, picture, pointedAt, screenshot } from "./point";
 import { readPage, metadata, perform, settled, documentCurrent, discard } from "./reader";
 import {
   screen,
@@ -32,6 +34,7 @@ import { bounded, destination } from "./address";
 import { filmPage, type PageFilm } from "./film";
 import type { FilmedLine, Withdraw } from "./shares";
 import { newWindows } from "./new-window";
+import { websiteNetwork, websitePort } from "./website-network";
 import { guard, keepDocument, pin, requests, sink } from "./network";
 
 interface AgentPage {
@@ -76,11 +79,15 @@ interface View {
   load: number;
   state: State;
   pending?: string;
+  stopNetwork?: () => void;
+  refused?: true;
+  denied?: true;
   attempted?: string;
   retryFamily?: () => true | undefined;
   committed?: number;
   address: string;
   title: string;
+  marking?: string;
   timer?: ReturnType<typeof setTimeout>;
   wc?: WebContents;
   search?: {
@@ -135,13 +142,15 @@ export async function clean(partition: Session) {
 
 export function browsers(
   win: BrowserWindow,
-  forwards: Pick<Forwards, "select" | "selectAgent" | "request" | "watch">,
+  forwards: Pick<Forwards, "select" | "selectAgent" | "request" | "watch" | "website">,
   devPort: number,
 ) {
   const live = new Map<string, View>();
   const previews = new Map<string, { preview: BrowserPreview; scheme: "light" | "dark" }>();
   const ended = new Map<string, ReturnType<typeof snapshot>>();
-  const slots: Slot[] = [];
+  const development: Slot[] = [];
+  const websites: Slot[] = [];
+  const maxViews = 4;
   let serial = 0;
   let bindings: ReturnType<typeof shortcuts> = [];
   let listener: ReturnType<typeof sink> | undefined;
@@ -154,7 +163,10 @@ export function browsers(
     return live.get(key(row.target, row.agentPage?.id)) === row && row.choice.current();
   }
   function allowed(row: View, url: string) {
-    return current(row) && destination(url, row.choice.url.origin);
+    return (
+      current(row) &&
+      (row.choice.website ? !!websiteAddress(url) : destination(url, row.choice.url.origin))
+    );
   }
   function historyAddress(row: View, offset: number) {
     const h = row.wc?.navigationHistory;
@@ -163,9 +175,18 @@ export function browsers(
     if (entry && allowed(row, entry.url)) return entry.url;
   }
   function snapshot(row: View) {
+    const { remoteOrigin, website } = row.choice;
+    const local = row.pending ? row.attempted : row.address;
+    const original =
+      row.state !== "empty" && remoteOrigin && local?.startsWith(row.choice.url.origin + "/")
+        ? remoteOrigin + local.slice(row.choice.url.origin.length)
+        : undefined;
     const active = !!row.wc && !row.wc.isDestroyed() && current(row);
     return {
       ...row.target,
+      ...(website && { website }),
+      ...(original && { original }),
+      ...(row.refused && { refused: true }),
       ...(row.agentPage && { agentPage: row.agentPage.id }),
       view: row.view,
       load: row.load,
@@ -176,6 +197,7 @@ export function browsers(
       sharing: row.sharing,
       actions: row.actions,
       pointing: true,
+      liveMarks: true,
       filming: row.film && !row.film.ending ? true : undefined,
       address: row.address,
       attempted: row.state !== "empty" && (row.pending || !row.address) ? row.attempted : undefined,
@@ -257,6 +279,24 @@ export function browsers(
       );
     });
   }
+  async function capture(row: View, document: string, signal: AbortSignal) {
+    const wc = row.wc;
+    if (!wc || !row.agentPage || row.sharing !== "shared" || !row.actions)
+      throw new BrowserReadError("browser_not_shared");
+    if (row.reading || row.action) throw new BrowserReadError("limit_reached");
+    const valid = () =>
+      current(row) &&
+      row.wc === wc &&
+      row.sharing === "shared" &&
+      row.document === document &&
+      readable(row);
+    return screenshot(
+      wc,
+      signal,
+      async () => !!(valid() && (await documentCurrent(wc, document)) && valid()),
+    );
+  }
+
   function act(row: View, input: BrowserActInput, signal: AbortSignal) {
     return new Promise<BrowserActResult>((resolve, reject) => {
       if (!row.actions || row.sharing !== "shared")
@@ -434,6 +474,7 @@ export function browsers(
       actions ? ({ input }, signal) => act(row, input, signal) : undefined,
       actions ? (line, signal) => film(row, line, signal) : undefined,
       row.agentPage?.generation,
+      row.agentPage ? ({ document }, signal) => capture(row, document, signal) : undefined,
     );
     if (!row.withdraw) {
       row.actions = undefined;
@@ -441,11 +482,20 @@ export function browsers(
     }
     send(row);
   }
+  function stopMarking(row: View) {
+    const token = row.marking;
+    row.marking = undefined;
+    if (!token || !row.wc || row.wc.isDestroyed()) return;
+    void markPicture(row.wc, token, { kind: "stop" }).catch(() => undefined);
+    if (!row.agentPage) row.wc.setBackgroundThrottling(true);
+  }
   function end(row: View, state: State, by: "person" | "retry" | "app" = "app") {
     const id = key(row.target, row.agentPage?.id);
     if (live.get(id) !== row) return;
+    stopMarking(row);
     stopFind(row);
     live.delete(id);
+    row.stopNetwork?.();
     if (row.agentPage) {
       if (by === "retry") row.film?.interrupt();
       else row.agentPage.opening?.failed(new BrowserReadError());
@@ -494,7 +544,8 @@ export function browsers(
   }
   function usesLocalPort(port: number) {
     return [...live.values()].some(
-      (row) => row.target.machine === "local" && pagePort(row.choice.url) === port,
+      (row) =>
+        !row.choice.website && row.target.machine === "local" && pagePort(row.choice.url) === port,
     );
   }
   function stopFind(row: View) {
@@ -504,11 +555,13 @@ export function browsers(
     if (row.wc && !row.wc.isDestroyed()) row.wc.stopFindInPage("clearSelection");
   }
   function start(row: View, url: string, attempted = url) {
+    stopMarking(row);
     stopFind(row);
     row.reading?.cancel();
     row.document = undefined;
     row.action?.navigation(url);
     row.retryFamily = undefined;
+    row.refused = row.denied = undefined;
     row.pending = url;
     row.attempted = attempted;
     row.placement?.place(null);
@@ -522,10 +575,12 @@ export function browsers(
   }
   function report(row: View, state: "blocked" | "certificate" | "login") {
     if (!current(row)) return;
+    stopMarking(row);
     row.agentPage?.opening?.failed(new BrowserReadError("not_allowed"));
     row.reading?.cancel();
     row.action?.cancel("not_allowed");
     if (state === "blocked") {
+      if (row.choice.website && row.pending) return end(row, "blocked");
       clearTimeout(row.timer);
       row.pending = undefined;
     } else {
@@ -556,19 +611,42 @@ export function browsers(
       : code === -102 || code === "ERR_CONNECTION_REFUSED";
     if (refused) return row.retryFamily();
   }
+  function failedLoad(row: View, code: unknown) {
+    if (retryConnection(row, code)) return;
+    if (
+      code === -102 ||
+      code === "ERR_CONNECTION_REFUSED" ||
+      row.choice.streamResult?.() === "connect_failed"
+    )
+      row.refused = true;
+    if (row.denied) return end(row, "blocked");
+    if (
+      row.choice.streamResult?.() === "timed_out" ||
+      code === -7 ||
+      code === -118 ||
+      code === "ERR_TIMED_OUT" ||
+      code === "ERR_CONNECTION_TIMED_OUT"
+    )
+      return end(row, "timeout");
+    if (
+      (typeof code === "number" && code <= -200 && code > -300) ||
+      (typeof code === "string" && code.startsWith("ERR_CERT_"))
+    )
+      return end(row, "certificate");
+    end(row, "failed");
+  }
   function loadAddress(row: View, wc: WebContents, url: string) {
     const load = row.load;
     void wc.loadURL(url).catch((error: unknown) => {
       if (!current(row) || row.load !== load || row.state !== "loading") return;
-      if (error instanceof Error && "code" in error && retryConnection(row, error.code)) return;
-      end(row, "failed");
+      failedLoad(row, error instanceof Error && "code" in error ? error.code : undefined);
     });
   }
   async function attach(row: View) {
     const partition = row.slot.partition;
     requests(
       partition,
-      row.choice.url.origin,
+      row.choice.website ? undefined : row.choice.url.origin,
       () => current(row),
       () => report(row, "blocked"),
     );
@@ -639,6 +717,7 @@ export function browsers(
       wc,
       (url) => allowed(row, url),
       (state) => report(row, state),
+      (url) => !row.choice.website || row.pending === url,
     );
     row.presses = newWindows(wc, (url) => follow(row, url));
     wc.on("did-start-navigation", (event) => {
@@ -661,6 +740,7 @@ export function browsers(
         });
         return;
       }
+      if (row.address !== url) stopMarking(row);
       row.address = url;
       row.title = Array.from(wc.getTitle().slice(0, 240)).slice(0, 120).join("");
       send(row);
@@ -688,6 +768,7 @@ export function browsers(
       if (row.address) commit(row.address);
     });
     wc.on("dom-ready", () => {
+      if (row.choice.website) return finishLoad();
       const document = row.committed;
       keepDocument(wc, () => {
         if (!current(row) || document !== row.committed) return false;
@@ -695,9 +776,11 @@ export function browsers(
         return true;
       });
     });
-    wc.on("did-finish-load", () => {
+    wc.on("did-finish-load", finishLoad);
+    function finishLoad() {
       if (
         !current(row) ||
+        failed === row.load ||
         !row.pending ||
         row.committed !== row.load ||
         row.address !== wc.getURL()
@@ -708,7 +791,7 @@ export function browsers(
       clearTimeout(row.timer);
       if (row.state === "loading") row.state = "loaded";
       commit(wc.getURL());
-    });
+    }
     wc.on("did-fail-load", (_event, code, _message, url, main) => {
       if (!main || code === -3 || !current(row)) return;
       const refused = row.state === "blocked" && !allowed(row, url);
@@ -717,7 +800,7 @@ export function browsers(
       setImmediate(() => {
         if (load !== row.load || !current(row) || wc.getURL() !== url) return;
         if (!refused && row.pending !== url) return;
-        if (retryConnection(row, code)) return;
+        if (!refused && row.state === "loading") return failedLoad(row, code);
         if (refused && row.address && allowed(row, row.address)) {
           navigate(row, row.address);
           report(row, "blocked");
@@ -738,9 +821,9 @@ export function browsers(
     if (row.preview) send(row);
     loadAddress(row, wc, row.choice.url.href);
   }
-  function acquire() {
+  function acquire(slots: Slot[]) {
     let slot = slots.find((s) => !s.busy && !s.broken);
-    if (!slot && slots.length < 4) {
+    if (!slot && slots.length < maxViews) {
       const partition = session.fromPartition(randomBytes(16).toString("hex"), { cache: false });
       slot = { partition, ready: Promise.resolve(true), busy: false, broken: true };
       slots.push(slot);
@@ -749,10 +832,15 @@ export function browsers(
     }
     return slot;
   }
-  function open(target: Target, connection: number, text: string): true | undefined {
+  function open(
+    target: Target,
+    connection: number,
+    text: string,
+    personalOnly = false,
+  ): true | undefined {
     if (closed) return;
     const choice = forwards.select(target, connection, text);
-    if (choice && loadPage(target, choice, text)) return true;
+    if (choice && loadPage(target, choice, text, undefined, personalOnly)) return true;
   }
   async function openAgent(
     target: Target,
@@ -806,11 +894,19 @@ export function browsers(
     address.hostname = address.hostname === "[::1]" ? "127.0.0.1" : "[::1]";
     return openAgent(target, connection, agent, { ...params, url: address.href }, signal);
   }
-  function loadPage(target: Target, choice: Choice, text: string, page?: AgentPage) {
+  function loadPage(
+    target: Target,
+    choice: Choice,
+    text: string,
+    page?: AgentPage,
+    personalOnly = false,
+  ) {
     const port = pagePort(choice.url);
-    if (port === devPort || port === reservedPort) return;
+    const slots = choice.website ? websites : development;
+    if (!choice.website && (port === devPort || port === reservedPort || websitePort(port))) return;
     const id = key(target, page?.id);
     const old = live.get(id);
+    if (personalOnly && (old?.sharing === "shared" || old?.sharing === "starting")) return;
     if (page && !old) {
       const others = agentViews(target);
       if (others.some((row) => row.agentPage?.generation === page.generation))
@@ -830,7 +926,7 @@ export function browsers(
       if (page && (!page.opening || live.get(id)?.sharing !== "shared")) return;
       const url = new URL(choice.url);
       url.hostname = keepIPv6 ? "127.0.0.1" : "[::1]";
-      if (loadPage(target, { ...choice, url }, text, page)) return true;
+      if (loadPage(target, { ...choice, url }, text, page, personalOnly)) return true;
     };
     if (old) {
       if (
@@ -843,7 +939,8 @@ export function browsers(
       if (
         current(old) &&
         old.wc &&
-        old.choice.url.origin === choice.url.origin &&
+        old.choice.website === choice.website &&
+        (choice.website || old.choice.url.origin === choice.url.origin) &&
         old.choice.serverOrigin === choice.serverOrigin
       ) {
         old.agentPage = page;
@@ -857,14 +954,18 @@ export function browsers(
         end(old, "empty", "retry");
       } else end(old, "empty");
     }
-    if (slots.length === 4 && !slots.some((s) => !s.busy && !s.broken)) {
+    if (
+      live.size >= maxViews ||
+      (slots.length === maxViews && !slots.some((s) => !s.busy && !s.broken))
+    ) {
       if (page) throw new BrowserReadError("limit_reached");
+      if (personalOnly) return;
       const oldest = live.values().next().value;
       if (oldest) end(oldest, "evicted");
     }
     let slot: Slot | undefined;
     try {
-      slot = acquire();
+      slot = acquire(slots);
     } catch {
       return;
     }
@@ -900,17 +1001,40 @@ export function browsers(
         return;
       }
     }
-    const proxy = (listener ??= sink().then((active) => {
-      reservedPort = active.port;
-      return active;
-    }));
+    const proxy = choice.website
+      ? undefined
+      : (listener ??= sink().then((active) => {
+          reservedPort = active.port;
+          return active;
+        }));
     slot.ready = slot.ready
       .then(async (ok) => {
         if (!ok) throw Error("Unavailable");
-        const active = await proxy;
         if (!current(row)) return true;
-        if (port === active.port) throw Error("Reserved");
-        await pin(slot.partition, choice.url.origin, active.port);
+        if (proxy) {
+          const active = await proxy;
+          if (!current(row)) return true;
+          if (port === active.port) throw Error("Reserved");
+          await pin(slot.partition, choice.url.origin, active.port);
+        } else {
+          const stop = await websiteNetwork(
+            slot.partition,
+            () => current(row),
+            (host, port, reason) => {
+              if (!current(row) || !row.pending) return;
+              const pending = new URL(row.pending);
+              if (
+                (pending.hostname !== host && pending.hostname !== "[" + host + "]") ||
+                pagePort(pending) !== port
+              )
+                return;
+              if (reason === "blocked") row.denied = true;
+              else row.refused = true;
+            },
+          );
+          if (!current(row)) stop();
+          else row.stopNetwork = stop;
+        }
         if (current(row)) await attach(row);
         return true;
       })
@@ -943,8 +1067,23 @@ export function browsers(
       if (action === "status") forwards.watch(target);
       return row ? snapshot(row) : ended.get(id);
     }
-    if (action === "load" && count === 6 && positive(connection) && bounded(text))
-      return open(target, connection, text);
+    if (action === "website") {
+      if (count !== 6 || !positive(connection)) return;
+      const url = websiteAddress(data.url);
+      if (!url) return;
+      const choice = forwards.website(target, connection, url);
+      if (choice?.website && choice.current() && loadPage(target, choice, url.href)) return true;
+      return;
+    }
+    if (
+      (action === "load" || action === "loadPersonal") &&
+      count === 6 &&
+      positive(connection) &&
+      bounded(text)
+    ) {
+      if (action === "loadPersonal" && !row && live.size === maxViews) return "limit_reached";
+      return open(target, connection, text, action === "loadPersonal");
+    }
     if (action === "closeTab" && count === 4) {
       const tab = tabKey(target);
       if (
@@ -1008,7 +1147,7 @@ export function browsers(
         return;
       }
       const agent = agentIdSchema.safeParse(data.agent);
-      if (!row.agentPage && row.load === load && agent.success) {
+      if (!row.choice.website && !row.agentPage && row.load === load && agent.success) {
         if (count === 7) share(row, agent.data);
         if (count === 8 && data.actions === true) share(row, agent.data, true);
       }
@@ -1044,7 +1183,7 @@ export function browsers(
         row.search = { request, finish };
       });
     }
-    if (action === "picture" || action === "point") {
+    if (action === "picture" || action === "point" || action === "mark") {
       if (
         !row ||
         !row.wc ||
@@ -1065,6 +1204,24 @@ export function browsers(
         allowed(row, address);
       if (!valid() || (action === "picture" && !readable(row))) return;
       try {
+        if (action === "mark") {
+          const { token } = data;
+          const parsed = pageMarkCommand.safeParse(data.command);
+          if (typeof token !== "string" || !/^[a-f0-9-]{36}$/.test(token) || !parsed.success)
+            return;
+          const command = parsed.data;
+          if (command.kind === "start") {
+            if (!row.placement?.visible()) return;
+            stopMarking(row);
+            row.marking = token;
+            if (!row.agentPage) wc.setBackgroundThrottling(false);
+          }
+          if (row.marking !== token) return;
+          if (command.kind === "stop") return stopMarking(row);
+          const result = await markPicture(wc, token, command);
+          if (valid() && row.marking === token) return result;
+          return;
+        }
         const result = await (action === "picture" ? picture(wc) : pointedAt(wc, data.x, data.y));
         if (valid()) return result;
       } catch {

@@ -1,3 +1,6 @@
+import { memoryDatabase, setupHandlers, setupConnection } from "./test-connection.ts";
+import { findTimelinePage } from "./timeline-find.ts";
+import { MethodError } from "./method-error.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -129,6 +132,217 @@ function turnChanges(client: ProtocolClient, session: string, from: number, scri
     after: timelineChanges(events.slice(ended + 1), session),
   };
 }
+
+test("timeline.find reads only the requested session and keeps searching past a blank page", async () => {
+  const db = memoryDatabase();
+  db.prepare("INSERT INTO projects(id,name,path) VALUES('project','Test','/work')").run();
+  const session = db.prepare(
+    "INSERT INTO sessions(id,project_id,agent,title,state,created,last_activity,seq) VALUES(?,'project','test','','idle',1,1,?)",
+  );
+  session.run("here", 108);
+  session.run("away", 1);
+  const insert = db.prepare(
+    "INSERT INTO timeline_items(session_id,seq,id,rev,open,body) VALUES(?,?,?,?,0,?)",
+  );
+  function message(session: string, seq: number, rev: number, text: string) {
+    const id = "item-" + seq;
+    insert.run(
+      session,
+      seq,
+      id,
+      rev,
+      JSON.stringify({ id, seq, rev, time: 1, kind: "user", text }),
+    );
+  }
+  message("away", 1, 1, "reef");
+  message("here", 1, 108, "reef reef");
+  for (let i = 2; i <= 107; i++) message("here", i, i, i === 106 ? "Reef" : "water");
+  const peer = setupConnection({ handlers: setupHandlers({ db }) });
+  try {
+    peer.hello(["timeline-find"]);
+    async function search(id: number, session: string, before?: number) {
+      peer.request(id, "timeline.find", { session, before, query: "reef" });
+      const reply = await peer.reply(id);
+      return reply.result;
+    }
+    expect(await search(1, "here")).toEqual({
+      matches: [{ item: "item-106", seq: 106, rev: 106, count: 1 }],
+      before: 58,
+    });
+    expect(await search(2, "here", 58)).toEqual({ matches: [], before: 8 });
+    expect(await search(3, "here", 8)).toEqual({
+      matches: [{ item: "item-1", seq: 1, rev: 108, count: 2 }],
+    });
+    expect(await search(4, "away")).toEqual({
+      matches: [{ item: "item-1", seq: 1, rev: 1, count: 1 }],
+    });
+  } finally {
+    peer.connection.closed();
+    db.close();
+  }
+});
+
+test.each(["page_removed", "not_found"])(
+  "Find skips a visual when reading it fails with %s",
+  (code) => {
+    const items: TimelineItem[] = [
+      {
+        id: "card",
+        seq: 7,
+        rev: 7,
+        time: 1,
+        kind: "page",
+        page: "missing",
+        title: "Reef",
+        size: 1,
+        removed: false,
+      },
+      { id: "reply", seq: 8, rev: 8, time: 2, kind: "user", text: "reef" },
+    ];
+    const result = findTimelinePage({ items, older: true }, "reef", () => {
+      throw new MethodError(code, "Visual unavailable");
+    });
+    expect(result).toEqual({ before: 7, matches: [{ item: "reply", seq: 8, rev: 8, count: 1 }] });
+  },
+);
+
+test("Find follows empty pages and counts the current readable words and visual once", () => {
+  const row = (seq: number) => ({ id: String(seq), seq, rev: seq, time: 1 });
+  const read = vi.fn((id: string) => ({
+    page: { id, version: 2, title: "Card", size: 1, createdAt: 1, updatedAt: 2, removed: false },
+    html: '<style>tea</style><script>tea()</script><p class="tea">T<b>ea</b> &amp; tea</p>',
+  }));
+  const page = (items: TimelineItem[], older = true) =>
+    findTimelinePage({ items, older }, "Tea", read);
+  const card = {
+    ...row(101),
+    kind: "page" as const,
+    page: "card",
+    version: 2,
+    title: "Card",
+    size: 1,
+    removed: false,
+  };
+  expect(
+    page([card, { ...card, ...row(102), removed: true }, { ...card, ...row(103), version: 1 }]),
+  ).toEqual({
+    before: 101,
+    matches: [{ item: "101", seq: 101, rev: 101, count: 1 }],
+  });
+  expect(findTimelinePage({ items: [card], older: false }, "class", read).matches).toEqual([]);
+  expect(findTimelinePage({ items: [card], older: false }, "tea()", read).matches).toEqual([]);
+  expect(
+    page(Array.from({ length: 50 }, (_, i) => ({ ...row(i + 51), kind: "user", text: "coffee" }))),
+  ).toEqual({ matches: [], before: 51 });
+  expect(
+    page(
+      [
+        { ...row(1), kind: "user", text: "TEAtea" },
+        { ...row(2), kind: "user", text: "tea", automatic: "schedule" },
+        {
+          ...row(3),
+          kind: "request",
+          details: { kind: "secret", label: "tea", reason: null },
+          request: "ask",
+          outcome: "open",
+        },
+        {
+          ...row(4),
+          kind: "agent",
+          text: "[**tea**](https://tea.example)",
+          author: "Helper",
+          model: null,
+          streaming: false,
+          rev: 45,
+        },
+        {
+          ...row(5),
+          kind: "tool",
+          status: "done",
+          duration: 1,
+          tool: {
+            kind: "other",
+            name: "make",
+            summary: "tea",
+            input: "tea",
+            output: "coffee",
+            outputTruncated: false,
+          },
+        },
+      ],
+      false,
+    ),
+  ).toEqual({
+    matches: [
+      { item: "1", seq: 1, rev: 1, count: 2 },
+      { item: "4", seq: 4, rev: 45, count: 1 },
+      { item: "5", seq: 5, rev: 5, count: 1 },
+    ],
+  });
+});
+
+test("Find uses displayed text, recorded answers and literal non-overlapping occurrences", () => {
+  const row = (seq: number) => ({ seq, rev: seq, id: String(seq), time: 1 });
+  const items: TimelineItem[] = [
+    {
+      ...row(1),
+      kind: "request",
+      request: "questions",
+      outcome: "answered",
+      details: {
+        kind: "question",
+        questions: [
+          { text: "Which **port**?", header: null, options: [], multiple: false, written: true },
+        ],
+      },
+      answers: [{ chosen: [], written: "port.port.port" }],
+    },
+    {
+      ...row(2),
+      kind: "thinking",
+      text: "[**port** map](https://hidden.example)",
+      streaming: false,
+    },
+    {
+      ...row(3),
+      kind: "tool",
+      tool: {
+        kind: "command",
+        command: "list",
+        exitCode: 0,
+        outputTruncated: false,
+        output: "hidden\r\u001b[31mport\u001b[0m map",
+      },
+      status: "done",
+      duration: 5,
+    },
+    {
+      ...row(4),
+      kind: "agent",
+      text: "~~~\n**port**\n~~~",
+      streaming: false,
+      author: "Helper",
+      model: null,
+    },
+  ];
+  const matches = (query: string) =>
+    findTimelinePage({ items, older: false }, query, () => {
+      throw Error();
+    }).matches.map(({ item, count }) => [item, count]);
+  expect(matches("port")).toEqual([
+    ["1", 4],
+    ["2", 1],
+    ["3", 1],
+    ["4", 1],
+  ]);
+  expect(matches("port.port")).toEqual([["1", 1]]);
+  expect(matches("PORT map")).toEqual([
+    ["2", 1],
+    ["3", 1],
+  ]);
+  expect(matches("**port**")).toEqual([["4", 1]]);
+  expect(matches("hidden")).toEqual([]);
+});
 
 describe.concurrent("on one server", () => {
   useSessionServers("all");

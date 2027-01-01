@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { maxModels, type Entity, type SetupRun, type SetupStep } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { deferred } from "../test/agents";
 import { fakeTurn } from "../test/fake-turn";
 import { setupUser, useFastClock } from "../test/fast-clock";
 import {
@@ -165,8 +166,8 @@ test("New session keeps the draft while a signed-out agent is picked and signed 
   expect(field.value).toBe("Keep this");
 });
 
-async function pageWith(agent: Agent = target) {
-  const { fake, source } = await liveSource();
+async function pageWith(agent: Agent = target, features: string[] = []) {
+  const { fake, source } = await liveSource({ state: connectedState(1, "0.0.0", features) });
   const user = setupUser();
   render(
     <SourceProvider source={source}>
@@ -1418,10 +1419,66 @@ describe("an agent's settings and models", () => {
     return { page, variables, add };
   }
 
+  test("a refused launch keeps literal arguments, validates the command and cancels back to the saved program", async () => {
+    const { user, source } = app();
+    const save = vi
+      .spyOn(source, "setLaunch")
+      .mockResolvedValueOnce(failed("Program unavailable."));
+    const { page } = await openVariables(user);
+    const region = within(await page.findByRole("region", { name: "Launch settings" }));
+    const command = region.getByLabelText<HTMLInputElement>("Command");
+    expect(command.placeholder).toBe("codex");
+    const press = (name: string) => user.click(region.getByRole("button", { name }));
+    await fill(user, command, "../custom");
+    expect(region.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+    fireEvent.change(command, { target: { value: "/opt/custom" } });
+    await press("Add argument");
+    await fill(user, region.getByLabelText("Argument 1"), "  'one two'  ");
+    await press("Save");
+    await region.findByText("Program unavailable.");
+    expect(save).toHaveBeenCalledWith({
+      agent: "codex",
+      command: "/opt/custom",
+      args: ["  'one two'  "],
+    });
+    expect(command.value).toBe("/opt/custom");
+    await press("Save");
+    await press("Reset to defaults");
+    expect(command.value).toBe("");
+    await press("Cancel");
+    expect(command.value).toBe("/opt/custom");
+  });
+
+  test("the folder edits one plain variable and leaves a saved secret alone", async () => {
+    const { user, update } = app(null, { codex: { env: [{ name: "CODEX_HOME", value: "/old" }] } });
+    const { page, add } = await openVariables(user);
+    const folder = page.getByLabelText<HTMLInputElement>("Settings folder");
+    expect(folder.value).toBe("/old");
+    fireEvent.change(folder, { target: { value: "/other folder" } });
+    await user.click(page.getByRole("button", { name: "Save folder" }));
+    expect(update).toHaveBeenCalledWith({
+      agentPreferences: { codex: { env: [{ name: "CODEX_HOME", value: "/other folder" }] } },
+      changed: { agentPreferences: ["codex/env/CODEX_HOME"] },
+    });
+    const form = await add();
+    await fill(user, form.getByLabelText("Name"), "CODEX_HOME");
+    expect(form.getByRole("alert").textContent).toContain("already set");
+  });
+
+  test("a secret folder can only be replaced through an empty password field", async () => {
+    const { user } = app(null, { codex: { env: [{ name: "CODEX_HOME", secret: true }] } });
+    const { page, variables } = await openVariables(user);
+    expect(page.queryByLabelText("Settings folder")).toBeNull();
+    await user.click(variables.getByRole("button", { name: "Replace CODEX_HOME" }));
+    const field = variables.getByLabelText<HTMLInputElement>("Secret value");
+    expect([field.type, field.value]).toEqual(["password", ""]);
+  });
+
   test("a draft variable belongs only to the agent that opened it", async () => {
     const { user } = app();
     const form = await (await openVariables(user)).add();
     await fill(user, form.getByLabelText("Name"), "REGION");
+    await user.click(form.getByRole("switch", { name: "Secret" }));
     await fill(user, form.getByLabelText("Value"), "north");
     await user.keyboard("{Escape}");
     act(() => openAgentSettings("claudecode", undefined));
@@ -1437,6 +1494,7 @@ describe("an agent's settings and models", () => {
     const { variables, add } = await openVariables(user);
     const form = await add();
     await fill(user, form.getByRole("textbox", { name: "Name" }), "REGION");
+    await user.click(form.getByRole("switch", { name: "Secret" }));
     await fill(user, form.getByRole("textbox", { name: "Value" }), "eu west");
     await user.click(form.getByRole("button", { name: "Save" }));
     expect((await variables.findByRole("alert")).textContent).toBe(
@@ -1473,7 +1531,7 @@ describe("an agent's settings and models", () => {
     expect(variables.getByText("eu west")).toBeTruthy();
     const form = await add();
     await fill(user, form.getByRole("textbox", { name: "Name" }), "SERVICE_TOKEN");
-    await user.click(form.getByRole("switch", { name: "Secret" }));
+    expect(form.getByLabelText<HTMLInputElement>("Secret value").type).toBe("password");
     await fill(user, form.getByLabelText("Secret value"), "abc-token");
     await user.click(form.getByRole("button", { name: "Save" }));
     expect(setSecret).toHaveBeenLastCalledWith("codex", "SERVICE_TOKEN", "abc-token");
@@ -1648,8 +1706,12 @@ describe("the agents of several computers", () => {
   async function start({
     away = false,
     remoteFirst = false,
+    limits = false,
+    launch = false,
     custom = false,
+    remoteFeatures = [] as string[],
     updates = false,
+    checks = false,
     both = false,
     own = false,
     different = false,
@@ -1661,7 +1723,17 @@ describe("the agents of several computers", () => {
       connectedState(
         1,
         "1",
-        both ? ["agent-updates", "quick-replies", "changed-quick-replies"] : ["custom-acp"],
+        both
+          ? [
+              "agent-updates",
+              "quick-replies",
+              "changed-quick-replies",
+              ...(launch ? ["agent-launch"] : []),
+              ...(checks ? ["agent-update-checks"] : []),
+            ]
+          : limits
+            ? ["custom-limits"]
+            : ["custom-acp"],
       ),
       {
         name: "desk",
@@ -1672,7 +1744,11 @@ describe("the agents of several computers", () => {
       : connectedState(
           1,
           "1",
-          updates || both ? ["agent-updates"] : custom ? ["custom-acp"] : [],
+          updates || both
+            ? ["agent-updates", ...(checks ? ["agent-update-checks"] : [])]
+            : custom
+              ? ["custom-acp"]
+              : remoteFeatures,
           forgeId,
         );
     const remote = sshSummary(forgeId, long, undefined, { state });
@@ -1729,7 +1805,7 @@ describe("the agents of several computers", () => {
     };
     async function listed(agents: Agent[], detail = false) {
       await answer(a, agents);
-      act(() => (detail ? openAgentSettings("future", forgeId) : openSettings("agents")));
+      act(() => (detail ? openAgentSettings(agents[0]!.id, forgeId) : openSettings("agents")));
       for (const fake of live) {
         await waitFor(() => expect(fake.waiting()).toContain("agents.setupRuns"));
         while (fake.waiting().includes("agents.list")) await answer(fake, agents);
@@ -1745,6 +1821,28 @@ describe("the agents of several computers", () => {
     message: null,
     capabilities: { ...noCapabilities, models: true },
   };
+
+  test("custom limits wait for one supported computer and leave the older one alone", async () => {
+    const { user, a, b, listed } = await start({ limits: true });
+    await listed([capable]);
+    expect(screen.queryByRole("button", { name: "Add source" })).toBeNull();
+    expect(a.waiting()).not.toContain("usage.limitSource");
+    await user.click(screen.getByRole("combobox", { name: "Custom limits computer" }));
+    await user.click(await screen.findByRole("option", { name: /desk/i }));
+    await waitFor(() => expect(a.waiting()).toContain("usage.limitSource"));
+    await act(async () =>
+      a.replyTo(
+        "usage.limitSource",
+        result({ address: null, name: null, enabled: false, keySet: false }),
+      ),
+    );
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Custom limits" }));
+    await user.type(dialog.getByLabelText("Address"), "https://example.org{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Custom limits" })).toBeNull();
+    expect(a.waiting()).not.toContain("usage.setLimitSource");
+    expect(b.waiting()).not.toContain("usage.limitSource");
+  });
 
   test("a name is saved on every computer that keeps it, and the older one is named", async () => {
     const { user, a, b, listed } = await start({
@@ -2010,6 +2108,34 @@ describe("the agents of several computers", () => {
     ).toContain("desk");
   });
 
+  test("launch settings stay on the selected computer and older servers still offer variables", async () => {
+    const { user, a, b, listed } = await start({ both: true, launch: true });
+    await listed([{ ...target, id: "codex", name: "Codex" }], true);
+    await user.click(await screen.findByText("Advanced on desk"));
+    await user.click(screen.getByText("Advanced on " + long));
+    await waitFor(() => expect(a.waiting()).toContain("agents.getLaunch"));
+    await act(async () => a.replyTo("agents.getLaunch", result({ command: null, args: [] })));
+    const desk = within(screen.getByRole("region", { name: "desk" }));
+    const older = within(screen.getByRole("region", { name: long }));
+    expect(older.queryByLabelText("Command")).toBeNull();
+    expect(older.getByRole("button", { name: "Add variable" })).toBeTruthy();
+    const field = await desk.findByLabelText("Command");
+    fireEvent.change(field, { target: { value: "custom" } });
+    const save = desk.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    await user.click(save);
+    expect(save.disabled).toBe(true);
+    expect(a.requests.find((r) => r.method === "agents.setLaunch")?.params).toEqual({
+      agent: "codex",
+      command: "custom",
+      args: [],
+    });
+    expect(
+      b.requests.some((r) => r.method === "agents.getLaunch" || r.method === "agents.setLaunch"),
+    ).toBe(false);
+    act(() => a.setState({ ...onLocal, state: "not-running", connectedBefore: true }));
+    await waitFor(() => expect(save.disabled || !save.isConnected).toBe(true));
+  });
+
   test("losing another connection keeps a variable being typed on desk", async () => {
     const { user, b, listed } = await start({ both: true });
     await listed([target], true);
@@ -2066,6 +2192,48 @@ describe("the agents of several computers", () => {
       expect(fake.waiting()).toContain("agents.list");
     }
   });
+
+  test.each([true, false])(
+    "with one computer away, Check again inspects local commands before listing (updates %s)",
+    async (enabled) => {
+      const { user, a, b, listed } = await start({
+        both: true,
+        away: true,
+        checks: true,
+        everySettings: { checkAgentUpdates: enabled },
+      });
+      await listed([
+        { ...capable, acp: { auth: [] } },
+        { ...target, id: "built-in" },
+      ]);
+      while (a.waiting().includes("agents.models"))
+        await act(async () => a.replyTo("agents.models", result({ models: [] })));
+      await user.click(button("Check again"));
+      expect(a.requests.filter((r) => r.method === "agents.models").map((r) => r.params)).toEqual([
+        { agent: "future", refresh: "now" },
+      ]);
+      expect(a.waiting()).not.toContain("agents.list");
+      await act(async () => a.replyTo("agents.models", result({ models: [] })));
+      expect(a.waiting()).toContain("agents.list");
+      expect(a.requests.filter((r) => r.method === "agents.list").at(-1)?.params).toEqual(
+        enabled ? { checkUpdates: true } : {},
+      );
+      expect(b.waiting()).not.toContain("agents.models");
+    },
+  );
+
+  test("local health checks stay available with one computer away and release checks off", async () => {
+    const { user, a, listed } = await start({
+      both: true,
+      away: true,
+      checks: true,
+      everySettings: { checkAgentUpdates: false },
+    });
+    await listed([target]);
+    await user.click(button("Check again"));
+    expect(a.requests.find((r) => r.method === "agents.list")?.params).toEqual({});
+  });
+
   test("checking a custom command can discover its first models", async () => {
     const { user, a, listed } = await start({ both: true });
     await listed([{ ...target, acp: { auth: [] } }], true);
@@ -2096,6 +2264,35 @@ describe("the agents of several computers", () => {
       within(screen.getByRole("region", { name: "desk" })).getByRole("alert").textContent,
     ).toContain("Inspection failed.");
   });
+  test("mixed update checks apply to both computers without changing automatic updates", async () => {
+    const { listed, a, b, user } = await start({
+      both: true,
+      checks: true,
+      remoteSettings: { checkAgentUpdates: false },
+    });
+    await listed([target]);
+    const toggle = screen.getByRole("checkbox", { name: /Check for agent updates/ });
+    expect(toggle.getAttribute("aria-checked")).toBe("mixed");
+    await user.click(toggle);
+    for (const fake of [a, b]) {
+      expect(fake.requests.find((r) => r.method === "settings.update")?.params).toEqual({
+        checkAgentUpdates: true,
+      });
+      await act(async () => fake.replyTo("settings.update", result({})));
+    }
+  });
+
+  test("an older server retains automatic updates and receives ordinary lists", async () => {
+    const { listed, a, b, user } = await start({ both: true });
+    await listed([target]);
+    expect(screen.queryByText("Check for agent updates")).toBeNull();
+    await user.click(button("Check again"));
+    for (const fake of [a, b]) {
+      await waitFor(() => expect(fake.waiting()).toContain("agents.list"));
+      expect(fake.requests.find((r) => r.method === "agents.list")?.params).toEqual({});
+    }
+  });
+
   test("checking desk refreshes its models and agents together", async () => {
     const { user, a, b, listed } = await start({ both: true });
     await listed([capable], true);
@@ -2324,6 +2521,43 @@ describe("the agents of several computers", () => {
     expect(screen.getByDisplayValue("part")).toBe(field);
     await user.clear(field);
     await waitFor(() => expect(b.waiting()).toContain("agents.setupRuns"));
+  });
+
+  test("an added agent starts sign-in and opens the terminal on the selected computer", async () => {
+    const { user, a, b, listed } = await start({ remoteFeatures: ["custom-acp", "acp-offers"] });
+    await listed([{ ...target, setup: undefined, acp: { auth: [] } }], true);
+    await act(async () =>
+      b.replyTo(
+        "agents.acpOffers",
+        result({
+          options: [],
+          commands: [],
+          known: false,
+          auth: [{ id: "login", kind: "terminal", name: "Account terminal" }],
+        }),
+      ),
+    );
+    const remote = within(screen.getByRole("region", { name: long }));
+    await user.click(remote.getByRole("button", { name: "Account terminal" }));
+    await user.click(remote.getByRole("button", { name: "Sign in" }));
+    expect(b.requests.find((r) => r.method === "agents.setupStart")?.params).toEqual({
+      agent: target.id,
+      action: "signIn",
+      acpMethod: "login",
+    });
+    expect(a.waiting()).not.toContain("agents.setupStart");
+    const run: SetupRun = {
+      id: crypto.randomUUID(),
+      agent: target.id,
+      action: "signIn",
+      started: 5,
+      state: "running",
+      ended: null,
+      check: null,
+      exitCode: null,
+    };
+    await act(async () => b.replyTo("agents.setupStart", result({ run })));
+    expect(button(`Stop on ${long}`)).toBeTruthy();
   });
 
   test("sign-in keeps its link when another computer disconnects", async () => {
@@ -2737,7 +2971,13 @@ test("Update all leaves a busy agent's reason on its row and continues with the 
   const old = { ...target, state: "outdated" as const, setup: sampleSetup };
   const source = sample([
     old,
-    { ...old, id: "second", name: "Second" },
+    {
+      ...old,
+      id: "second",
+      name: "Second",
+      state: "ready",
+      release: { latestVersion: "2.0.0", checkedAt: 10, newer: true },
+    },
     { ...old, id: "manual", setup: undefined },
     { ...target, id: "third" },
   ]);
@@ -2938,4 +3178,388 @@ test.each(["ready", "signed-out"] as const)("custom command and removal when %s"
   await user.click(button("Remove"));
   await user.click(button("Remove agent"));
   expect(change).toHaveBeenCalledWith({ action: "remove", id: "future" });
+});
+
+test("custom limits check before saving, keep a failed form and never fill the saved key", async () => {
+  const source = manyAgents();
+  const pending = deferred<Outcome<void>>();
+  const save = vi.spyOn(source, "setLimitSource").mockReturnValueOnce(pending.promise);
+  const { user } = renderApp({ source });
+  act(() => openSettings("agents"));
+  const section = within(await screen.findByRole("region", { name: "Custom limits" }));
+  await user.click(await section.findByRole("button", { name: "Add source" }));
+  const dialog = () => within(screen.getByRole("dialog", { name: "Custom limits" }));
+  const address = dialog().getByLabelText("Address");
+  await waitFor(() => expect(document.activeElement).toBe(address));
+  await user.type(address, "http://localhost:8000/count");
+  const key = dialog().getByLabelText(/Bearer key/);
+  expect(key).toHaveProperty("type", "password");
+  await user.type(key, "sample-token{Enter}");
+  const checking = dialog().getByRole("button", { name: "Checking…" });
+  expect(checking).toHaveProperty("disabled", true);
+  fireEvent.submit(checking.closest("form")!);
+  expect(save).toHaveBeenCalledTimes(1);
+  await act(async () => pending.resolve(failed("Expected a JSON object containing accounts.")));
+  expect((await dialog().findByRole("alert")).textContent).toContain("object containing accounts");
+  expect(key).toHaveProperty("value", "sample-token");
+  expect(address).toHaveProperty("value", "http://localhost:8000/count");
+  await user.click(dialog().getByRole("button", { name: "Check and save" }));
+  expect(await section.findByText("localhost:8000")).toBeTruthy();
+  await user.click(section.getByRole("button", { name: "Edit" }));
+  expect(dialog().getByLabelText(/Bearer key/)).toHaveProperty("value", "");
+  await user.type(dialog().getByLabelText(/Display name/), "Team{Enter}");
+  expect(save).toHaveBeenLastCalledWith({ address: "http://localhost:8000/count", name: "Team" });
+  const toggle = await section.findByRole("switch", { name: "Team" });
+  await user.click(toggle);
+  await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
+  await user.click(section.getByRole("button", { name: "Disconnect" }));
+  expect(await source.limitSource()).toEqual(
+    ok({
+      name: "Team",
+      address: "http://localhost:8000/count",
+      keySet: false,
+      enabled: false,
+    }),
+  );
+});
+
+test("review a download, go back to the search, cancel and retry with a new request", async () => {
+  const source = sample([target]);
+  const entry = {
+    key: "small-stone",
+    name: "Pebble",
+    version: "1.2.3",
+    description: "Writes tests",
+    command: "./pebble",
+    args: ["two words"],
+    missing: false,
+    download: { bytes: 321 },
+    docs: "https://example.org/docs",
+    source: "https://example.org",
+    defaults: { API_TOKEN: "hidden-value", MODE: "chat" },
+  };
+  let finish: (value: Outcome<{ id?: string }>) => void = () => {};
+  const change = vi.spyOn(source, "changeAcp").mockImplementation(async (request) => {
+    if (request.action === "registry") return ok({ entries: [entry] });
+    if (request.action === "cancelDownload") {
+      finish(failed("Download cancelled."));
+      return ok({});
+    }
+    return new Promise<Outcome<{ id?: string }>>((resolve) => {
+      finish = resolve;
+    });
+  });
+  const events = vi.spyOn(source, "subscribeSetup");
+  const user = setupUser();
+  render(
+    <SourceProvider source={source}>
+      <AgentsPage />
+    </SourceProvider>,
+  );
+  await user.click(await screen.findByRole("button", { name: "Add agent" }));
+  const search = screen.getByLabelText("Search agents");
+  fireEvent.change(search, { target: { value: "unknown" } });
+  expect(screen.getByText(/0 matches.*clear/)).toBeTruthy();
+  fireEvent.change(search, { target: { value: "StOnE" } });
+  expect(screen.getByText("1 match")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Documentation" }).getAttribute("href")).toBe(entry.docs);
+  await user.click(button(/Pebble/));
+  expect(screen.getByText(/1.2.3.*321 bytes/)).toBeTruthy();
+  expect(screen.getByText('./pebble "two words"')).toBeTruthy();
+  expect(screen.getByText("API_TOKEN")).toBeTruthy();
+  expect(screen.queryByText(/hidden-value/)).toBeNull();
+  await user.click(button("Back"));
+  expect((screen.getByLabelText("Search agents") as HTMLInputElement).value).toBe("StOnE");
+  await user.click(button(/Pebble/));
+  expect(change).toHaveBeenCalledTimes(1);
+  await user.click(button("Install"));
+  expect(screen.getByText("Downloading…")).toBeTruthy();
+  const attempt = change.mock.lastCall?.[0];
+  if (attempt?.action !== "download") throw new Error("Missing download");
+  expect(attempt).toEqual({
+    action: "download",
+    key: entry.key,
+    version: entry.version,
+    requestId: expect.any(String),
+  });
+  act(() =>
+    events.mock.lastCall?.[0]({
+      name: "agents.setupOutput",
+      data: { run: attempt.requestId, text: "Checking…" },
+    }),
+  );
+  expect(screen.getByText("Checking…")).toBeTruthy();
+  await user.click(button("Cancel"));
+  expect(change).toHaveBeenLastCalledWith({
+    action: "cancelDownload",
+    requestId: attempt.requestId,
+  });
+  expect(screen.getByText("Download cancelled.")).toBeTruthy();
+  await user.click(button("Install"));
+  expect(change.mock.lastCall?.[0]).not.toEqual(attempt);
+  await act(async () => finish(failed("Download verification failed.")));
+  expect(screen.getByText("Download verification failed.")).toBeTruthy();
+});
+
+test("missing name, command and excess arguments each have a message", async () => {
+  const source = sample([target]);
+  const user = setupUser();
+  render(
+    <SourceProvider source={source}>
+      <AgentsPage />
+    </SourceProvider>,
+  );
+  await user.click(await screen.findByRole("button", { name: "Add agent" }));
+  await user.click(screen.getByText("Use your own command"));
+  fireEvent.change(screen.getByLabelText("Arguments"), { target: { value: "a\n".repeat(64) } });
+  await user.click(button("Continue"));
+  expect(screen.getByText(/Enter a name/)).toBeTruthy();
+  expect(screen.getByText(/Enter a program name/)).toBeTruthy();
+  expect(screen.getByText(/64 arguments/)).toBeTruthy();
+});
+
+test.each([false, true])(
+  "change the program on the same registry agent, local %s",
+  async (overridden) => {
+    const acp = { auth: [], registry: { key: "future", version: "1.0.0", overridden } };
+    const source = sample([{ ...target, state: "ready", message: null, acp }]);
+    const change = vi.spyOn(source, "changeAcp").mockResolvedValue(ok({ id: "future" }));
+    const { user } = renderApp({ source });
+    act(() => openAgentSettings("future", undefined));
+    await screen.findByText(overridden ? /Local command ·/ : /Registry program ·/);
+    const program = overridden ? null : { command: "/opt/future", args: ["two words", '"quote"'] };
+    if (program) {
+      await user.click(button("Use your own command"));
+      await user.click(button("Save command"));
+      expect(screen.getByText(/Enter a program name/)).toBeTruthy();
+      fireEvent.change(screen.getByLabelText("Command"), { target: { value: program.command } });
+      fireEvent.change(screen.getByLabelText("Arguments"), {
+        target: { value: program.args.join("\n") },
+      });
+      await user.click(button("Save command"));
+    } else await user.click(button("Use registry program"));
+    expect(change).toHaveBeenCalledWith({ action: "setProgram", id: "future", program });
+  },
+);
+
+const pebble = {
+  key: "pebble",
+  name: "Pebble",
+  version: "1.2.3",
+  command: "./pebble",
+  description: "",
+  args: [],
+  missing: false,
+  download: {},
+};
+
+test.each(["review", "download"])(
+  "Add agent reloads the registry after reconnecting during %s",
+  async (stage) => {
+    const features = ["custom-acp", "acp-downloads"];
+    const { fake, source } = await liveSource({ state: connectedState(1, "1", features) });
+    vi.spyOn(source, "listAgents").mockResolvedValue(ok([target]));
+    const change = vi.spyOn(source, "changeAcp");
+    const user = setupUser();
+    render(
+      <SourceProvider source={source}>
+        <AgentsPage />
+      </SourceProvider>,
+    );
+    await user.click(await screen.findByRole("button", { name: "Add agent" }));
+    await act(async () => fake.replyTo("agents.acp", result({ entries: [pebble] })));
+    await user.type(screen.getByLabelText("Search agents"), "peb");
+    await user.click(button(/Pebble/));
+    if (stage === "download") await user.click(button("Install"));
+    await act(async () => {
+      fake.setState({ ...onLocal, state: "not-running", connectedBefore: true });
+      if (stage === "download")
+        fake.replyTo("agents.acp", { outcome: "failure", reason: "connection_lost" });
+    });
+    expect(button("Install").disabled).toBe(true);
+    await act(async () => {
+      fake.setState(connectedState(2, "1", features));
+      fake.subscribed(2, { epoch: "e2", seq: 1, reset: true, entities: [] });
+    });
+    expect(change.mock.calls.map(([call]) => call.action)).toEqual(
+      stage === "download" ? ["registry", "download", "registry"] : ["registry", "registry"],
+    );
+    expect(button("Install").disabled).toBe(true);
+    const entry = stage === "review" ? { ...pebble, command: "./new-pebble" } : pebble;
+    await act(async () => fake.replyTo("agents.acp", result({ entries: [entry] }, 2)));
+    if (stage === "review") {
+      expect(screen.getByLabelText<HTMLInputElement>("Search agents").value).toBe("peb");
+      await user.click(button(/Pebble/));
+    }
+    expect(screen.getByText(entry.command)).toBeTruthy();
+    await user.click(button("Install"));
+    const retry = change.mock.lastCall?.[0];
+    expect(retry).toMatchObject({ action: "download", key: entry.key, version: entry.version });
+    if (stage === "download") expect(retry).not.toEqual(change.mock.calls[1]?.[0]);
+    await act(async () => fake.replyTo("agents.acp", result({ id: "future" }, 2)));
+    expect(screen.queryByRole("dialog", { name: "Add agent" })).toBeNull();
+  },
+);
+
+test("a successful download refreshes the list and opens the installed agent", async () => {
+  const source = sample([target]);
+  const entry = pebble;
+  const list = vi.spyOn(source, "listAgents");
+  const change = vi.spyOn(source, "changeAcp").mockImplementation(async (action) => {
+    if (action.action === "registry") return ok({ entries: [entry] });
+    list.mockResolvedValue(
+      ok([
+        {
+          ...target,
+          name: "Pebble",
+          id: "acppebble",
+          state: "ready",
+          message: null,
+          acp: {
+            auth: [],
+            registry: { key: entry.key, version: entry.version, overridden: false },
+          },
+        },
+      ]),
+    );
+    return ok({ id: "acppebble" });
+  });
+  const { user } = renderApp({ source });
+  act(() => openSettings("agents"));
+  await user.click(await screen.findByRole("button", { name: "Add agent" }));
+  await user.click(button(/Pebble/));
+  await user.click(button("Install"));
+  expect(await screen.findByText(/Registry program · pebble/)).toBeTruthy();
+  expect(change).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("dialog", { name: "Add agent" })).toBeNull();
+});
+
+test("a computer with only custom ACP keeps its package and command options", async () => {
+  const { source } = await liveSource({ state: connectedState(1, "1", ["custom-acp"]) });
+  const pkg = {
+    key: "pebble",
+    name: "Pebble",
+    version: "1.2.3",
+    command: "uvx",
+    description: "",
+    args: ["pebble==1.2.3"],
+    missing: false,
+  };
+  const change = vi
+    .spyOn(source, "changeAcp")
+    .mockResolvedValue(
+      ok({ entries: [pkg, { ...pkg, key: "download", name: "Downloadable", download: {} }] }),
+    );
+  const user = setupUser();
+  render(
+    <SourceProvider source={source}>
+      <AgentsPage />
+    </SourceProvider>,
+  );
+  await user.click(await screen.findByRole("button", { name: "Add agent" }));
+  expect(screen.queryByText("Downloadable")).toBeNull();
+  expect(screen.getByText("Use your own command")).toBeTruthy();
+  await user.click(button(/Pebble/));
+  expect(button("Add")).toBeTruthy();
+  expect(change).toHaveBeenCalledTimes(1);
+});
+
+test("an added agent warns before starting its private terminal and accepts a key", async () => {
+  const { user, fake, run, output } = await pageWith(
+    { ...target, id: "acpink", setup: undefined, acp: { auth: [] } },
+    ["custom-acp", "acp-offers"],
+  );
+  await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
+  await user.click(button("Future"));
+  await act(async () =>
+    fake.replyTo(
+      "agents.acpOffers",
+      result({
+        options: [],
+        commands: [],
+        known: false,
+        auth: [{ id: "login", kind: "terminal", name: "Account terminal" }],
+      }),
+    ),
+  );
+  await user.click(button("Account terminal"));
+  expect(screen.getByText(/Changing this shared sign-in/)).toBeTruthy();
+  await user.click(button("Sign in"));
+  expect(fake.requests.find((item) => item.method === "agents.setupStart")?.params).toEqual({
+    agent: "acpink",
+    action: "signIn",
+    acpMethod: "login",
+  });
+  await act(async () => fake.replyTo("agents.setupStart", result({ run })));
+  output("Choose an account");
+  expect(screen.getByText("Choose an account")).toBeTruthy();
+  await user.click(button("down"));
+  expect(fake.requests.find((item) => item.method === "agents.setupInput")?.params).toEqual({
+    run: run.id,
+    key: "down",
+  });
+});
+
+test("an agent ahead of the last check shows both versions without a warning or update", async () => {
+  const source = sample([
+    {
+      ...target,
+      version: "2.11.0",
+      setup: sampleSetup,
+      release: { latestVersion: "2.10.0", checkedAt: 1000, newer: false },
+    },
+  ]);
+  const { user } = renderApp({ source });
+  act(() => openSettings("agents"));
+  await screen.findByText(/Last checked/);
+  expect(screen.queryByText(/Update information unavailable/)).toBeNull();
+  expect(screen.queryByRole("img", { name: "Update available" })).toBeNull();
+  await user.click(button("Future"));
+  await screen.findByText(/Installed 2.11.0 · Latest 2.10.0/);
+  expect(screen.queryByRole("button", { name: "Update Future" })).toBeNull();
+  expect(button("Sign in to Future")).toBeTruthy();
+});
+
+test("a signed-out agent offers a newer version alongside sign-in and keeps its row during checks", async () => {
+  const source = sample([
+    {
+      ...target,
+      version: "2.5.1",
+      setup: sampleSetup,
+      release: { latestVersion: "2.6.7", checkedAt: 1000, newer: true },
+    },
+  ]);
+  const save = vi.spyOn(source, "updateSettings");
+  const list = vi.spyOn(source, "listAgents");
+  const start = vi.spyOn(source, "setupStart");
+  const { user } = renderApp({ source });
+  act(() => openSettings("agents"));
+  const toggle = await screen.findByRole("switch", { name: "Check for agent updates" });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByRole("img", { name: "Update available" })).toBeTruthy();
+  expect(screen.getByText(/Last checked/)).toBeTruthy();
+  const held = deferred<Outcome<readonly Agent[]>>();
+  list.mockReturnValueOnce(held.promise);
+  await user.click(button("Check again"));
+  expect(list).toHaveBeenCalledWith(true, true);
+  expect(screen.getByText("Checking for updates…")).toBeTruthy();
+  expect(button("Future")).toBeTruthy();
+  await act(async () => held.resolve(failed("Offline")));
+  expect(screen.getByText(/Update information unavailable/)).toBeTruthy();
+  await user.click(toggle);
+  expect(save).toHaveBeenCalledWith({ checkAgentUpdates: false });
+  await screen.findByText("Update checks are off.");
+  expect(button("Check again").disabled).toBe(true);
+  expect(screen.queryByRole("button", { name: "Update Future" })).toBeNull();
+  await user.click(toggle);
+  await screen.findByRole("button", { name: "Update Future" });
+  await user.click(button("Future"));
+  await screen.findByText(/Installed 2.5.1 · Latest 2.6.7/);
+  expect(button("Sign in to Future")).toBeTruthy();
+  await user.click(button("Update Future"));
+  expect(start.mock.calls[0]?.[0]).toEqual({ agent: "future", action: "install" });
+  expect(screen.getByText("Updating…")).toBeTruthy();
+  await act(async () => vi.advanceTimersByTimeAsync(1600));
+  expect(screen.queryByText("Update available")).toBeNull();
+  expect(screen.getByText(/Installed 2.6.7/)).toBeTruthy();
 });

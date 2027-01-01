@@ -303,11 +303,11 @@ internal fun OpenedChange.pictures(
     val fresh = state == "added" || state == null
     return buildList {
         fun add(end: ChangeEnd, path: String) {
-            val source = ImageSource.Change(session, path, side, end, commit)
+            val source = ImageSource.Change(session, path, side, end, commit, comparison)
             add(end to Picture(source, path.substringAfterLast('/'), stamp))
         }
         if (!fresh)
-            add(ChangeEnd.BEFORE, entry.oldPath.takeIf { side == GitSide.STAGED } ?: entry.path)
+            add(ChangeEnd.BEFORE, entry.oldPath.takeIf { side != GitSide.UNSTAGED } ?: entry.path)
         if (state != "deleted") add(ChangeEnd.AFTER, entry.path)
     }
 }

@@ -1,15 +1,16 @@
+import { windowsShellSchema, windowsShellsSchema } from "./windows-shell.ts";
 import { entityIdSchema, linkWordSchema, maxEntityIdLength, missionIdSchema } from "./names.ts";
 import { maxAwaySessionLength } from "./away-sessions.ts";
-import { sessionMoveSchema } from "./session-move.ts";
+import { moveProposalSchema, sessionMoveSchema } from "./session-move.ts";
 import { mcpDirectorySchema } from "./mcp.ts";
 import { agentVariablesSchema } from "./agent-variables.ts";
 import { agentDetailsSchema } from "./agent-details.ts";
-import { agentIdSchema, agentText } from "./agent-identity.ts";
-import { savedCommandsSchema } from "./folder-commands.ts";
+import { agentIdSchema, agentText, maxAgents } from "./agent-identity.ts";
+import { savedCommandsSchema, repositoryDefaultsSchema } from "./folder-commands.ts";
 import { folderMarkSchema } from "./folder-marks.ts";
 import { gitTextRulesSchema, gitTextStyleSchema, projectGitTextSchema } from "./git-text.ts";
 import { z } from "zod";
-import { titleApiSchema } from "./title-api.ts";
+import { titleApiSchema, titleModelSchema } from "./title-api.ts";
 import { titleInstructionsSchema } from "./title-instructions.ts";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
@@ -24,6 +25,37 @@ export { agentIdSchema, maxAgentIdLength } from "./agent-identity.ts";
 export { entityIdSchema, linkWordSchema, maxEntityIdLength, missionIdSchema };
 /** The longest directory epoch, in characters. */
 export const maxEpochLength = 100;
+export const gitAutoPullStatusSchema = z
+  .object({
+    state: z.enum(["checking", "current", "updated", "skipped", "failed"]),
+    branch: boundedText(maxPathLength).optional(),
+    behind: safeCount().optional(),
+    reason: z
+      .enum([
+        "changes",
+        "untracked",
+        "local-commits",
+        "diverged",
+        "other-branch",
+        "no-upstream",
+        "unknown-default",
+        "agent-working",
+        "git-busy",
+        "operation",
+        "unavailable",
+        "authentication",
+        "remote",
+        "git",
+      ])
+      .optional(),
+  })
+  .refine(({ state, reason }) => (state !== "skipped" && state !== "failed") || !!reason);
+
+export type GitAutoPullStatus = z.output<typeof gitAutoPullStatusSchema>;
+
+export const agentOverridesSchema = z
+  .record(agentIdSchema, z.boolean())
+  .refine((values) => Object.keys(values).length <= maxAgents);
 export const maxDisplayNameLength = 64;
 export const maxMachineIconLength = 32;
 
@@ -185,6 +217,7 @@ export const maxFavoriteModels = 50;
  */
 export const maxFavoritesBytes = 8 * 1024;
 
+export const copilotAgentIdSchema = z.string().regex(/^[a-f0-9]{64}$/u);
 export const thinkingLevelIdSchema = printableId(maxThinkingLevelIdLength);
 
 /** The most models one agent's preferences name in each list. */
@@ -273,6 +306,9 @@ export const newSessionAgentSchema = z.object({
   fast: z.boolean(),
 });
 export const agentWriterSchema = newSessionAgentSchema.omit({ fast: true });
+export const apiWriterSchema = z.strictObject({ api: z.literal(true), model: titleModelSchema });
+export const shortTextWriterSchema = agentWriterSchema.or(apiWriterSchema);
+export type ShortTextWriter = z.output<typeof shortTextWriterSchema>;
 export const titleWriterSchema = agentWriterSchema.or(z.literal("api"));
 export type TitleWriter = z.output<typeof titleWriterSchema>;
 
@@ -311,6 +347,59 @@ export function priceRowsSchema(limit: number) {
 /** The most prices of their own that people set on a server. */
 export const maxPriceOverrides = 200;
 export const priceOverridesSchema = priceRowsSchema(maxPriceOverrides);
+
+export const modelAliasSchema = z.strictObject({
+  agent: agentIdSchema.nullable(),
+  model: modelIdSchema,
+  countAs: modelIdSchema,
+});
+export type ModelAlias = z.output<typeof modelAliasSchema>;
+
+export function resolveModels(rows: readonly ModelAlias[]) {
+  const targets = new Map<string, string>();
+  const names = new Map<string, string>();
+  for (const { agent, model, countAs } of rows) {
+    const key = (agent ?? "") + ":" + model.toLowerCase();
+    if (targets.has(key)) throw new Error("Duplicate model mapping");
+    targets.set(key, countAs);
+    names.set((agent ?? "") + ":" + countAs.toLowerCase(), countAs);
+  }
+  const resolved = new Map<string, string>();
+  function resolve(agent: string, model: string) {
+    const start = agent + ":" + model.toLowerCase();
+    const known = resolved.get(start);
+    if (known !== undefined) return known;
+    let id = model.toLowerCase();
+    for (let step = 0; step <= rows.length; step++) {
+      const key = agent + ":" + id;
+      const target = targets.get(key) ?? targets.get(":" + id);
+      if (!target) {
+        const name = names.get(key) ?? names.get(":" + id);
+        if (name) resolved.set(start, name);
+        return name ?? model;
+      }
+      id = target.toLowerCase();
+    }
+    throw new Error("Model mappings must not form a loop");
+  }
+  for (const { agent, model } of rows) resolve(agent ?? "", model);
+  return (agent: string, model: string | null) =>
+    model === null || !rows.length ? model : resolve(agent, model);
+}
+
+export const modelAliasesSchema = z
+  .array(modelAliasSchema)
+  .max(200)
+  .refine((rows) => {
+    if (rows.length > 200) return false;
+    try {
+      resolveModels(rows);
+      return true;
+    } catch (error) {
+      if (error instanceof Error) return false;
+      throw error;
+    }
+  }, "Use distinct model mappings without loops.");
 
 /**
  * `needs-you`: at least one request is open. A turn runs and waits on it, or no turn runs and
@@ -511,6 +600,7 @@ export const sessionWorktreeSchema = z.object({
   /** Not changed when another branch is checked out in the worktree. */
   branch: worktreeBranchSchema,
   state: worktreeStateSchema,
+  cleaned: z.literal(true).optional(),
 });
 
 /** One of `missionNoticeLevels`: an open word. An app that does not know it shows none as chosen. */
@@ -654,7 +744,9 @@ export const entityKinds = {
          * while they follow the settings of the machine, and from older servers.
          */
         commands: savedCommandsSchema.optional(),
+        repositoryDefaults: repositoryDefaultsSchema.optional(),
         startAgent: newSessionAgentSchema.optional(),
+        agentOverrides: agentOverridesSchema.optional(),
         /** The permission mode chosen for its new sessions on this machine: an open string. */
         startMode: boundedText(maxModeIdLength).optional(),
         /**
@@ -663,11 +755,14 @@ export const entityKinds = {
          */
         icon: z.string().max(maxProjectIconLength).optional(),
         folderMark: folderMarkSchema.optional().catch(undefined),
+        agentBrowserAccess: z.boolean().optional(),
         /**
          * How its commits and pull requests are written, on all of the person's computers. Absent
          * while nobody chose it, and from older servers.
          */
         gitText: projectGitTextSchema.optional(),
+        gitAutoPull: z.boolean().optional(),
+        gitAutoPullStatus: gitAutoPullStatusSchema.optional(),
         titleInstructions: titleInstructionsSchema.optional(),
       }),
     ]),
@@ -680,7 +775,11 @@ export const entityKinds = {
     data: z
       .object({
         project: entityIdSchema,
+        comparison: z
+          .object({ id: z.uuid(), agent: agentIdSchema, model: modelIdSchema })
+          .optional(),
         move: sessionMoveSchema.optional(),
+        moveProposal: moveProposalSchema.optional(),
         startedBy: entityIdSchema.nullable().optional(),
         /** The automation whose run started it. It stays after the automation was deleted. */
         schedule: scheduleIdSchema.optional(),
@@ -716,6 +815,9 @@ export const entityKinds = {
         /** The chosen level, or null for the model's default. Absent from older servers. */
         thinkingLevel: thinkingLevelIdSchema.nullable().optional(),
         fast: z.boolean().optional(),
+        piStatus: z.array(boundedText(160)).max(8).optional(),
+        copilotAgent: copilotAgentIdSchema.nullable().optional(),
+        contextTier: thinkingLevelIdSchema.nullable().optional(),
         ultracode: z.boolean().optional(),
         /** As the agent last reported it, or null before its first report. Absent from older servers. */
         context: sessionContextSchema.nullable().optional(),
@@ -760,6 +862,7 @@ export const entityKinds = {
         unreadRevision: z.int().optional(),
         /** When it was pinned, in milliseconds since the epoch. Absent from older servers: read as null. */
         pinnedAt: safeCount().nullable().optional(),
+        neverAutoArchive: z.boolean().optional(),
         limitWait: z
           .object({
             resetsAt: safeCount().nullable(),
@@ -809,6 +912,8 @@ export const entityKinds = {
       newSessionAgent: newSessionAgentSchema.nullable().optional(),
       /** Null while none is set. Absent from older servers. */
       titleWriter: titleWriterSchema.nullable().optional(),
+      gitTextWriter: shortTextWriterSchema.nullable().optional(),
+      dictationWriter: shortTextWriterSchema.nullable().optional(),
       titleInstructions: titleInstructionsSchema.optional(),
       titleApi: titleApiSchema.nullable().optional(),
       titleKeySet: z.boolean().optional(),
@@ -830,19 +935,29 @@ export const entityKinds = {
       pullRequestTemplate: z.boolean().optional(),
       /** Whether merge and squash messages lose the lines that credit an agent. */
       dropAgentCredit: z.boolean().optional(),
+      gitAutoPull: z.boolean().optional(),
       /** Absent or empty while the machine goes by its host name. */
       displayName: z.string().max(maxMachineNameLength).optional(),
       /** Absent or empty while the machine has its detected icon. */
       displayIcon: z.string().max(maxMachineIconLength).optional(),
       priceOverrides: priceOverridesSchema.optional(),
+      modelAliases: modelAliasesSchema.optional(),
       subagentDepth: subagentSettings.subagentDepth.optional(),
       subagentsRunning: subagentSettings.subagentsRunning.optional(),
       subagentFailures: subagentSettings.subagentFailures.optional(),
       continueAfterLimit: z.boolean().optional(),
       archiveAfterMerge: archiveAfterMergeSchema.optional(),
+      archiveInactive: z.boolean().optional(),
+      archiveIdleDays: z.int().min(1).max(365).optional(),
+      archiveKeepPullRequests: z.boolean().optional(),
+      archiveOnClose: z.boolean().optional(),
       snoozeUntilLimit: z.boolean().optional(),
+      prepareWorktrees: z.boolean().optional(),
       worktreeSweep: z.boolean().optional(),
       worktreeIdleDays: z.int().min(1).max(365).optional(),
+      windowsShell: windowsShellSchema.optional(),
+      windowsShells: windowsShellsSchema.optional(),
+      agentBrowserAccess: z.boolean().optional(),
       allowPortForwardStreams: z.boolean().optional(),
       discoverSessionPorts: z.boolean().optional(),
       agentSettingsAccess: agentSettingsAccessSchema.optional(),
@@ -858,6 +973,7 @@ export const entityKinds = {
       /** Whether apps may update the server without being asked. Absent from older servers. */
       updateByItself: z.boolean().optional(),
       updateAgents: z.boolean().optional(),
+      checkAgentUpdates: z.boolean().optional(),
       /** Absent from older servers. */
       agentPreferences: agentPreferencesSchema.optional(),
       /** Absent from older servers. */

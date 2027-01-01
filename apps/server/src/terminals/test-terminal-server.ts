@@ -34,8 +34,8 @@ export function startTerminalServer(env: Record<string, string> = {}): Promise<S
   return start("sessions", { SHELL: shell, ...env });
 }
 
-export async function terminalClient(): Promise<TerminalClient> {
-  const client = await TerminalClient.connect(socketPath);
+export async function terminalClient(pages = true): Promise<TerminalClient> {
+  const client = await TerminalClient.connect(socketPath, pages);
   clients.push(client);
   return client;
 }

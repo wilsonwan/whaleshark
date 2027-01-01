@@ -1,4 +1,4 @@
-import { registerAgentPicker } from "./picker";
+import { openAgentPicker, registerAgentPicker } from "./picker";
 import { inSentence, useMachineName } from "../machines/name";
 import { errorCode } from "@whaleshark/protocol";
 import { useEffect, useId, useRef, useState } from "react";
@@ -29,6 +29,15 @@ import { sessionDraft } from "../composer/drafts";
 import { chosenModel, descriptionLimit, nameLimit, findModel, keptLevel } from "./choices";
 import { UpdateAfter } from "../connection";
 
+export function SwitchAgentButton({ session }: { session: Session }) {
+  if (switchBlock(session)) return null;
+  return (
+    <Button size="small" onClick={() => openAgentPicker()}>
+      Switch agent
+    </Button>
+  );
+}
+
 function options(list: AgentList, session: Session, known: Agent | null) {
   const items: SelectItem<string>[] =
     list.status === "listed"
@@ -41,7 +50,10 @@ function options(list: AgentList, session: Session, known: Agent | null) {
             : cut(agent.message || "Agent unavailable", descriptionLimit),
         }))
       : [];
-  if (!items.some((item) => item.value === session.agent)) {
+  if (
+    !(list.status === "listed" && list.folder) &&
+    !items.some((item) => item.value === session.agent)
+  ) {
     const name = known?.name ?? session.agentName;
     items.push({ value: session.agent, label: cut(name, nameLimit), disabled: true });
   }
@@ -103,7 +115,11 @@ export function AgentPicker({ session }: { session: Session }) {
   const source = useSource();
   const connection = connectionId(useConnection());
   const machine = useMachineName(session.machine);
-  const { list, reload } = useOfferedAgents(source, session.agent);
+  const { list, reload } = useOfferedAgents(source, session.agent, session.project, "continue");
+  const off =
+    list.status === "listed" &&
+    list.folder &&
+    !list.agents.some((item) => item.id === session.agent);
   const known = useKnownAgent(source, session.agent);
   const [choice, setChoice] = useState<Choice>();
   const [notice, setNotice] = useState<{
@@ -120,15 +136,22 @@ export function AgentPicker({ session }: { session: Session }) {
   const permission = useSessionMode(session);
   const trigger = () => document.getElementById(picker);
   const action = useSelectAction(trigger);
-  function changeModel(model: string | null, level: string | null, fast?: boolean) {
+  function changeModel(
+    model: string | null,
+    level: string | null,
+    fast?: boolean,
+    contextTier?: string,
+  ) {
     const draft = sessionDraft(source, session.id);
     draft.update({ failure: null });
     const next = keptLevel(findModel(models.list, model), level);
     void action
       .run(() =>
-        fast === undefined
-          ? source.setModel(session.id, model, next)
-          : source.setModel(session.id, model, next, undefined, fast),
+        contextTier !== undefined
+          ? source.setModel(session.id, model, next, undefined, undefined, contextTier)
+          : fast === undefined
+            ? source.setModel(session.id, model, next)
+            : source.setModel(session.id, model, next, undefined, fast),
       )
       .then((outcome) => {
         if (!outcome.ok) draft.update({ failure: outcome.failure.message });
@@ -155,7 +178,9 @@ export function AgentPicker({ session }: { session: Session }) {
       ancestors.add(id);
       return state?.sessions.find((row) => row.id === id);
     });
-  const disabled = !!reason || !target || !canRun(target) || mode === null;
+  const unavailable =
+    choice && list.status === "listed" && !list.agents.some((item) => item.id === choice.to.id);
+  const disabled = !!unavailable || !!reason || !target || !canRun(target) || mode === null;
   if (notice) {
     if (
       notice.source !== source ||
@@ -173,7 +198,8 @@ export function AgentPicker({ session }: { session: Session }) {
   } else if (
     choice &&
     !pending &&
-    (choice.from !== session.agent ||
+    (unavailable ||
+      choice.from !== session.agent ||
       !target ||
       choice.to.name !== target.name ||
       list.status === "failed")
@@ -234,16 +260,18 @@ export function AgentPicker({ session }: { session: Session }) {
       <ComposerPicker
         register={registerAgentPicker}
         list={list}
-        agent={known ?? undefined}
+        agent={off ? undefined : (known ?? undefined)}
         label={
-          known
-            ? undefined
-            : session.agentName !== session.agent
-              ? session.agentName
-              : (session.model ?? session.agent)
+          off
+            ? session.agentName
+            : known
+              ? undefined
+              : session.agentName !== session.agent
+                ? session.agentName
+                : (session.model ?? session.agent)
         }
-        models={models.list}
-        model={chosenModel(session.agent, session.model)}
+        models={off ? { status: "listed", models: [] } : models.list}
+        model={off ? null : chosenModel(session.agent, session.model)}
         level={session.thinkingLevel}
         mode={permission.mode}
         fast={!!session.fast}
@@ -262,6 +290,7 @@ export function AgentPicker({ session }: { session: Session }) {
         disabled={pending || connection === null || action.busy || permission.switching}
         retryAgents={reload}
         retryModels={models.reload}
+        copilot={{ tier: session.contextTier, agent: session.copilotAgent }}
         sessionControls={{
           id: picker,
           session: session.id,

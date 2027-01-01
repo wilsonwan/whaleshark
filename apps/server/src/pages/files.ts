@@ -1,3 +1,4 @@
+import { requireDescriptors, hasDescriptors } from "../private-files.ts";
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readdirSync, readSync } from "node:fs";
 import { join } from "node:path";
@@ -14,16 +15,17 @@ import {
 
 export class PageFiles {
   #folder: string;
-  #uid: number;
+  #uid: number | undefined;
   #log: (line: string) => void;
 
-  constructor(dataDir: string, uid: number, log: (line: string) => void) {
+  constructor(dataDir: string, uid: number | undefined, log: (line: string) => void) {
     this.#folder = join(dataDir, "pages");
     this.#uid = uid;
     this.#log = log;
   }
 
   #inside<T>(work: (folder: string) => T): T {
+    requireDescriptors();
     const fd = openSync(
       this.#folder,
       constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
@@ -45,6 +47,7 @@ export class PageFiles {
 
   write(bytes: Buffer): string {
     try {
+      requireDescriptors();
       preparePrivateFolder(this.#folder, this.#uid, "pages folder");
       return this.#inside((folder) => {
         const name = randomUUID();
@@ -76,6 +79,7 @@ export class PageFiles {
   }
 
   prune(kept: ReadonlySet<string>): void {
+    if (!hasDescriptors()) return;
     if (!prepareIfPresent(this.#folder, this.#uid, "pages folder")) return;
     this.#inside((folder) => {
       for (const entry of readdirSync(folder, { withFileTypes: true })) {

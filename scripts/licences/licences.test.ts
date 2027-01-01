@@ -5,6 +5,7 @@ import { normalizePath } from "vite-plus";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import type { Licence } from "../../apps/web/src/licences/list.ts";
 import { modelList } from "../../apps/server/src/dictation/models.ts";
+import { findPackage } from "../installed-package.ts";
 import { grammarsEntry } from "./desktop.ts";
 import { downloadEntries } from "./downloads.ts";
 import { finishEntries } from "./entries.ts";
@@ -45,6 +46,12 @@ test("a package that ships without a licence name or text fails, and each one is
   );
 });
 
+test("the server licence list includes ssh2 under MIT with its own licence text", () => {
+  const folder = findPackage(join(import.meta.dirname, "../../apps/server"), "ssh2");
+  const [ssh] = finishEntries([packageEntry(folder, ["Server"])]);
+  expect(ssh).toMatchObject({ name: "ssh2", licence: "MIT" });
+});
+
 test("a notice written by hand fails once its package changes, has a licence of its own or no longer ships", () => {
   const notices = { odd: { version: "1.0.0", text: "xterm.txt" } };
   const listed = packageEntry(put("odd", { version: "1.0.0", license: "MIT" }), [], notices);
@@ -56,6 +63,13 @@ test("a notice written by hand fails once its package changes, has a licence of 
   );
   const own = put("odd", { version: "1.0.0" }, { LICENSE: "text" });
   expect(() => packageEntry(own, [], notices)).toThrow("not needed");
+});
+
+test("the PDF reader includes the character map and image decoder notices", () => {
+  const { text } = packageEntry("apps/web/node_modules/pdfjs-dist", []);
+  expect(text).toContain("Adobe Systems Incorporated");
+  expect(text).toContain("The PDFium Authors");
+  expect(text).toContain("Universite catholique de Louvain");
 });
 
 test("matching the start of a grammar version range does not replace a licence review", () => {
@@ -107,4 +121,15 @@ test.each([
   ["file:../x", undefined],
 ])("the repository %s is at %s", (repository, address) => {
   expect(repositoryAddress({ url: repository })).toBe(address);
+});
+
+test("the Whisper Small download credits its author and the GGUF conversion", () => {
+  const entry = downloadEntries().find(({ name }) => name === "Whisper Small");
+  expect(entry).toMatchObject({
+    licence: "Apache-2.0",
+    source: "https://huggingface.co/openai/whisper-small",
+    terms: "https://www.apache.org/licenses/LICENSE-2.0",
+  });
+  expect(entry?.text).toContain("by OpenAI");
+  expect(entry?.text).toContain("handy-computer/whisper-small-gguf");
 });

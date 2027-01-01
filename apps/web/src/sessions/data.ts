@@ -4,6 +4,10 @@ import { WatchProvider } from "./watch-actions";
 import type { Directory, Dispatch, Target } from "../mcp/source";
 import type { CloneInput, CloneSnapshot } from "./clones";
 import type {
+  ComparisonRequest,
+  ComparisonResult,
+  WindowsShell,
+  WindowsShells,
   PullSource,
   QuoteLink,
   ChangedEntries,
@@ -20,12 +24,14 @@ import type {
   NewSessionAgent,
   TitleApi,
   TitleWriter,
+  ShortTextWriter,
   AgentDetails,
   AgentPreferences,
   OnlyModels,
   AgentVariable,
   Notification,
   PriceRow,
+  ModelAlias,
   SettingsScope,
   EventData,
   Params,
@@ -37,6 +43,8 @@ import type {
   FolderMark,
   GitFolders,
   GitTarget,
+  CopilotAgents,
+  ContextTier,
   SessionsCommandsResult,
   SkillsListResult,
   SkillsReadResult,
@@ -45,6 +53,7 @@ import type {
   ProjectRepository,
   SessionPort,
   SideChat,
+  SideChatSummary,
   LostFiles,
   SessionPoint,
   UsageSource,
@@ -78,6 +87,8 @@ export interface MachineSettings {
   defaultProjectTrust: ProjectTrust;
   newSessionAgent?: NewSessionAgent | null;
   titleWriter?: TitleWriter | null;
+  gitTextWriter?: ShortTextWriter | null;
+  dictationWriter?: ShortTextWriter | null;
   titleInstructions?: string;
   titleApi?: TitleApi | null;
   titleKeySet?: boolean;
@@ -90,16 +101,23 @@ export interface MachineSettings {
   gitTextRules?: string;
   pullRequestTemplate?: boolean;
   dropAgentCredit?: boolean;
+  gitAutoPull?: boolean;
   /** Absent or empty while the machine goes by its host name. */
   displayName?: string;
   displayIcon?: string;
   worktreeIdleDays?: number;
+  prepareWorktrees?: boolean;
   worktreeSweep?: boolean;
   updateByItself?: boolean;
   updateAgents?: boolean;
+  checkAgentUpdates?: boolean;
   priceOverrides?: PriceRow[];
+  modelAliases?: ModelAlias[];
   continueAfterLimit?: boolean;
   snoozeUntilLimit?: boolean;
+  windowsShell?: WindowsShell;
+  windowsShells?: WindowsShells;
+  agentBrowserAccess?: boolean;
   allowPortForwardStreams?: boolean;
   discoverSessionPorts?: boolean;
   agentPreferences?: AgentPreferences;
@@ -112,6 +130,10 @@ export interface MachineSettings {
   usageSources?: Record<string, boolean>;
   promptSuggestions?: boolean;
   archiveAfterMerge?: ArchiveAfterMerge;
+  archiveInactive?: boolean;
+  archiveIdleDays?: number;
+  archiveKeepPullRequests?: boolean;
+  archiveOnClose?: boolean;
   keepAwake?: boolean;
   keepRecord?: boolean;
   /**
@@ -140,7 +162,8 @@ export type SettingsChange = {
   /** The entries of its lists that it changes or removes, where it does not replace them whole. */
   changed?: ChangedEntries;
 } & (
-  | { priceOverrides: PriceRow[] }
+  | { priceOverrides: PriceRow[]; modelAliases?: ModelAlias[] }
+  | { modelAliases: ModelAlias[] }
   | { agentSettingsAccess: "default" | "widened" }
   | { agentAnswerScope: "started" | "any" }
   | { subagentFailures: number }
@@ -152,16 +175,25 @@ export type SettingsChange = {
   | { usageSources: Record<string, boolean> }
   | { promptSuggestions: boolean }
   | { archiveAfterMerge: ArchiveAfterMerge }
+  | Params<"sessions.previewArchive">
+  | { archiveInactive: false }
+  | { archiveOnClose: boolean }
   | { keepAwake: boolean }
   | { keepRecord: boolean }
+  | { windowsShell: WindowsShell }
+  | { agentBrowserAccess: boolean }
   | { allowPortForwardStreams: boolean }
   | { discoverSessionPorts: boolean }
   | { worktreeIdleDays: number }
+  | { prepareWorktrees: boolean }
   | { worktreeSweep: boolean }
   | { updateByItself: boolean }
   | { updateAgents: boolean }
+  | { checkAgentUpdates: boolean }
   | { newSessionAgent: NewSessionAgent | null }
   | { titleWriter: TitleWriter | null }
+  | { gitTextWriter: ShortTextWriter | null }
+  | { dictationWriter: ShortTextWriter | null }
   | { titleInstructions: string }
   | { titleApi: TitleApi | null }
   | { agentPreferences: AgentPreferences; onlyModels?: OnlyModels; agentDetails?: AgentDetails }
@@ -175,6 +207,7 @@ export type SettingsChange = {
   | { gitTextRules: string }
   | { pullRequestTemplate: boolean }
   | { dropAgentCredit: boolean }
+  | { gitAutoPull: boolean }
   | { displayName: string; displayIcon?: MachineIcon | "" }
   | { defaultPermissionMode: PermissionMode; defaultProjectTrust?: ProjectTrust }
   | { defaultPermissionMode?: PermissionMode; defaultProjectTrust: ProjectTrust }
@@ -265,6 +298,7 @@ export type RowAction =
   | "unpin"
   | "keep in the list"
   | "take out of the list"
+  | "change automatic archive for"
   | "rename"
   | "suggest a new name for"
   | "snooze"
@@ -396,6 +430,7 @@ export interface ForgeSignInSource {
 }
 
 export interface Agent {
+  release?: ProtocolAgent["release"];
   acp?: ProtocolAgent["acp"];
   canWriteTitles?: boolean;
   tools?: boolean;
@@ -446,6 +481,10 @@ export interface ThinkingLevel {
 }
 
 export interface Model {
+  contextTiers?: ContextTier[];
+  defaultContextTier?: string;
+  retirementDate?: string;
+  retentionNote?: string;
   id: string;
   name: string;
   description: string | null;
@@ -462,9 +501,13 @@ export interface Model {
 }
 
 export interface StartRequest {
+  contextTier?: string;
+  copilotAgent?: string;
+  secrets?: { name: string; value: string }[];
+  acpOptions?: import("@whaleshark/protocol").AcpSelection;
   ultracode?: boolean;
   fast?: boolean;
-  worktree?: { base: Base; branch?: string };
+  worktree?: { base: Base; branch?: string; preparation?: string };
   project: string;
   agent: string;
   /** The first message, already trimmed. */
@@ -527,7 +570,7 @@ export interface IconChoice {
 }
 
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
-  forge: (project: string) => import("../forge/source").RoutedForge;
+  forge: (project: string, session?: string) => import("../forge/source").RoutedForge;
   /** Null while the server cannot sign in to GitHub, as when it is older or not connected. */
   forgeSignIn: (...args: T) => ForgeSignInSource | null;
   webhooks?: import("../webhooks").Webhooks;
@@ -562,17 +605,28 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   dismissClone: (...args: [...T, id: string]) => void;
 
   startGit: (target: GitTarget) => Promise<Outcome<void>>;
+  prepareWorktree: (project: string, base: Base, preparation: string) => Promise<Outcome<boolean>>;
+  releaseWorktree: (project: string, preparation: string) => Promise<Outcome<void>>;
   listBases: (project: string) => Promise<Outcome<Bases>>;
   setWorktreeSettings: (
     project: string,
-    change: Partial<WorktreeDefaults>,
+    change: Omit<Params<"projects.setWorktreeSettings">, "project">,
   ) => Promise<Outcome<void>>;
   moveToWorktree: (session: string, branch?: string) => Promise<Outcome<MoveResult>>;
   worktreeDetails: (session: string) => Promise<Outcome<WorktreeDetails>>;
+  cleanupSetup: (session: string) => Promise<Outcome<Result<"sessions.worktreeSetup">>>;
+  setupAfterCleanup: (session: string, cacheCleanup: string) => SetupResult;
+  cleanCaches: (
+    ...args: [...T, selection: Params<"worktrees.cleanCaches">]
+  ) => Promise<Outcome<Result<"worktrees.cleanCaches">>>;
   worktreeSetup: (session: string) => SetupResult;
   retryWorktreeSetup: (session: string, attempt: string) => SetupResult;
   cancelWorktreeSetup: (session: string, attempt: string) => SetupResult;
   readTerminal: (session: string, terminal: string) => Promise<Outcome<string[]>>;
+  listFolderApprovals: (
+    ...args: T
+  ) => Promise<Outcome<Result<"folderApprovals.list">["approvals"]>>;
+  revokeFolderApprovals: (...args: [...T, ids: string[]]) => Promise<Outcome<void>>;
   cleanupPlan: (...args: [...T, signal?: AbortSignal]) => Promise<Outcome<CleanupPlan>>;
   cleanUp: (
     ...args: [...T, selection: Params<"worktrees.cleanUp">]
@@ -607,6 +661,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   keep: (id: string, kept: boolean) => Promise<Outcome<void>>;
   reportUnsent?: (device: string, sessions: string[]) => Promise<Outcome<void>>;
   pin: (id: string, restore?: number) => Promise<Outcome<void>>;
+  setAutoArchive: (id: string, neverAutoArchive: boolean) => Promise<Outcome<void>>;
+  previewArchive: (
+    ...args: [...T, proposal: Params<"sessions.previewArchive">]
+  ) => Promise<Outcome<number>>;
   unpin: (id: string) => Promise<Outcome<void>>;
   canWriteTitles?: (agent: string) => boolean;
   suggestName: (id: string, title: string) => Promise<Outcome<string>>;
@@ -622,6 +680,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   expectMove: (
     params: Params<"sessions.expectMove">,
   ) => Promise<Outcome<Result<"sessions.expectMove">>>;
+  decideMove: (params: Params<"sessions.decideMove">) => Promise<Outcome<void>>;
   startMove: (params: Params<"sessions.startMove">) => Promise<Outcome<void>>;
   stopMove: (session: string) => Promise<Outcome<void>>;
   reclaimMove: (session: string) => Promise<Outcome<void>>;
@@ -665,9 +724,15 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   restartAgent: (session: string) => Promise<Outcome<void>>;
   listCommands: (session: string) => Promise<Outcome<SessionsCommandsResult>>;
   /** The skills of the person and of the project, also before the agent has started. */
+  listCopilotAgents: (target: GitTarget) => Promise<Outcome<CopilotAgents>>;
   listSkills: (agent: string, target: GitTarget) => Promise<Outcome<SkillsListResult>>;
   readSkill: (agent: string, target: GitTarget, name: string) => Promise<Outcome<SkillsReadResult>>;
-  findFiles: (target: GitTarget, query: string) => Promise<Outcome<FilesFindResult>>;
+  findChats: (...args: [...T, query: string]) => Promise<Outcome<Result<"sideChats.find">>>;
+  findFiles: (
+    target: GitTarget,
+    query: string,
+    folders?: true,
+  ) => Promise<Outcome<FilesFindResult>>;
   upload: (
     ...args: [
       ...T,
@@ -718,6 +783,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     replaces?: string,
     quotes?: QuoteLink[],
     replaceThrough?: number,
+    secrets?: StartRequest["secrets"],
   ) => Promise<Outcome<void>>;
   /** What can be done from the person's messages. None from a server that cannot go back. */
   sessionPoints: (session: string) => Promise<Outcome<readonly SessionPoint[]>>;
@@ -766,6 +832,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     level: string | null,
     ultracode?: boolean,
     fast?: boolean,
+    contextTier?: string | null,
+    acpOptions?: import("@whaleshark/protocol").AcpSelection,
   ) => Promise<Outcome<void>>;
   /** Starts a turn that compacts the session's conversation. Resolves once it has started. */
   compact: (session: string) => Promise<Outcome<void>>;
@@ -777,12 +845,19 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** The ports that the programs of the session's folder listen on. */
   listPorts: (session: string) => Promise<Outcome<readonly SessionPort[]>>;
   stopPort: (session: string, stopToken: string, connection: number) => Promise<Outcome<void>>;
+  listSideChats: (session: string, archived?: boolean) => Promise<Outcome<SideChatSummary[]>>;
+  watchSideChatList: (session: string, listener: () => void) => () => void;
   /**
     The session's side chat, made when there is none, with its agent readied for the next
     question. Replacement succeeds only if `replace` matches the current chat's id. Use the
     chat's id in place of the session's in `fetchTimeline` and `subscribeTimeline`.
   */
-  openSideChat: (session: string, replace?: string, check?: string) => Promise<Outcome<SideChat>>;
+  openSideChat: (
+    session: string,
+    replace?: string,
+    check?: string,
+    target?: { create: true } | { chat: string },
+  ) => Promise<Outcome<SideChat>>;
   sideChatReceived: (session: string, key: string) => Promise<Outcome<boolean>>;
   askSideChat: (
     chat: string,
@@ -792,7 +867,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<void>>;
   stopSideChat: (chat: string) => Promise<Outcome<void>>;
   deleteSideChat: (chat: string) => Promise<Outcome<void>>;
-  /** Brings a deleted one back, in the place of a newer one of its session. */
+  /** Restores an archived side chat. */
   restoreSideChat: (chat: string) => Promise<Outcome<SideChat>>;
   /** Calls the listener with each new state of the chat, while its timeline is subscribed to. */
   watchSideChat: (chat: string, listener: (chat: SideChat) => void) => () => void;
@@ -812,6 +887,11 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   restorePage: (session: string, page: string, version: number) => Promise<Outcome<Page>>;
   /** The current cursor once caught up, or the last visible item’s sequence even while offline. */
   timelinePosition: (session: string, boundary?: "visible") => number | undefined;
+  findTimeline: (
+    session: string,
+    query: string,
+    before?: number,
+  ) => Promise<Outcome<Result<"timeline.find">>>;
   /**
     A page of a session's timeline: the newest items placed before `before`, or the newest of
     all when it is missing. The fetch is the truth.
@@ -870,6 +950,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
   setProjectArchived: (id: string, archived: boolean) => Promise<Outcome<void>>;
   projectMissing: (id: string) => Promise<Outcome<boolean>>;
+  moveToFolder: (session: string, project: string, destination: string) => Promise<Outcome<string>>;
   continueWithoutFolder: (session: string, project: string) => Promise<Outcome<string>>;
   relocateProject: (
     id: string,
@@ -878,6 +959,11 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Result<"projects.relocate">>>;
   /** Whether the project's folder holds something that agents read by themselves. */
   holdsSomethingToTrust: (id: string) => Promise<Outcome<boolean>>;
+  reviewRepositoryCommand: (
+    id: string,
+    command: Params<"projects.reviewRepositoryCommand">["command"],
+    allow: boolean,
+  ) => Promise<Outcome<void>>;
   /** Null lets the project follow its computer again. What is left out stays. */
   setProjectChoices: (id: string, change: ProjectChoices) => Promise<Outcome<void>>;
   /** The pictures in the project that may be its icon, the best first, each as a `data:` URL. */
@@ -889,12 +975,13 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     env: AgentVariable[],
     changed: string[],
   ) => Promise<Outcome<void>>;
-  /** Saves the value of a secret variable of a project, or deletes it with a null value. */
+  /** Saves a secret variable of a project, or withdraws it with a null value. */
   setProjectSecret: (
     id: string,
     name: string,
     value: string | null,
     replace?: string,
+    onlyIfAbsent?: boolean,
   ) => Promise<Outcome<void | "replaced">>;
   /** What removing the project would stop and delete now, as its server counts it. */
   projectRemoval: (id: string) => Promise<Outcome<ProjectRemoval>>;
@@ -906,6 +993,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
 
   /** The new values reach the UI through a change. */
   updateSettings: (...args: [...T, change: SettingsChange]) => Promise<Outcome<void>>;
+  checkWindowsShells: (...args: T) => Promise<Outcome<void>>;
   /** Goes back to the values shared by every computer, for settings with one for this computer only. */
   followSharedSettings: (...args: [...T, names: string[]]) => Promise<Outcome<void>>;
   titleApiState: (...args: T) => Promise<Outcome<Result<"titleApi.state">>>;
@@ -914,6 +1002,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Result<"titleApi.check">>>;
   setTitleKey: (...args: [...T, params: Params<"titleApi.setKey">]) => Promise<Outcome<void>>;
   removeTitleKey: (...args: T) => Promise<Outcome<void>>;
+  getLaunch: (...args: [...T, agent: string]) => Promise<Outcome<Result<"agents.getLaunch">>>;
+  setLaunch: (
+    ...args: [...T, params: Params<"agents.setLaunch">]
+  ) => Promise<Outcome<Result<"agents.setLaunch">>>;
   /**
     Saves the value of a secret environment variable of an agent, or deletes it with a null value.
     The value is never sent back; the listing reaches the UI through a change.
@@ -922,6 +1014,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     ...args: [...T, agent: string, name: string, value: string | null, replace?: string]
   ) => Promise<Outcome<void | "replaced">>;
 
+  computerProcesses: (...args: T) => Promise<Outcome<Result<"computer.processes">>>;
+  stopProcess: (...args: [...T, params: Params<"computer.stopProcess">]) => Promise<Outcome<void>>;
   computerUse: (...args: T) => Promise<Outcome<Result<"computer.use">>>;
   /** What was slow or failed on the server's computer, and where the time went. */
   diagnostics: (
@@ -943,6 +1037,15 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Result<"usage.report">>>;
   /** Only for a server whose settings have `usageSources`. */
   usageSources: (...args: T) => Promise<Outcome<readonly UsageSource[]>>;
+  limitSource: (...args: T) => Promise<Outcome<Result<"usage.limitSource">>>;
+  setLimitSource: (
+    ...args: [...T, params: Params<"usage.setLimitSource">]
+  ) => Promise<Outcome<void>>;
+  enableLimitSource: (...args: [...T, enabled: boolean]) => Promise<Outcome<void>>;
+  disconnectLimitSource: (...args: T) => Promise<Outcome<void>>;
+  customLimits: (
+    ...args: [...T, params: Params<"usage.customLimits">]
+  ) => Promise<Outcome<Result<"usage.customLimits">>>;
   usageLimits: (
     ...args: [...T, params: Params<"usage.limits">]
   ) => Promise<Outcome<Result<"usage.limits">>>;
@@ -954,8 +1057,14 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     Neither changes the source's sessions itself: the new session
     reaches the UI through a change, as every change does.
   */
+  acpOffers: (
+    ...args: [...T, params: Params<"agents.acpOffers">]
+  ) => Promise<Outcome<Result<"agents.acpOffers">>>;
   changeAcp: (...args: [...T, AcpChange]) => Promise<Outcome<AcpResult>>;
-  listAgents: (...args: [...T, fresh?: boolean]) => Promise<Outcome<readonly Agent[]>>;
+  listAgents: (
+    ...args: [...T, fresh?: boolean, checkUpdates?: boolean]
+  ) => Promise<Outcome<readonly Agent[]>>;
+  startComparison: (request: ComparisonRequest) => Promise<Outcome<ComparisonResult>>;
   startSession: (request: StartRequest) => Promise<StartOutcome>;
 }
 

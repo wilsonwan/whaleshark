@@ -19,10 +19,13 @@ class WorktreeSetupCardTest : ShellFixture() {
     private lateinit var terminals: ScriptedTerminals
     private val started = System.currentTimeMillis() - 1200
     private val lines = mutableListOf("old", "one", "two", "three", "four", "")
+    private var cleanup = false
+    private val reinstall = "sessions.setupAfterCleanup"
     private var attempt = 1
     private var state = "running"
     private var agent = "succeeded"
     private var waitForSetup = false
+    private var fromStart = false
     private val cancel = "sessions.cancelWorktreeSetup"
     private val retry = "sessions.retryWorktreeSetup"
 
@@ -32,7 +35,10 @@ class WorktreeSetupCardTest : ShellFixture() {
     }
 
     private fun setup() = buildJsonObject {
+        if (cleanup && attempt == 1) put("pendingCleanup", "cleanup")
         putJsonObject("setup") {
+            if (cleanup && attempt > 1) put("cacheCleanup", "cleanup")
+            if (cleanup && fromStart && attempt > 1) put("fromStart", true)
             put("attempt", "attempt-$attempt")
             if (waitForSetup) put("waitForSetup", true)
             putJsonObject("command") {
@@ -69,7 +75,11 @@ class WorktreeSetupCardTest : ShellFixture() {
         put("rev", seq)
         put("time", started + seq)
         put("text", text)
-        if (seq == 1) put("kind", "user")
+        if (cleanup && seq == 2) {
+            put("kind", "notice")
+            put("cacheCleanup", "cleanup")
+            put("text", "Cleaned packages\nRecovery copy: saved.tar.gz")
+        } else if (seq == 1) put("kind", "user")
         else {
             put("kind", "agent")
             put("author", "Agent")
@@ -87,10 +97,22 @@ class WorktreeSetupCardTest : ShellFixture() {
                 }
             }
         val items = listOf(message("first", 1, "Check the plan"), message("reply", 2, "On it"))
+        val project =
+            if (!cleanup) FakeMachine.project()
+            else
+                FakeMachine.project().sessionData {
+                    putJsonArray("commands") {
+                        addJsonObject {
+                            put("name", "Prepare")
+                            put("line", "make prepare --verbose")
+                            put("setup", true)
+                        }
+                    }
+                }
         fake =
             FakeMachine(
                 backgroundScope,
-                listOf(FakeMachine.project(), session),
+                listOf(project, session),
                 mapOf("s1" to items),
             )
         terminals = ScriptedTerminals(fake)
@@ -100,6 +122,12 @@ class WorktreeSetupCardTest : ShellFixture() {
         terminals.givesText(lines)
         if (supported) fake.features = fake.features + WORKTREE_SETUP + "folder-commands"
         if (waitForSetup) fake.features = fake.features + WORKTREE_SETUP_WAIT
+        if (cleanup) fake.features = fake.features + "worktree-cache-cleanup"
+        fake.answers(reinstall) {
+            attempt++
+            state = "failed"
+            setup()
+        }
         fake.answers(cancel) {
             state = "cancelled"
             setup()
@@ -134,6 +162,67 @@ class WorktreeSetupCardTest : ShellFixture() {
         compose.mainClock.advanceTimeBy(1000)
         testScheduler.advanceTimeBy(1000)
         flush()
+    }
+
+    @Test
+    fun retryAfterCleanupKeepsProgressAndFailureOnTheOriginalCard() = runTest {
+        cleanup = true
+        fromStart = true
+        state = "failed"
+        enter()
+        loaded("setup-retry")
+        terminals.add("setup-2", "Prepare")
+        agent = "skipped"
+        lines.add(5, "installing packages")
+        tag("setup-retry").performScrollTo().performClick()
+        loaded("setup-cancel")
+        assertEquals(action(1), fake.params(retry).single())
+        compose.onNodeWithText("Preparing worktree").assertExists()
+        compose.onNodeWithText("The agent has already started.").assertDoesNotExist()
+        loaded("setup-output")
+        flush()
+        tag("setup-output").assertTextContains("installing packages", substring = true)
+        state = "failed"
+        refresh()
+        loaded("setup-retry")
+        compose.onNodeWithText("Worktree setup failed").assertExists()
+        compose.onNodeWithText("Recovery copy: saved.tar.gz").assertDoesNotExist()
+        assertTrue(fake.params(reinstall).isEmpty())
+        fake.drop()
+        flush()
+        fake.connect()
+        repeat(3) { flush() }
+        loaded("setup-retry")
+        compose.onNodeWithText("Worktree setup failed").assertExists()
+    }
+
+    @Test
+    fun aCleanupWaitsForAChoiceAndRetiresAfterRetryAndReconnect() = runTest {
+        cleanup = true
+        state = "succeeded"
+        enter()
+        tag("setup-after-cleanup").assertDoesNotExist()
+        tag("cache-cleanup").performClick()
+        loaded("setup-after-cleanup")
+        compose.onNodeWithText("Recovery copy: saved.tar.gz").assertExists()
+        assertTrue(fake.params(reinstall).isEmpty())
+        tag("setup-after-cleanup").performScrollTo().performClick()
+        loaded("setup-retry")
+        assertEquals(JsonPrimitive("cleanup"), fake.params(reinstall).single()["cacheCleanup"])
+        terminals.add("setup-3", "Prepare")
+        tag("setup-retry").performScrollTo().performClick()
+        loaded("setup-cancel")
+        assertEquals(action(2), fake.params(retry).single())
+        state = "succeeded"
+        refresh()
+        fake.drop()
+        flush()
+        fake.connect()
+        repeat(3) { flush() }
+        tag("setup-after-cleanup").assertDoesNotExist()
+        tag("worktree-setup").assertDoesNotExist()
+        assertEquals(1, fake.params(reinstall).size)
+        assertTrue(fake.params("sessions.send").isEmpty())
     }
 
     @Test

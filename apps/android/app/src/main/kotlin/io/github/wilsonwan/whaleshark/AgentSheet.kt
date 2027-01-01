@@ -11,13 +11,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.AgentState
@@ -73,6 +76,12 @@ internal fun AgentSheet(
 
     fun pick(ref: ModelRef) {
         if (busy) return
+        val comparison = choices.comparison
+        if (comparison?.rows != null) {
+            if (ref.model != null) comparison.toggle(ref, choices.nameOf(ref))
+            return
+        }
+        if (choices.offered.none { it.id == ref.agent }) return
         val models = choices.modelsOf(ref.agent, ref.model).orEmpty()
         val model = models.find { it.id == ref.model }
         val listed = model != null || ref.model == null
@@ -95,14 +104,14 @@ internal fun AgentSheet(
             }
             else -> return
         }
-        close()
+        if (choices.acp == null) close()
     }
     fun back() {
         state.page = if (page == SheetPage.SWITCH) state.askedOn else SheetPage.MODEL
     }
     val target =
         state.asked?.let { ref ->
-            choices.agents.find { it.id == ref.agent && it.state == AgentState.READY }
+            choices.offered.find { it.id == ref.agent && it.state == AgentState.READY }
         }
     LaunchedEffect(page, choices.agentId, target == null) {
         if (page != SheetPage.SWITCH) return@LaunchedEffect
@@ -112,6 +121,25 @@ internal fun AgentSheet(
 
     Sheet(title, close, heading = false, middle = true) {
         BackHandler(page != SheetPage.MODEL) { back() }
+        choices.comparison
+            ?.takeIf { page == SheetPage.MODEL || page == SheetPage.ALL }
+            ?.let { comparison ->
+                val rows = comparison.rows
+                if (rows == null)
+                    QuietAction("Compare models", "compare-models") {
+                        comparison.begin(current, running.name)
+                    }
+                else
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${rows.size} selected" +
+                                (if (rows.size == 4) " · Four is the limit. Uncheck one first."
+                                else ""),
+                            Modifier.weight(1f),
+                        )
+                        Action("Done", "compare-done", enabled = rows.size >= 2, onClick = close)
+                    }
+            }
         AnimatedContent(
             page,
             Modifier.weight(1f, fill = false).fillMaxWidth(),
@@ -122,6 +150,10 @@ internal fun AgentSheet(
                     SheetPage.MODEL -> {
                         SheetHeader(title, LineIcons.x, "Close", "close-sheet", close)
                         BusyLine(busy)
+                        if (choices.acp != null)
+                            Action("Agent options", "acp-options") {
+                                state.page = SheetPage.OPTIONS
+                            }
                         ModelPage(
                             choices,
                             running,
@@ -157,6 +189,16 @@ internal fun AgentSheet(
                             close,
                         )
                     }
+                    SheetPage.OPTIONS -> {
+                        SheetHeader(
+                            "Agent options",
+                            LineIcons.arrowLeft,
+                            "Back",
+                            "acp-options-back",
+                            { back() },
+                        )
+                        choices.acp?.let { AcpOptionPage(it, choices) }
+                    }
                     SheetPage.PERMISSIONS -> {
                         SheetHeader(
                             "Permissions",
@@ -189,8 +231,9 @@ private fun AgentChoices.outdated(
     current: ModelRef?,
     busy: Boolean,
 ): Boolean {
-    if (busy || current == null) return false
     val first = basis.current
+    if (first != null && offered.none { it.id == first.agent }) return true
+    if (busy || current == null) return false
     val resolved =
         first != null &&
             first != current &&

@@ -16,6 +16,18 @@ internal class WebhookBook(private val machine: MachineSessions) {
     var deliveries by mutableStateOf<List<WebhookDelivery>?>(null)
         private set
 
+    var inspecting by mutableStateOf<String?>(null)
+        private set
+
+    var detail by mutableStateOf<WebhookDetail?>(null)
+        private set
+
+    var sampling by mutableStateOf(false)
+        private set
+
+    var preview by mutableStateOf<WebhookPreview?>(null)
+        private set
+
     var selected by mutableStateOf<String?>(null)
         private set
 
@@ -40,13 +52,33 @@ internal class WebhookBook(private val machine: MachineSessions) {
     val hook
         get() = hooks?.find { it.id == selected }
 
+    fun inspect(id: String? = null, sample: Boolean = false) {
+        inspecting = id
+        detail = null
+        sampling = sample
+        clearSample()
+        readFailure = null
+        revision++
+    }
+
+    fun clearSample() {
+        failure = null
+        preview = null
+    }
+
+    fun trySample(id: String, event: String?, body: String) {
+        if (Webhooks.DELIVERIES !in machine.connection?.features.orEmpty()) return
+        clearSample()
+        write(Webhooks.preview(id, event, body)) { preview = it }
+    }
+
     fun open(id: String?) {
+        inspect()
         failure = null
         made = null
         editing = false
         if (selected != id) deliveries = null
         selected = id
-        revision++
     }
 
     fun edit() {
@@ -75,7 +107,14 @@ internal class WebhookBook(private val machine: MachineSessions) {
         }
         status = load(Webhooks.status()) ?: return
         hooks = load(Webhooks.list()) ?: return
-        hook?.let { deliveries = load(Webhooks.deliveries(it.id)) ?: return }
+        if (Webhooks.DELIVERIES !in connection.features && (sampling || inspecting != null)) {
+            inspect()
+            return
+        }
+        hook?.let { value ->
+            deliveries = load(Webhooks.deliveries(value.id)) ?: return
+            inspecting?.let { detail = load(Webhooks.delivery(value.id, it)) ?: return }
+        }
         readFailure = null
     }
 
@@ -130,7 +169,7 @@ internal class WebhookBook(private val machine: MachineSessions) {
         }
 
     fun again(value: Webhook, delivery: WebhookDelivery) {
-        if (delivery.kept)
+        if (delivery.kept && delivery.outcome != DeliveryOutcome.WAITING)
             write(Webhooks.again(value.id, delivery.id)) { fresh ->
                 deliveries = listOf(fresh) + deliveries.orEmpty().filterNot { it.id == fresh.id }
             }

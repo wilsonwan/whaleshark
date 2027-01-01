@@ -170,6 +170,12 @@ internal fun rowMenu(
     openPlace: (String, SessionRow, SessionView) -> Unit,
 ): MutableState<RowMenu?> {
     val menu = retain { mutableStateOf<RowMenu?>(null) }
+    var arranging by remember { mutableStateOf<RowMenu?>(null) }
+    arranging?.let {
+        ArrangeSessions(sources, now ?: sessionClock(sources), it.selection?.result) {
+            arranging = null
+        }
+    }
     val active = menu.value ?: return menu
     val source = sources.find { it.id == active.computer }
     val directory = source?.directory
@@ -208,6 +214,10 @@ internal fun rowMenu(
             active.step,
             { active.step = it },
             start = active.start,
+            arrange =
+                if (source.id in sources.pinOrder(emptyList()).servers && target != null)
+                    ({ arranging = active })
+                else null,
             select =
                 active.selection?.let { selection ->
                     { selection.toggle(SessionAt(source.id, row.id), target) }
@@ -262,10 +272,13 @@ internal fun SessionItem(
         )
     val busy = machine?.rowActions?.busy(row.id) == true || selection?.busy == true
     val target = { source.target(row, now, fromArchive) }
+    val offline =
+        if (connection == null && !fromArchive) machine?.listChanges?.target(row) else null
     val sides =
-        remember(row.session, row.run, section) {
-            swipeSides(row.choices(section), row.session.running)
+        remember(row.session, row.run, section, offline?.choices) {
+            swipeSides(offline?.choices ?: row.choices(section), row.session.running)
         }
+    val swipe = swipes != null && (connection != null || offline != null && sides.any)
     val phone = LocalPhoneSettings.current
     fun act(action: RowAction, finished: (Boolean) -> Unit) {
         val on = target()
@@ -276,7 +289,9 @@ internal fun SessionItem(
         ) {
             finished(false)
             menu.value = RowMenu(source, row, section, on, MenuStep.ARCHIVE)
-        } else if (on == null) finished(false)
+        } else if (on == null && offline != null && machine != null)
+            machine.listChanges.choose(offline, action, finished = finished)
+        else if (on == null) finished(false)
         else on.machine.rowActions.choose(on, action, finished = finished)
     }
     val item: @Composable ((() -> Unit) -> Unit) -> Unit = { openedOr ->
@@ -316,6 +331,7 @@ internal fun SessionItem(
                     }
             val missing = machine?.recoveryFor(row.id)?.missing == true
             val label = buildString {
+                if (machine?.listChanges?.pending(row.id) == true) append("Change waiting, ")
                 if (missing) append("Folder missing, ")
                 if (move != null) append("$move, ")
                 if (wakeDescription != null) append("$wakeDescription, ")
@@ -354,7 +370,7 @@ internal fun SessionItem(
                         contentDescription = label
                         if (!busy && !selecting)
                             customActions = buildList {
-                                if (swipes != null && connection != null)
+                                if (swipe)
                                     for (action in listOfNotNull(sides.start) + sides.end) add(
                                         CustomAccessibilityAction(action.label) {
                                             act(action) {}
@@ -397,6 +413,9 @@ internal fun SessionItem(
                         number,
                         selecting,
                     )
+                    row.comparisonLabel?.let {
+                        Text(revealHidden(it).text, style = MaterialTheme.typography.bodySmall)
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Sentence(
                             row,
@@ -420,7 +439,7 @@ internal fun SessionItem(
             }
         }
     }
-    if (selecting || selection?.busy == true || swipes == null || connection == null) item { it() }
+    if (selecting || selection?.busy == true || swipes == null || !swipe) item { it() }
     else
         SwipeRow(
             swipes,
@@ -443,6 +462,13 @@ private fun Headline(
     val colors = MaterialTheme.colorScheme
     val calls = row.session.state == SessionState.NEEDS_YOU || row.session.unread
     Row(verticalAlignment = Alignment.CenterVertically) {
+        if (row.session.neverAutoArchive)
+            Icon(
+                LineIcons.shield,
+                contentDescription = "Never archive automatically",
+                Modifier.padding(end = 6.dp).size(14.dp).testTag("row-archive-exempt"),
+                tint = colors.onSurfaceVariant,
+            )
         if (!selecting && row.session.pinnedAt != null)
             Icon(
                 LineIcons.pin,
@@ -658,7 +684,9 @@ internal fun UndoLine(machine: MachineSessions) {
             done.action.icon,
             dismiss = actions::dismissDone,
             announced = true,
-            enabled = done.connection != null && machine.connection === done.connection,
+            enabled =
+                done.cancelWaiting != null ||
+                    done.connection != null && machine.connection === done.connection,
             above = 0.dp,
             onClick = actions::undo,
         )

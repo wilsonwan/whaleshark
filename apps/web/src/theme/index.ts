@@ -1,5 +1,7 @@
 export {
   customThemes,
+  previewTheme,
+  useShowsDark,
   terminalTheme,
   saveCustomTheme,
   codeFontLabels,
@@ -15,8 +17,17 @@ export {
   useAppearance,
   useMarkColour,
 } from "./appearance";
-export { chosen, derive, fields, luminance, markColour, presets } from "./colours";
+export {
+  type ColourTheme,
+  simpleBackground,
+  chosen,
+  derive,
+  fields,
+  luminance,
+  markColour,
+  presets,
+} from "./colours";
 export { exportTheme, importTheme } from "./theme-file";
 export { asksForLessMovement, useLessMovement } from "./less-movement";
-export { showsDark, subscribeSystem, systemDark, useShowsDark } from "./scheme";
+export { showsDark, subscribeSystem, systemDark } from "./scheme";
 export { nextZoom, windowZooms, zoomSteps } from "./zoom";

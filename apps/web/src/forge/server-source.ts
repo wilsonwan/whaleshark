@@ -2,6 +2,8 @@ import {
   forgeStartRemoteFeature,
   forgeCheckRunFeature,
   forgeRevertFeature,
+  forgeStackMergeFeature,
+  stackMergeTimeoutMs,
   forgeSinceLookFeature,
   methods,
   errorCode,
@@ -10,23 +12,31 @@ import {
 } from "@whaleshark/protocol";
 import type { DesktopServer } from "../desktop/server";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
-import type { ForgeSource, Read, Write } from "./source";
+import type { RoutedForge, Read, Write, Stack } from "./source";
 
 export function createForgeServerSource(
   server: DesktopServer,
   project: string,
   announces: (feature: string) => boolean = () => false,
-): ForgeSource {
-  const target = { project };
-  async function request<M extends `forge.${Read | Write}`>(
+  session?: string,
+): RoutedForge {
+  const target = session ? { session } : { project };
+  async function request<M extends `forge.${Read | Write | Stack}`>(
     method: M,
     params: Params<M>,
     writing = false,
   ): Promise<Outcome<Result<M>>> {
+    if (
+      (method === "forge.previewStackMerge" || method === "forge.mergeStack") &&
+      !announces(forgeStackMergeFeature)
+    )
+      return failed("Update the server to merge a stack.", errorCode.unsupported);
     const timeoutMs =
-      method === "forge.log" || method === "forge.logEnd" || method === "forge.logSearch"
-        ? 135000
-        : 45000;
+      method === "forge.mergeStack"
+        ? stackMergeTimeoutMs
+        : method === "forge.log" || method === "forge.logEnd" || method === "forge.logSearch"
+          ? 135000
+          : 45000;
     if (writing && !methods[method].params.safeParse(params).success)
       return failed("The request is invalid.", errorCode.invalidParams);
     const reply = await server.request(method, params, { timeoutMs });
@@ -44,6 +54,9 @@ export function createForgeServerSource(
     );
   }
   return {
+    stackMerge: announces(forgeStackMergeFeature),
+    previewStackMerge: (p) => request("forge.previewStackMerge", { ...p, target }),
+    mergeStack: (p) => request("forge.mergeStack", { ...p, target }, true),
     editPullRequest: (p) => request("forge.editPullRequest", { ...p, target }, true),
     lineComment: (p) => request("forge.lineComment", { ...p, target }, true),
     review: (p) => request("forge.review", { ...p, target }, true),

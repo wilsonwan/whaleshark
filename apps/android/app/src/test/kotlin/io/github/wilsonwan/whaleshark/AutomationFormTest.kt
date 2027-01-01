@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_AGENTS
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULE_DELIVERY
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedSchedules
@@ -241,6 +242,28 @@ class AutomationFormTest : ShellFixture() {
 
     private fun shows(row: String, value: String) =
         tag(row).performScrollTo().assertTextContains(value).assertHeightIsAtLeast(48.dp)
+
+    @Test
+    fun aFolderBlockKeepsOnlyTheSavedSessionByTitle() = runTest {
+        val fake = editInto(null) { features = features + FOLDER_AGENTS }
+        fake.change(FakeMachine.session("s").sessionData { put("title", "Report") })
+        fake.change(FakeMachine.session("other"))
+        val saved = buildJsonObject { putJsonObject("fake") { put("off", true) } }
+        fake.change(FakeMachine.settings("agentPreferences" to saved))
+        settle()
+        shows("automation-where", "Report")
+        press("automation-where")
+        tag("automation-continues-s").assertIsEnabled()
+        tag("automation-continues-other").assertIsEnabled()
+        fake.change(
+            FakeMachine.project().sessionData {
+                putJsonObject("agentOverrides") { put("fake", false) }
+            }
+        )
+        settle()
+        tag("automation-continues-s").assertTextContains("Report (agent off)").assertIsNotEnabled()
+        tag("automation-continues-other").assertDoesNotExist()
+    }
 
     @Test
     fun eachWayIntoOneSessionIsChosenAndSent() = runTest {

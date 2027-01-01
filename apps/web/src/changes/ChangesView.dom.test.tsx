@@ -145,14 +145,27 @@ test("Commits pages back, shows the chosen diff and keeps the list", async () =>
     },
   }));
   await chooseRange(user, panel, "Commits");
-  await user.click(await within(panel).findByText("Show more"));
-  expect(pages).toHaveBeenLastCalledWith("s1", 1);
+  const more = await within(panel).findByText("Show more");
+  pages.mockResolvedValueOnce({
+    ok: false,
+    failure: { code: "git_failed", message: "Could not read the next page." },
+  });
+  await user.click(more);
+  await within(panel).findByText("Could not read the next page.");
+  expect(within(panel).getByText("Latest")).toBeTruthy();
+  await user.click(within(panel).getByRole("button", { name: "Try again" }));
+  await within(panel).findByText("Earlier");
+  expect(pages).toHaveBeenLastCalledWith("s1", 1, "auto");
   expect(within(panel).getByText("Latest")).toBeTruthy();
   const times = within(panel).getAllByTitle(new Date(at).toLocaleString("en-GB"));
   expect(times.map((time) => time.textContent)).toEqual(["8m", "8m"]);
   await user.click(await within(panel).findByText("cccccccc"));
   await within(panel).findByText("Welcome!");
-  expect(git.calls).toContainEqual({ action: "baseFiles", session: "s1", params: { commit: id } });
+  expect(git.calls).toContainEqual({
+    action: "baseFiles",
+    session: "s1",
+    params: { commit: id, details: true },
+  });
   expect(git.calls).toContainEqual({
     action: "diff",
     session: "s1",
@@ -1105,7 +1118,8 @@ test("Find opens folded files in order, wraps both ways and gives focus back", a
   const panel = await showChanges();
   const collapse = within(panel).getByRole("button", { name: "Collapse all" });
   await user.click(collapse);
-  expect(fireEvent.keyDown(document.body, { key: "f", ctrlKey: true })).toBe(true);
+  fireEvent.keyDown(document.body, { key: "f", ctrlKey: true });
+  expect(within(panel).queryByRole("textbox", { name: "Find in changes" })).toBeNull();
   const input = openFind(panel);
   await user.type(input, "one");
   const current = () => panel.querySelector("mark");
@@ -1526,6 +1540,160 @@ test("comments follow the session file across Git views in a nested project", as
   );
 });
 
+test("a saved comment warns only after its diff confirms a change", async () => {
+  const { user, git } = start();
+  const comment = {
+    id: 1,
+    path: "src/app.ts",
+    section: "unstaged",
+    side: "new",
+    line: 4,
+    code: "earlier",
+    at: "0:0:3",
+    text: "Check this",
+  };
+  localStorage.setItem("whaleshark.comments", JSON.stringify({ s1: [comment] }));
+  git.setHold(["status"]);
+  const panel = await showChanges();
+  await chooseRange(user, panel, "Not committed");
+  await waitFor(() => expect(git.pending()).not.toEqual([]));
+  const page = within(panel);
+  page.getByRole("button", { name: "Send 1 comment" });
+  expect(page.queryByText(/Some original lines/)).toBeNull();
+  await act(async () => {
+    git.setHold(false);
+    for (const call of git.pending()) call.release();
+  });
+  await page.findByText(/Some original lines/);
+  git.setHold(["status"]);
+  replaceRepository(git, "s1", {
+    files: [{ path: "src/app.ts", head: "1", index: "1", worktree: "1\n2\n3\nearlier\n" }],
+  });
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  await waitFor(() => expect(git.pending()).not.toEqual([]));
+  expect(page.queryByText(/Some original lines/)).toBeNull();
+  await act(async () => {
+    git.setHold(["diff"]);
+    for (const call of git.pending()) call.release();
+  });
+  await waitFor(() => expect(git.pending()).not.toEqual([]));
+  expect(page.queryByText(/Some original lines/)).toBeNull();
+  await act(async () => {
+    git.setHold(false);
+    for (const call of git.pending()) call.release();
+  });
+  await page.findByText("Check this");
+  expect(page.queryByText(/Some original lines/)).toBeNull();
+});
+
+test("a comment stays unchecked outside its comparison and until the remaining diff loads", async () => {
+  const { user, git } = start();
+  const panel = await showChanges();
+  const page = within(panel);
+  await chooseRange(user, panel, "Not committed");
+  const file = await page.findByRole("region", { name: "src/app.ts" });
+  await user.click(await within(file).findByRole("button", { name: "Comment on line 4" }));
+  await user.keyboard("Explain this{Enter}");
+  await chooseRange(user, panel, "This session");
+  await page.findByRole("region", { name: "src/first.ts" });
+  expect(page.queryByText(/Some original lines/)).toBeNull();
+  await user.click(page.getByRole("button", { name: "Show the comments" }));
+  const list = within(await screen.findByRole("dialog", { name: "Comments" }));
+  list.getByText("Explain this");
+  expect(list.queryByText(/Original lines unavailable/)).toBeNull();
+  await user.keyboard("{Escape}");
+  replaceRepository(git, "s1", {
+    files: [{ path: "src/app.ts", head: "1", index: "2", worktree: "2" }],
+  });
+  git.setHold(["diff"]);
+  await chooseRange(user, panel, "Not committed");
+  const staged = await page.findByRole("region", { name: "src/app.ts, Staged" });
+  await waitFor(() => expect(git.pending()).not.toEqual([]));
+  expect(page.queryByRole("region", { name: "src/app.ts" })).toBeNull();
+  expect(page.queryByText(/Some original lines/)).toBeNull();
+  await act(async () => {
+    git.setHold(false);
+    for (const call of git.pending()) call.release();
+  });
+  await within(staged).findByRole("button", { name: "Comment on line 1" });
+  await page.findByText(/Some original lines/);
+});
+
+async function commentOnWorktree(range: boolean) {
+  const { user, git } = start();
+  const path = "src/x.ts";
+  const head = "old\n2\n3\n4\n5\n6\n";
+  const worktree = "new\n2\n3\n4\n5\n6\n";
+  replaceRepository(git, "s1", { files: [{ path, head, index: head, worktree }] });
+  const panel = await showChanges();
+  const page = within(panel);
+  await chooseRange(user, panel, "Not committed");
+  await user.click(await page.findByRole("button", { name: "Comment on line 1" }));
+  if (range)
+    fireEvent.click(page.getByRole("button", { name: "Comment on line 2" }), { shiftKey: true });
+  await user.keyboard("Check this{Enter}");
+  page.getByText("Check this");
+  const refresh = async () => {
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+  };
+  const list = async () => {
+    await user.click(page.getByRole("button", { name: "Show the comments" }));
+    return within(await screen.findByRole("dialog", { name: "Comments" }));
+  };
+  return { git, page, path, head, worktree, refresh, list };
+}
+
+test("a single line follows staging without a warning when editing continues elsewhere", async () => {
+  const { git, page, path, head, worktree, refresh, list } = await commentOnWorktree(false);
+  replaceRepository(git, "s1", {
+    files: [{ path, head, index: worktree, worktree: worktree + "later\n" }],
+  });
+  await refresh();
+  const staged = await page.findByRole("region", { name: "src/x.ts, Staged" });
+  await within(staged).findByText("Check this");
+  await page.findByRole("button", { name: "Comment on line 7" });
+  expect(page.getAllByText("Check this")).toHaveLength(1);
+  expect(page.queryByText(/Some original lines/)).toBeNull();
+  expect((await list()).queryByText(/Original lines unavailable/)).toBeNull();
+});
+
+test("a range stays with its original section when the whole file is staged", async () => {
+  const { git, page, path, head, worktree, refresh, list } = await commentOnWorktree(true);
+  replaceRepository(git, "s1", { files: [{ path, head, index: worktree, worktree }] });
+  await refresh();
+  const staged = await page.findByRole("region", { name: "src/x.ts, Staged" });
+  await within(staged).findByRole("button", { name: "Comment on line 1" });
+  expect(page.queryByText("Check this")).toBeNull();
+  page.getByText(/Some original lines/);
+  const saved = await list();
+  saved.getByText("Original lines unavailable or changed.");
+  saved.getByText("Check this");
+  saved.getByText("1  new\n2  2", { collapseWhitespace: false });
+});
+
+test.each([false, true])(
+  "a complete refresh warns when the file leaves Not committed (range %s)",
+  async (range) => {
+    const { git, page, refresh, list } = await commentOnWorktree(range);
+    const files = range ? [{ path: "other.ts", worktree: "other" }] : [];
+    replaceRepository(git, "s1", { files, report: { complete: false } });
+    await refresh();
+    await waitFor(() => expect(page.queryByText("Check this")).toBeNull());
+    expect(page.queryByText(/Some original lines/)).toBeNull();
+    replaceRepository(git, "s1", { files });
+    await refresh();
+    page.getByText(/Some original lines/);
+    page.getByRole("button", { name: "Send 1 comment" });
+    const saved = await list();
+    saved.getByText("Original lines unavailable or changed.");
+    saved.getByText("Check this");
+  },
+);
+
 test("a saved comment without a section appears once on shared lines", async () => {
   const { user } = start();
   const comment = {
@@ -1568,4 +1736,216 @@ test("a draft can be cancelled after its file leaves Not committed", async () =>
   await user.click(within(again).getByRole("button", { name: "Cancel" }));
   for (const name of ["Send 1 comment", "Add to message"])
     expect(within(again).getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(false);
+});
+
+test("keyboard comparison keeps the selected worktree branch across views and ignores a late list", async () => {
+  const { user, git } = start();
+  const panel = await showChanges();
+  const choice = { name: "settings", remote: null };
+  let release = () => {};
+  const reads = vi
+    .spyOn(git, "baseFiles")
+    .mockImplementation(async (_session, _commit, comparison) => {
+      if (comparison === "auto")
+        return new Promise<Awaited<ReturnType<typeof git.baseFiles>>>((resolve) => {
+          release = () =>
+            resolve({
+              ok: true,
+              value: { base: "main", files: [{ change: "added", path: "stale" }], more: false },
+            });
+        });
+      return {
+        ok: true as const,
+        value: {
+          base: "settings",
+          files: [{ change: "modified" as const, path: "src/app.ts" }],
+          more: false,
+        },
+      };
+    });
+  const pages = vi.spyOn(git, "commits");
+  await chooseRange(user, panel, "Against base branch");
+  await waitFor(() => expect(reads).toHaveBeenCalled());
+  const base = () => within(panel).getByRole("combobox", { name: "Base" });
+  await user.click(base());
+  await user.type(await screen.findByPlaceholderText("Search branches…"), "setti");
+  await screen.findByRole("option", { name: /settings Local/ });
+  await user.keyboard("{ArrowDown}{Enter}");
+  const total = await within(panel).findByLabelText("Comparison totals");
+  expect(total.textContent).toContain("1 file");
+  expect(total.textContent).toContain("+");
+  expect(git.calls).toContainEqual({
+    action: "branches",
+    session: "s1",
+    params: { forComparison: true },
+  });
+  expect(git.calls).toContainEqual({
+    action: "diff",
+    session: "s1",
+    params: { side: "base", comparison: choice, path: "src/app.ts" },
+  });
+  await act(async () => release());
+  expect(within(panel).queryByText("stale")).toBeNull();
+  await chooseRange(user, panel, "Commits");
+  await waitFor(() => expect(pages).toHaveBeenCalledWith("s1", 0, choice));
+  await user.click(base());
+  await screen.findByRole("option", { name: "Automatic" });
+  await user.keyboard("{Escape}");
+  expect(base().textContent).toContain("settings");
+});
+
+test("commit details include the whole message, time, author and both paths even without lines", async () => {
+  const { user, git } = start();
+  const panel = await showChanges();
+  const authoredAt = 1700000000000;
+  vi.spyOn(git, "baseFiles").mockResolvedValue({
+    ok: true,
+    value: {
+      base: "a".repeat(40),
+      more: false,
+      details: { message: "Move notes\n\nKeep their contents", author: "Ada", authoredAt },
+      files: [{ path: "after.md", change: "renamed", oldPath: "before.md" }],
+    },
+  });
+  await chooseRange(user, panel, "Commits");
+  await user.click(await within(panel).findByText("Add a welcome note"));
+  await within(panel).findByText(/Keep their contents/);
+  expect(within(panel).getByText(/Ada ·/).textContent).toContain(
+    new Date(authoredAt).toLocaleString("en-GB"),
+  );
+  await within(panel).findByRole("region", { name: "after.md, Renamed from before.md" });
+  await waitFor(() =>
+    expect(git.calls.some((c) => c.action === "diff" && c.params.oldPath === "before.md")).toBe(
+      true,
+    ),
+  );
+});
+
+test("a server with only the earlier commit feature gets no review options", async () => {
+  const { user, source, git } = start();
+  vi.spyOn(source, "getConnection").mockReturnValue({
+    source: "server",
+    state: connectedState(1, "1", ["git-commits"]),
+    live: true,
+    tooOld: false,
+    machine: "Computer",
+  });
+  const panel = await showChanges();
+  await chooseRange(user, panel, "Commits");
+  await user.click(await within(panel).findByText("Add a welcome note"));
+  await within(panel).findByText("Welcome!");
+  expect(within(panel).queryByRole("combobox", { name: "Base" })).toBeNull();
+  expect(git.calls).toContainEqual({ action: "commits", session: "s1", params: { offset: 0 } });
+  expect(git.calls).toContainEqual({
+    action: "baseFiles",
+    session: "s1",
+    params: { commit: "a".repeat(40) },
+  });
+});
+
+test("answer links open the exact commit, replace it, and return to the branch list", async () => {
+  const { user, source, git } = start();
+  const base = "https://www.github.com/Sample/WhaleShark/commit/";
+  const id = "b".repeat(40);
+  const missing = base + "1".repeat(40) + "?show=1#diff";
+  const external = vi.spyOn(window, "open").mockReturnValue(null);
+  await openSession("s1");
+  await act(async () =>
+    source.write(
+      "s1",
+      agentItem(6, "[First](" + base + "AAAAAAA/) [Second](" + base + id + ") " + missing),
+    ),
+  );
+  const read = vi.spyOn(git, "commits");
+  await user.click(await screen.findByRole("link", { name: "First" }));
+  await screen.findByText("Welcome!");
+  expect(read).toHaveBeenCalledWith("s1", 0, undefined, "aaaaaaa");
+  expect(screen.getByText("aaaaaaaa")).toBeTruthy();
+  read.mockResolvedValueOnce({
+    ok: true,
+    value: { base: null, commits: [{ id, subject: "Second patch", at: 1 }], more: false },
+  });
+  const next = screen.getByRole("link", { name: "Second" });
+  act(() => next.focus());
+  await user.keyboard("{Enter}");
+  await screen.findByText("Second patch");
+  await waitFor(() =>
+    expect(git.calls).toContainEqual({
+      action: "diff",
+      session: "s1",
+      params: { side: "commit", commit: id, path: "welcome.md" },
+    }),
+  );
+  await user.click(screen.getByRole("button", { name: /Commits.*Second patch/ }));
+  await screen.findByText("Add a welcome note");
+  await user.click(screen.getByTitle(missing));
+  await waitFor(() =>
+    expect(external).toHaveBeenCalledWith(missing, "_blank", "noopener,noreferrer"),
+  );
+  expect(screen.getByRole("alert").textContent).toContain("unavailable here");
+  expect(screen.getByRole("link", { name: "Open on GitHub" }).getAttribute("href")).toBe(missing);
+  external.mockRestore();
+});
+test("choosing another link ignores a late lookup and preserves the other repository's URL", async () => {
+  const { source, git, user } = start();
+  const other = "https://github.com/another/whaleshark/pull/15#here";
+  const external = vi.spyOn(window, "open").mockReturnValue(null);
+  await openSession("s1");
+  await act(async () =>
+    source.write(
+      "s1",
+      agentItem(
+        6,
+        "[Local](https://github.com/sample/whaleshark/commit/aaaaaaa) [Other](" + other + ")",
+      ),
+    ),
+  );
+  git.setHold(["commits"]);
+  await user.click(await screen.findByRole("link", { name: "Local" }));
+  await screen.findByText("Looking up commit…");
+  await user.click(screen.getByRole("link", { name: "Other" }));
+  await waitFor(() =>
+    expect(external).toHaveBeenCalledWith(other, "_blank", "noopener,noreferrer"),
+  );
+  await act(async () => git.pending()[0]!.release());
+  expect(screen.queryByText("Looking up commit…")).toBeNull();
+  expect(screen.queryByText("aaaaaaaa")).toBeNull();
+  expect(external).toHaveBeenCalledTimes(1);
+  external.mockRestore();
+});
+test.each(["pull/15", "commit/aaaaaaa"])(
+  "a protected external open of another repository's %s leaves no alert",
+  async (path) => {
+    const { source, user } = start();
+    const href = "https://github.com/other/project/" + path + "?test=1#files";
+    const external = vi.spyOn(window, "open").mockReturnValue(null);
+    await openSession("s1");
+    await act(async () => source.write("s1", agentItem(6, "[Other](" + href + ")")));
+    await user.click(await screen.findByRole("link", { name: "Other" }));
+    await waitFor(() =>
+      expect(external).toHaveBeenCalledWith(href, "_blank", "noopener,noreferrer"),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    external.mockRestore();
+  },
+);
+test("an older server leaves commit links to the browser", async () => {
+  const { source, git } = start();
+  const read = vi.spyOn(git, "commits");
+  const connection = {
+    source: "server" as const,
+    state: connectedState(1, "1", ["git-commits"]),
+    machine: "local",
+    live: true,
+    tooOld: false,
+  };
+  source.getConnection = () => connection;
+  await openSession("s1");
+  await act(async () =>
+    source.write("s1", agentItem(6, "[Old](https://github.com/sample/whaleshark/commit/aaaaaaa)")),
+  );
+  const anchor = await screen.findByRole("link", { name: "Old" });
+  expect(fireEvent.click(anchor)).toBe(true);
+  expect(anchor.getAttribute("rel")).toBe("noopener noreferrer");
+  expect(read).not.toHaveBeenCalled();
 });

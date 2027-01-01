@@ -13,7 +13,9 @@ const val GIT_INIT = "git-init"
 const val GIT_COMMIT_CHECKOUT = "git-commit-checkout"
 const val GIT_COMMIT_INDEX = "git-commit-index"
 const val GIT_PUSH_CHECKOUT = "git-push-checkout"
+const val GIT_PUSH_HOOKS = "git-push-hooks"
 const val GIT_PUSH_EXPECTED = "git-push-expected"
+const val GIT_BRANCH_REVIEW = "git-branch-review"
 const val GIT_COMMITS = "git-commits"
 const val PULL_PUBLISH_EXPECTED = "pull-publish-expected"
 const val GIT_AUTO_STAGE = "git-auto-stage"
@@ -21,7 +23,32 @@ const val PUT_ON_GITHUB = "put-on-github"
 
 data class BranchCommit(val id: String, val subject: String, val at: Long)
 
-data class BranchCommits(val base: String?, val commits: List<BranchCommit>, val more: Boolean)
+data class GitComparison(val name: String? = null, val remote: String? = null) {
+    init {
+        require(name == null || validBranchName(name))
+        require(remote == null || name != null && validBranchName(remote))
+    }
+
+    val label
+        get() = remote?.let { "$it/$name" } ?: name ?: "Automatic"
+}
+
+internal fun JsonObjectBuilder.putComparison(value: GitComparison?) {
+    if (value == null) return
+    if (value.name == null) put("comparison", "auto")
+    else
+        putJsonObject("comparison") {
+            put("name", value.name)
+            put("remote", value.remote)
+        }
+}
+
+data class BranchCommits(
+    val base: String?,
+    val commits: List<BranchCommit>,
+    val more: Boolean,
+    val scope: String? = null,
+)
 
 enum class GitEntryKind {
     CHANGED,
@@ -104,9 +131,16 @@ data class WrittenMessage(val message: String, val generated: Boolean, val body:
         get() = if (body == null) message else "$message\n\n$body"
 }
 
-data class BranchFile(val path: String, val change: String)
+data class BranchFile(val path: String, val change: String, val oldPath: String? = null)
 
-data class GitBranchChanges(val base: String?, val files: List<BranchFile>, val more: Boolean) {
+data class CommitDetails(val message: String, val author: String, val authoredAt: Long)
+
+data class GitBranchChanges(
+    val base: String?,
+    val files: List<BranchFile>,
+    val more: Boolean,
+    val details: CommitDetails? = null,
+) {
     val paths
         get() = files.map { it.path }
 }
@@ -118,20 +152,36 @@ internal fun readBranchCommits(f: Fields) =
             BranchCommit(it.match("id", commitId), it.string("subject"), it.count("at"))
         },
         f.boolean("more"),
+        f.optional("scope") { _, _ -> f.word("scope", "branch", "history") },
     )
 
 internal fun readBranchChanges(f: Fields) =
     GitBranchChanges(
         f.orNull("base") { _, _ -> f.bounded("base", Limits.MAX_PATH_LENGTH) },
         f.list("files", max = 500) {
-            BranchFile(it.gitPath("path"), it.word("change", "added", "modified", "deleted"))
+            val change = it.word("change", "added", "modified", "deleted", "renamed")
+            it.presentIf("oldPath", change == "renamed")
+            BranchFile(
+                it.gitPath("path"),
+                change,
+                it.optional("oldPath") { _, _ -> it.gitPath("oldPath") },
+            )
         },
         f.boolean("more"),
+        f.optional("details") { _, _ ->
+            val details = f.fields("details")
+            CommitDetails(
+                details.string("message"),
+                details.string("author"),
+                details.count("authoredAt"),
+            )
+        },
     )
 
 enum class GitSide(val wire: String) {
     STAGED("staged"),
     UNSTAGED("unstaged"),
+    BASE("base"),
     COMMIT("commit"),
 }
 
@@ -154,7 +204,7 @@ private fun Fields.gitPath(key: String) =
 
 internal fun Fields.realPath(key: String) =
     text(key, Limits.MAX_PATH_LENGTH).also {
-        if (!it.startsWith('/')) invalid(at(key), "expected an absolute path")
+        if (!isLocalPath(it)) invalid(at(key), "expected an absolute path")
     }
 
 private fun readEntry(f: Fields): GitEntry {
@@ -278,12 +328,15 @@ fun gitDiff(
     side: GitSide,
     oldPath: String? = null,
     commit: String? = null,
+    comparison: GitComparison? = null,
 ) =
     SessionCall(
         SessionMethods.gitDiff,
         buildJsonObject {
             require(validFilePath(path) && oldPath?.let(::validFilePath) != false)
-            require(oldPath == null || side == GitSide.STAGED)
+            require(oldPath == null || side != GitSide.UNSTAGED)
+            require(comparison == null || side == GitSide.BASE)
+            putComparison(comparison)
             fileTarget(target)
             put("path", path)
             if (oldPath != null) put("oldPath", oldPath)
@@ -303,8 +356,14 @@ data class GitBranch(val name: String, val remote: String?, val inUse: Boolean) 
         get() = remote?.let { "$it/$name" } ?: name
 }
 
-fun gitBranches(target: FileTarget) =
-    SessionCall(GitWrites.branches, buildJsonObject { fileTarget(target) })
+fun gitBranches(target: FileTarget, forComparison: Boolean = false) =
+    SessionCall(
+        GitWrites.branches,
+        buildJsonObject {
+            fileTarget(target)
+            if (forComparison) put("forComparison", true)
+        },
+    )
 
 fun gitSwitchBranch(target: FileTarget, name: String, remote: String?) =
     SessionCall(
@@ -507,20 +566,29 @@ fun gitWriteMessage(session: String, paths: List<String>? = null, staged: Boolea
         },
     )
 
-fun gitCommits(session: String, offset: Int) =
+fun gitCommits(session: String, offset: Int, comparison: GitComparison? = null) =
     SessionCall(
         SessionMethods.gitCommits,
         buildJsonObject {
             fileTarget(FileTarget.Session(session))
             put("offset", offset)
+            putComparison(comparison)
         },
     )
 
-fun gitBranchChanges(session: String, commit: String? = null) =
+fun gitBranchChanges(
+    session: String,
+    commit: String? = null,
+    comparison: GitComparison? = null,
+    details: Boolean = false,
+) =
     SessionCall(
         SessionMethods.gitBaseFiles,
         buildJsonObject {
+            require(if (commit == null) !details else comparison == null)
             fileTarget(FileTarget.Session(session))
+            putComparison(comparison)
+            if (details) put("details", true)
             if (commit != null) put("commit", commit)
         },
     )

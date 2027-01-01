@@ -65,7 +65,440 @@ private class AgentReplies(private val fake: FakeMachine, var list: JsonObject) 
     }
 }
 
+internal object SharingExample {
+    const val OFFICE = "00000000-0000-4000-8000-000000000001"
+    const val STUDIO = "00000000-0000-4000-8000-000000000002"
+    const val CHOOSE = "computerLinks.choose"
+
+    fun computer(name: String, server: String) = buildJsonObject {
+        put("id", "server")
+        put("seq", 2)
+        put("kind", "machine")
+        putJsonObject("data") {
+            put("name", name)
+            put("hostName", name)
+            put("icon", "")
+            put("serverId", server)
+        }
+    }
+
+    val office =
+        listOf(FakeMachine.project("p", sharedKey = "folder:demo"), computer("office", OFFICE))
+    val studio =
+        listOf(
+            FakeMachine.project("copy", "Renamed", sharedKey = "folder:demo"),
+            computer("studio", STUDIO),
+        )
+    val chosen = buildJsonObject {
+        put("state", "chosen")
+        put("computer", STUDIO)
+    }
+    val links = buildJsonObject {
+        put("hub", OFFICE)
+        put("uses", true)
+        put("takes", false)
+        put("shares", true)
+        put("turn", "normal")
+        putJsonObject("atOnce") { put("bySize", 2) }
+        putJsonArray("to") {}
+        putJsonArray("from") {}
+        putJsonArray("out") {}
+    }
+}
+
 class NewSessionTest {
+    @Test
+    fun preparingFollowsTheDraftAndSendDoesNotWaitForAcknowledgement() = runTest {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    FakeMachine.settings("prepareWorktrees" to JsonPrimitive(true)),
+                ),
+            )
+        fake.features += WORKTREE_PREPARATION
+        fake.bases["p"] = PlaceSheetTest.bases(true)
+        fake.answers("worktrees.prepare") { buildJsonObject { put("accepted", true) } }
+        fake.answers("worktrees.release") { buildJsonObject {} }
+        fake.connect()
+        val machine = owner(fake)
+        val form = machine.newSession
+        fun update(text: String) {
+            form.edit(text)
+            form.prepare(false)
+            testScheduler.runCurrent()
+        }
+        fun requests() = fake.params("worktrees.prepare")
+        update("  ")
+        form.edit("draft")
+        form.prepare(true)
+        testScheduler.runCurrent()
+        assertTrue(requests().isEmpty())
+        update("first")
+        update("first words")
+        val first = requests().single()
+        assertEquals(setOf("project", "base", "preparation"), first.keys)
+        form.worktree.choose(Base.Local("faster-search"))
+        update("keep writing")
+        assertEquals(first["preparation"], fake.params("worktrees.release").single()["preparation"])
+        assertEquals(2, requests().size)
+        assertNotEquals(first["preparation"], requests().last()["preparation"])
+        form.close()
+        testScheduler.runCurrent()
+        assertEquals(2, fake.params("worktrees.release").size)
+        form.open(null)
+        testScheduler.runCurrent()
+        form.worktree.choose(true)
+        val gate = fake.hold("worktrees.prepare")
+        update("instant")
+        assertTrue(machine.tap())
+        testScheduler.runCurrent()
+        val sent = fake.params("sessions.start").single().getValue("worktree").jsonObject
+        assertEquals(requests().last().getValue("preparation"), sent.getValue("preparation"))
+        gate.complete(Unit)
+    }
+
+    @Test
+    fun preparationNeedsBothTheSettingAndTheFeature() = runTest {
+        for (older in listOf(true, false)) {
+            val fake =
+                FakeMachine(
+                    backgroundScope,
+                    listOf(
+                        FakeMachine.project(),
+                        if (older) FakeMachine.settings("prepareWorktrees" to JsonPrimitive(true))
+                        else FakeMachine.settings(),
+                    ),
+                )
+            if (!older) fake.features += WORKTREE_PREPARATION
+            fake.bases["p"] = PlaceSheetTest.bases(true)
+            fake.connect()
+            val machine = owner(fake)
+            machine.newSession.prepare(false)
+            testScheduler.runCurrent()
+            assertTrue(fake.params("worktrees.prepare").isEmpty())
+            assertTrue(machine.tap())
+            testScheduler.runCurrent()
+            assertFalse(
+                "preparation" in
+                    fake.params("sessions.start").single().getValue("worktree").jsonObject
+            )
+        }
+    }
+
+    private inner class PairOfComputers(val scope: TestScope) {
+        val office = FakeMachine(scope.backgroundScope, SharingExample.office)
+        val studio = FakeMachine(scope.backgroundScope, SharingExample.studio)
+        lateinit var here: MachineSessions
+        lateinit var there: MachineSessions
+        val form
+            get() = here.newSession
+
+        suspend fun connect() {
+            val drafts = Drafts()
+            for (fake in listOf(office, studio)) {
+                fake.features = listOf(ComputerLinks.FEATURE, SHARED_PROJECTS)
+                fake.answers(SharingExample.CHOOSE) { SharingExample.chosen }
+                fake.connect()
+            }
+            here = scope.owner(office, drafts = drafts)
+            there = scope.owner(studio, "studio", drafts)
+            there.newSession.edit("leave this alone")
+        }
+
+        fun pool(chooser: String = SharingExample.OFFICE): AutomaticStart? {
+            val machines = listOf(here, there)
+            val folder =
+                joinProjects(machines.map { it.machineId to it.link.directory.snapshot.value })
+                    .forNewSessions()
+                    .first { it.on("office")?.id == "p" }
+            val state = ComputerLinks.subscribe().method.result(SharingExample.links)
+            return AutomaticStart.forFolder(here, folder, machines) { mapOf(chooser to state) }
+        }
+
+        fun start(pool: AutomaticStart = checkNotNull(pool()), retry: Boolean = false) =
+            form.start(checkNotNull(here.connection), here.choices(), pool, retry)
+
+        fun noStart() {
+            assertTrue(office.params("sessions.start").isEmpty())
+            assertTrue(studio.params("sessions.start").isEmpty())
+            assertNull(form.pending)
+            assertEquals("first", form.draft.text)
+            assertEquals("leave this alone", there.newSession.draft.text)
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun waitingKeepsTheSameTicketAndUsesTheChoosersOwnCopy() = runTest {
+        val pair = PairOfComputers(this)
+        pair.connect()
+        var busy = true
+        pair.studio.answers(SharingExample.CHOOSE) {
+            if (busy)
+                buildJsonObject {
+                    put("state", "waiting")
+                    put("place", 7)
+                }
+            else SharingExample.chosen
+        }
+        val pool = checkNotNull(pair.pool(SharingExample.STUDIO))
+        assertTrue(pair.start(pool))
+        assertNotNull(pair.form.choosing)
+        testScheduler.runCurrent()
+        assertTrue(pair.form.choosing!!.contains("7"))
+        assertFalse(pair.start(pool))
+        busy = false
+        testScheduler.advanceTimeBy(1000)
+        testScheduler.runCurrent()
+        val calls = pair.studio.params(SharingExample.CHOOSE)
+        assertEquals(2, calls.size)
+        assertEquals(calls.first(), calls.last())
+        val call = calls.first()
+        assertEquals(JsonPrimitive("copy"), call["project"])
+        assertEquals(JsonPrimitive("fake"), call["agent"])
+        assertEquals(JsonPrimitive(SharingExample.OFFICE), call["hub"])
+        assertEquals(
+            JsonArray(
+                listOf(JsonPrimitive(SharingExample.OFFICE), JsonPrimitive(SharingExample.STUDIO))
+            ),
+            call["among"],
+        )
+        java.util.UUID.fromString(call.getValue("ticket").jsonPrimitive.content)
+        assertTrue(pair.office.params("sessions.start").isEmpty())
+        assertEquals(
+            JsonPrimitive("copy"),
+            pair.studio.params("sessions.start").single()["project"],
+        )
+        assertEquals(JsonPrimitive("first"), pair.studio.params("sessions.send").single()["text"])
+        assertSame(pair.there, pair.form.startingOn)
+        assertNotNull(pair.form.destination)
+        assertTrue(pair.form.draft.empty)
+        assertEquals("leave this alone", pair.there.newSession.draft.text)
+    }
+
+    @Test
+    fun aRefusalAnUnknownComputerAndAnArchivedCopyNeverFallBack() = runTest {
+        val pair = PairOfComputers(this)
+        pair.connect()
+        val fake = pair.office
+        fake.answers(SharingExample.CHOOSE) {
+            buildJsonObject {
+                put("state", "none")
+                put("message", "This agent is busy.")
+            }
+        }
+        assertTrue(pair.start())
+        testScheduler.runCurrent()
+        assertEquals("This agent is busy.", pair.form.failure)
+        pair.noStart()
+        fake.failNext(SharingExample.CHOOSE, "invalid", "Try later.")
+        assertTrue(pair.start())
+        testScheduler.runCurrent()
+        assertEquals("Try later.", pair.form.failure)
+        pair.noStart()
+        fake.answers(SharingExample.CHOOSE) {
+            SharingExample.chosen.changed {
+                put("computer", "00000000-0000-4000-8000-000000000003")
+            }
+        }
+        assertTrue(pair.start())
+        testScheduler.runCurrent()
+        assertEquals(STALE_COMPUTER, pair.form.failure)
+        pair.noStart()
+        fake.answers(SharingExample.CHOOSE) { SharingExample.chosen }
+        val gate = fake.hold(SharingExample.CHOOSE)
+        assertTrue(pair.start())
+        testScheduler.runCurrent()
+        pair.studio.change(FakeMachine.project("copy", sharedKey = "folder:demo", archived = true))
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        pair.noStart()
+        assertNull(pair.pool(SharingExample.STUDIO))
+        pair.studio.change(FakeMachine.project("copy"))
+        testScheduler.runCurrent()
+        assertNull(pair.pool(SharingExample.STUDIO))
+        assertEquals(4, fake.params(SharingExample.CHOOSE).map { it["ticket"] }.distinct().size)
+    }
+
+    @Test
+    fun stopLeavingAndDisconnectIgnoreLateReplies() = runTest {
+        for (action in listOf("stop", "leave", "disconnect", "change")) {
+            val pair = PairOfComputers(this)
+            pair.connect()
+            val gate = pair.office.hold(SharingExample.CHOOSE)
+            assertTrue(pair.start())
+            testScheduler.runCurrent()
+            when (action) {
+                "stop" -> pair.form.stopWaiting()
+                "leave" -> pair.form.close()
+                "disconnect" -> pair.studio.drop()
+                "change" -> pair.form.nameComputer(true)
+            }
+            testScheduler.runCurrent()
+            gate.complete(Unit)
+            testScheduler.runCurrent()
+            pair.noStart()
+            if (action == "disconnect") assertEquals(STALE_COMPUTER, pair.form.failure)
+        }
+    }
+
+    @Test
+    fun automaticKeepsModelSpeedModeAndBranchAndRetriesOnTheSameComputer() = runTest {
+        val pair = PairOfComputers(this)
+        pair.office.agents = catalogue(capable("fake", "models"))
+        pair.office.models["fake"] = listing(model("b", "high").changed { put("fast", true) })
+        pair.office.bases["p"] = PlaceSheetTest.bases(true)
+        pair.connect()
+        val form = pair.form
+        val sent = pair.here.choices()
+        form.chooseModel(
+            pair.here.connection!!,
+            "fake",
+            sent.choice,
+            ModelChoice("b", "high", fast = true),
+        )
+        form.chooseMode(sent.agent!!, PermissionMode.ASK)
+        pair.studio.failNext("sessions.start", "fetch_failed", "Could not fetch")
+        assertTrue(pair.start())
+        testScheduler.runCurrent()
+        assertTrue(form.fetchFailed)
+        form.worktree.skipFetch()
+        assertTrue(pair.start(retry = true))
+        testScheduler.runCurrent()
+        assertEquals(1, pair.office.params(SharingExample.CHOOSE).size)
+        val starts = pair.studio.params("sessions.start")
+        assertEquals(2, starts.size)
+        for ((index, start) in starts.withIndex()) {
+            assertEquals(JsonPrimitive("b"), start["model"])
+            assertEquals(JsonPrimitive("high"), start["thinkingLevel"])
+            assertEquals(JsonPrimitive(true), start["fast"])
+            assertEquals(JsonPrimitive("ask"), start["mode"])
+            assertEquals(
+                PlaceSheetTest.remote("main", fetch = index == 0),
+                start.getValue("worktree").jsonObject["base"],
+            )
+        }
+        assertEquals(1, pair.studio.params("sessions.send").size)
+    }
+
+    @Test
+    fun changingTheMessageAfterAFetchFailureAsksAgain() = runTest {
+        val pair = PairOfComputers(this)
+        pair.office.bases["p"] = PlaceSheetTest.bases(true)
+        pair.connect()
+        pair.studio.failNext("sessions.start", "fetch_failed", "Could not fetch")
+        assertTrue(pair.start())
+        testScheduler.runCurrent()
+        pair.form.edit("different work")
+        pair.form.worktree.skipFetch()
+        pair.office.answers(SharingExample.CHOOSE) {
+            SharingExample.chosen.changed { put("computer", SharingExample.OFFICE) }
+        }
+        assertTrue(pair.start(retry = true))
+        testScheduler.runCurrent()
+        assertEquals(2, pair.office.params(SharingExample.CHOOSE).size)
+        assertEquals(
+            JsonPrimitive("different work"),
+            pair.office.params("sessions.send").single()["text"],
+        )
+        assertTrue(pair.studio.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun theFirstMessageIsRecoveredOnTheDestinationAndALostStartIsNamed() = runTest {
+        val pair = PairOfComputers(this)
+        pair.connect()
+        pair.studio.failNext("sessions.send", "invalid", "Message refused")
+        assertTrue(pair.start())
+        testScheduler.runCurrent()
+        pair.there.selected.value = checkNotNull(pair.form.destination)
+        testScheduler.runCurrent()
+        assertEquals("first", pair.there.composer!!.draft.text)
+        assertEquals("Message refused", pair.there.composer!!.failure)
+        assertEquals("leave this alone", pair.there.newSession.draft.text)
+        val lost = PairOfComputers(this)
+        lost.connect()
+        val gate = lost.studio.hold("sessions.start")
+        assertTrue(lost.start())
+        testScheduler.runCurrent()
+        lost.studio.drop()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertTrue(lost.form.failure!!.contains("studio"))
+        assertNull(lost.form.destination)
+        assertEquals("first", lost.form.draft.text)
+        assertTrue(lost.studio.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun onlyPortableRequestsCanBeShared() = runTest {
+        val pair = PairOfComputers(this)
+        pair.connect()
+        val sent = pair.here.choices()
+        assertTrue(sent.canShare())
+        assertFalse(sent.copy(project = ProjectChoice(NO_FOLDER, "No folder", 0)).canShare())
+        assertFalse(sent.copy(choice = ModelChoice(ultracode = true)).canShare())
+        assertFalse(sent.copy(base = Base.Current).canShare())
+        assertFalse(sent.copy(base = Base.Local("local")).canShare())
+        val file = Attachment("a", AttachmentKind.FILE, "log", 123, null)
+        assertFalse(sent.copy(draft = Draft(attachments = listOf(file))).canShare())
+        for (pull in listOf(false, true)) {
+            assertTrue(pair.form.propose("p", "Work on it", StartedFrom(pull, 2)))
+            testScheduler.runCurrent()
+            assertFalse(pair.form.mayShare(pair.here.choices()))
+        }
+    }
+
+    @Test
+    fun folderChoicesFollowLiveChangesWithoutLosingTheDraftOrPreferredAgent() = runTest {
+        fun folder(one: Boolean? = null, two: Boolean? = null) =
+            FakeMachine.project().sessionData {
+                putJsonObject("startAgent") {
+                    put("agent", "one")
+                    put("model", JsonNull)
+                    put("thinkingLevel", JsonNull)
+                    put("fast", false)
+                }
+                putJsonObject("agentOverrides") {
+                    if (one != null) put("one", one)
+                    if (two != null) put("two", two)
+                }
+            }
+        val saved = buildJsonObject { putJsonObject("two") { put("off", true) } }
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    folder(),
+                    projectEntry("q", "Other"),
+                    FakeMachine.settings("agentPreferences" to saved),
+                ),
+                agents = catalogue(agentEntry("one"), agentEntry("two")),
+            )
+        fake.features = listOf(FOLDER_AGENTS)
+        fake.connect()
+        val machine = owner(fake)
+        machine.newSession.chooseProject("p")
+        assertEquals("one", machine.choices().agent?.id)
+        fake.change(folder(false, true))
+        testScheduler.runCurrent()
+        assertEquals("two", machine.choices().agent?.id)
+        machine.newSession.chooseProject("q")
+        assertEquals("one", machine.choices().agent?.id)
+        machine.newSession.chooseProject("p")
+        fake.change(folder(false))
+        testScheduler.runCurrent()
+        assertNull(machine.choices().agent)
+        assertFalse(machine.newSession.start(machine.connection!!, machine.choices()))
+        assertEquals("first", machine.choices().draft.text)
+        fake.change(folder())
+        testScheduler.runCurrent()
+        assertEquals("one", machine.choices().agent?.id)
+        assertEquals("first", machine.choices().draft.text)
+    }
+
     @Test
     fun customAgentStartsWithTheChosenModelLevelAndMode() = runTest {
         val id = "acp123"
@@ -104,6 +537,41 @@ class NewSessionTest {
         assertEquals(JsonPrimitive("b"), start["model"])
         assertEquals(JsonPrimitive("high"), start["thinkingLevel"])
         assertEquals(JsonPrimitive("ask"), start["mode"])
+    }
+
+    @Test
+    fun aNewModelKeepsOnlyTheDraftChoicesItOffers() = runTest {
+        val id = "acpink"
+        val agent =
+            capable(id, "models").changed {
+                putJsonObject("acp") { putJsonArray("auth") {} }
+            }
+        val fake = FakeMachine(backgroundScope, agents = catalogue(agent))
+        fake.features += listOf(CUSTOM_ACP, ACP_OFFERS)
+        fake.models[id] = fullList
+        fake.answers("agents.acpOffers") {
+            Json.parseToJsonElement(
+                    """{"auth":[],"known":true,"commands":[],"options":[{"id":"profile","name":"Profile","currentValue":"one","choices":[{"value":"one","name":"Reader"},{"value":"two","name":"Poet"}]}]}"""
+                )
+                .jsonObject
+        }
+        fake.connect()
+        val machine = owner(fake)
+        val form = machine.newSession
+        form.chooseModelOf(id, "a")
+        testScheduler.runCurrent()
+        val controls = checkNotNull(form.acpControls(machine.choices().agent, machine.connection))
+        controls.choose(mapOf("ink" to "green", "profile" to "two"))
+        form.chooseModelOf(id, "b")
+        testScheduler.runCurrent()
+        assertTrue(machine.tap())
+        testScheduler.runCurrent()
+        val start = fake.params("sessions.start").single()
+        assertEquals(JsonPrimitive("b"), start["model"])
+        assertEquals(
+            Json.parseToJsonElement("""[{"id":"profile","value":"two"}]"""),
+            start["acpOptions"],
+        )
     }
 
     @Test
@@ -174,6 +642,26 @@ class NewSessionTest {
 
     private fun MachineSessions.tap(choices: StartChoices = choices()) =
         newSession.start(checkNotNull(connection), choices)
+
+    @Test
+    fun openingInAFolderMovesAnEditableCloneDraftButRestoringDoesNot() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val machine = owner(fake)
+        val form = machine.newSession
+        machine.clones.write("clone", "Tables")
+        val incoming = checkNotNull(machine.clones.incoming)
+        incoming.receive(null)
+        form.close()
+        form.restore("p")
+        assertSame(incoming, machine.clones.incoming)
+        form.close()
+        form.open("p")
+        testScheduler.runCurrent()
+        assertNull(machine.clones.incoming)
+        assertEquals("p", machine.choices().project?.id)
+        assertEquals("first", form.draft.text)
+    }
 
     @Test
     fun aFirstMessageCanBeAPastedFile() = runTest {
@@ -334,6 +822,20 @@ class NewSessionTest {
         first.exchangeText(second, "home")
         assertEquals(text, first.input.draft.text)
         assertTrue(second.input.draft.empty)
+    }
+
+    @Test
+    fun aWaitingMessageStaysOnItsComputerWhenAnotherFolderOpens() = runTest {
+        val first = owner(FakeMachine(backgroundScope).also { it.connect() })
+        val other = owner(FakeMachine(backgroundScope).also { it.connect() }, "home").newSession
+        other.edit("another draft")
+        first.clones.write("clone", "Tables")
+        val incoming = checkNotNull(first.clones.incoming)
+        assertTrue(incoming.send(first.choices()))
+        other.exchangeText(first.newSession, "office")
+        assertEquals("first", first.newSession.draft.text)
+        assertEquals("another draft", other.draft.text)
+        assertSame(first.newSession.draft, incoming.waiting?.draft)
     }
 
     @Test
@@ -520,7 +1022,7 @@ class NewSessionTest {
         machine.tap(old.copy(mode = null))
         val stale = machine.choices()
         val maximum = "🦈".repeat(100000)
-        for (text in listOf("", "\t\n\ufeff\u00a0", "valid", maximum + "!")) {
+        for (text in listOf("", "\t\n\ufeff\u00a0", "use 🔒TOKEN", "valid", maximum + "!")) {
             form.edit(text)
             if (text != "valid") machine.tap()
             assertNull(form.pending)

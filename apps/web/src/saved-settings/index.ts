@@ -8,6 +8,11 @@ export { MetNotice } from "./MetNotice";
 export { chosenOn, changedOnAnotherDevice, markSeen, seenBeside } from "./seen";
 export {
   correctSavedSetting,
+  legacyKeys,
+  readBindings,
+  useBindings,
+  writeBindings,
+  type Bindings,
   readSavedSetting,
   renameComputer,
   resetSavedSettings,

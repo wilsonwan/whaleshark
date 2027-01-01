@@ -1,3 +1,4 @@
+import { fileMode } from "../private-files.ts";
 import { closeSync, openSync, readSync, statSync, writeFileSync, writeSync } from "node:fs";
 
 export const maxLogBytes = 2 * 1024 * 1024;
@@ -17,7 +18,7 @@ export function hostLogger(path: string): (line: string) => void {
   return (line) => {
     const bytes = Buffer.from(`${new Date().toISOString()} ${line}\n`);
     try {
-      const fd = openSync(path, "a", 0o600);
+      const fd = openSync(path, "a", fileMode(path));
       try {
         writeSync(fd, bytes);
       } finally {
@@ -42,6 +43,6 @@ function cut(path: string, size: number): number {
   }
   const start = tail.indexOf(0x0a) + 1;
   const kept = tail.subarray(start, read);
-  writeFileSync(path, kept, { mode: 0o600 });
+  writeFileSync(path, kept, { mode: fileMode(path) });
   return kept.length;
 }

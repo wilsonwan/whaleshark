@@ -1,3 +1,5 @@
+import { noFolderFeature, sessionFolderMoveFeature } from "@whaleshark/protocol";
+import { hasFeature } from "./ready";
 import { routeForge } from "../forge/source";
 import { moveReason } from "./worktree-actions";
 import type { ArchivePart } from "./merged-archive";
@@ -35,7 +37,9 @@ export function routed(
     return (
       shown?.connection === source.getConnection() &&
       JSON.stringify(shown.settings?.priceOverrides ?? []) ===
-        JSON.stringify(source.getState()?.settings?.priceOverrides ?? [])
+        JSON.stringify(source.getState()?.settings?.priceOverrides ?? []) &&
+      JSON.stringify(shown.settings?.modelAliases ?? []) ===
+        JSON.stringify(source.getState()?.settings?.modelAliases ?? [])
     );
   }
   function problem(machine: string) {
@@ -70,7 +74,20 @@ export function routed(
     };
   }
   return {
-    forge: (project) => routeForge(project, part),
+    forge: (project, session) => routeForge(project, part, session),
+    findChats: (machine, query) =>
+      call(machine, async (s, { translate }) => {
+        const result = await s.findChats(query);
+        return result.ok
+          ? ok({
+              chats: result.value.chats.map((chat) => ({
+                ...chat,
+                id: translate.key(chat.id),
+                session: translate.key(chat.session),
+              })),
+            })
+          : result;
+      }),
     ...directory,
     watch: (params) =>
       entity(params.session, (source, session) => source.watch({ ...params, session })),
@@ -83,6 +100,7 @@ export function routed(
       entity(params.session, (source, session) => source.links(method, { ...params, session })),
     keep: (id, kept) => entity(id, (s, key) => s.keep(key, kept)),
     pin: (id, ...args) => entity(id, (s, key) => s.pin(key, ...args)),
+    setAutoArchive: (id, never) => entity(id, (s, key) => s.setAutoArchive(key, never)),
     unpin: (id) => entity(id, (s, key) => s.unpin(key)),
     suggestName: (id, title) => entity(id, (s, key) => s.suggestName(key, title)),
     rename: (id, ...args) => entity(id, (s, key) => s.rename(key, ...args)),
@@ -93,6 +111,13 @@ export function routed(
     inspectMove: (id) => entity(id, (s, key) => s.inspectMove(key)),
     expectMove: (params) =>
       entity(params.project, (s, project) => s.expectMove({ ...params, project })),
+    decideMove: async (params) => {
+      const result = await entity(params.session, (s, session) =>
+        s.decideMove({ ...params, session }),
+      );
+      flush();
+      return result;
+    },
     startMove: async (params) => {
       const result = await entity(params.session, (s, session) =>
         s.startMove({ ...params, session }),
@@ -115,6 +140,10 @@ export function routed(
       target.session !== undefined
         ? entity(target.session, (s, session) => s.startGit({ session }))
         : entity(target.project, (s, project) => s.startGit({ project })),
+    prepareWorktree: (id, base, preparation) =>
+      entity(id, (s, key) => s.prepareWorktree(key, base, preparation)),
+    releaseWorktree: (id, preparation) =>
+      entity(id, (s, key) => s.releaseWorktree(key, preparation)),
     listBases: (id) => entity(id, (s, key) => s.listBases(key)),
     setWorktreeSettings: (id, change) => entity(id, (s, key) => s.setWorktreeSettings(key, change)),
     moveToWorktree: async (whole, branch) => {
@@ -138,6 +167,8 @@ export function routed(
         : outcome;
     },
     worktreeDetails: (id) => entity(id, (s, key) => s.worktreeDetails(key)),
+    cleanupSetup: (id) => entity(id, (s, key) => s.cleanupSetup(key)),
+    setupAfterCleanup: (id, cleanup) => entity(id, (s, key) => s.setupAfterCleanup(key, cleanup)),
     worktreeSetup: (id) => entity(id, (s, key) => s.worktreeSetup(key)),
     retryWorktreeSetup: (id, attempt) => entity(id, (s, key) => s.retryWorktreeSetup(key, attempt)),
     cancelWorktreeSetup: (id, attempt) =>
@@ -146,6 +177,10 @@ export function routed(
     checkWorktree: (id) => entity(id, (s, key) => s.checkWorktree(key)),
     removeWorktree: (id, fingerprint, remove) =>
       entity(id, (s, key) => s.removeWorktree(key, fingerprint, remove)),
+    listCopilotAgents: (target) =>
+      target.session !== undefined
+        ? entity(target.session, (s, session) => s.listCopilotAgents({ session }))
+        : entity(target.project!, (s, project) => s.listCopilotAgents({ project })),
     listSkills: (agent, target) => {
       if ((target.session !== undefined) === (target.project !== undefined))
         return Promise.resolve(failed(missingMachine));
@@ -160,12 +195,12 @@ export function routed(
         ? entity(target.session, (s, session) => s.readSkill(agent, { session }, name))
         : entity(target.project!, (s, project) => s.readSkill(agent, { project }, name));
     },
-    findFiles: (target, query) => {
+    findFiles: (target, ...args) => {
       if ((target.session !== undefined) === (target.project !== undefined))
         return Promise.resolve(failed(missingMachine));
       return target.session !== undefined
-        ? entity(target.session, (s, session) => s.findFiles({ session }, query))
-        : entity(target.project!, (s, project) => s.findFiles({ project }, query));
+        ? entity(target.session, (s, session) => s.findFiles({ session }, ...args))
+        : entity(target.project!, (s, project) => s.findFiles({ project }, ...args));
     },
     send: (id, ...args) => entity(id, (s, key) => s.send(key, ...args)),
     sessionPoints: (id) => entity(id, (s, key) => s.sessionPoints(key)),
@@ -204,12 +239,28 @@ export function routed(
     stopBackground: (id, ...args) => entity(id, (s, key) => s.stopBackground(key, ...args)),
     listPorts: (id) => entity(id, (s, key) => s.listPorts(key)),
     stopPort: (id, ...args) => entity(id, (s, key) => s.stopPort(key, ...args)),
-    openSideChat: (id, replace, check) =>
+    listSideChats: (id, archived) =>
+      entity(id, async (source, key, { translate }) => {
+        const result = await source.listSideChats(key, archived);
+        return result.ok ? ok(result.value.map((row) => translate.sideChat(row))) : result;
+      }),
+    watchSideChatList: (whole, listener) =>
+      subscribe(whole, ({ source, retired }, id) =>
+        source.watchSideChatList(id, () => {
+          if (!retired.aborted) listener();
+        }),
+      ),
+    openSideChat: (id, replace, check, choice) =>
       entity(id, async (s, key, { translate }) => {
         const target = replace && splitId(replace);
         if (replace && (!target || translate.key(target.id) !== replace))
           return failed(missingMachine);
-        const chat = await s.openSideChat(key, target ? target.id : undefined, check);
+        if (choice && "chat" in choice) {
+          const parsed = splitId(choice.chat);
+          if (!parsed || translate.key(parsed.id) !== choice.chat) return failed(missingMachine);
+          choice = { chat: parsed.id };
+        }
+        const chat = await s.openSideChat(key, target ? target.id : undefined, check, choice);
         return chat.ok ? ok(translate.sideChat(chat.value)) : chat;
       }),
     sideChatReceived: (id, question) => entity(id, (s, key) => s.sideChatReceived(key, question)),
@@ -248,6 +299,23 @@ export function routed(
       flush();
       return result;
     },
+    moveToFolder: (id, project, destination) =>
+      entity(id, async (s, session, { translate }) => {
+        const folder = splitId(project);
+        const target = destination === noFolderFeature ? noFolderFeature : splitId(destination)?.id;
+        if (
+          !folder ||
+          translate.key(folder.id) !== project ||
+          !target ||
+          (destination !== noFolderFeature && translate.key(target) !== destination)
+        )
+          return failed<string>(missingMachine);
+        if (!hasFeature(s.getConnection(), sessionFolderMoveFeature))
+          return failed<string>("This server cannot move sessions to folders.");
+        const reply = await s.moveToFolder(session, folder.id, target);
+        flush();
+        return reply.ok ? ok(translate.key(reply.value)) : reply;
+      }),
     continueWithoutFolder: (id, project) =>
       entity(id, async (s, session, { translate }) => {
         const folder = splitId(project);
@@ -260,6 +328,8 @@ export function routed(
     relocateProject: (id, path, confirm) =>
       entity(id, (s, key) => s.relocateProject(key, path, confirm)),
     holdsSomethingToTrust: (id) => entity(id, (s, key) => s.holdsSomethingToTrust(key)),
+    reviewRepositoryCommand: (id, command, allow) =>
+      entity(id, (s, key) => s.reviewRepositoryCommand(key, command, allow)),
     setProjectChoices: (id, change) => entity(id, (s, key) => s.setProjectChoices(key, change)),
     listProjectIcons: (id) => entity(id, (s, key) => s.listProjectIcons(key)),
     setProjectTrust: (id, trust) => entity(id, (s, key) => s.setProjectTrust(key, trust)),
@@ -274,6 +344,8 @@ export function routed(
         ? part(parsed.machine)?.source.timelinePosition(parsed.id, boundary)
         : undefined;
     },
+    findTimeline: (whole, query, before) =>
+      entity(whole, (source, id) => source.findTimeline(id, query, before)),
     async fetchTimeline(whole, before) {
       const parsed = splitId(whole);
       const target = parsed && part(parsed.machine);
@@ -319,6 +391,16 @@ export function routed(
         }),
       );
     },
+    startComparison: (request) =>
+      entity(request.project, async (s, project, target) => {
+        const outcome = await s.startComparison({ ...request, project });
+        if (!outcome.ok) return outcome;
+        return ok({
+          results: outcome.value.results.map((r) =>
+            r.state === "not-started" ? r : { ...r, session: target.translate.key(r.session) },
+          ),
+        });
+      }),
     async startSession(request) {
       const parsed = splitId(request.project);
       const target = parsed && part(parsed.machine);
@@ -331,6 +413,14 @@ export function routed(
         ? result
         : { ...result, session: target.translate.key(result.session) };
     },
+    listFolderApprovals: (machine) =>
+      call(machine, async (s, { translate }) => {
+        const reply = await s.listFolderApprovals();
+        return reply.ok
+          ? ok(reply.value.map((row) => ({ ...row, project: translate.key(row.project) })))
+          : reply;
+      }),
+    revokeFolderApprovals: (machine, ids) => call(machine, (s) => s.revokeFolderApprovals(ids)),
     cleanupPlan: (machine, signal) =>
       call(machine, async (s, { translate }) => {
         const reply = await s.cleanupPlan(signal);
@@ -353,6 +443,24 @@ export function routed(
               ]),
             ),
         });
+      }),
+    cleanCaches: (machine, selection) =>
+      call(machine, async (s, { translate }) => {
+        const sessions: string[] = [];
+        for (const item of selection.sessions) {
+          const key = splitId(item);
+          if (key?.machine !== machine) return failed(missingMachine);
+          sessions.push(key.id);
+        }
+        const reply = await s.cleanCaches({ plan: selection.plan, sessions });
+        return reply.ok
+          ? ok({
+              results: reply.value.results.map((item) => ({
+                ...item,
+                session: translate.key(item.session),
+              })),
+            })
+          : reply;
       }),
     cleanUp: (machine, selection) =>
       call(machine, async (s, { translate }) => {
@@ -378,6 +486,23 @@ export function routed(
             })
           : reply;
       }),
+    computerProcesses: (machine) =>
+      call(machine, async (source, { translate }) => {
+        const reply = await source.computerProcesses();
+        return reply.ok
+          ? ok({
+              ...reply.value,
+              processes: reply.value.processes.map((row) =>
+                row.session ? { ...row, session: translate.key(row.session) } : row,
+              ),
+            })
+          : reply;
+      }),
+    stopProcess: (machine, params) => {
+      const key = splitId(params.session);
+      if (!key || key.machine !== machine) return Promise.resolve(failed(missingMachine));
+      return call(machine, (source) => source.stopProcess({ ...params, session: key.id }));
+    },
     computerUse: (machine) =>
       call(machine, async (source, { translate }) => {
         const reply = await source.computerUse();
@@ -420,6 +545,11 @@ export function routed(
         return currentPrices(shown, source) ? reply : stale();
       }),
     usageSources: (machine) => call(machine, (s) => s.usageSources()),
+    limitSource: (machine) => call(machine, (s) => s.limitSource()),
+    setLimitSource: (machine, params) => call(machine, (s) => s.setLimitSource(params)),
+    enableLimitSource: (machine, enabled) => call(machine, (s) => s.enableLimitSource(enabled)),
+    disconnectLimitSource: (machine) => call(machine, (s) => s.disconnectLimitSource()),
+    customLimits: (machine, params) => call(machine, (s) => s.customLimits(params)),
     usageLimits: (machine, params) => call(machine, (s) => s.usageLimits(params)),
     spendReset: (machine, params) => {
       const target = part(machine);
@@ -428,8 +558,20 @@ export function routed(
         return Promise.resolve(staleReset);
       return call(machine, (source) => source.spendReset(params));
     },
+    acpOffers: (machine, params) => {
+      const { target } = params;
+      if (target?.session)
+        return entity(target.session, (s, session) =>
+          s.acpOffers({ ...params, target: { session } }),
+        );
+      if (target?.project)
+        return entity(target.project, (s, project) =>
+          s.acpOffers({ ...params, target: { project } }),
+        );
+      return call(machine, (s) => s.acpOffers(params));
+    },
     changeAcp: (machine, change) => call(machine, (s) => s.changeAcp(change)),
-    listAgents: (machine, fresh) => call(machine, (s) => s.listAgents(fresh)),
+    listAgents: (machine, ...args) => call(machine, (s) => s.listAgents(...args)),
     listModels: (machine, ...args) => call(machine, (s) => s.listModels(...args)),
     upload: (machine, ...args) => call(machine, (s) => s.upload(...args)),
     uploadRecording: (machine, ...args) => call(machine, (s) => s.uploadRecording(...args)),
@@ -466,9 +608,11 @@ export function routed(
     checkTitleApi: (machine, params) => call(machine, (source) => source.checkTitleApi(params)),
     setTitleKey: (machine, params) => call(machine, (source) => source.setTitleKey(params)),
     removeTitleKey: (machine) => call(machine, (source) => source.removeTitleKey()),
+    previewArchive: (machine, proposal) =>
+      call(machine, (source) => source.previewArchive(proposal)),
     updateSettings: (machine, change) =>
       call(machine, async (source) => {
-        if ("priceOverrides" in change) {
+        if ("priceOverrides" in change || "modelAliases" in change) {
           const shown = directory.getState()?.machines.find((row) => row.id === machine);
           if (!shown?.settings || !source.getState()?.settings || !currentPrices(shown, source))
             return failed(
@@ -479,8 +623,11 @@ export function routed(
         flush();
         return outcome;
       }),
+    checkWindowsShells: (machine) => call(machine, (source) => source.checkWindowsShells()),
     followSharedSettings: (machine, names) =>
       call(machine, (source) => source.followSharedSettings(names)),
+    getLaunch: (machine, agent) => call(machine, (source) => source.getLaunch(agent)),
+    setLaunch: (machine, params) => call(machine, (source) => source.setLaunch(params)),
     setAgentSecret: (machine, ...args) => call(machine, (source) => source.setAgentSecret(...args)),
     listCli: (machine) => call(machine, (s) => s.listCli()),
     continueCli: (machine, id, confirmed) =>
@@ -552,8 +699,13 @@ export function routed(
 export function bind(source: Explicit, machine: string): SessionSource {
   return {
     ...source,
+    listFolderApprovals: () => source.listFolderApprovals(machine),
+    revokeFolderApprovals: (ids) => source.revokeFolderApprovals(machine, ids),
     cleanupPlan: (signal) => source.cleanupPlan(machine, signal),
+    cleanCaches: (selection) => source.cleanCaches(machine, selection),
     cleanUp: (selection) => source.cleanUp(machine, selection),
+    computerProcesses: () => source.computerProcesses(machine),
+    stopProcess: (params) => source.stopProcess(machine, params),
     computerUse: () => source.computerUse(machine),
     diagnostics: (params) => source.diagnostics(machine, params),
     exportRecord: (hours) => source.exportRecord(machine, hours),
@@ -563,10 +715,17 @@ export function bind(source: Explicit, machine: string): SessionSource {
     testRecordReceiver: (params) => source.testRecordReceiver(machine, params),
     usageReport: (params) => source.usageReport(machine, params),
     usageSources: () => source.usageSources(machine),
+    limitSource: () => source.limitSource(machine),
+    setLimitSource: (params) => source.setLimitSource(machine, params),
+    enableLimitSource: (enabled) => source.enableLimitSource(machine, enabled),
+    disconnectLimitSource: () => source.disconnectLimitSource(machine),
+    customLimits: (params) => source.customLimits(machine, params),
     usageLimits: (params) => source.usageLimits(machine, params),
     spendReset: (params) => source.spendReset(machine, params),
+    acpOffers: (params) => source.acpOffers(machine, params),
     changeAcp: (change) => source.changeAcp(machine, change),
-    listAgents: (fresh) => source.listAgents(machine, fresh),
+    findChats: (query) => source.findChats(machine, query),
+    listAgents: (...args) => source.listAgents(machine, ...args),
     listModels: (...args) => source.listModels(machine, ...args),
     upload: (...args) => source.upload(machine, ...args),
     uploadRecording: (...args) => source.uploadRecording(machine, ...args),
@@ -586,11 +745,15 @@ export function bind(source: Explicit, machine: string): SessionSource {
     freeName: (input) => source.freeName(machine, input),
     bringProject: (what) => source.bringProject(machine, what),
     updateSettings: (change) => source.updateSettings(machine, change),
+    previewArchive: (proposal) => source.previewArchive(machine, proposal),
+    checkWindowsShells: () => source.checkWindowsShells(machine),
     followSharedSettings: (names) => source.followSharedSettings(machine, names),
     titleApiState: () => source.titleApiState(machine),
     checkTitleApi: (params) => source.checkTitleApi(machine, params),
     setTitleKey: (params) => source.setTitleKey(machine, params),
     removeTitleKey: () => source.removeTitleKey(machine),
+    getLaunch: (agent) => source.getLaunch(machine, agent),
+    setLaunch: (params) => source.setLaunch(machine, params),
     setAgentSecret: (...args) => source.setAgentSecret(machine, ...args),
     retryConnection: () => source.retryConnection(machine),
     forgeSignIn: () => source.forgeSignIn(machine),

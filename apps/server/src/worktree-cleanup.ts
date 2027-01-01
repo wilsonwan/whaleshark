@@ -26,6 +26,7 @@ import { fingerprintKeptMs, type SessionWorktrees } from "./session-worktrees.ts
 import { terminalVariable } from "./terminals/host-protocol.ts";
 import type { Terminals } from "./terminals/terminals.ts";
 import type { SessionClock } from "./timeline.ts";
+import { cleanCaches, cacheIdentity, type CacheResult } from "./worktree-caches.ts";
 import type { WorktreeSetups } from "./worktree-setups.ts";
 import {
   checkTimeLimitMs,
@@ -40,17 +41,33 @@ const day = 24 * hour;
 
 type Outcome = Result<"worktrees.cleanUp">["results"][number];
 type Choice = { record: Candidate; item: Proposal; fingerprint: string };
-type Kept = { at: number; choices: Map<string, Choice> };
+type CacheChoice = {
+  record: Candidate;
+  fingerprint: string;
+  identity: string;
+  paths: string[];
+  bytes: number;
+  merged: boolean;
+};
+type Kept = { at: number; choices: Map<string, Choice>; caches: Map<string, CacheChoice> };
 type Match = Awaited<ReturnType<CleanupChecks["merged"]>>;
-type Decision = { skip: Skip } | { choice: Choice } | { match: Match } | null;
+type Decision = { skip: Skip; cache?: CacheChoice } | { choice: Choice } | { match: Match } | null;
 
 interface Options {
+  cache?: {
+    dataDir: string;
+    sessions: Pick<Sessions, "cleaningCaches">;
+    setups: Pick<WorktreeSetups, "cleaned">;
+    check: CleanupChecks["caches"];
+    copies: (project: string) => readonly string[];
+  };
   clock: SessionClock;
   store: Pick<
     SessionStore,
     "worktreesIn" | "worktree" | "detachedWorktree" | "session" | "worktreeUsers"
   >;
   sessions: Pick<Sessions, "read" | "pullRequest" | "addNotice">;
+  archiveCommands?: { held(id: string): boolean };
   terminals: Pick<Terminals, "settleSession" | "list" | "opening" | "isSetup">;
   setups: Pick<WorktreeSetups, "running" | "attempts">;
   programsOf?: typeof programsOf;
@@ -301,6 +318,11 @@ export class WorktreeCleanup {
   }
 
   #held(record: Candidate): Skip | undefined {
+    if (this.#options.archiveCommands?.held(record.id))
+      return {
+        reason: "terminal",
+        message: "The worktree’s archive command is waiting or running.",
+      };
     const { terminals, setups, store } = this.#options;
     const attempts = setups.attempts(record.id);
     const lastSuccess = attempts.findLastIndex(({ state }) => state === "succeeded");
@@ -394,7 +416,24 @@ export class WorktreeCleanup {
     }
     if (sweep && !sweepable(check)) return null;
     const blocked = await outer.read(checks.inspect(record, check, outer));
-    if (blocked) return { skip: blocked };
+    if (blocked) {
+      if (!sweep && blocked.reason === "changes" && (!match || check.branch.tip === match.tip)) {
+        const caches = await this.#caches(record, check, outer);
+        if (caches)
+          return {
+            skip: blocked,
+            cache: {
+              record,
+              identity: cacheIdentity(caches),
+              paths: caches.directories.map((dir) => dir.path),
+              bytes: caches.bytes,
+              fingerprint: check.fingerprint,
+              merged: !!match,
+            },
+          };
+      }
+      return { skip: blocked };
+    }
     if (match && check.branch.tip !== match.tip) return { skip: changed };
     const late = this.#excluded(record) ?? this.#held(record);
     if (late) return { skip: late };
@@ -412,6 +451,23 @@ export class WorktreeCleanup {
         : { why: "idle", evidence: { lastUsed: record.lastUsed } }),
     };
     return { choice: { record, item, fingerprint: check.fingerprint } };
+  }
+
+  async #caches(record: Candidate, check: WorktreeCheck, window: CleanupWindow) {
+    const { cache, checks, store } = this.#options;
+    if (
+      !cache ||
+      !check.present ||
+      record.detached ||
+      record.state !== "ready" ||
+      [...store.worktreeUsers(record.session)].some(
+        (id) => id !== record.session && store.session(id)?.worktree?.id === record.id,
+      )
+    )
+      return;
+    if (await checks.inspect(record, check, window, true)) return;
+    const caches = await cache.check(record, window, cache.copies(record.project));
+    if (!this.#excluded(record) && !this.#held(record)) return caches;
   }
 
   async #build(window: CleanupWindow) {
@@ -459,6 +515,7 @@ export class WorktreeCleanup {
     });
     if (this.#stop.signal.aborted) throw cleanupTimeout();
     const choices = new Map<string, Choice>();
+    const caches = new Map<string, CacheChoice>();
     for (const record of records) {
       const result = decisions.get(record);
       if (result === null) continue;
@@ -467,20 +524,112 @@ export class WorktreeCleanup {
         choices.set(record.session, result.choice);
       } else {
         plan.skippedCount++;
-        if (plan.skipped.length < 500)
+        if (plan.skipped.length < 500) {
+          const choice = result && "skip" in result ? result.cache : undefined;
+          if (choice) caches.set(record.session, choice);
           plan.skipped.push({
+            ...(choice && {
+              caches: {
+                paths: choice.paths,
+                bytes: choice.bytes,
+              },
+            }),
             session: record.session,
             branch: record.branch,
             ...(result && "skip" in result ? result.skip : unchecked),
           });
+        }
       }
     }
-    this.#plans.set(plan.plan, { at: clock.now(), choices });
+    this.#plans.set(plan.plan, { at: clock.now(), choices, caches });
     for (const [id, kept] of this.#plans) {
       if (this.#plans.size <= 4 && clock.now() - kept.at <= fingerprintKeptMs) break;
       this.#plans.delete(id);
     }
     return plan;
+  }
+
+  async cleanCaches({
+    plan,
+    sessions,
+  }: ParsedParams<"worktrees.cleanCaches">): Promise<Result<"worktrees.cleanCaches">> {
+    const kept = this.#plans.get(plan);
+    const { cache, clock } = this.#options;
+    if (
+      !cache ||
+      !kept ||
+      !sessions.length ||
+      sessions.length > 100 ||
+      new Set(sessions).size !== sessions.length ||
+      clock.now() - kept.at > fingerprintKeptMs
+    )
+      throw invalid();
+    const choices = sessions.map((session) => {
+      const choice = kept.caches.get(session);
+      if (!choice) throw invalid();
+      return choice;
+    });
+    this.#plans.delete(plan);
+    const results: CacheResult[] = sessions.map((session) => ({ session, outcome: "not_started" }));
+    return this.#exclusive(
+      570_000,
+      async (window) => {
+        if (clock.now() - kept.at > fingerprintKeptMs) throw invalid();
+        await fourAtOnce(choices, window, async (choice, index) => {
+          const { record, identity, merged, fingerprint } = choice;
+          const { session } = record;
+          const ready = () => {
+            window.check();
+            const skip = this.#excluded(record) ?? this.#held(record);
+            if (skip && skip.reason !== "check_failed")
+              throw new MethodError(errorCode.sessionBusy, skip.message);
+            return (
+              !skip &&
+              (merged || this.#idle(record, this.#options.settings().worktreeIdleDays ?? 14))
+            );
+          };
+          const recheck = async () => {
+            if (!ready()) return false;
+            const check = await this.#options.worktrees.check(record.project, record, window);
+            if (check.fingerprint !== fingerprint) return false;
+            if (
+              merged &&
+              (await this.#options.checks.merged(record, window))?.tip !== check.branch.tip
+            )
+              return false;
+            const current = await this.#caches(record, check, window);
+            return current && cacheIdentity(current) === identity && ready() ? current : undefined;
+          };
+          try {
+            results[index] = await cache.sessions.cleaningCaches<CacheResult>(session, async () => {
+              await this.#settleTerminals(session, window);
+              const caches = await recheck();
+              if (!caches) return { session, outcome: "changed" };
+              return cleanCaches(
+                record,
+                caches,
+                cache.dataDir,
+                window,
+                async () => !!(await recheck()),
+                ready,
+                (id, text) => cache.setups.cleaned(session, record.id, id, text),
+              );
+            });
+          } catch (error) {
+            results[index] = {
+              session,
+              outcome: "refused",
+              message:
+                error instanceof MethodError
+                  ? safeMessage(error.message, 500)
+                  : "Could not safely copy or clean the caches.",
+            };
+          }
+        });
+        return { results };
+      },
+      () => ({ results }),
+    );
   }
 
   async cleanUp({

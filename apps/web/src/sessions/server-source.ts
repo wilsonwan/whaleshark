@@ -38,10 +38,15 @@ import type {
   TimelineChanged,
 } from "@whaleshark/protocol";
 import {
+  computerProcessesFeature,
+  agentUpdateChecksFeature,
   checkedSessionActionsFeature,
   checkedReadsFeature,
+  worktreeCacheCleanupFeature,
+  worktreePreparationFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
+  worktreeArchiveCommandFeature,
   terminalReadFeature,
   restorePinFeature,
   mcpAppsFeature,
@@ -50,9 +55,11 @@ import {
   changedQuickRepliesFeature,
   changedSettingsFeature,
   queueActionRevisionsFeature,
+  agentLaunchFeature,
   changedVariablesFeature,
   replaceSideChatFeature,
   sideChatKeysFeature,
+  sideChatListFeature,
   replaceVariableFeature,
   conversationSearchFeature,
   maxFoundSessions,
@@ -60,7 +67,9 @@ import {
   projectChoicesFeature,
   projectRemovalCountFeature,
   faviconFeature,
+  folderAgentsFeature,
   folderCustomIconsFeature,
+  folderApprovalsFeature,
   GrowingItems,
   iconTypes,
   isTitle,
@@ -70,7 +79,9 @@ import {
   forgeComparisonFeature,
   goingBackFeature,
   startAnewFeature,
+  modelComparisonFeature,
   restartAgentFeature,
+  moveProposalsFeature,
   sessionMoveFeature,
   sessionServersFeature,
   sessionMoveMethods,
@@ -81,15 +92,25 @@ import {
   maxGetSessions,
   sessionsStopSubagentParamsSchema,
   archiveAfterMergeFeature,
+  automaticArchiveFeature,
+  sessionFolderMoveFeature,
   quickRepliesFeature,
   skillTextFeature,
+  customLimitMethods,
+  customLimitsFeature,
+  composerReferencesFeature,
   usageChoiceFeature,
+  usagePricingFeature,
   deleteSessionWorktreeFeature,
+  gitAutoPullFeature,
   gitTextRulesFeature,
+  agentBrowserAccessFeature,
   sessionTitleInstructionsFeature,
+  windowsShellFeature,
   settingsEntityId,
   type AppWork,
   messageKeysFeature,
+  messageSecretsFeature,
   quotePlacesFeature,
   answerAttachmentsFeature,
 } from "@whaleshark/protocol";
@@ -129,6 +150,7 @@ import type {
   TimelineListener,
 } from "./data";
 import { noArchived, noCapabilities } from "./data";
+import { copilotOptionsFeature } from "@whaleshark/protocol";
 import { hasFeature } from "./ready";
 import { placesWithin, type SearchInside } from "./conversation-search";
 import type { PlanStep, Project, Session, SessionState } from "./model";
@@ -221,10 +243,12 @@ function sessionOf(
     id,
     machine: server.machine ?? "local",
     project: data.project,
+    ...(data.moveProposal && { moveProposal: data.moveProposal }),
     ...(data.move && { move: data.move }),
     ...(data.parent !== undefined && { parent: data.parent }),
     ...(data.limitWait && { limitWait: data.limitWait }),
     ...(data.webhook && { webhook: data.webhook }),
+    ...(data.comparison && { comparison: data.comparison }),
     ...(data.schedule && { schedule: data.schedule }),
     ...(data.kept && { kept: data.kept }),
     ...(data.mission && { mission: data.mission }),
@@ -236,6 +260,7 @@ function sessionOf(
     unread: data.unread ?? false,
     ...(data.unreadRevision !== undefined && { unreadRevision: data.unreadRevision }),
     pinnedAt: data.pinnedAt ?? null,
+    ...(data.neverAutoArchive && { neverAutoArchive: true }),
     snoozedUntil: data.snoozedUntil ?? null,
     archivedAt: data.archivedAt ?? null,
     ...(data.wokeAt !== undefined && { wokeAt: data.wokeAt }),
@@ -246,6 +271,9 @@ function sessionOf(
     model: data.model ?? null,
     thinkingLevel: data.thinkingLevel ?? null,
     ...(data.fast && { fast: true }),
+    ...(data.piStatus?.length && { piStatus: data.piStatus }),
+    ...(data.contextTier && { contextTier: data.contextTier }),
+    ...(data.copilotAgent && { copilotAgent: data.copilotAgent }),
     ...(data.ultracode && { ultracode: true }),
     context: data.context ?? null,
     ...(data.plan && { plan: data.plan.map(planStep) }),
@@ -286,6 +314,7 @@ function agentOf({
   usualName,
   state,
   signInUnknown,
+  release,
   version,
   message,
   permissionModes,
@@ -301,6 +330,7 @@ function agentOf({
     ...(usualName !== undefined && { usualName }),
     state: Object.hasOwn(agentStates, state) ? agentStates[state]! : "unknown",
     ...(signInUnknown && { signInUnknown }),
+    ...(release && { release }),
     version,
     message,
     ...(setup && { setup }),
@@ -402,11 +432,16 @@ type SharedFields = {
       | "address"
       | "apart"
       | "startAgent"
+      | "agentOverrides"
       | "startMode"
       | "icon"
       | "folderMark"
       | "commands"
+      | "repositoryDefaults"
+      | "gitAutoPull"
+      | "gitAutoPullStatus"
       | "gitText"
+      | "agentBrowserAccess"
       | "titleInstructions"
   ]?: Project[Name] | undefined;
 };
@@ -418,11 +453,16 @@ const sharing = ({
   address,
   apart,
   startAgent,
+  agentOverrides,
   startMode,
   commands,
+  repositoryDefaults,
   icon,
   folderMark,
   gitText,
+  gitAutoPull,
+  gitAutoPullStatus,
+  agentBrowserAccess,
   titleInstructions,
 }: SharedFields): Partial<Project> => ({
   ...(withoutFolder && { withoutFolder }),
@@ -432,10 +472,15 @@ const sharing = ({
   ...(apart && { apart }),
   ...(startAgent && { startAgent }),
   ...(commands && { commands }),
+  ...(repositoryDefaults && { repositoryDefaults }),
+  ...(agentOverrides && { agentOverrides }),
   ...(startMode !== undefined && { startMode }),
   ...(icon !== undefined && { icon }),
   ...(folderMark && { folderMark }),
   ...(gitText && { gitText }),
+  ...(gitAutoPull !== undefined && { gitAutoPull }),
+  ...(gitAutoPullStatus && { gitAutoPullStatus }),
+  ...(agentBrowserAccess !== undefined && { agentBrowserAccess }),
   ...(titleInstructions && { titleInstructions }),
 });
 
@@ -554,7 +599,7 @@ export function createServerSource(
     },
     (id) => {
       const project = projects.get(id);
-      return project?.folderMark ?? project?.icon;
+      return project?.folderMark ?? project?.icon ?? project?.repositoryDefaults?.icon;
     },
   );
   const favorites = createFavorites(ask, browserKey(owner));
@@ -608,6 +653,7 @@ export function createServerSource(
   }
 
   const follows = new Map<string, Follow>();
+  const chatLists = new Map<string, Set<() => void>>();
   const sideChats = new Map<string, Set<(chat: EventData<"sideChats.changed">) => void>>();
   const kept = new KeptTimelines();
 
@@ -743,6 +789,8 @@ export function createServerSource(
           defaultProjectTrust,
           newSessionAgent,
           titleWriter,
+          gitTextWriter,
+          dictationWriter,
           titleInstructions,
           titleApi,
           titleKeySet,
@@ -755,20 +803,27 @@ export function createServerSource(
           gitTextRules,
           pullRequestTemplate,
           dropAgentCredit,
+          gitAutoPull,
           displayName,
           displayIcon,
           worktreeIdleDays,
+          agentBrowserAccess,
           allowPortForwardStreams,
+          windowsShell,
+          windowsShells,
           discoverSessionPorts,
           agentSettingsAccess,
           agentAnswerScope,
           subagentDepth,
           subagentsRunning,
           subagentFailures,
+          prepareWorktrees,
           worktreeSweep,
           updateByItself,
           updateAgents,
+          checkAgentUpdates,
           priceOverrides,
+          modelAliases,
           continueAfterLimit,
           snoozeUntilLimit,
           agentPreferences,
@@ -778,6 +833,10 @@ export function createServerSource(
           usageSources,
           promptSuggestions,
           archiveAfterMerge,
+          archiveInactive,
+          archiveIdleDays,
+          archiveKeepPullRequests,
+          archiveOnClose,
           keepAwake,
           keepRecord,
           onlyHere,
@@ -787,6 +846,10 @@ export function createServerSource(
           defaultProjectTrust,
           ...(newSessionAgent !== undefined && { newSessionAgent }),
           ...(titleWriter !== undefined && { titleWriter }),
+          ...(announces("short-text-writers") && {
+            gitTextWriter: gitTextWriter ?? null,
+            dictationWriter: dictationWriter ?? null,
+          }),
           ...(announces(sessionTitleInstructionsFeature) && {
             titleInstructions: titleInstructions ?? "",
           }),
@@ -800,10 +863,18 @@ export function createServerSource(
           ...(gitTextStyle !== undefined && { gitTextStyle }),
           ...(gitTextRules !== undefined && { gitTextRules }),
           ...(pullRequestTemplate !== undefined && { pullRequestTemplate }),
+          ...(gitAutoPull !== undefined && { gitAutoPull }),
           ...(dropAgentCredit !== undefined && { dropAgentCredit }),
           ...(displayName !== undefined && { displayName }),
           ...(displayIcon !== undefined && { displayIcon }),
           ...(worktreeIdleDays !== undefined && { worktreeIdleDays }),
+          ...(announces(windowsShellFeature) && {
+            windowsShell: windowsShell ?? "auto",
+            windowsShells,
+          }),
+          ...(announces(agentBrowserAccessFeature) && {
+            agentBrowserAccess: agentBrowserAccess ?? true,
+          }),
           ...(allowPortForwardStreams !== undefined && { allowPortForwardStreams }),
           ...(discoverSessionPorts !== undefined &&
             lastFeatures?.includes(sessionServersFeature) && { discoverSessionPorts }),
@@ -812,10 +883,16 @@ export function createServerSource(
           ...(subagentDepth !== undefined && { subagentDepth }),
           ...(subagentsRunning !== undefined && { subagentsRunning }),
           ...(subagentFailures !== undefined && { subagentFailures }),
+          ...(announces(worktreePreparationFeature) && {
+            prepareWorktrees: prepareWorktrees ?? false,
+          }),
           ...(worktreeSweep !== undefined && { worktreeSweep }),
           ...(updateByItself !== undefined && { updateByItself }),
           ...(updateAgents !== undefined && { updateAgents }),
+          ...(announces(agentUpdateChecksFeature) &&
+            checkAgentUpdates !== undefined && { checkAgentUpdates }),
           ...(priceOverrides && { priceOverrides }),
+          ...(announces(usagePricingFeature) && { modelAliases: modelAliases ?? [] }),
           ...(continueAfterLimit !== undefined && { continueAfterLimit }),
           ...(agentPreferences !== undefined && { agentPreferences }),
           ...(onlyModels !== undefined && { onlyModels }),
@@ -826,6 +903,12 @@ export function createServerSource(
           ...(promptSuggestions !== undefined && { promptSuggestions }),
           ...(archiveAfterMerge !== undefined &&
             announces(archiveAfterMergeFeature) && { archiveAfterMerge }),
+          ...(announces(automaticArchiveFeature) && {
+            archiveInactive: archiveInactive ?? false,
+            archiveIdleDays: archiveIdleDays ?? 7,
+            archiveKeepPullRequests: archiveKeepPullRequests ?? false,
+            archiveOnClose: archiveOnClose ?? false,
+          }),
           ...(keepAwake !== undefined && { keepAwake }),
           ...(keepRecord !== undefined && { keepRecord }),
           ...(onlyHere !== undefined && { onlyHere }),
@@ -1514,29 +1597,36 @@ export function createServerSource(
     for (const id of ids) if (sessions.has(id)) touch(id);
   }
 
-  function listAgents(fresh = false): Promise<Outcome<readonly Agent[]>> {
-    if (!fresh && listing && listing.on === connection) return listing.result;
+  function listAgents(fresh = false, checkUpdates = false): Promise<Outcome<readonly Agent[]>> {
+    const check =
+      checkUpdates && announces(agentUpdateChecksFeature) && settings?.checkAgentUpdates !== false;
+    if (!fresh && !check && listing && listing.on === connection) return listing.result;
     const generation = ++listings;
     const entry = {
       on: connection,
-      result: call("agents.list", {}, (result) => result).then((outcome) => {
-        if (listing === entry) listing = undefined;
-        if (!outcome.ok) return outcome;
-        const agents = outcome.value.agents.map(agentOf);
-        if (generation > namedBy) {
-          namedBy = generation;
-          removed = new Map(
-            Object.entries(outcome.value.removed ?? {}).map(([id, name]) => [
-              id,
-              name + " (removed)",
-            ]),
+      result: call("agents.list", check ? { checkUpdates: true } : {}, (result) => result).then(
+        (outcome) => {
+          if (listing === entry) listing = undefined;
+          if (!outcome.ok) return outcome;
+          const show = announces(agentUpdateChecksFeature) && settings?.checkAgentUpdates !== false;
+          const agents = outcome.value.agents.map((agent) =>
+            agentOf(show ? agent : { ...agent, release: undefined }),
           );
-          nameAgents(agents);
-        }
-        return ok(agents);
-      }),
+          if (generation > namedBy) {
+            namedBy = generation;
+            removed = new Map(
+              Object.entries(outcome.value.removed ?? {}).map(([id, name]) => [
+                id,
+                name + " (removed)",
+              ]),
+            );
+            nameAgents(agents);
+          }
+          return ok(agents);
+        },
+      ),
     };
-    listing = entry;
+    if (!check) listing = entry;
     return entry.result;
   }
 
@@ -1587,6 +1677,10 @@ export function createServerSource(
       }
       return;
     }
+    if (event.kind === "event" && event.name === "sideChats.listChanged") {
+      for (const listener of chatLists.get(event.data.session) ?? []) listener();
+      return;
+    }
     if (event.kind === "event" && event.name === "sideChats.changed") {
       for (const listener of sideChats.get(event.data.id) ?? []) listener(event.data);
       return;
@@ -1632,6 +1726,25 @@ export function createServerSource(
     value: (result: Result<M>) => T,
     timeoutMs?: number,
   ): Promise<Outcome<T>> {
+    if (Object.hasOwn(customLimitMethods, method) && !announces(customLimitsFeature))
+      return failed("Update the server to use custom limits.", errorCode.unsupported);
+    if (
+      (method === "folderApprovals.list" || method === "folderApprovals.revoke") &&
+      !announces(folderApprovalsFeature)
+    )
+      return failed("This computer cannot manage folder approvals.", errorCode.unsupported);
+    if (
+      (method === "agents.getLaunch" || method === "agents.setLaunch") &&
+      !announces(agentLaunchFeature)
+    )
+      return failed("Update the server to change launch settings.", errorCode.unsupported);
+    if (
+      (method === "sessions.decideMove" ||
+        (method === "sessions.expectMove" && "resume" in params) ||
+        (method === "sessions.startMove" && "proposal" in params)) &&
+      !announces(moveProposalsFeature)
+    )
+      return failed("Update both computers to continue automatically.", errorCode.unsupported);
     if (Object.hasOwn(sessionMoveMethods, method) && !announces(sessionMoveFeature))
       return failed("Update Whaleshark to move a session.", errorCode.unsupported);
     const outcome = await ask(method, params, timeoutMs === undefined ? undefined : { timeoutMs });
@@ -1642,6 +1755,7 @@ export function createServerSource(
             method === "sessions.switchAgent" ||
             method === "sessions.restartAgent" ||
             method === "sessions.suggestName" ||
+            Object.hasOwn(customLimitMethods, method) ||
             method === "usage.report" ||
             method === "usage.limits" ||
             method === "usage.spendReset") &&
@@ -1851,7 +1965,27 @@ export function createServerSource(
     replaces,
     quotes,
     replaceThrough,
+    secrets,
   ) => {
+    if (secrets?.length) {
+      if (
+        !key ||
+        delivery !== "start" ||
+        again ||
+        replaces ||
+        !live ||
+        !hasFeature(status, messageSecretsFeature)
+      )
+        return failed("Temporary secrets need an idle connected session on an updated server.");
+      const result = await call(
+        "sessions.sendWithSecrets",
+        { session, key, text, attachments, quotes, secrets },
+        () => undefined,
+      );
+      return result.ok
+        ? result
+        : failed("Could not send the protected message. Check the connection and retry.");
+    }
     const sending = measuring.start("app_send", session);
     const reply = await ask(
       "sessions.send",
@@ -1884,7 +2018,10 @@ export function createServerSource(
     };
   };
 
+  const unavailableOptions =
+    "This connection cannot use the selected agent options. Reconnect and check your choices.";
   async function startSession({
+    acpOptions,
     project,
     agent,
     text,
@@ -1895,9 +2032,14 @@ export function createServerSource(
     thinkingLevel,
     fast,
     ultracode,
+    contextTier,
+    copilotAgent,
     worktree,
     from,
+    secrets,
   }: StartRequest): Promise<StartOutcome> {
+    if (acpOptions && !hasFeature(status, "acp-offers"))
+      return { outcome: "not-started", failure: { message: unavailableOptions } };
     if (projects.get(project)?.archived)
       return { outcome: "not-started", failure: { message: archivedFolderText } };
     const startedOn = state.machine;
@@ -1905,6 +2047,8 @@ export function createServerSource(
     const branch = worktree?.branch?.trim();
     const request = worktree && {
       base: worktree.base,
+      ...(worktree.preparation &&
+        announces(worktreePreparationFeature) && { preparation: worktree.preparation }),
       ...(branch
         ? { branch }
         : { hint: Array.from(text.trim()).slice(0, maxBranchHintCharacters).join("") }),
@@ -1918,11 +2062,14 @@ export function createServerSource(
       {
         project,
         agent,
+        ...(acpOptions && { acpOptions }),
         ...(request && { worktree: request }),
         ...(mode !== null && { mode }),
         ...(model !== null && { model }),
         ...(thinkingLevel !== null && { thinkingLevel }),
         ...(fast && { fast }),
+        ...(contextTier && hasFeature(status, copilotOptionsFeature) && { contextTier }),
+        ...(copilotAgent && hasFeature(status, copilotOptionsFeature) && { copilotAgent }),
         ...(ultracode && { ultracode }),
         ...(from && { from }),
       },
@@ -1948,7 +2095,20 @@ export function createServerSource(
       };
     }
     const taken = key && hasFeature(status, messageKeysFeature) ? key : undefined;
-    const sent = await send(session, text, "start", attachments, undefined, taken);
+    const sent = secrets?.length
+      ? await send(
+          session,
+          text,
+          "start",
+          attachments,
+          undefined,
+          key,
+          undefined,
+          undefined,
+          undefined,
+          secrets,
+        )
+      : await send(session, text, "start", attachments, undefined, taken);
     return sent.ok
       ? { outcome: "started", ...created }
       : {
@@ -2016,8 +2176,8 @@ export function createServerSource(
     }));
 
   return {
-    forge: (project) => ({
-      ...createForgeServerSource(server, project, announces),
+    forge: (project, session) => ({
+      ...createForgeServerSource(server, project, announces, session),
       checksComparison: announces(forgeComparisonFeature),
     }),
     get cursor() {
@@ -2084,6 +2244,18 @@ export function createServerSource(
     },
     keep: (session, kept) => call("sessions.keep", { session, kept }, done),
     reportUnsent: (device, sessions) => call("sessions.unsent", { device, sessions }, done),
+    setAutoArchive: (session, neverAutoArchive) =>
+      announces(automaticArchiveFeature)
+        ? call("sessions.setAutoArchive", { session, neverAutoArchive }, done)
+        : Promise.resolve(
+            failed("Update the server to change automatic archive.", errorCode.unsupported),
+          ),
+    previewArchive: (proposal) =>
+      announces(automaticArchiveFeature)
+        ? call("sessions.previewArchive", proposal, ({ count }) => count)
+        : Promise.resolve(
+            failed("Update the server to preview automatic archive.", errorCode.unsupported),
+          ),
     pin: (session, restore) =>
       call(
         "sessions.pin",
@@ -2127,6 +2299,7 @@ export function createServerSource(
     archive: (session) => call("sessions.archive", { session, archived: true }, done),
     inspectMove: (session) => call("sessions.inspectMove", { session }, (result) => result),
     expectMove: (params) => call("sessions.expectMove", params, (result) => result),
+    decideMove: (params) => call("sessions.decideMove", params, done),
     startMove: (params) => call("sessions.startMove", params, done),
     stopMove: (session) => call("sessions.stopMove", { session }, done),
     reclaimMove: (session) => call("sessions.reclaimMove", { session }, done),
@@ -2172,12 +2345,22 @@ export function createServerSource(
         ? call("sessions.restartAgent", { session }, done)
         : Promise.resolve(failed("This server cannot restart the agent.", errorCode.unsupported)),
     listCommands: (session) => call("sessions.commands", { session }, (result) => result),
+    listCopilotAgents: (target) => call("copilot.agents", { target }, (result) => result),
     listSkills: (agent, target) => call("skills.list", { agent, target }, (result) => result),
     readSkill: (agent, target, name) =>
       announces(skillTextFeature)
         ? call("skills.read", { agent, target, name }, (result) => result)
         : Promise.resolve(failed("This server cannot insert skill text.", errorCode.unsupported)),
-    findFiles: (target, query) => call("files.find", { target, query }, (result) => result),
+    findChats: (query) =>
+      announces(composerReferencesFeature)
+        ? call("sideChats.find", { query }, (result) => result)
+        : Promise.resolve(ok({ chats: [] })),
+    findFiles: (target, query, folders) =>
+      call(
+        "files.find",
+        { target, query, ...(folders && announces(composerReferencesFeature) && { folders }) },
+        (result) => result,
+      ),
     upload: async (name, bytes, signal, asFile) => {
       const size = "size" in bytes ? bytes.size : bytes.byteLength;
       const outcome = await onMachine<"attachments.upload">(() =>
@@ -2342,6 +2525,10 @@ export function createServerSource(
               default: isDefault,
               thinkingLevels,
               defaultThinkingLevel,
+              contextTiers,
+              defaultContextTier,
+              retirementDate,
+              retentionNote,
               fast,
               audio,
               added,
@@ -2350,6 +2537,9 @@ export function createServerSource(
               ...(audio && { audio }),
               ...(added && { added }),
               ...(provider && { provider }),
+              ...(contextTiers && { contextTiers, defaultContextTier }),
+              ...(retirementDate && { retirementDate }),
+              ...(retentionNote && { retentionNote }),
               ...(defaultThinkingLevel && { defaultLevel: defaultThinkingLevel }),
               id,
               name,
@@ -2360,19 +2550,24 @@ export function createServerSource(
           ),
         modelCallTimeoutMs,
       ),
-    setModel: (session, model, thinkingLevel, ultracode, fast) =>
-      call(
-        "sessions.setModel",
-        {
-          session,
-          model,
-          thinkingLevel,
-          ...(fast !== undefined && { fast }),
-          ...(ultracode !== undefined && { ultracode }),
-        },
-        () => undefined,
-        modelCallTimeoutMs,
-      ),
+    setModel: (session, model, thinkingLevel, ultracode, fast, contextTier, acpOptions) =>
+      acpOptions && !hasFeature(status, "acp-offers")
+        ? Promise.resolve(failed(unavailableOptions, errorCode.unsupported))
+        : call(
+            "sessions.setModel",
+            {
+              session,
+              model,
+              thinkingLevel,
+              ...(acpOptions && { acpOptions }),
+              ...(fast !== undefined && { fast }),
+              ...(contextTier !== undefined &&
+                hasFeature(status, copilotOptionsFeature) && { contextTier }),
+              ...(ultracode !== undefined && { ultracode }),
+            },
+            () => undefined,
+            modelCallTimeoutMs,
+          ),
     compact: (session) => call("sessions.compact", { session }, () => undefined),
     stop: (session) => call("sessions.stop", { session }, () => undefined),
     async stopSubagent(session, item) {
@@ -2418,16 +2613,34 @@ export function createServerSource(
       call("sessions.undoGoBack", { session, ...files }, ({ lost }) => lost),
     copySession: (session, item) =>
       call("sessions.copy", { session, item }, (made) => made.session),
-    openSideChat: (session, replace, check) =>
-      replace && !announces(replaceSideChatFeature)
-        ? Promise.resolve(failed("Update the server to replace a side chat."))
-        : call(
-            "sideChats.open",
-            replace
-              ? { session, fresh: true, replace }
-              : { session, ...(check && announces(sideChatKeysFeature) && { check }) },
-            ({ chat }) => chat,
-          ),
+    listSideChats: (session, archived) =>
+      announces(sideChatListFeature)
+        ? call(
+            "sideChats.list",
+            { session, ...(archived && { archived: true }) },
+            ({ chats }) => chats,
+          )
+        : Promise.resolve(failed("Update the server to list side chats.")),
+    watchSideChatList(session, listener) {
+      const listeners = chatLists.get(session) ?? new Set();
+      chatLists.set(session, listeners.add(listener));
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size) chatLists.delete(session);
+      };
+    },
+    openSideChat: (session, replace, check, target) =>
+      target && !announces(sideChatListFeature)
+        ? Promise.resolve(failed("Update the server to choose a side chat."))
+        : replace && !announces(replaceSideChatFeature)
+          ? Promise.resolve(failed("Update the server to replace a side chat."))
+          : call(
+              "sideChats.open",
+              replace
+                ? { session, fresh: true, replace }
+                : { session, ...target, ...(check && announces(sideChatKeysFeature) && { check }) },
+              ({ chat }) => chat,
+            ),
     sideChatReceived: (session, key) =>
       call("sideChats.received", { session, key }, ({ accepted }) => accepted),
     askSideChat: (chat, text, quotes, key) =>
@@ -2453,6 +2666,14 @@ export function createServerSource(
       };
     },
     answer: (session, request, answer) => {
+      if (
+        answer.kind === "approval" &&
+        answer.choice === "allow-folder" &&
+        !announces(folderApprovalsFeature)
+      )
+        return Promise.resolve(
+          failed("This computer cannot remember approvals for a folder.", errorCode.unsupported),
+        );
       if (answer.kind === "secret")
         return ask("sessions.answer", { session, request, answer }).then(secretAnswerOutcome);
       if (
@@ -2479,13 +2700,37 @@ export function createServerSource(
     },
     requestDetails: requestDetailsOf,
     setMode: (session, mode) => call("sessions.setMode", { session, mode }, () => undefined),
+    moveToFolder: (session, project, destination) =>
+      hasFeature(status, sessionFolderMoveFeature)
+        ? call(
+            "sessions.moveToFolder",
+            { session, project, destination },
+            (result) => result.project,
+          )
+        : Promise.resolve(
+            failed("This server cannot move sessions to folders.", errorCode.unsupported),
+          ),
     continueWithoutFolder: (session, project) =>
       call("sessions.continueWithoutFolder", { session, project }, (result) => result.project),
     projectMissing: (project) => call("projects.missing", { project }, (result) => result.missing),
     relocateProject: (project, path, confirm) =>
       call("projects.relocate", { project, path, ...(confirm && { confirm }) }, (result) => result),
     holdsSomethingToTrust: (project) => call("projects.toTrust", { project }, ({ holds }) => holds),
+    reviewRepositoryCommand: (project, command, allow) =>
+      call("projects.reviewRepositoryCommand", { project, command, allow }, done),
     setProjectChoices: async (project, change) => {
+      if (change.gitAutoPull !== undefined && !announces(gitAutoPullFeature))
+        return failed(
+          "Update the server to keep the default branch up to date.",
+          errorCode.unsupported,
+        );
+      if ("agentBrowserAccess" in change && (!live || !announces(agentBrowserAccessFeature)))
+        return failed(
+          "Connect to an updated server to change Agent browser access.",
+          errorCode.unsupported,
+        );
+      if (change.agentOverride && !announces(folderAgentsFeature))
+        return failed("Update the server to choose folder agents.", errorCode.unsupported);
       if (change.gitText && !announces(gitTextRulesFeature))
         return failed(updateForGitText, errorCode.unsupported);
       if (change.titleInstructions !== undefined) {
@@ -2498,9 +2743,15 @@ export function createServerSource(
         return failed("Update the server to choose a custom folder icon.", errorCode.unsupported);
       const params = { project, ...change };
       const setupSupported = announces(worktreeSetupFeature);
-      if (!setupSupported || !announces(worktreeSetupWaitFeature)) {
-        const compatible = ({ setup, waitForSetup: _, ...command }: CommandChoice) =>
-          setupSupported && setup !== undefined ? { ...command, setup } : command;
+      const wait = setupSupported && announces(worktreeSetupWaitFeature);
+      const cleanupSupported = announces(worktreeArchiveCommandFeature);
+      if (!wait || !cleanupSupported) {
+        const compatible = ({ setup, waitForSetup, cleanup, ...command }: CommandChoice) => ({
+          ...command,
+          ...(setupSupported && setup !== undefined && { setup }),
+          ...(wait && waitForSetup !== undefined && { waitForSetup }),
+          ...(cleanupSupported && cleanup !== undefined && { cleanup }),
+        });
         if (params.commands) params.commands = params.commands.map(compatible);
         if (params.expectedCommands)
           params.expectedCommands = params.expectedCommands.map(compatible);
@@ -2513,14 +2764,22 @@ export function createServerSource(
       ),
     setProjectTrust: (project, trust) =>
       call("projects.setTrust", { project, trust }, () => undefined),
+    listFolderApprovals: () => call("folderApprovals.list", {}, ({ approvals }) => approvals),
+    revokeFolderApprovals: (ids) => call("folderApprovals.revoke", { ids }, done),
     setProjectVariables: (project, env, changed) =>
       call(
         "projects.setVariables",
         { project, env, ...(announces(changedVariablesFeature) && { changed }) },
         done,
       ),
-    setProjectSecret: (project, name, value, replace) => {
-      const params = { project, name, value, ...secretReplacement(replace) };
+    setProjectSecret: (project, name, value, replace, onlyIfAbsent) => {
+      const params = {
+        project,
+        name,
+        value,
+        ...secretReplacement(replace),
+        ...(onlyIfAbsent && { onlyIfAbsent: true as const }),
+      };
       return call("projects.setSecret", params, () =>
         params.replace ? ("replaced" as const) : undefined,
       );
@@ -2534,6 +2793,14 @@ export function createServerSource(
         180_000,
       ),
     startGit: (target) => call("git.init", { target }, () => undefined),
+    prepareWorktree: async (project, base, preparation) =>
+      announces(worktreePreparationFeature)
+        ? call("worktrees.prepare", { project, base, preparation }, (result) => result.accepted)
+        : ok(false),
+    releaseWorktree: async (_project, preparation) =>
+      announces(worktreePreparationFeature)
+        ? call("worktrees.release", { preparation }, () => undefined)
+        : ok(undefined),
     listBases: (project) => call("worktrees.bases", { project }, (result) => result, 45_000),
     moveToWorktree: async (session, branch) => {
       const server = state;
@@ -2552,6 +2819,18 @@ export function createServerSource(
       });
     },
     worktreeDetails: (session) => call("sessions.worktree", { session }, (result) => result),
+    cleanupSetup: async (session) =>
+      announces(worktreeCacheCleanupFeature) && announces(worktreeSetupFeature)
+        ? call("sessions.worktreeSetup", { session }, (result) => result)
+        : failed("This server does not support setup after cleanup.", errorCode.unsupported),
+    setupAfterCleanup: async (session, cacheCleanup) =>
+      announces(worktreeCacheCleanupFeature) && announces(worktreeSetupFeature)
+        ? call("sessions.setupAfterCleanup", { session, cacheCleanup }, ({ setup }) => setup)
+        : failed("This server does not support setup after cleanup.", errorCode.unsupported),
+    cleanCaches: async (selection) =>
+      announces(worktreeCacheCleanupFeature)
+        ? call("worktrees.cleanCaches", selection, (result) => result, 600_000)
+        : failed("This server does not support cache cleanup.", errorCode.unsupported),
     worktreeSetup: async (session) =>
       announces(worktreeSetupFeature)
         ? call("sessions.worktreeSetup", { session }, ({ setup }) => setup)
@@ -2586,6 +2865,8 @@ export function createServerSource(
     },
     titleApiState: () => call("titleApi.state", {}, (result) => result),
     checkTitleApi: async (params) => {
+      if (params.model && !announces("short-text-writers"))
+        return failed("Update the server to test generation.");
       const reply = await ask("titleApi.check", params, { timeoutMs: 15_000 });
       if (reply.outcome === "result") return ok(reply.result);
       if (reply.outcome === "failure") return failed(appFailures[reply.reason]);
@@ -2602,7 +2883,39 @@ export function createServerSource(
         : failed("Could not save the model API key.");
     },
     removeTitleKey: () => call("titleApi.removeKey", {}, done),
+    checkWindowsShells: async () =>
+      live && announces(windowsShellFeature)
+        ? call("settings.checkWindowsShells", {}, done)
+        : failed("Windows shell selection is unavailable."),
     updateSettings: async (change) => {
+      if ("windowsShell" in change && (!live || !announces(windowsShellFeature)))
+        return failed("Windows shell selection is unavailable.");
+
+      if (
+        ("dictationWriter" in change || "gitTextWriter" in change) &&
+        !announces("short-text-writers")
+      )
+        return failed("Update the server to choose separate writers.");
+      if (
+        ("archiveInactive" in change ||
+          "archiveOnClose" in change ||
+          "archiveIdleDays" in change ||
+          "archiveKeepPullRequests" in change) &&
+        !announces(automaticArchiveFeature)
+      )
+        return failed("Update the server to change automatic archive.", errorCode.unsupported);
+      if ("prepareWorktrees" in change && (!live || !announces(worktreePreparationFeature)))
+        return failed(
+          "Update the server to prepare worktrees while typing.",
+          errorCode.unsupported,
+        );
+      if ("agentBrowserAccess" in change && (!live || !announces(agentBrowserAccessFeature)))
+        return failed(
+          "Connect to an updated server to change Agent browser access.",
+          errorCode.unsupported,
+        );
+      if ("checkAgentUpdates" in change && !announces(agentUpdateChecksFeature))
+        return failed("Update the server to check for agent updates.", errorCode.unsupported);
       if (
         "allowPortForwardStreams" in change &&
         (!live || settings?.allowPortForwardStreams === undefined)
@@ -2615,10 +2928,17 @@ export function createServerSource(
         return failed("The local server setting is unavailable.");
       const error = machineSettingsError(change);
       const { changed, ...values } = change;
+      if (("modelAliases" in change || changed?.modelAliases) && !announces(usagePricingFeature))
+        return failed("Update the server to combine model names.", errorCode.unsupported);
       if ("usageSources" in change && !announces(usageChoiceFeature))
         return failed("Update the server to choose what Usage reads.", errorCode.unsupported);
       if ("titleInstructions" in change && !announces(sessionTitleInstructionsFeature))
         return failed(updateForTitleInstructions, errorCode.unsupported);
+      if ("gitAutoPull" in change && !announces(gitAutoPullFeature))
+        return failed(
+          "Update the server to keep the default branch up to date.",
+          errorCode.unsupported,
+        );
       if (gitTextSettings.some((name) => name in change && settings?.[name] === undefined))
         return failed(updateForGitText, errorCode.unsupported);
       const feature = changed?.quickReplies ? changedQuickRepliesFeature : changedSettingsFeature;
@@ -2628,6 +2948,8 @@ export function createServerSource(
         : call("settings.update", changed && takesChanged ? change : values, done);
     },
     followSharedSettings: (names) => call("settings.follow", { names }, done),
+    getLaunch: (agent) => call("agents.getLaunch", { agent }, (result) => result),
+    setLaunch: (params) => call("agents.setLaunch", params, (result) => result),
     setAgentSecret: (agent, name, value, replace) => {
       const params = { agent, name, value, ...secretReplacement(replace) };
       return call("agents.setSecret", params, () =>
@@ -2642,6 +2964,14 @@ export function createServerSource(
       if (boundary === "visible") return follow?.items.page().items.at(-1)?.seq;
       return follow?.state === "current" ? follow.cursor?.seq : undefined;
     },
+    findTimeline: (session, query, before) =>
+      announces("timeline-find")
+        ? call(
+            "timeline.find",
+            { session, query, ...(before !== undefined && { before }) },
+            (result) => result,
+          )
+        : Promise.resolve(failed("This server cannot search the conversation.")),
     fetchTimeline: async (session, before) => {
       const arriving = before === undefined && follows.get(session)?.newest;
       return (arriving && (await arriving)) || fetchPage(session, before);
@@ -2739,6 +3069,14 @@ export function createServerSource(
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
       return call("projects.rename", { id, name: checked.name }, () => undefined);
     },
+    computerProcesses: () =>
+      announces(computerProcessesFeature)
+        ? call("computer.processes", {}, (result) => result)
+        : Promise.resolve(failed("Update the server to see processes.")),
+    stopProcess: (params) =>
+      announces(computerProcessesFeature)
+        ? call("computer.stopProcess", params, () => undefined)
+        : Promise.resolve(failed("Update the server to stop processes.")),
     computerUse: () => call("computer.use", {}, (result) => result),
     diagnostics: (params) => call("record.report", params, (result) => result, 90_000),
     exportRecord: (hours) => call("record.export", { hours }, (result) => result, 90_000),
@@ -2753,14 +3091,20 @@ export function createServerSource(
         : Promise.resolve(
             failed("Update the server to choose what Usage reads.", errorCode.unsupported),
           ),
+    limitSource: () => call("usage.limitSource", {}, (result) => result),
+    setLimitSource: (params) => call("usage.setLimitSource", params, done, 15_000),
+    enableLimitSource: (enabled) => call("usage.enableLimitSource", { enabled }, done),
+    disconnectLimitSource: () => call("usage.disconnectLimitSource", {}, done),
+    customLimits: (params) => call("usage.customLimits", params, (result) => result, 15_000),
     usageLimits: (params) => call("usage.limits", params, (result) => result),
     spendReset: (params) => call("usage.spendReset", params, (result) => result, 120_000),
+    acpOffers: (params) => call("agents.acpOffers", params, (result) => result, modelCallTimeoutMs),
     changeAcp: (change) =>
       call(
         "agents.acp",
         change,
         (result) => result,
-        change.action === "registry" ? undefined : 150_000,
+        change.action === "registry" ? undefined : change.action === "download" ? 600_000 : 150_000,
       ),
     listAgents,
     currentMcp,
@@ -2864,6 +3208,10 @@ export function createServerSource(
       setupListeners.add(listener);
       return () => setupListeners.delete(listener);
     },
+    startComparison: (request) =>
+      live && announces(modelComparisonFeature)
+        ? call("sessions.startComparison", request, (r) => r, 600_000)
+        : Promise.resolve(failed("Connect to a computer that supports model comparison.")),
     startSession,
   };
 }

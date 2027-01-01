@@ -89,7 +89,14 @@ export function withChangedSettings(
       now.priceOverrides ?? [],
       sent.priceOverrides,
       changed.priceOverrides,
-      priceEntryName,
+      (row) => priceEntryName(row),
+    );
+  if (changed.modelAliases && sent.modelAliases)
+    lists.modelAliases = withChangedEntries(
+      now.modelAliases ?? [],
+      sent.modelAliases,
+      changed.modelAliases,
+      (row) => priceEntryName(row),
     );
   if (changed.onlyModels && sent.onlyModels)
     lists.onlyModels = withChangedMap(now.onlyModels ?? {}, sent.onlyModels, changed.onlyModels);

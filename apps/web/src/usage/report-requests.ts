@@ -1,6 +1,7 @@
 import { createQueue, type Queue } from "../git";
-import { failed, type SessionSource, type Outcome } from "../sessions";
-import { readable, type Query, type Report } from "./report";
+import { usagePricingFeature } from "@whaleshark/protocol";
+import { failed, hasFeature, type SessionSource, type Outcome } from "../sessions";
+import { knownSpeeds, readable, type Query, type Report } from "./report";
 
 const queues = new WeakMap<SessionSource, Queue>();
 
@@ -21,7 +22,11 @@ export function request(
       source.usageReport(query).catch(() => failed<Report>("Could not read the usage report.")),
       cancelled,
     ]);
-    if (!signal.aborted && result) receive(result);
+    if (!signal.aborted && result) {
+      if (result.ok && hasFeature(source.getConnection(), usagePricingFeature))
+        knownSpeeds(result.value);
+      receive(result);
+    }
   }, signal);
   return () => controller.abort();
 }

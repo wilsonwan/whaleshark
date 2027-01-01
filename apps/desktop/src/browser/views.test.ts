@@ -128,6 +128,10 @@ vi.mock("electron", () => ({
   },
   session: { fromPartition: (name: string) => fromPartition(name) },
 }));
+vi.mock("./website-network", () => ({
+  websiteNetwork: async () => vi.fn(),
+  websitePort: () => false,
+}));
 vi.mock("./network", async (original) => ({
   ...(await original<typeof import("./network")>()),
   sink: async () => ({ port: 5000, close: vi.fn() }),
@@ -210,6 +214,18 @@ function setup(browser?: ServerConnection["browser"], preview = true) {
     watch: vi.fn(),
     request: vi.fn(),
     select,
+    website: vi.fn<Forwards["website"]>((_scope, c, url) =>
+      c === 1
+        ? {
+            url,
+            website: true,
+            current: () => connected,
+            signal: route.signal,
+            browser: undefined,
+            preview: true,
+          }
+        : undefined,
+    ),
     selectAgent: vi.fn<Forwards["selectAgent"]>(async (scope, connection, text) =>
       select(scope, connection, text),
     ),
@@ -2249,4 +2265,197 @@ test("only the visible loaded page can be captured, and a point cannot follow a 
   wc.url = origin + "/other";
   wc.emit("did-navigate-in-page", {}, wc.url, true);
   expect(await pending).toBeUndefined();
+});
+
+test("a terminal request cannot navigate a shared view and does not restore stopped access", async () => {
+  const { b } = await shown(true);
+  const page = { ...load, action: "loadPersonal", text: origin + "/sign-in" };
+  const before = b.last();
+  expect(await b.request(page)).toBeUndefined();
+  expect(b.last()).toEqual(before);
+  await b.command("unshare");
+  expect(await b.request(page)).toBe(true);
+  expect(b.last().sharing).not.toBe("shared");
+});
+
+test("a terminal reports the page limit without displacing another session", async () => {
+  const b = setup();
+  for (const session of ["a", "b", "c", "d"]) await b.request({ ...load, session });
+  await tick();
+  expect(await b.request({ ...load, action: "loadPersonal" })).toBe("limit_reached");
+  expect(contents).toHaveLength(4);
+  expect(contents.every((page) => !page.dead)).toBe(true);
+  expect(await b.request({ ...load, session: "b", action: "loadPersonal" })).toBe(true);
+});
+
+const visit = {
+  ...target,
+  action: "website",
+  connection: 1,
+  url: "https://docs.example.test/start",
+};
+test("a committed website stays visible while a resource delays the load event", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const b = setup();
+  await b.request(visit);
+  await tick();
+  const site = contents[0]!;
+  site.emit("dom-ready");
+  expect(b.last().state).toBe("loading");
+  site.title = "Guide";
+  site.emit("did-navigate", {}, site.url);
+  site.emit("dom-ready");
+  expect(b.last()).toMatchObject({
+    state: "loaded",
+    website: true,
+    address: visit.url,
+    title: "Guide",
+  });
+  await b.command("place", { rect });
+  await vi.advanceTimersByTimeAsync(30000);
+  const native = b.win.contentView.addChildView.mock.calls[0]![0];
+  expect(native.setVisible).toHaveBeenLastCalledWith(true);
+  expect(site.dead).toBe(false);
+  expect(b.last().state).toBe("loaded");
+});
+
+test("a website ends a share before loading, follows public redirects and keeps storage apart", async () => {
+  const { b, wc, withdraw } = await shown(true);
+  const previous = b.last();
+  expect(await b.request(visit)).toBe(true);
+  expect(withdraw).toHaveBeenCalledOnce();
+  expect(wc.dead).toBe(true);
+  await tick();
+  const site = contents[1]!;
+  expect(site.loadURL).toHaveBeenCalledWith(visit.url);
+  expect(fromPartition).toHaveBeenCalledTimes(2);
+  const names = fromPartition.mock.calls.map(([name]) => name);
+  expect(new Set(names).size).toBe(2);
+  expect(names.every((name) => !name.startsWith("persist:"))).toBe(true);
+  expect(b.last()).toMatchObject({ website: true, state: "loading", attempted: visit.url });
+  const redirect = {
+    url: "https://guide.example.test/end",
+    isMainFrame: true,
+    preventDefault: vi.fn(),
+  };
+  site.emit("will-redirect", redirect);
+  expect(redirect.preventDefault).not.toHaveBeenCalled();
+  site.url = redirect.url;
+  site.title = "Guide";
+  const certificate = vi.fn();
+  site.emit(
+    "certificate-error",
+    { preventDefault: vi.fn() },
+    "https://static.example.test/image",
+    "",
+    {},
+    certificate,
+  );
+  expect(certificate).toHaveBeenCalledWith(false);
+  site.finish();
+  expect(b.last()).toMatchObject({
+    website: true,
+    state: "loaded",
+    address: redirect.url,
+    title: "Guide",
+    back: false,
+    forward: false,
+  });
+  await b.command("place", { rect });
+  await b.command("share", { agent: "fixture" });
+  expect(b.last().sharing).toBeUndefined();
+  await b.request({ ...target, view: previous.view, load: previous.load, action: "dismiss" });
+  expect(site.dead).toBe(false);
+  expect(await b.request({ ...visit, url: "https://other.example.test/" })).toBe(true);
+  site.finish();
+  expect(b.last().address).toBe("https://other.example.test/");
+  expect(contents).toHaveLength(2);
+  const preventDefault = vi.fn();
+  site.emit("will-navigate", { url: origin, isMainFrame: true, preventDefault });
+  expect(preventDefault).toHaveBeenCalled();
+  await b.request(load);
+  await tick();
+  expect(site.dead).toBe(true);
+  expect(b.last().website).toBeUndefined();
+  expect(fromPartition.mock.results[1]!.value.clearData).toHaveBeenCalled();
+});
+
+test("website requests need a live connection, a public URL and exactly the website fields", async () => {
+  const b = setup();
+  for (const patch of [
+    { connection: 2 },
+    { connection: 0 },
+    { text: "80" },
+    { url: origin },
+    { url: "https://user@docs.example.test/" },
+    { url: "file:///guide" },
+    { url: visit.url + "x".repeat(2048) },
+  ])
+    expect(await b.request({ ...visit, ...patch })).toBeUndefined();
+  expect(await b.request({ ...load, text: visit.url })).toBeUndefined();
+  expect(contents).toHaveLength(0);
+  await b.request(visit);
+  await tick();
+  b.disconnect();
+  contents[0]!.finish();
+  expect(b.last().state).toBe("offline");
+  expect(await b.request(visit)).toBeUndefined();
+  expect(contents).toHaveLength(1);
+});
+
+test.each([
+  [-102, "failed"],
+  [-118, "timeout"],
+  [-202, "certificate"],
+] as const)("failed website %i retains the attempted URL", async (code, state) => {
+  const b = setup();
+  await b.request(visit);
+  await tick();
+  contents[0]!.emit("did-fail-load", {}, code, "private", visit.url, true);
+  await tick();
+  expect(b.last()).toMatchObject({ state, attempted: visit.url, website: true, address: "" });
+  expect(b.last().refused).toBe(code === -102 ? true : undefined);
+  expect(JSON.stringify(b.last())).not.toContain("private");
+});
+
+test("only the placed page can start marking and only its current load and token can edit it", async () => {
+  const b = setup();
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  wc.finish();
+  const run = wc.executeJavaScriptInIsolatedWorld;
+  run.mockClear();
+  const token = "a".repeat(36);
+  const start = { token, command: { kind: "start" } };
+  await b.command("mark", start);
+  expect(run).not.toHaveBeenCalled();
+  await b.command("place", { rect });
+  await b.command("mark", start);
+  expect(run).toHaveBeenCalledOnce();
+  await b.command("place", { rect: null });
+  run.mockClear();
+  const command = { kind: "style", property: "font-size", value: "40px" };
+  for (const extra of [
+    { token, command: { ...command, script: "doSomething()" } },
+    { token, command: { ...command, value: "url(x)" } },
+    { token, command: { ...command, property: "background" } },
+    { token: "b".repeat(36), command },
+    { token, command, view: 999 },
+    { token, command, load: 999 },
+    { token, command, route: 999 },
+    { token, command, machine: "000000000001" },
+    { token, command, session: "other" },
+  ])
+    await b.command("mark", extra);
+  expect(run).not.toHaveBeenCalled();
+  run.mockResolvedValueOnce({ hit: null });
+  const pending = b.command("mark", { token, command: { kind: "hover", x: 0.1, y: 0.4 } });
+  wc.url = origin + "/new";
+  wc.emit("did-navigate-in-page", {}, wc.url, true);
+  expect(await pending).toBeUndefined();
+  expect(wc.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
+  run.mockClear();
+  await b.command("mark", { token, command });
+  expect(run).not.toHaveBeenCalled();
 });

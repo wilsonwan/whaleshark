@@ -1,3 +1,10 @@
+import { checkedTier } from "./copilot-agents.ts";
+import { acpOffersFeature } from "@whaleshark/protocol";
+import { invalidChoice, mergedChoices, selectedOptions, type ChoiceCheck } from "./acp-offers.ts";
+import type { BuiltInSsh } from "./phones/built-in-ssh.ts";
+import type { DataDir } from "./data-dir.ts";
+import { comparisons } from "./model-comparisons.ts";
+import { findTimelinePage } from "./timeline-find.ts";
 import { createHash } from "node:crypto";
 import { ComputerMoves, noMoves } from "./session-moves.ts";
 import type { MovePacking, MovePackingOptions } from "./session-move-pack.ts";
@@ -6,14 +13,28 @@ import type { ForwardSocketFactory } from "./forward-socket.ts";
 import { skillsHandlers } from "./skills/handlers.ts";
 import { PortForwards } from "./port-forwards.ts";
 import {
+  agentLaunchFeature,
   errorCode,
+  windowsShellFeature,
+  gitAutoPullFeature,
+  acpDownloadsFeature,
+  customAcpFeature,
   runningJob,
   deleteSessionFeature,
   fileViewsFeature,
   answerAttachmentsFeature,
+  attachmentLimits,
   grownItemsFeature,
+  worktreePreparationFeature,
   quickRepliesFeature,
+  worktreeRestoreFeature,
+  sideChatListFeature,
+  folderApprovalsFeature,
+  sessionFolderMoveFeature,
+  agentBrowserAccessFeature,
+  cloneDetailsFeature,
   restartAgentFeature,
+  modelComparisonFeature,
   usageChoiceFeature,
   quickReplyDefault,
   maxFilePageBytes,
@@ -44,7 +65,9 @@ import type { AgentAdapter } from "./adapter.ts";
 import { programs, type Programs } from "./program.ts";
 import { piEnvironment, piFolder } from "./pi-program.ts";
 import { setupEnvironment } from "./agent-setup/commands.ts";
+import type { ReleaseSource } from "./agent-setup/releases.ts";
 import { AgentSetups } from "./agent-setup/runs.ts";
+import { AgentLaunches } from "./agent-launch.ts";
 import { AgentChecks } from "./agent-checks.ts";
 import { AgentModels, agentsWithOtherModels } from "./agent-models.ts";
 import { CustomAcp } from "./custom-acp.ts";
@@ -65,10 +88,11 @@ import { Favorites } from "./favorites.ts";
 import { createReadAloudHandlers, type ReadAloudHandlerOptions } from "./read-aloud/handlers.ts";
 import { Files } from "./files-methods.ts";
 import { allKeys, openCloudKeys } from "./cloud-keys.ts";
-import { Clones } from "./clone.ts";
+import { Clones, cloneSnapshot } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import {
   cleanPrivateFolders,
+  moveToFolder,
   continueWithoutFolder,
   movePrivateFolder,
   privateProject,
@@ -96,14 +120,17 @@ import { SessionMoves } from "./git-move.ts";
 import { join } from "node:path";
 import { Favicons } from "./favicons.ts";
 import { Images } from "./images.ts";
+import { counterReader } from "./computer-counters.ts";
+import { processHandlers } from "./computer-processes.ts";
 import { computerReader } from "./computer-use.ts";
 import { SessionServers } from "./session-ports.ts";
 import { gitTextRules } from "./git-text-rules.ts";
 import { GitReader } from "./git.ts";
-import { gitRunner, type RunGit } from "./git-run.ts";
+import { gitRunner, GitWrites, type RunGit } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
 import { CommitTexts } from "./commit-text.ts";
-import { GitWriter, GitWriteSlots } from "./git-write.ts";
+import { GitAutoPull } from "./git-auto-pull.ts";
+import { GitWriter, GitWriteSlots, remoteTimeLimitMs } from "./git-write.ts";
 import { Guests, type GuestsOptions } from "./guests/index.ts";
 import { wayLauncher } from "./guests/way/launch.ts";
 import { foldersOf } from "./guests/folders.ts";
@@ -143,8 +170,10 @@ import { recordHandlers } from "./record/handlers.ts";
 import { RecordReceiver } from "./record/receiver.ts";
 import { ActionError, quickMessage, activeSender, maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
+import { readLinked } from "./files-linked.ts";
 import { SessionStore } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
+import { WorktreeArchiveCommands } from "./worktree-archive-command.ts";
 import { WorktreeSetups } from "./worktree-setups.ts";
 import { MergeArchive } from "./merge-archive.ts";
 import { WorktreeCleanup } from "./worktree-cleanup.ts";
@@ -155,6 +184,7 @@ import { WebhookWay } from "./webhooks/way/index.ts";
 import { Webhooks } from "./webhooks/index.ts";
 import { Schedules } from "./schedules/schedules.ts";
 import { SavedSettings } from "./saved-settings/index.ts";
+import { discoverWindowsShells } from "./terminals/shell.ts";
 import { Settings } from "./settings.ts";
 import { TitleService } from "./title-api.ts";
 import { Underway } from "./underway.ts";
@@ -172,6 +202,7 @@ import { ownNetwork } from "./phones/addresses.ts";
 import { phoneHandlers } from "./phones/handlers.ts";
 import type { PhonesOptions } from "./phones/phones.ts";
 import { planForClient } from "./usage/plan-for-client.ts";
+import { customLimitHandlers } from "./usage/custom-limits.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
 import { NativeHistory, conversationRoot } from "./usage/native.ts";
@@ -180,6 +211,7 @@ import { projectPlaces } from "./project-places.ts";
 import { holdsSomethingToTrust } from "./to-trust.ts";
 import { systemFiles } from "./files-system.ts";
 import { VisualChecks } from "./visual-checks.ts";
+import { WorktreePreparations } from "./worktree-preparation.ts";
 import { worktreeFolder, Worktrees } from "./worktrees.ts";
 import { windowsHomes } from "./wsl.ts";
 import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
@@ -208,8 +240,14 @@ import type { ToolsEndpoint } from "./tools/endpoint.ts";
 import { catalogueOf } from "./tools/find-tools.ts";
 import { LoadedTools } from "./tools/loaded-tools.ts";
 
+function checkBrowserSetting(value: boolean | null | undefined, call: Call) {
+  if (value !== undefined && !call.features?.includes(agentBrowserAccessFeature))
+    throw new MethodError(errorCode.unsupported, "Update the app to change Agent browser access.");
+}
+
 export interface Call {
   requester?: ClientRequester;
+  canReadFiles?: (session: string) => boolean;
   features?: readonly string[];
   /** The `app.name` of the client's hello. */
   app?: string;
@@ -237,6 +275,7 @@ export interface Call {
 
 export type Handlers = {
   offersSessionMoves?: () => boolean;
+  offersWindowsShell?: () => boolean;
   offersFolderCommands?: () => boolean;
   connected?: (
     peer: Pick<Call, "transfers" | "sendEvent" | "requester" | "app" | "phone"> & {
@@ -256,8 +295,12 @@ export type Handlers = {
   [M in MethodName]: (params: ParsedParams<M>, call: Call) => Result<M> | Promise<Result<M>>;
 };
 
+export type StopWork = (waitForWrite?: (write: Promise<unknown>) => void) => Promise<void>;
+
 export interface ServerParts {
+  builtInSsh?: BuiltInSsh | undefined;
   platform?: NodeJS.Platform;
+  identity?: DataDir["identity"];
   directory: Directory;
   db: DatabaseSync;
   /** The data folder, by its real path. */
@@ -265,13 +308,13 @@ export interface ServerParts {
   /** The home folder, as the operating system gives it to the server process. */
   home: string;
   /** The user the server runs as. */
-  uid: number;
+  uid: number | undefined;
   log: (line: string) => void;
   /**
    * Registers work to finish when the server stops, after its connections closed and before its
    * database closes. The server waits for it, within its time to stop.
    */
-  onStop: (close: () => Promise<void>) => void;
+  onStop: (close: StopWork) => void;
   /**
    * Escalates an error found outside a method, such as a database that cannot be written while a
    * turn runs: the server logs it and exits with the code it calls for.
@@ -312,6 +355,7 @@ export interface HandlerOptions {
   sessionClock?: SessionClock;
   idleCloseMs: number;
   checkCacheMs: number;
+  releaseSource?: ReleaseSource;
   environment: EnvironmentReader;
   environmentSystem?: Programs;
   /** Where GitHub's tool comes from. Without it the server uses only a `gh` that is there. */
@@ -331,7 +375,7 @@ export interface HandlerOptions {
   /** The server leaves the computer's sleep alone when absent. */
   sleepBlock?: (clock: SessionClock) => SleepBlock;
   /** Where phones are let in. Without it the server lets none in, and touches no SSH file. */
-  phones?: Pick<PhonesOptions, "home" | "program" | "ssh" | "user">;
+  phones?: Pick<PhonesOptions, "home" | "program" | "ssh" | "user" | "builtInSsh">;
   /** How the program that serves guests is started. Under the service manager when absent. */
   guestLauncher?: Launcher;
   webhookLocalPort?: number;
@@ -399,10 +443,18 @@ type ConversationHandlers = {
   "sessions.answer": ConversationMethods["answer"];
 };
 
-export function createHandlers(parts: ServerParts, options: HandlerOptions): Handlers {
+export function createHandlers(
+  parts: ServerParts,
+  options: Omit<HandlerOptions, "adapters"> & {
+    adapters: readonly AgentAdapter[] | ((launches: AgentLaunches) => readonly AgentAdapter[]);
+  },
+): Handlers {
+  const launches = new AgentLaunches(parts.dataDir);
+  const adapters =
+    typeof options.adapters === "function" ? options.adapters(launches) : options.adapters;
   const underway = new Underway();
   const handlers: Handlers & ConversationHandlers = underway.count(
-    serverHandlers(parts, options, () => handlers, underway),
+    serverHandlers(parts, { ...options, adapters }, () => handlers, underway, launches),
   );
   return handlers;
 }
@@ -429,10 +481,27 @@ function serverHandlers(
   options: HandlerOptions,
   conversation: () => ConversationHandlers,
   underway: Underway,
+  launches: AgentLaunches,
 ): Handlers & ConversationHandlers {
   parts.machine.start(archivedSessionCount(parts.db), readServerId(parts.db));
+  const platform = parts.platform ?? process.platform;
+  const windows = parts.identity?.kind === "windows" || platform === "win32";
   const adapters = [...options.adapters];
+  const builtInSsh = parts.builtInSsh ?? options.phones?.builtInSsh;
   options = { ...options, adapters };
+  const account: HandlerOptions["phones"] = builtInSsh
+    ? {
+        home: parts.home,
+        user: builtInSsh.user,
+        builtInSsh,
+        program: () => {
+          throw new Error("Built-in SSH uses no key commands.");
+        },
+      }
+    : !windows && parts.uid !== undefined
+      ? options.phones
+      : undefined;
+  const memberDoors = !windows || builtInSsh !== undefined;
   const custom = new CustomAcp(
     parts.db,
     parts.dataDir,
@@ -457,8 +526,11 @@ function serverHandlers(
     () => settings.values.titleApi,
   );
   const saved = new SavedSettings(parts.db, () => sessionClock.now());
+  const system = options.environmentSystem ?? programs;
+  const supportsWindowsShell =
+    system.windows && (parts.platform === undefined || parts.platform === "win32");
   const settings = new Settings({
-    platform: parts.platform,
+    platform: supportsWindowsShell ? "win32" : parts.platform,
     saved,
     titleKeySet: () => titleApi.state().keySet,
     removeTitleKey: () => titleApi.removeKey(),
@@ -470,11 +542,23 @@ function serverHandlers(
     changed(params, before) {
       if (params.allowPortForwardStreams === false) forwards.cancel();
       if (params.discoverSessionPorts === false) servers.clear();
-      if (params.archiveAfterMerge !== undefined) mergeArchive.changed();
+      if (
+        params.archiveAfterMerge !== undefined ||
+        params.archiveInactive !== undefined ||
+        params.archiveIdleDays !== undefined ||
+        params.archiveKeepPullRequests !== undefined ||
+        params.archiveOnClose !== undefined
+      )
+        mergeArchive.changed();
+      if (params.gitAutoPull !== undefined) autoPull.changed();
+      if (params.prepareWorktrees === false || params.worktreeFolder !== undefined)
+        preparations.clear();
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
       if (params.promptSuggestions === false) sessions.withdrawSuggestions();
-      if (params.updateAgents !== undefined) setups.daily.schedule();
+      if (params.checkAgentUpdates !== undefined) setups.releases.schedule();
+      if (params.updateAgents !== undefined || params.checkAgentUpdates !== undefined)
+        setups.daily.schedule();
       if (params.keepAwake !== undefined) awake?.update();
       if (params.keepRecord !== undefined) record.keep(params.keepRecord);
       if (params.usageSources !== undefined) {
@@ -491,6 +575,7 @@ function serverHandlers(
         const added = agentsWithOtherModels(before.agentPreferences, params.agentPreferences);
         for (const agent of variables.changed()) {
           added.delete(agent);
+          custom.invalidate(agent);
           recheck(agent);
           reopenAgentSessions(agent);
         }
@@ -525,11 +610,11 @@ function serverHandlers(
     log: parts.log,
     owners: projectVariableOwners(projects),
   });
-  function reopenAgentSessions(agent: string) {
-    sessions.reopenAgents(
-      (record) => record.agent === agent,
-      "the environment variables of its agent changed",
-    );
+  function reopenAgentSessions(
+    agent: string,
+    reason = "the environment variables of its agent changed",
+  ) {
+    sessions.reopenAgents((record) => record.agent === agent, reason);
     sideChats?.reopen((record) => record.agent === agent);
   }
   function reopenProjectSessions(
@@ -537,6 +622,7 @@ function serverHandlers(
     reason = "the environment variables of its project changed",
     folderOnly = false,
   ) {
+    custom.invalidate();
     const matches = (record: { project: string; id: string }) =>
       record.project === project && (!folderOnly || sessions.usesProjectFolder(record.id));
     sessions.reopenAgents(matches, reason);
@@ -562,22 +648,34 @@ function serverHandlers(
     displayName: () => settings.values.displayName,
     automationName: (id) => schedules.name(id),
     hubChanged: () => webhooks.hubChanged(),
-    account: options.phones,
+    account,
     notify: (notice) => notifications.say(notice),
   });
   parts.onStop(() => hub.stop());
-  const notifications = notificationHandlers(
-    parts.directory,
-    sessionClock,
-    parts.log,
-    (notice) => hub.made(notice),
-    (session) => sessions.restsAfterOwnTurn(session),
-    (session, request) => hub.answered(session, request),
-    (session, request) => sessions.personOnlyQuestion(session, request),
-    (mission) => hub.quieted(mission),
-  );
+  const notifications: ReturnType<typeof notificationHandlers> = windows
+    ? {
+        handlers: {
+          "notifications.subscribe": () => ({ epoch: parts.directory.epoch, notifications: [] }),
+        },
+        say: () => {},
+        about: () => {},
+        answered: () => {},
+        standing: () => undefined,
+        quiet: () => {},
+      }
+    : notificationHandlers(
+        parts.directory,
+        sessionClock,
+        parts.log,
+        (notice) => hub.made(notice),
+        (session) => sessions.restsAfterOwnTurn(session),
+        (session, request) => hub.answered(session, request),
+        (session, request) => sessions.personOnlyQuestion(session, request),
+        (mission) => hub.quieted(mission),
+      );
   const { sleepBlock } = options;
-  const awake = sleepBlock && keepAwake(parts, sessionClock, settings, sleepBlock);
+  const awake =
+    !windows && sleepBlock ? keepAwake(parts, sessionClock, settings, sleepBlock) : undefined;
   const gitHubTool =
     options.gitHubTool &&
     new GitHubTool({
@@ -587,7 +685,6 @@ function serverHandlers(
       log: parts.log,
     });
   if (gitHubTool) parts.onStop(async () => gitHubTool.shutdown());
-  const system = options.environmentSystem ?? programs;
   const environments = new AgentEnvironments({
     system,
     programs: gitHubTool?.folder,
@@ -596,6 +693,19 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
   });
+  async function checkWindowsShells(call: Call, reason?: "check") {
+    if (!supportsWindowsShell || !call.features?.includes(windowsShellFeature))
+      throw new MethodError(errorCode.unsupported, "Windows shell selection is unavailable.");
+    if (reason && environments.usingFallback) await environments.afterInstall();
+    const env = await environments.get(reason);
+    if (environments.usingFallback)
+      throw new MethodError(
+        errorCode.internal,
+        "Could not check the Windows environment. Check again.",
+      );
+    const shells = discoverWindowsShells(system, env, settings.values.windowsShell ?? "auto");
+    settings.shellsChecked(shells);
+  }
   const readVariables = (agent: string) => variables.values(agent);
   const signInEnvironment = (agent: string, inherited: AgentEnvironment) => {
     const saved: Record<string, string> = {};
@@ -611,7 +721,9 @@ function serverHandlers(
       env: agent === "pi" ? { ...env, PI_CODING_AGENT_DIR: piFolder(lookup) } : env,
     };
   };
+  const autoRefresh = () => settings.values.checkAgentUpdates !== false;
   const checks = new AgentChecks({
+    autoRefresh,
     signInEnvironment,
     adapters: options.adapters,
     modes,
@@ -633,6 +745,7 @@ function serverHandlers(
     log: parts.log,
   });
   const models = new AgentModels({
+    autoRefresh,
     check: (adapter) => checks.get(adapter),
     environment: () => environments.get(),
     variables: readVariables,
@@ -652,18 +765,35 @@ function serverHandlers(
   const wasRemoved = (agent: string) =>
     settings.values.agentDetails?.[agent]?.removed === true &&
     settings.values.agentPreferences?.[agent]?.off === true;
-  const agentsByUsualName = async (): Promise<Result<"agents.list">> => ({
+  const agentsByUsualName = async (downloads = false): Promise<Result<"agents.list">> => ({
     agents: (await checks.list()).map((agent) =>
       custom.describe(
         agent,
         settings.values.agentPreferences?.[agent.id]?.env?.map(({ name }) => name) ?? [],
+        downloads,
       ),
     ),
     removed: custom.removed(),
   });
-  function refuseTurnedOff(agent: string) {
-    if (settings.values.agentPreferences?.[agent]?.off === true)
-      throw new ActionError(errorCode.agentUnavailable, turnedOffText);
+  function agentBlock(
+    { project, agent }: { project?: string | undefined; agent: string },
+    use: "choice" | "message" = "choice",
+  ) {
+    const overrides = project ? projects.get(project)?.choices?.agentOverrides : undefined;
+    if (overrides && Object.hasOwn(overrides, agent)) {
+      if (!overrides[agent]) return "This agent is turned off for this folder on this computer.";
+      return wasRemoved(agent) || custom.removedName(agent) ? turnedOffText : undefined;
+    }
+    return use === "choice" && settings.values.agentPreferences?.[agent]?.off
+      ? turnedOffText
+      : undefined;
+  }
+  function checkAgent(
+    target: { project?: string | undefined; agent: string },
+    use: "choice" | "message" = "choice",
+  ) {
+    const reason = agentBlock(target, use);
+    if (reason) throw new ActionError(errorCode.agentUnavailable, reason);
   }
   const stopCli = new AbortController();
   function storeScope(agent: string, env: AgentEnvironment) {
@@ -711,7 +841,10 @@ function serverHandlers(
     (folder) => folders.checkProjectFolder(folder),
     async (adapter, choice) => {
       const folder = choice?.folder;
-      refuseTurnedOff(adapter.id);
+      checkAgent({
+        agent: adapter.id,
+        project: choice?.path ? projects.at(choice.path)?.id : undefined,
+      });
       let values: AgentVariableValues;
       try {
         values = readVariables(adapter.id);
@@ -765,11 +898,13 @@ function serverHandlers(
   });
   const toolConversation = (): Conversation => ({
     ...sessions.conversation(),
+    mcpList: () => mcp.list,
     computers: linkedWork.computers,
     schedules,
     missions,
     projects,
     agents: agentsByUsualName,
+    agentBlock,
     models: conversation()["agents.models"],
     start: conversation()["sessions.start"],
     send: conversation()["sessions.send"],
@@ -790,6 +925,12 @@ function serverHandlers(
   const catalogue = catalogueOf(options.tools);
   const sessionTools = parts.tools.serve({
     catalogue,
+    browserDisabled: (session) => {
+      const { project } = sessions.conversation().session(session).data;
+      const choice = projects.get(project)?.choices?.agentBrowserAccess;
+      if (choice !== undefined) return choice ? undefined : "folder";
+      return settings.values.agentBrowserAccess ? undefined : "computer";
+    },
     browser: () => browser,
     visuals: () => visuals,
     forge: () => toolForge,
@@ -804,6 +945,12 @@ function serverHandlers(
   });
   let sideChats: SideChats | undefined;
   let folderFiles: FolderFiles | undefined;
+  function checkControl(session: string) {
+    sessions.check(session);
+    sessions.checkComputerMove(session);
+    if (sessions.isArchived(session))
+      throw new MethodError(errorCode.sessionArchived, "This session is archived.");
+  }
   const servers: SessionServers = new SessionServers({
     agents: join(parts.dataDir, agentRecordsFolder),
     enabled: () => settings.values.discoverSessionPorts !== false,
@@ -813,14 +960,11 @@ function serverHandlers(
     },
     background: (session) => sessions.backgroundCommands(session),
     controlPort: (port) => sessions.agentControlsPort(port),
-    checkControl(session) {
-      sessions.check(session);
-      sessions.checkComputerMove(session);
-      if (sessions.isArchived(session))
-        throw new MethodError(errorCode.sessionArchived, "This session is archived.");
-    },
+    checkControl,
   });
   const sessions: Sessions = new Sessions({
+    copilotHome: parts.home,
+    autoRefresh,
     agentLaunched: (session, pid, mark) => servers.launches.agent(session, pid, mark),
     removedAgent: (id) => custom.removedName(id),
     ownAgentName: ownName,
@@ -843,22 +987,23 @@ function serverHandlers(
     toolTitle: (tool) => catalogue.entries.get(tool)?.title,
     threadTitle: (session, thread) => missions.threadTitle(session, thread),
     titleWriter: () => settings.values.titleWriter,
+    shortWriter: (field) => settings.values[field],
     titleInstructions: (project) =>
       projects.get(project)?.choices?.titleInstructions ?? settings.values.titleInstructions,
     containsToken: (text) => parts.tools.containsToken(text),
     titleApi,
     gitText: (project) => gitTextRules(projects.get(project)?.choices?.gitText, settings.values),
     writerChecks: checks,
-    agentReady: async (adapter) => {
-      refuseTurnedOff(adapter.id);
-      return checks.get(adapter);
-    },
+    agentBlock,
+    agentReady: (adapter) => checks.get(adapter),
     answerScope: () => settings.values.agentAnswerScope,
     subagentSettings: () => settings.values,
     promptSuggestions: () => settings.values.promptSuggestions ?? true,
     turnEnded: (session) => {
       pullRequests.after(session, "turn");
       recordings.turnEnded(session);
+      const tree = sessions.worktreeUse(session)?.worktree;
+      if (tree) sessionWorktrees.remember(tree);
     },
     signInSeen: (agent, seen) => checks.saw(agent, seen),
     tools: sessionTools,
@@ -931,16 +1076,16 @@ function serverHandlers(
     agentChanged: (id) => browser.withdraw(id),
     modeChanged: (id) => browser.withdrawControl(id),
     modelLine: (...change) => missions.modelLine(...change),
-    jobSecretGiven: (id) => jobs.secretGiven(id),
-    archiveJobs: (id) => jobs.archive(id),
+    jobSecretGiven: (id) => jobs?.secretGiven(id),
+    archiveJobs: (id) => jobs?.archive(id),
     quickReplies: () => sideChats?.quick,
     quickEnabled: (agent) => settings.values.quickReplies?.[agent] ?? quickReplyDefault(agent),
     sideChatWorking: (id) => sideChats?.working(id) ?? false,
     checkSideChatRecovery: (id) => sideChats?.checkRecovery(id),
     closeSideChats: (id) => sideChats?.closeSession(id),
-    closeTerminals: async (id, removal) => {
+    closeTerminals: async (id, removal, waitForExit) => {
       await Promise.all([
-        closeSessionTerminals(terminals, id, parts.log, removal),
+        closeSessionTerminals(terminals, id, parts.log, removal, waitForExit),
         sideChats?.closeSession(id),
       ]);
     },
@@ -954,6 +1099,7 @@ function serverHandlers(
   const browser = new BrowserShares(sessions, sessionClock);
   const visuals = new VisualChecks(sessionClock);
   const forwards = new PortForwards({
+    builtInSsh,
     sessions,
     clock: sessionClock,
     allowed: () => settings.values.allowPortForwardStreams === true,
@@ -965,7 +1111,13 @@ function serverHandlers(
     clock: sessionClock,
     processes: parts.processes,
   };
-  const runGit = options.runGit ?? gitRunner(gitOptions);
+  const gitWrites = new GitWrites();
+  const runGit = gitWrites.track(options.runGit ?? gitRunner(gitOptions));
+  parts.onStop(async (waitForWrite) => {
+    const done = gitWrites.close(sessionClock, remoteTimeLimitMs);
+    if (waitForWrite) waitForWrite(done);
+    else await done;
+  });
   const gitHub = new GitHub({
     tool: gitHubTool,
     environment: () => environments.get(),
@@ -1010,7 +1162,7 @@ function serverHandlers(
     projects,
     removal: (session) => sessions.whenRemoved(session),
   });
-  const pointsGit = gitRunner(gitOptions);
+  const pointsGit = gitWrites.track(gitRunner(gitOptions));
   folderFiles = new FolderFiles({
     points: new FilePoints({ git: pointsGit, clock: sessionClock, dataDir: parts.dataDir }),
     store: new PointStore(parts.db),
@@ -1023,7 +1175,7 @@ function serverHandlers(
     }),
     log: parts.log,
   });
-  folderFiles.start();
+  if (!windows) folderFiles.start();
   parts.onStop(() => folderFiles?.close());
   const forges = new Forges({
     forges: [gitHub],
@@ -1057,6 +1209,16 @@ function serverHandlers(
     log: parts.log,
   });
   const gitSlots = new GitWriteSlots((dir) => git.clearStatus(dir));
+  const autoPull = new GitAutoPull({
+    runGit,
+    targets: gitTargets,
+    projects,
+    sessions,
+    slots: gitSlots,
+    clock: sessionClock,
+    enabled: () => settings.values.gitAutoPull === true,
+  });
+  parts.onStop(() => autoPull.close());
   parts.onStop(async () => git.clearStatus());
   const publication = { github: gitHub, dataDir: parts.dataDir, request: () => forges.request() };
   const gitWriter = new GitWriter({
@@ -1124,6 +1286,7 @@ function serverHandlers(
     dataDir: parts.dataDir,
     log: parts.log,
   });
+  const fileItems = new SessionStore(parts.db);
   const files = new Files({
     dataDir: parts.dataDir,
     folder: (target) => gitTargets.workingFolder(target),
@@ -1137,6 +1300,8 @@ function serverHandlers(
     (chat) => chats.sessionOf(chat),
   );
   const chats = new SideChats({
+    autoRefresh,
+    checkAgent: (target) => checkAgent(target, "message"),
     store: new SideChatStore(parts.db),
     epoch: parts.directory.epoch,
     adapters: options.adapters,
@@ -1168,7 +1333,7 @@ function serverHandlers(
     attachments,
     files,
     git,
-    items: new SessionStore(parts.db),
+    items: fileItems,
     proofs: sessions.proofs,
   });
   const moves = new SessionMoves({
@@ -1184,6 +1349,11 @@ function serverHandlers(
   });
   const shell = () => userShell(process.env, () => userInfo().shell ?? undefined);
   const terminals = new Terminals({
+    system,
+    windowsShell: () => settings.values.windowsShell ?? "auto",
+    shellsChecked: (shells) => {
+      if (!environments.usingFallback) settings.shellsChecked(shells);
+    },
     launched: (terminal, pid, mark) => servers.launches.terminal(terminal, pid, mark),
     dataDir: parts.dataDir,
     log: parts.log,
@@ -1202,17 +1372,62 @@ function serverHandlers(
       }),
   });
   const worktreeSetups = new WorktreeSetups({
+    cleanup: {
+      addNoticeWith: sessions.addNoticeWith.bind(sessions),
+      busy: (session) => {
+        const store = new SessionStore(parts.db);
+        const tree = store.session(session)?.worktree;
+        if (!tree || sessionWorktrees.starting(tree.id)) return true;
+        for (const id of store.worktreeUsers(session)) {
+          const state = sessions.read({ sessions: [id] }).sessions[0]?.data.state;
+          if (
+            state === "working" ||
+            state === "needs-you" ||
+            terminals.opening(id) ||
+            terminals.list({ session: id }).some((t) => t.state === "running")
+          )
+            return true;
+        }
+        return false;
+      },
+    },
     db: parts.db,
     clock: sessionClock,
     log: parts.log,
     sessions,
     terminals,
-    approved: (project) =>
-      projects.get(project)?.choices?.commands?.find((command) => command.setup),
+    approved: (id) => {
+      const project = projects.refreshRepository(id);
+      const personal = project?.choices?.commands?.find((command) => command.setup);
+      if (personal) return personal;
+      const entry = project?.repositoryDefaults?.commands.find((row) => row.command.setup);
+      return entry?.state === "approved" ? { ...entry.command, repository: true } : undefined;
+    },
+    unapproved: (project) =>
+      projects.get(project)?.repositoryDefaults?.commands.find((row) => row.command.setup),
   });
+  const archiveCommands = new WorktreeArchiveCommands({
+    store: new SessionStore(parts.db),
+    terminals,
+    approved: (project) =>
+      projects.get(project)?.choices?.commands?.find((command) => command.cleanup),
+    notice: (id, text) => sessions.addNotice(id, text, "cleanup"),
+    notify: (notice) => notifications.say(notice),
+    log: parts.log,
+  });
+  sessions.archiveCommands = archiveCommands;
   sessions.waitForSetup = (session, resume) => worktreeSetups.waitForSetup(session, resume);
   sessions.onAgentStart = (session, state) => worktreeSetups.agent(session, state);
+  const preparations = new WorktreePreparations(
+    parts.db,
+    sessionClock,
+    worktrees,
+    parts.log,
+    () => settings.values.prepareWorktrees === true,
+  );
   const sessionWorktrees = new SessionWorktrees({
+    preparations,
+    checkAgent,
     moves,
     setups: worktreeSetups,
     recovered: () => {
@@ -1231,7 +1446,7 @@ function serverHandlers(
   });
   const notes = new DeviceNotes(parts.dataDir, parts.log);
   const devices = new Devices({
-    ...(process.platform === "linux" && {
+    ...(platform === "linux" && {
       desktops: { dataDir: parts.dataDir, directory: parts.directory },
     }),
     notes,
@@ -1239,7 +1454,7 @@ function serverHandlers(
       options.memory ??
       (() => ({
         total: totalmem(),
-        free: process.platform === "linux" ? freemem() : undefined,
+        free: platform === "linux" ? freemem() : undefined,
       })),
     isWorking: (session) => sessions.turnRunning(session),
     clock: sessionClock,
@@ -1276,11 +1491,11 @@ function serverHandlers(
     db: parts.db,
     clock: sessionClock,
     sessions,
-    choice: () => settings.values.archiveAfterMerge,
+    settings: () => settings.values,
     refresh: (session) => pullRequests.after(session, "turn", { ended: "all" }),
     fail: parts.fail,
   });
-  sessions.onMerged = () => mergeArchive.changed();
+  sessions.onArchiveChange = () => mergeArchive.changed();
   parts.onStop(async () => mergeArchive.close());
   const cleanupChecks = new CleanupChecks({
     clock: sessionClock,
@@ -1299,6 +1514,14 @@ function serverHandlers(
   });
   parts.onStop(() => worktreeDeletion.close());
   const cleanup = new WorktreeCleanup({
+    archiveCommands,
+    cache: {
+      dataDir: parts.dataDir,
+      sessions,
+      setups: worktreeSetups,
+      check: (record, window, copies) => cleanupChecks.caches(record, window, copies),
+      copies: (project) => projects.worktreeSettings(project).copyIgnored,
+    },
     setups: worktreeSetups,
     cleanPrivateFolders: () =>
       cleanPrivateFolders(
@@ -1320,18 +1543,106 @@ function serverHandlers(
     fail: parts.fail,
   });
   parts.onStop(() => cleanup.close());
+  function requireOffers(call?: Call) {
+    if (!call?.features?.includes(acpOffersFeature))
+      throw new MethodError(errorCode.unsupported, "This connection cannot use ACP options.");
+  }
+  async function acpRun(agent: string, project?: string) {
+    return {
+      ...agentEnvironment(
+        await environments.get(),
+        agent,
+        readVariables,
+        project ? projectVariables.values(project) : undefined,
+      ),
+      signal: AbortSignal.timeout(120_000),
+    };
+  }
+  async function offers(
+    { agent, target, model }: ParsedParams<"agents.acpOffers">,
+    validate?: ChoiceCheck,
+  ) {
+    const session = target?.session;
+    const record = session ? sessions.scheduleTarget(session) : undefined;
+    if (record && record.agent !== agent)
+      throw new MethodError(errorCode.invalidParams, "Choose the session’s agent.");
+    const folder = target ? await gitTargets.workingFolder(target) : undefined;
+    if (folder && projects.get(folder.project)?.trust !== "trusted")
+      throw new MethodError(errorCode.notAllowed, "Trust this folder before inspecting its agent.");
+    const choice = model === undefined ? record?.model : model;
+    const saved =
+      session && !validate && choice === record?.model
+        ? sessions.acpState(session, agent)
+        : undefined;
+    const replay = saved?.options ? undefined : saved?.choices;
+    const result = await custom.offers(
+      agent,
+      await acpRun(agent, folder?.project),
+      JSON.stringify([target, folder?.path, choice, replay]),
+      folder?.path,
+      choice,
+      validate,
+      folder ? () => acpRun(agent) : undefined,
+      replay,
+    );
+    if (!session || validate) return result;
+    const state = sessions.acpState(session, agent);
+    const options = choice === record?.model && state.options ? state.options : result.options;
+    return {
+      ...result,
+      ...(state.commands.known && state.commands),
+      options: options === state.options ? options : selectedOptions(options, state.choices),
+    };
+  }
+  async function checkAcp(
+    params: ParsedParams<"sessions.start"> | ParsedParams<"sessions.setModel">,
+    call?: Call,
+  ) {
+    if (params.acpOptions) requireOffers(call);
+    const record = "session" in params ? sessions.scheduleTarget(params.session) : undefined;
+    const agent = "agent" in params ? params.agent : record!.agent;
+    if (!params.acpOptions && (!record || !custom.has(agent) || record.model === params.model))
+      return;
+    const state = record && sessions.acpState(record.id, agent);
+    const saved = state?.choices ?? [];
+    if (!params.acpOptions && !saved.length) return;
+    const requested = params.acpOptions ?? [];
+    const current = record?.model === params.model ? state?.options : undefined;
+    const stale = current && invalidChoice(current, requested);
+    if (stale) throw new MethodError(errorCode.invalidParams, stale);
+    const check = {
+      saved: current ? mergedChoices(current, { saved, requested: [] }) : saved,
+      requested,
+    };
+    const target =
+      "session" in params
+        ? { session: params.session }
+        : params.project === noFolderFeature
+          ? undefined
+          : { project: params.project };
+    const available = await offers({ agent, target, model: params.model }, check);
+    const error = invalidChoice(available.options, requested);
+    if (error) throw new MethodError(errorCode.invalidParams, error);
+    params.acpOptions = mergedChoices(available.options, check);
+  }
   async function checkStart(params: ParsedParams<"sessions.start">) {
     const { adapter } = sessions.checkStart(params, params.project === noFolderFeature);
-    refuseTurnedOff(adapter.id);
     const check = await checks.get(adapter);
     activeSender(params);
     if (check.state !== "ready") throw new ActionError(errorCode.agentUnavailable, check.message);
     if (params.model !== undefined) {
-      await models.checkChoice(adapter, params.model, params.thinkingLevel ?? null, params.fast);
+      const offered = await models.checkChoice(
+        adapter,
+        params.model,
+        params.thinkingLevel ?? null,
+        params.fast,
+      );
+      if (adapter.id === "copilot" && params.contextTier !== undefined)
+        checkedTier(offered, params.contextTier);
       activeSender(params);
     }
   }
-  const start = (params: ParsedParams<"sessions.start">) =>
+  const start = (params: ParsedParams<"sessions.start">, call?: Call) =>
     record.time(
       "start_session",
       {
@@ -1340,12 +1651,18 @@ function serverHandlers(
         "whaleshark.project.id": params.project,
       },
       async (span) => {
-        const started = await startSession(params);
+        const owner = call?.features?.includes(worktreePreparationFeature)
+          ? call.transfers
+          : undefined;
+        const started = await startSession(params, owner).finally(() => {
+          if (owner && params.worktree?.preparation)
+            preparations.release(owner, params.worktree.preparation);
+        });
         span.set({ [genAi.conversation]: started.session.id });
         return started;
       },
     );
-  async function startSession(params: ParsedParams<"sessions.start">) {
+  async function startSession(params: ParsedParams<"sessions.start">, owner?: object) {
     await record.time("step", { "whaleshark.step": "check_agent" }, () => checkStart(params));
     const delivery = scheduled(params);
     if (delivery?.validateFolder) await delivery.validateFolder();
@@ -1373,7 +1690,7 @@ function serverHandlers(
     }
     if (worktree !== undefined)
       return record.time("step", { "whaleshark.step": "worktree" }, () =>
-        sessionWorktrees.start({ ...params, worktree }),
+        sessionWorktrees.start({ ...params, worktree }, owner),
       );
     return sessions.start(params);
   }
@@ -1387,8 +1704,28 @@ function serverHandlers(
           params.quickReply && call?.features?.includes(quickRepliesFeature)
             ? { ...params, [quickMessage]: true }
             : params,
+          call && attachmentLimits(call.features),
         ).pending ?? {},
     );
+    if (
+      call?.features?.includes(worktreeRestoreFeature) &&
+      (params.delivery === undefined || params.delivery === "start") &&
+      params.replaces === undefined &&
+      !scheduled(params) &&
+      !activeSender(params)
+    ) {
+      return sessions.inWorktree(
+        params.session,
+        sessions.beforeStop(params.session, () =>
+          sessions.restoreForSend(
+            params,
+            (project, tree) => sessionWorktrees.restore(params.session, project, tree),
+            deliver,
+          ),
+        ),
+        params,
+      );
+    }
     const validate = scheduled(params)?.validateFolder;
     return sessions.inWorktree(
       params.session,
@@ -1396,6 +1733,11 @@ function serverHandlers(
       params,
     );
   }
+  const compareModels = comparisons(parts.db, {
+    resolve: (project, base) => worktrees.comparisonCommit(project, base),
+    start,
+    send,
+  });
   const missions: Missions = new Missions({
     db: parts.db,
     directory: parts.directory,
@@ -1522,7 +1864,7 @@ function serverHandlers(
   sessions.usage.native = usageHistory;
   record.describe({ "whaleshark.server.id": readServerId(parts.db) });
   const receiver = new RecordReceiver({ record, dataDir: parts.dataDir, log: parts.log });
-  receiver.start();
+  if (!windows) receiver.start();
   record.keep(settings.values.keepRecord ?? true);
   variables.changed();
   parts.machine.setDisplay({
@@ -1531,14 +1873,16 @@ function serverHandlers(
   });
   sessions.recover();
   projects.load();
+  projects.watchRepositories();
   shared.start();
   projectVariables.prune();
   const awayStore = new AwayStore(parts.db);
   sessions.load(awayStore.startersWithWorkingChildren());
+  autoPull.start();
   const guest = (id: string) => guests?.hearsGuests(id) ?? false;
   const choose: MovePackingOptions["choose"] = async (wanted, refreshed) => {
     try {
-      refuseTurnedOff(wanted.agent);
+      checkAgent(wanted);
       return await sessions.moveChoice(wanted, checks, refreshed);
     } catch (error) {
       if (error instanceof MethodError) return;
@@ -1578,39 +1922,42 @@ function serverHandlers(
       },
       project: (id) => {
         try {
-          sessions.checkProject(id);
-          return !folderMissing(projects, id);
+          return !sessions.checkProject(id).withoutFolder && !folderMissing(projects, id);
         } catch {
           return false;
         }
       },
       choose,
     });
-  watches.load();
+  if (!windows) watches.load();
   sessions.useSchedules(schedules);
-  hub.start();
-  const jobs = new TerminalJobs({
-    db: parts.db,
-    sessions,
-    terminals,
-    now: () => sessionClock.now(),
-    fail: parts.fail,
-  });
+  if (!windows) hub.start();
+  const jobs = windows
+    ? undefined
+    : new TerminalJobs({
+        db: parts.db,
+        sessions,
+        terminals,
+        now: () => sessionClock.now(),
+        fail: parts.fail,
+      });
   if (awake) {
     const countJobs = () => awake.setJobs(terminals.list().some(runningJob));
     terminals.watch(countJobs);
     countJobs();
   }
-  closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
-  attachments.start();
-  sessions.pages.start();
-  sessions.builds.start();
-  sessions.proofs.start();
-  screenshots.start();
-  recordings.open();
-  sessions.usage.start();
-  sessionWorktrees.recover().catch(parts.fail);
-  sessions.goOnAfterRestart();
+  if (!windows) {
+    closeArchivedTerminals(terminals, sessions, parts.log).catch(parts.fail);
+    attachments.start();
+    sessions.pages.start();
+    sessions.builds.start();
+    sessions.proofs.start();
+    screenshots.start();
+    recordings.open();
+    sessions.usage.start();
+    sessionWorktrees.recover().catch(parts.fail);
+    sessions.goOnAfterRestart();
+  }
   parts.onStop(async () => {
     if (transfers) await transfers.close();
     awake?.stop();
@@ -1629,16 +1976,23 @@ function serverHandlers(
     recordings.close();
     sessions.usage.stop();
     usageHistory.close();
-    jobs.stop();
+    await archiveCommands.stop();
+    jobs?.stop();
+    projects.stop();
     worktreeSetups.stop();
+    await preparations.stop();
     terminals.stop();
     await Promise.all([readers, sessions.close(), missions.close(), chats.close(), logs.close()]);
+    await sessionWorktrees.finish();
     rawLog.close();
   });
   const setups = new AgentSetups({
+    acp: async (agent, id) => custom.setup(agent, id, await acpRun(agent)),
     db: parts.db,
     adapters: options.adapters,
-    enabled: () => settings.values.updateAgents === true,
+    enabled: () => !windows && settings.values.updateAgents === true,
+    checksEnabled: autoRefresh,
+    releaseSource: options.releaseSource,
     removed: wasRemoved,
     signInEnvironment,
     limits,
@@ -1663,12 +2017,14 @@ function serverHandlers(
   parts.onStop(async () => gitHubSignIn.shutdown());
   const mcp = createMcpHandlers(parts, projects, files, options.adapters, sessionClock);
   favorites.load();
-  const hubServers = hub.serveMcp({
-    list: mcp.list,
-    environment: () => environments.get(),
-    processes: parts.processes,
-    listener: parts.tools.url,
-  });
+  const hubServers = !memberDoors
+    ? undefined
+    : hub.serveMcp({
+        list: mcp.list,
+        environment: () => environments.get(),
+        processes: parts.processes,
+        listener: parts.tools.url,
+      });
   sessionTools.relay?.({
     apps: mcp.apps,
     list: mcp.list,
@@ -1683,15 +2039,17 @@ function serverHandlers(
   });
   parts.directory.beforeSubscribe = mcp.refresh;
   const phones = phoneHandlers(
-    options.phones && {
-      ...options.phones,
-      uid: parts.uid,
-      dataDir: parts.dataDir,
-      clock: sessionClock,
-      log: parts.log,
-      displayName: () => settings.values.displayName,
-      notify: (notice) => notifications.say(notice),
-    },
+    account
+      ? {
+          ...account,
+          uid: parts.uid,
+          dataDir: parts.dataDir,
+          clock: sessionClock,
+          log: parts.log,
+          displayName: () => settings.values.displayName,
+          notify: (notice) => notifications.say(notice),
+        }
+      : undefined,
   );
   parts.onStop(async () => phones.stop());
   const others = otherComputers({
@@ -1700,18 +2058,19 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
     shown: () => parts.machine.shown,
-    account: options.phones,
+    account,
   });
   parts.machine.follow(() => others.shownChanged());
   parts.onStop(async () => others.stop());
   const deviceHandlers = hub.useDevices(phones.phones, () => others.current());
   hub.tellAddresses(() => others.addresses());
-  others.onChanged(
-    hub.serveReach({
-      sshServer: (signal) => others.sshServer(signal),
-      network: ownNetwork,
-    }),
-  );
+  if (memberDoors)
+    others.onChanged(
+      hub.serveReach({
+        sshServer: (signal) => others.sshServer(signal),
+        network: ownNetwork,
+      }),
+    );
   const work: LinkedWork = {
     store: awayStore,
     conversation: toolConversation,
@@ -1758,14 +2117,14 @@ function serverHandlers(
     hub: hub.forLinks,
     addresses: () => others.addresses(),
     displayName: () => settings.values.displayName,
-    account: options.phones,
+    account,
     work,
   });
   const linkedWork = options.linkedWork?.(work) ?? computerLinks;
-  missions.start();
+  if (!windows) missions.start();
   hub.useLinks(computerLinks);
   parts.onStop(() => computerLinks.stop());
-  computerLinks.start();
+  if (memberDoors) computerLinks.start();
   const keys = openCloudKeys(parts.dataDir, parts.log);
   const dictation = createDictationHandlers(
     { ...parts, saved, keys: keys.dictation },
@@ -1789,6 +2148,7 @@ function serverHandlers(
     log: parts.log,
   };
   const guestLinks = new Guests({
+    doors: builtInSsh?.doors,
     checkComputerMove: (id) => sessions.checkComputerMove(id),
     db: parts.db,
     directory: parts.directory,
@@ -1816,6 +2176,7 @@ function serverHandlers(
   });
   const webhooks = new Webhooks({
     ...parts,
+    clock: sessionClock,
     connect: (hooks) =>
       new WebhookWay({
         ...wayOptions,
@@ -1848,16 +2209,25 @@ function serverHandlers(
   guests = guestLinks;
   hub.useGuests(guestLinks);
   parts.onStop(() => guestLinks.stop());
-  guestLinks.start();
-  const readUse = computerReader(parts.dataDir, () => [
-    ...sessions.agentOwners(),
-    ...terminals.sessionShells(),
-  ]);
+  if (!windows) guestLinks.start();
+  const readUse = computerReader(
+    parts.dataDir,
+    () => [...sessions.agentOwners(), ...terminals.sessionShells()],
+    counterReader(system),
+  );
   const toDirectory = directoryHandlers(parts.directory);
   return {
     ...toDirectory,
     "directory.subscribe": (params, call) => {
       const subscribe = () => toDirectory["directory.subscribe"](params, call);
+      if (supportsWindowsShell && call.features?.includes(windowsShellFeature)) {
+        return Promise.all([
+          shared.starting(),
+          checkWindowsShells(call).catch(() =>
+            parts.log("Could not check Windows shells on connection."),
+          ),
+        ]).then(subscribe);
+      }
       return shared.starting()?.then(subscribe) ?? subscribe();
     },
     ...notifications.handlers,
@@ -1931,11 +2301,12 @@ function serverHandlers(
       return {};
     },
     "clones.subscribe": (_params, call) => {
+      const details = call.features?.includes(cloneDetailsFeature) ?? false;
       call.subscribe(
         "clones",
-        clones.subscribe((list) => call.sendEvent("clones.changed", { clones: list })),
+        clones.subscribe((list) => call.sendEvent("clones.changed", cloneSnapshot(list, details))),
       );
-      return { clones: clones.list() };
+      return cloneSnapshot(clones.list(), details);
     },
     "clones.cancel": ({ clone }) => clones.cancel(clone),
     ...mcp.handlers,
@@ -1961,7 +2332,11 @@ function serverHandlers(
       settings.publish();
       return {};
     },
-    "titleApi.check": (params) => titleApi.check(params),
+    "titleApi.check": (params, call) => {
+      if (params.model && !call.features?.includes("short-text-writers"))
+        throw new MethodError(errorCode.notAllowed, "This app does not support model testing.");
+      return titleApi.check(params);
+    },
     ...readAloud.handlers,
     "server.activity": async () => ({
       busy:
@@ -1980,6 +2355,7 @@ function serverHandlers(
       midStep: sessions.midStep,
     }),
     ...createTerminalHandlers(terminals),
+    offersWindowsShell: () => supportsWindowsShell,
     offersFolderCommands: () => terminals.offersFolderCommands,
     ...createDeviceHandlers(devices, sessions.builds),
     ...createBuildHandlers(sessions.builds),
@@ -2002,7 +2378,9 @@ function serverHandlers(
           browser.disconnect(peer.requester);
           visuals.disconnect(peer.requester);
         }
+        custom.disconnect(peer.transfers);
         mcp.list.oauth.disconnect(peer.transfers);
+        preparations.clear(peer.transfers);
         phones.disconnected(peer.transfers);
         others.disconnected(peer.transfers);
         disconnect();
@@ -2010,12 +2388,18 @@ function serverHandlers(
       };
     },
     "agents.setupProviders": (params) => setups.providers(params),
-    "agents.setupStart": (params, call) => setups.start(params, call),
+    "agents.setupStart": (params, call) => {
+      if (params.acpMethod) requireOffers(call);
+      return setups.start(params, call);
+    },
     "agents.setupInput": (params, call) => setups.input(params, call),
     "agents.setupStop": ({ run }, call) => setups.stop(run, call),
     "agents.setupRuns": () => setups.list(),
-    "agents.acp": async (params) => {
-      const env = await environments.get();
+    "agents.acpOffers": (params, call) => {
+      requireOffers(call);
+      return offers(params);
+    },
+    "agents.acp": async (params, call) => {
       if (params.action === "remove" && sessions.hasRunningTurn(params.id))
         throw new MethodError(
           errorCode.invalidParams,
@@ -2023,7 +2407,8 @@ function serverHandlers(
         );
       return custom.change(
         params,
-        env,
+        call,
+        () => environments.get(),
         variables,
         (id) => {
           if (params.action === "remove") {
@@ -2043,15 +2428,28 @@ function serverHandlers(
         ownName,
       );
     },
-    "agents.list": async () => {
-      const { agents, removed } = await agentsByUsualName();
+    "agents.list": async ({ checkUpdates }: ParsedParams<"agents.list"> = {}, call?: Call) => {
+      if (checkUpdates) await setups.releases.refresh(true);
+      const { agents, removed } = await agentsByUsualName(
+        call?.features?.includes(customAcpFeature) && call.features.includes(acpDownloadsFeature),
+      );
       return {
         agents: agents.map((agent) => {
           const name = ownName(agent.id);
-          return name ? { ...agent, name, usualName: agent.name } : agent;
+          const release = setups.releases.result(agent.id, agent);
+          return {
+            ...agent,
+            ...(name && { name, usualName: agent.name }),
+            ...(release && { release }),
+          };
         }),
         removed,
       };
+    },
+    "copilot.agents": async ({ target }) => {
+      const { path, project } = await gitTargets.workingFolder(target);
+      const { agents, message } = sessions.copilotAgents(project, path, target.session);
+      return { agents, message };
     },
     "agents.models": async (params) => ({
       models: await models.list(sessions.adapter(params.agent), params.refresh),
@@ -2062,7 +2460,7 @@ function serverHandlers(
         const path = await folders.checkProjectFolder(row.folder);
         const existing = current();
         if (existing) return existing;
-        refuseTurnedOff(agent);
+        checkAgent({ agent, project: projects.at(path)?.id });
         const project = projects.at(path) ?? (await shared.joined(projects.add(path)));
         return (
           current() ??
@@ -2073,9 +2471,16 @@ function serverHandlers(
           ).session.id
         );
       }),
-    "sessions.start": start,
+    "sessions.start": async (params, call?: Call) => {
+      await checkAcp(params, call);
+      return start(params, call);
+    },
+    "sessions.startComparison": (params, call) => {
+      if (!call.features?.includes(modelComparisonFeature))
+        throw new MethodError(errorCode.unsupported, "Update the app to compare models.");
+      return compareModels(params);
+    },
     "sessions.switchAgent": (params) => {
-      refuseTurnedOff(params.agent);
       return sessions.switchAgent(params, checks);
     },
     "sessions.restartAgent": (params, call) => {
@@ -2087,13 +2492,32 @@ function serverHandlers(
       missions.checkMode(params);
       return sessions.setMode(params);
     },
-    "sessions.setModel": (params) => sessions.setModel(params),
+    "sessions.setModel": async (params, call?: Call) => {
+      await checkAcp(params, call);
+      return sessions.setModel(params);
+    },
     "sessions.compact": (params) =>
       sessions.inWorktree(params.session, () => sessions.compact(params).pending ?? {}),
     "sessions.commands": (params) => sessions.commands(params),
+    "sessions.moveToFolder": (params, call) => {
+      if (!call.features?.includes(sessionFolderMoveFeature))
+        throw new MethodError(
+          errorCode.unsupported,
+          "This connection cannot move sessions to folders.",
+        );
+      return moveToFolder(parts.dataDir, projects, sessions, params);
+    },
     "sessions.continueWithoutFolder": (params) =>
       continueWithoutFolder(parts.dataDir, projects, sessions, params),
     "sessions.send": send,
+    "sessions.sendWithSecrets": (params, call) => {
+      browser.apps.used(call?.requester);
+      const deliver = sessions.beforeStop(
+        params.session,
+        () => sessions.send(params).pending ?? {},
+      );
+      return sessions.inWorktree(params.session, deliver, params);
+    },
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.points": (params) => sessions.sessionPoints(params),
     "sessions.goBack": (params) => sessions.goBack(params),
@@ -2101,6 +2525,23 @@ function serverHandlers(
     "sessions.copy": (params) => sessions.copySession(params),
     "sessions.stopSubagent": (params) => sessions.stopSubagent(params),
     "sessions.stopBackground": (params) => sessions.stopBackground(params),
+    "folderApprovals.list": ({ project }, call) => {
+      if (!call.features?.includes(folderApprovalsFeature))
+        throw new MethodError(
+          errorCode.unsupported,
+          "This connection cannot list folder approvals.",
+        );
+      return { approvals: sessions.folderApprovals.list(project) };
+    },
+    "folderApprovals.revoke": ({ ids }, call) => {
+      if (!call.features?.includes(folderApprovalsFeature))
+        throw new MethodError(
+          errorCode.unsupported,
+          "This connection cannot revoke folder approvals.",
+        );
+      sessions.folderApprovals.revoke(ids);
+      return {};
+    },
     "sessions.answer": (params, call?: Call) => {
       browser.apps.used(call?.requester);
       if (
@@ -2113,11 +2554,15 @@ function serverHandlers(
           errorCode.unsupported,
           "This connection cannot send files with an answer.",
         );
-      return sessions.answer(params).pending ?? {};
+      return (
+        sessions.answer(params, call?.features?.includes(folderApprovalsFeature)).pending ?? {}
+      );
     },
     "sessions.queue": (params) => sessions.queue(params),
-    "sessions.unqueue": (params) => sessions.unqueue(params),
-    "sessions.editQueued": (params) => sessions.editQueued(params),
+    "sessions.unqueue": (params, call?: Call) =>
+      sessions.unqueue(params, call && attachmentLimits(call.features)),
+    "sessions.editQueued": (params, call) =>
+      sessions.editQueued(params, attachmentLimits(call.features)),
     "sessions.moveQueued": (params) => sessions.moveQueued(params),
     "sessions.sendQueued": (params, call) =>
       sessions.inWorktree(
@@ -2135,6 +2580,8 @@ function serverHandlers(
     "sessions.suggestName": (params) => sessions.suggestName(params),
     "sessions.rename": (params) => sessions.rename(params, "person"),
     "sessions.unsent": (params) => mergeArchive.unsent(params),
+    "sessions.setAutoArchive": (params) => sessions.setAutoArchive(params),
+    "sessions.previewArchive": (params) => mergeArchive.preview(params),
     "sessions.pin": (params) => sessions.pin(params),
     "sessions.keep": (params) => sessions.keep(params),
     "sessions.snooze": (params) => sessions.snooze(params),
@@ -2201,6 +2648,7 @@ function serverHandlers(
       if (projects.setTrust(params.project, params.trust)) sessions.trustChanged(params.project);
       return {};
     },
+    ...customLimitHandlers(parts.dataDir),
     "usage.limits": async (params, call) => {
       const { agents } = await limits.list(params.refresh, call.transfers);
       return {
@@ -2233,26 +2681,71 @@ function serverHandlers(
         history: usageHistory,
         check: (adapter) => checks.get(adapter),
       }),
-    "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
+    "usage.report": (params) =>
+      usageReport(
+        sessions.usage,
+        params,
+        settings.values.priceOverrides,
+        undefined,
+        undefined,
+        settings.values.modelAliases,
+      ),
     "settings.follow": ({ names }) => {
       settings.follow(names);
       return {};
     },
-    "settings.update": (params, call) => {
-      settings.update("person", {
-        ...params,
-        ...(params.agentPreferences &&
-          leavesOutVariables(call) && {
-            agentPreferences: keepVariables(
-              settings.values.agentPreferences ?? {},
-              params.agentPreferences,
-            ),
-          }),
-      });
+    "settings.checkWindowsShells": async (_, call) => {
+      await checkWindowsShells(call, "check");
       return {};
+    },
+    "settings.update": (params, call) => {
+      checkBrowserSetting(params.agentBrowserAccess, call);
+      if (
+        params.prepareWorktrees !== undefined &&
+        !call.features?.includes(worktreePreparationFeature)
+      )
+        throw new MethodError(errorCode.invalidParams, "Worktree preparation is unavailable.");
+      if (params.gitAutoPull !== undefined && !call.features?.includes(gitAutoPullFeature))
+        throw new MethodError(errorCode.unsupported, "Automatic updates are unavailable.");
+      if (
+        (params.gitTextWriter !== undefined || params.dictationWriter !== undefined) &&
+        !call.features?.includes("short-text-writers")
+      )
+        throw new MethodError(errorCode.notAllowed, "This app does not support separate writers.");
+      const save = () => {
+        settings.update("person", {
+          ...params,
+          ...(params.agentPreferences &&
+            leavesOutVariables(call) && {
+              agentPreferences: keepVariables(
+                settings.values.agentPreferences ?? {},
+                params.agentPreferences,
+              ),
+            }),
+        });
+        return {};
+      };
+      return params.windowsShell === undefined
+        ? save()
+        : checkWindowsShells(call, "check").then(save);
+    },
+    "agents.getLaunch": ({ agent }, call) => {
+      if (!call.features?.includes(agentLaunchFeature))
+        throw new MethodError(errorCode.unsupported, "Launch settings are unavailable.");
+      return launches.get(agent);
+    },
+    "agents.setLaunch": ({ agent, command, args }, call) => {
+      if (!call.features?.includes(agentLaunchFeature))
+        throw new MethodError(errorCode.unsupported, "Launch settings are unavailable.");
+      if (launches.set(agent, { command, args }, system)) {
+        recheck(agent);
+        reopenAgentSessions(agent, "its launch settings changed");
+      }
+      return launches.get(agent);
     },
     "agents.setSecret": ({ agent, name, value, replace }) => {
       variables.setSecret(agent, name, value, replace);
+      custom.invalidate(agent);
       recheck(agent);
       reopenAgentSessions(agent);
       return {};
@@ -2264,7 +2757,18 @@ function serverHandlers(
       }
       return {};
     },
-    "projects.setSecret": ({ project, name, value, replace }) => {
+    "projects.retiredSecrets": ({ project }) => ({ entries: projectVariables.retired(project) }),
+    "projects.restoreSecret": ({ project, id }) => {
+      projectVariables.restore(project, id);
+      reopenProjectSessions(project);
+      return {};
+    },
+    "projects.setSecret": ({ project, name, value, replace, onlyIfAbsent }) => {
+      if (onlyIfAbsent && projects.get(project)?.env.some((row) => row.name === name))
+        throw new MethodError(
+          errorCode.alreadyExists,
+          "The variable already exists. Review its name.",
+        );
       projectVariables.setSecret(project, name, value, replace);
       reopenProjectSessions(project);
       return {};
@@ -2284,12 +2788,21 @@ function serverHandlers(
       favorites.remove(params);
       return {};
     },
+    "sideChats.list": (params) => chats.list(params),
+    "sideChats.find": ({ query }) => chats.find(query),
     "sideChats.open": (params) => chats.open(params),
     "sideChats.received": (params) => chats.received(params),
     "sideChats.send": (params) => chats.send(params),
     "sideChats.stop": (params) => chats.stop(params),
     "sideChats.delete": (params) => chats.delete(params),
-    "sideChats.restore": (params) => chats.restore(params),
+    "sideChats.restore": (params, call) =>
+      chats.restore(params, !!call.features?.includes(sideChatListFeature)),
+    "timeline.find": ({ session, query, before }) =>
+      findTimelinePage(
+        chats.has(session) ? chats.fetch({ session, before }) : sessions.fetch({ session, before }),
+        query,
+        (page) => sessions.pages.read({ session, page }),
+      ),
     "timeline.fetch": (params) =>
       chats.has(params.session) ? chats.fetch(params) : sessions.fetch(params),
     "timeline.edits": (params) => sessions.edits(params),
@@ -2326,9 +2839,16 @@ function serverHandlers(
               call.sendEvent("quickReplies.changed", data),
             )
           : undefined;
+      const stopList =
+        !ofSideChat && call.features?.includes(sideChatListFeature)
+          ? chats.watchList(params.session, () =>
+              call.sendEvent("sideChats.listChanged", { session: params.session }),
+            )
+          : undefined;
       const leave = ofSideChat ? undefined : browser.apps.showing(params.session, call.requester);
       call.subscribe(stream, () => {
         leave?.();
+        stopList?.();
         stop?.();
         subscription.unsubscribe();
       });
@@ -2391,6 +2911,7 @@ function serverHandlers(
     "pullRequests.generate": (params) => pullRequests.generate(params),
     "pullRequests.publish": (params) => pullRequests.publish(params),
     "files.list": (params) => files.list(params),
+    "files.readLinked": (params, call) => readLinked(files, fileItems, params, call),
     "files.read": (params) => files.read(params),
     "images.favicon": ({ host }) => favicons.read(host),
     "images.read": (params, call) =>
@@ -2400,6 +2921,14 @@ function serverHandlers(
           : params,
       ),
     "computer.use": readUse,
+    ...processHandlers({
+      agents: () => sessions.agentOwners(),
+      shells: () => terminals.sessionShells(),
+      launches: servers.launches,
+      checkControl,
+      read: counterReader(system, servers.launches),
+      windows,
+    }),
     "media.read": async ({ source, offset, length, version }) => {
       if ("session" in source)
         return files.media(source.session, source.path, offset, length, version);
@@ -2427,10 +2956,29 @@ function serverHandlers(
     }),
     "files.find": (params) => files.find(params),
     "files.locate": (params) => files.locate(params),
+    "worktrees.prepare": (params, call) => {
+      const project = projects.get(params.project);
+      return {
+        accepted:
+          !!call.features?.includes(worktreePreparationFeature) &&
+          !!call.transfers &&
+          !!project &&
+          !project.archived &&
+          !project.withoutFolder &&
+          preparations.prepare(call.transfers, params),
+      };
+    },
+    "worktrees.release": ({ preparation }, call) => {
+      if (call.features?.includes(worktreePreparationFeature))
+        preparations.release(call.transfers, preparation);
+      return {};
+    },
     "worktrees.bases": (params) => worktrees.bases(params),
     "sessions.moveToWorktree": (params) => sessionWorktrees.move(params),
     "sessions.worktree": (params) => sessionWorktrees.details(params),
     "sessions.worktreeSetup": (params) => worktreeSetups.read(params),
+    "sessions.setupAfterCleanup": (params) => worktreeSetups.afterCleanup(params),
+    "worktrees.cleanCaches": (params) => cleanup.cleanCaches(params),
     "sessions.retryWorktreeSetup": (params) => worktreeSetups.retry(params),
     "sessions.cancelWorktreeSetup": (params) => worktreeSetups.cancel(params),
     "worktrees.check": (params) => sessionWorktrees.check(params),
@@ -2439,7 +2987,14 @@ function serverHandlers(
     "worktrees.cleanUp": (params) => cleanup.cleanUp(params),
     "projects.icon": (params) => projectIcons.read(params),
     "projects.icons": (params) => projectIcons.choices(params),
-    "projects.setChoices": async (params) => {
+    "projects.reviewRepositoryCommand": (params) => {
+      projects.review(params);
+      return {};
+    },
+    "projects.setChoices": async (params, call) => {
+      if (params.gitAutoPull !== undefined && !call.features?.includes(gitAutoPullFeature))
+        throw new MethodError(errorCode.unsupported, "Automatic updates are unavailable.");
+      checkBrowserSetting(params.agentBrowserAccess, call);
       await shared.setChoices(params);
       return {};
     },
@@ -2456,6 +3011,7 @@ function serverHandlers(
       attachments.upload(
         { ...params, audio: params.audio === true && !!call.features?.includes(audioFeature) },
         call.transfers,
+        attachmentLimits(call.features),
       ),
     "attachments.cancelUpload": ({ transfer }, call) => {
       attachments.cancelUpload(transfer, call.transfers);
@@ -2479,7 +3035,8 @@ function serverHandlers(
     "missions.update": (params) => missions.update(params),
     "missions.get": (params) => missions.get(params),
     "missions.threads": (params) => missions.threads(params),
-    "missions.usage": (params) => missions.usage(params, settings.values.priceOverrides),
+    "missions.usage": (params) =>
+      missions.usage(params, settings.values.priceOverrides, settings.values.modelAliases),
     "missions.changeThread": (params) => missions.changeThread(params),
     "missions.startThreads": (params) => missions.startThreads(params),
     "missions.changeTask": (params) => missions.changeTask(params),
@@ -2527,19 +3084,24 @@ async function closeSessionTerminals(
   session: string,
   log: (line: string) => void,
   removal = false,
+  waitForExit = false,
 ): Promise<void> {
   await terminals.settleSession(session);
+  let failed = false;
   for (const terminal of terminals.list({ session })) {
+    if (terminal.state === "lost") failed = true;
     const closing =
-      terminal.state === "running" && terminals.isSetup(terminal.id)
+      waitForExit || (terminal.state === "running" && terminals.isSetup(terminal.id))
         ? closeSetupTerminal(terminals, terminal.id)
         : terminals.close(terminal.id, removal);
     await closing.catch((error: unknown) => {
+      failed = true;
       log(
         `Cannot close terminal ${terminal.id} of session ${session}: ${error instanceof Error ? error.message : String(error)}`,
       );
     });
   }
+  if (waitForExit && failed) throw new Error("Could not stop all session terminals.");
 }
 
 async function closeProjectTerminals(
@@ -2596,6 +3158,13 @@ function legacyOutcome(entity: Entity): Entity {
   };
 }
 
+function withoutPreparation(entity: Entity): Entity {
+  if (entity.kind !== "settings" || entity.data.prepareWorktrees === undefined) return entity;
+  const data = { ...entity.data };
+  delete data.prepareWorktrees;
+  return { ...entity, data };
+}
+
 export function directoryHandlers(
   directory: Directory,
 ): Pick<Handlers, "ping" | "directory.subscribe"> {
@@ -2614,9 +3183,28 @@ export function directoryHandlers(
     ping: () => ({}),
     "directory.subscribe": (params, call) => {
       const checks = call.features?.includes("schedule-checks");
+      const writers = call.features?.includes("short-text-writers");
+      function compatible(entity: Entity): Entity {
+        if (writers || entity.kind !== "settings") return entity;
+        const { gitTextWriter: _git, dictationWriter: _speech, ...data } = entity.data;
+        return { ...entity, data };
+      }
       const deletes = call.features?.includes(deleteSessionFeature);
+      const supports = call.features?.includes(worktreePreparationFeature);
+      const prepared = <T extends { entities: Entity[] }>(value: T) =>
+        supports ||
+        !value.entities.some(
+          (entity) => entity.kind === "settings" && entity.data.prepareWorktrees !== undefined,
+        )
+          ? value
+          : { ...value, entities: value.entities.map(withoutPreparation) };
       const subscription = directory.subscribe(params.cursor, (change) => {
-        const event = checks ? change : legacyEvent(change);
+        const current = checks ? change : legacyEvent(change);
+        const event = prepared(
+          writers || !current.entities.some((e) => e.kind === "settings")
+            ? current
+            : { ...current, entities: current.entities.map(compatible) },
+        );
         if (
           !deletes &&
           event.entities.some((entity) => entity.kind === "machine" && entity.data.deletedSession)
@@ -2627,7 +3215,14 @@ export function directoryHandlers(
       });
       call.subscribe("directory", subscription.unsubscribe);
       const { result } = subscription;
-      return checks ? result : { ...result, entities: result.entities.map(legacyOutcome) };
+      return prepared(
+        checks && writers
+          ? result
+          : {
+              ...result,
+              entities: result.entities.map((e) => compatible(checks ? e : legacyOutcome(e))),
+            },
+      );
     },
   };
 }

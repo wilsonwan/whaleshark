@@ -8,8 +8,9 @@ import {
 } from "@whaleshark/protocol";
 import { z } from "zod";
 import { MethodError } from "../method-error.ts";
-import { browserAct, browserOpen } from "./browser-act.ts";
+import { browserAct, browserOpen, browserScreenshot } from "./browser-act.ts";
 import { browserRead } from "./browser-read.ts";
+import { mcpAddServer } from "./mcp-add-server.ts";
 import { askForSecret } from "./ask-for-secret.ts";
 import { checkPage } from "./check-page.ts";
 import { desktopTools } from "./desktop-tools.ts";
@@ -120,6 +121,7 @@ export function firstTools(
     browserOpen,
     browserRead,
     browserAct,
+    browserScreenshot,
     ...terminalTools,
     ...deviceTools,
     ...(platform === "linux" &&
@@ -133,6 +135,7 @@ export function firstTools(
     ...missionTools,
     ...subagentTools,
     ...settingsTools,
+    mcpAddServer,
     ...forgeTools,
     ...forgeWriteTools,
     watchTool,

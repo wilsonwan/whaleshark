@@ -54,7 +54,47 @@ private fun live(
 
 private fun List<WidgetSession>.ids() = map { it.target.id }
 
+@RunWith(RobolectricTestRunner::class)
+@Config(application = ScriptedApp::class)
+class WidgetsTest {
+    @Test
+    fun theWidgetRestoresTheChosenOrderForIdenticalSessionIdsOnDifferentComputers() {
+        val first = "54889457-4fbb-4c7c-8667-b82bc5c0dc02"
+        val second = "aa106915-4fc5-41a1-94c3-0565ee298b12"
+        val saved = listOf("$second/10/shared/id", "$first/30/shared/id")
+        val pins = SessionPinOrder(mapOf("desk" to first, "laptop" to second), saved)
+        fun rows(machine: String, time: Long) =
+            snapshot(
+                    "p" to EntityData.Project("Notes", "/notes", null),
+                    "shared/id" to
+                        session(SessionState.IDLE, at = 1).copy(project = "p", pinnedAt = time),
+                )
+                .widgetSessions(machine, 50, pins)
+
+        val app = RuntimeEnvironment.getApplication()
+        val file = File(app.cacheDir, "widget-pins")
+        val sessions = Known(rows("desk", 30) + rows("laptop", 10))
+        assertTrue(WidgetStore(file).write(WidgetState(sessions)))
+        val restored = WidgetStore(file).read().sessions.items
+        val shown = WidgetChoice(setOf(WidgetRows.PINNED)).shown(restored, 50)
+        assertEquals(listOf("laptop", "desk"), shown.rows.map { it.target.machine })
+        assertEquals(saved, shown.rows.map { it.pinKey })
+    }
+}
+
 class WidgetDataTest {
+    @Test
+    fun thePinnedSectionKeepsNewPinsAboveTheChosenOrder() {
+        val rows =
+            listOf(
+                live("a", "later", pinnedAt = 30).copy(pinPosition = 1),
+                live("b", "first", pinnedAt = 10).copy(pinPosition = 0),
+                live("b", "new", pinnedAt = 40),
+            )
+        val choice = WidgetChoice(setOf(WidgetRows.PINNED))
+        assertEquals(listOf("new", "first", "later"), choice.shown(rows, 50).rows.ids())
+    }
+
     @Test
     fun freshSessionsReplaceTheirConnectionsAndOthersAreKeptUntilRemoved() {
         val known = Known(listOf(live("a", "1"), live("b", "2")), at = 5, live = true)

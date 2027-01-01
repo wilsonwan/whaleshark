@@ -1,4 +1,6 @@
+export { CompareSetting, type Compared } from "./CompareSetting";
 export { EditingComputer, useEditingComputer } from "./editing";
+export { ThemeEditorHost } from "./ThemeEditor";
 export { ColourThemes } from "./ColourThemes";
 export {
   gitTextRulesError,
@@ -17,17 +19,22 @@ export {
 } from "./machine-settings";
 export { DefaultPermissionMode } from "./MachineSetting";
 export { SharedOrOnlyHere } from "./OnlyHere";
+export { RepositoryError, DefaultSource } from "./RepositoryDefaults";
 export { ProjectCommands } from "./ProjectCommands";
 export {
   useDeliveryChoice,
   useMergeArchive,
+  useScope,
   useServerDiscovery,
+  useAutoPullAvailable,
   useTitleInstructionsAvailable,
+  useWindowsShellTarget,
   chooseScope,
   type SettingsTarget,
   useEveryTarget,
 } from "./scope";
 export { settingNameMark } from "./reveal";
+export { FolderBrowserAccess } from "./FolderBrowserAccess";
 export { TitleInstructionsRow } from "./TitleInstructionsRow";
 export { SameEverywhereSetting } from "./SameEverywhereSetting";
 export { SwitchSetting } from "./SettingRows";
@@ -40,4 +47,4 @@ export {
   useTargetSetting,
 } from "./setting";
 export { PixelSetting, ZoomSetting } from "./SizeSettings";
-export { updateAgents } from "./machine-settings";
+export { updateAgents, checkAgentUpdates } from "./machine-settings";

@@ -1,10 +1,12 @@
+import { isBranchName } from "./branch-name.ts";
+export { isRefName, isBranchName } from "./branch-name.ts";
 import { z } from "zod";
 import { folderCommandSchema } from "./folder-commands.ts";
 import { terminalIdSchema } from "./terminals.ts";
 import { entityIdSchema, worktreeBranchSchema, worktreeStateSchema } from "./directory.ts";
 import { gitCommitIdSchema, gitOperations } from "./git.ts";
 import { boundedText, safeCount } from "./messages.ts";
-import { localPathSchema, maxPathLength, realPathSchema } from "./paths.ts";
+import { gitPathSchema, localPathSchema, maxPathLength, realPathSchema } from "./paths.ts";
 
 export const maxBaseNameBytes = 255;
 export const maxLocalBases = 200;
@@ -31,31 +33,6 @@ function bytesBetween(min: number, max: number) {
     const bytes = byteLength(text);
     return bytes >= min && bytes <= max;
   }, `expected ${min} to ${max} bytes`);
-}
-
-// Git's rules for a ref's full name, as `git check-ref-format` gives them.
-const forbiddenInRef = /[ ~^:?*[\\]/;
-
-function hasAsciiControl(name: string): boolean {
-  for (let index = 0; index < name.length; index++) {
-    const code = name.charCodeAt(index);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
-
-export function isRefName(name: string): boolean {
-  if (forbiddenInRef.test(name) || hasAsciiControl(name)) return false;
-  if (name.includes("..") || name.includes("@{")) return false;
-  if (name === "@" || name.endsWith(".")) return false;
-  return name
-    .split("/")
-    .every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".lock"));
-}
-
-/** A name `git check-ref-format --branch` and `git branch` take as a new branch's. */
-export function isBranchName(name: string): boolean {
-  return !name.startsWith("-") && name !== "HEAD" && isRefName(`refs/heads/${name}`);
 }
 
 /** Whether every branch name formed as the prefix followed by a slug is valid. */
@@ -129,6 +106,7 @@ export const copyIgnoredSchema = z.array(copyIgnoredEntrySchema).max(maxCopyIgno
 export const projectWorktreeSettingsSchema = z.object({
   copyIgnored: copyIgnoredSchema,
   worktreeByDefault: z.boolean(),
+  worktreeByDefaultSource: z.enum(["personal", "repository", "default"]).optional(),
   /** Null for the default rule. */
   defaultBase: baseReadSchema.nullable(),
 });
@@ -163,7 +141,7 @@ export const projectsSetWorktreeSettingsParamsSchema = z
   .object({
     project: entityIdSchema,
     copyIgnored: copyIgnoredSchema.optional(),
-    worktreeByDefault: z.boolean().optional(),
+    worktreeByDefault: z.boolean().nullable().optional(),
     defaultBase: worktreeBaseSchema.nullable().optional(),
   })
   .refine(
@@ -203,11 +181,20 @@ export function codePointsUpTo(max: number) {
   }, `expected at most ${max} characters`);
 }
 
+export const worktreesPrepareParamsSchema = z.strictObject({
+  project: entityIdSchema,
+  base: worktreeBaseSchema,
+  preparation: z.uuid(),
+});
+export const worktreesReleaseParamsSchema = z.strictObject({ preparation: z.uuid() });
+export const worktreesPrepareResultSchema = z.object({ accepted: z.boolean() });
+
 /**
  * A `branch` is used as it is, and checked as Git checks a new branch's name; without one, the
  * name is formed from `hint`, or is `session`.
  */
 export const sessionWorktreeStartSchema = z.object({
+  preparation: z.uuid().optional(),
   base: worktreeBaseSchema,
   branch: codePointsUpTo(maxBranchHintCharacters).optional(),
   /** Ignored when `branch` is given. */
@@ -313,6 +300,9 @@ export const worktreeSetupStopped =
   "Setup was stopped. A service the command deliberately moved to the background may still be running.";
 
 export const worktreeSetupSchema = z.object({
+  cacheCleanup: entityIdSchema.optional(),
+  /** With `cacheCleanup`: Retry on the first setup started this attempt, so it is shown there. */
+  fromStart: z.boolean().optional(),
   attempt: entityIdSchema,
   command: folderCommandSchema,
   waitForSetup: z.boolean().optional(),
@@ -341,6 +331,7 @@ export const worktreeSetupActionSchema = sessionsWorktreeParamsSchema.extend({
   attempt: entityIdSchema,
 });
 export const sessionsWorktreeSetupResultSchema = z.object({
+  pendingCleanup: entityIdSchema.optional(),
   setup: worktreeSetupSchema.nullable(),
 });
 
@@ -388,31 +379,44 @@ const proposed = z
   ])
   .refine((item) => item.branchKept === (item.unpushed !== undefined));
 
+export const setupAfterCleanupSchema = sessionsWorktreeParamsSchema.extend({
+  cacheCleanup: entityIdSchema,
+});
+
+const cachePaths = z
+  .array(gitPathSchema.refine((path) => !/[\\:\p{Cc}]/u.test(path)))
+  .min(1)
+  .max(100);
+const cacheSize = z.object({ paths: cachePaths, bytes: safeCount() });
+
 export const worktreesCleanupPlanResultSchema = z
   .object({
     plan: entityIdSchema,
     proposed: z.array(proposed).max(100),
     skipped: z
       .array(
-        z.object({
-          session: entityIdSchema,
-          branch: worktreeBranchSchema,
-          reason: z.enum([
-            "working",
-            "starting",
-            "recent",
-            "terminal",
-            "changes",
-            "operation",
-            "locked",
-            "submodules",
-            "not_on_branch",
-            "nested_repository",
-            "check_failed",
-            "not_checked",
-          ]),
-          message: boundedText(200),
-        }),
+        z
+          .object({
+            session: entityIdSchema,
+            branch: worktreeBranchSchema,
+            reason: z.enum([
+              "working",
+              "starting",
+              "recent",
+              "terminal",
+              "changes",
+              "operation",
+              "locked",
+              "submodules",
+              "not_on_branch",
+              "nested_repository",
+              "check_failed",
+              "not_checked",
+            ]),
+            message: boundedText(200),
+            caches: cacheSize.optional(),
+          })
+          .refine((row) => !row.caches || row.reason === "changes"),
       )
       .max(500),
     skippedCount: safeCount(),
@@ -449,6 +453,29 @@ export const worktreesCleanUpResultSchema = z.object({
           code: boundedText(64),
           message: boundedText(500),
         }),
+      ]),
+    )
+    .min(1)
+    .max(100),
+});
+
+export const worktreesCleanCachesParamsSchema = z.strictObject({
+  plan: entityIdSchema,
+  sessions: z.array(entityIdSchema).min(1).max(100).refine(distinct),
+});
+
+export const worktreesCleanCachesResultSchema = z.object({
+  results: z
+    .array(
+      z.discriminatedUnion("outcome", [
+        cleanupResult.extend({
+          outcome: z.literal("cleaned"),
+          ...cacheSize.shape,
+          message: boundedText(500).optional(),
+        }),
+        cleanupResult.extend({ outcome: z.literal("changed") }),
+        cleanupResult.extend({ outcome: z.literal("not_started") }),
+        cleanupResult.extend({ outcome: z.literal("refused"), message: boundedText(500) }),
       ]),
     )
     .min(1)

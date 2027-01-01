@@ -50,6 +50,61 @@ class IssueProposalTest {
     }
 
     @Test
+    fun anIssueCanReplaceTheCloneMessageOnlyAfterEdit() = runTest {
+        val proposal = issue()
+        form.open("p")
+        testScheduler.runCurrent()
+        machine.clones.write("clone", "Tables")
+        form.edit("Check tides")
+        val incoming = checkNotNull(machine.clones.incoming)
+        assertTrue(incoming.send(choices()))
+        form.close()
+        proposal.prepare()
+        testScheduler.runCurrent()
+        assertTrue(checkNotNull(proposal.warning).contains("Edit"))
+        assertNull(proposal.replace)
+        assertTrue(fake.params("forge.startText").isEmpty())
+        assertSame(incoming.waiting?.draft, form.draft)
+        assertEquals("Check tides", form.draft.text)
+
+        incoming.edit()
+        assertNull(blocked(machine))
+        proposal.prepare()
+        testScheduler.runCurrent()
+        checkNotNull(proposal.replace)()
+        testScheduler.runCurrent()
+        assertNull(machine.clones.incoming)
+        assertTrue(form.start(machine.connection!!, choices()))
+        testScheduler.runCurrent()
+        val sent = fake.params("sessions.start").single()
+        assertEquals(JsonPrimitive("a/b"), sent["project"])
+        assertEquals(
+            buildJsonObject {
+                put("kind", "issue")
+                put("number", 41)
+            },
+            sent["from"],
+        )
+    }
+
+    @Test
+    fun aPullReplacesAnEmptyCloneDraftWithItsBranchAndLink() = runTest {
+        issue()
+        machine.clones.write("clone", "Tables")
+        fake.bases["a/b"] = PlaceSheetTest.bases(byDefault = false)
+        val source = PullSource("acme", "widget", "team", "topic", "release")
+        assertTrue(form.propose("a/b", "Review", StartedFrom(true, 42, source)))
+        testScheduler.runCurrent()
+        assertNull(machine.clones.incoming)
+        assertEquals(Base.Remote("team", "topic"), choices().base)
+        assertTrue(form.start(machine.connection!!, choices()))
+        testScheduler.runCurrent()
+        val sent = fake.params("sessions.start").single()
+        assertEquals(JsonPrimitive("a/b"), sent["project"])
+        assertEquals(source.json(), sent.getValue("from").jsonObject["source"])
+    }
+
+    @Test
     fun pullProposalKeepsAnUnfetchedBranchAndItsRepository() = runTest {
         issue()
         fake.bases["a/b"] = PlaceSheetTest.bases(byDefault = false)

@@ -4,6 +4,7 @@ import { notificationChannels } from "./notification-channels";
 import { maxFileBytes } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import {
+  backgroundChannels,
   linuxChannels,
   mcpSignInChannels,
   setupChannels,
@@ -40,6 +41,34 @@ beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
   await import("./preload");
+});
+
+test("native Linux exposes the background channels independently of the Windows subsystem", async () => {
+  expect(exposed.background).toBeUndefined();
+  process.argv.push(startupSwitch + JSON.stringify({ platform: "linux" }));
+  try {
+    vi.resetModules();
+    await import("./preload");
+    expect(exposed.linux).toBeUndefined();
+    const background = exposed.background!;
+    await background.state!();
+    await background.set!(true);
+    expect(ipcRenderer.invoke.mock.calls).toEqual([
+      [backgroundChannels.state],
+      [backgroundChannels.set, true],
+    ]);
+    const closed = vi.fn();
+    const stop = background.onClosed!(closed) as () => void;
+    const forward = ipcRenderer.on.mock.calls.find(
+      ([channel]) => channel === backgroundChannels.closed,
+    )![1];
+    forward({});
+    expect(closed).toHaveBeenCalledOnce();
+    stop();
+    expect(ipcRenderer.off).toHaveBeenCalledWith(backgroundChannels.closed, forward);
+  } finally {
+    process.argv.pop();
+  }
 });
 
 test("restart waits for the current page's answer", async () => {
@@ -418,6 +447,8 @@ test("a server in Linux on Windows brings the choice of a system and no carried 
     await import("./preload");
     expect(exposed).toMatchObject({ platform: "windows", localServer: true });
     expect(exposed.server).not.toHaveProperty("install");
+    expect(exposed.background).toBeUndefined();
+    expect(exposed.linux).toHaveProperty("background");
     const linux = exposed.linux as unknown as Record<string, (...args: unknown[]) => unknown>;
     const path = exposed.droppedPath as unknown as (file: File) => Promise<string>;
     const unc = "\\\\wsl.localhost\\Ubuntu\\home\\me";
@@ -533,4 +564,27 @@ test("the zoom is asked from and given to the main process", () => {
 test("the desktop gives the path of a dropped folder", async () => {
   const path = exposed.droppedPath as unknown as (file: File) => Promise<string>;
   expect(await path(new File([], "/code/Meadow"))).toBe("/code/Meadow");
+});
+
+test("file progress reaches only the initiating operation and stops with its answer", async () => {
+  const report = vi.fn();
+  const fileAction = exposed.fileAction as unknown as (...args: unknown[]) => Promise<unknown>;
+  const info = { name: "lake.gif", source: { attachment: "image" } };
+  const result = fileAction("copy", "one", info, "local", 4, report);
+  const forward = ipcRenderer.on.mock.calls.find(
+    ([channel]) => channel === serverChannels.fileProgress,
+  )![1] as (...args: unknown[]) => void;
+  forward({}, "other", 4, 12);
+  forward({}, "one", 6, 12);
+  expect(report.mock.calls).toEqual([[{ done: 6, total: 12 }]]);
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    serverChannels.fileAction,
+    "copy",
+    "one",
+    info,
+    "local",
+    4,
+  );
+  expect(await result).toBe("answer");
+  expect(ipcRenderer.off).toHaveBeenCalledWith(serverChannels.fileProgress, forward);
 });

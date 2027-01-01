@@ -9,8 +9,32 @@ On a phone, open the side menu and choose **Agents** under **Manage**. On a comp
 open **Settings**, then **Agents**. Press **Add agent** and choose the computer where it
 will run. Only connected computers that support this appear.
 
-Search the ACP registry, or choose **Use your own command**. Enter the program name
-or its full path. Put each argument on a separate line, without quotes.
+Search the ACP registry by name, registry ID or description. The list shows programs
+for the selected computer and packages it can run with `npx` or `uvx`. A pinned package
+takes precedence when both are available. The server keeps the supporting files
+that come with a program. For `.tar.bz2` downloads, the selected computer needs
+`bzip2` in `/usr/bin` or `/bin`. Older servers offer packages and local commands.
+
+Open an entry to review its version, command, arguments, defaults and download size
+when known. Follow the documentation or source link to learn more. The program runs
+with your access on that computer. **Back** returns to your search. Browsing and
+reviewing do not download the program.
+
+Press **Install** or **Update** to download and start a program. For a new package,
+press **Add**. The server checks the published checksum when available, starts
+the program and asks it to open a session. You can **Cancel** while a download is
+being installed. If the check fails, the previous version stays in place. Check
+the release before retrying. After installation the agent’s settings open.
+Sign in if asked. A ready agent is available in **New session**.
+
+If the connection drops during a download, reconnect to the same computer and
+check **Agents** before trying again. Reconnecting never restarts a download.
+
+To add a separate local agent, choose **Use your own command**. Enter a name of up to
+128 characters and a program name or absolute path on the selected computer. Put
+each argument on a separate line. Spaces stay within the argument and quotes are
+passed literally. The command and each argument can have up to 4,096 characters.
+You can enter up to 64 arguments.
 On a phone, press **Add variable** for each secret and enter its name and value separately.
 On a computer, enter secret variables as `NAME=value`, one per line.
 If you turn your phone or unfold it, the form keeps your command and variable names.
@@ -28,6 +52,36 @@ If the connection drops after you press **Add**, check the list before trying ag
 Open the entry to see the command and variable names or to sign in if needed.
 On a phone, you can also press **Check again** or update the program here. Once it is ready, you can choose it for a new session.
 
+### Use the agent’s choices and commands
+
+Open the model picker. For an added agent, choosing a model leaves the picker open.
+On the desktop, press **Ctrl+1** through **Ctrl+9** to pick from the visible models.
+You can search first to narrow the list. On the phone, open **Agent options** in the model sheet.
+
+An agent can offer a profile, a mode and other choices for the session. You can change
+the profile without changing the model. A mode such as planning describes how the agent
+works. Check **Permissions** separately to decide what it may do. Switching models
+keeps the choices the new model offers. If the agent stops offering a choice, select
+an available one and try sending your draft again. If the list is empty, choose
+**Forget unavailable choices**.
+
+Type **/** even before the first message to see commands and skills the agent reports
+for this folder. With **No folder**, you see the agent’s default commands.
+The list can change as the agent runs. Checking the list sends no message.
+
+### Sign in to an added agent
+
+In **Agents**, open the agent on the computer that runs it. If Whaleshark cannot tell
+whether you are signed in, you can still choose a sign-in method. Changing the shared
+sign-in stops sessions of this agent on that computer. Their history stays.
+
+Use the link the agent gives you, answer its terminal prompts here, or fill in the
+named variables and save them as secrets. Only the device that started an interactive
+sign-in gets its output and can answer or stop it. Wait while Whaleshark starts a fresh
+copy of the program to check the result. If sign-in times out, try again from **Agents**.
+
+### Permissions and reopening
+
 If the program has no recognised permission modes, **Auto** means it decides when to ask.
 When a program asks to edit files and sends the changes, you can review them on your
 computer or phone. If Whaleshark cannot show a question, it declines it when the program
@@ -38,9 +92,16 @@ start a new session.
 If a program stops offering models, choose **Agent's default** to clear a saved model.
 Stop any running turns before [removing](#remove-an-agent) a program.
 
-The registry lists versions that run with `npx` or `uvx`. If the computer is offline, you can
-browse the last saved list. Open **Add agent** again to see newer versions and check the command
-before you press **Update**. If someone removed the program, open the list again to add it.
+To run a registry agent with a different executable, open its settings on the
+computer where you added it. Choose **Use your own command** and **Save command**.
+The server checks it before switching. The agent keeps its settings, variables and
+conversations. While **Local command** is active, registry updates are hidden.
+Choose **Use registry program** to check and restore the installed version.
+Both executables stay on the computer.
+
+If the registry is unavailable, you can browse the last saved list. Open **Add agent**
+again to see newer versions and check the command before pressing **Update**.
+If someone removed the program, open the list again to add it.
 Automatic updates skip these entries. Press **Remove** and confirm to remove the program from the list.
 You can still read its conversations. They show its name with **(removed)**.
 
@@ -70,13 +131,6 @@ uses.
 what Whaleshark gets first, if anything. Whaleshark saves the installer's script and then runs it, so
 that it cannot stop to ask something.
 
-With two or more updates, press **Update all**. Whaleshark skips agents at work and goes on if one
-fails.
-
-Turn on **Update agents by itself while nothing is running** on a computer to try once a day, when
-no session or Whaleshark update is running. If an update fails, the agent says why and Whaleshark
-leaves that version for you to try again.
-
 If an install fails, it says why. Press **Try again** when you have done what it says. **Details**
 shows the command and what the installer wrote.
 
@@ -95,6 +149,35 @@ Pi and OpenCode can use several companies. They first ask which provider you use
 A sign-in page of OpenAI for OpenCode ends at an address that starts with `http://127.0.0.1`. If the
 agent runs on another computer, that page does not open. Copy its address and paste it into
 Whaleshark.
+
+## Check for agent updates
+
+Each computer checks for stable releases once a day, even when both apps are closed. In
+**Settings → Agents**, you can see when it last checked or press **Check again**. If a publisher
+cannot be reached, you can still use an agent that was ready.
+
+An ↑ beside the installed version means an optional update is available. Open the agent to compare
+the installed version with the latest release found at the last check. If you installed a newer
+version since then, both versions stay visible and no update is offered. You can keep working,
+sign in or press **Update** when available.
+**Needs an update** means the installed version is too old to use. With two or more updates,
+press **Update all**. Whaleshark skips agents at work and goes on if one fails.
+
+**Check for agent updates** starts on. Turning it off can delay new models and pauses automatic
+updates without changing your preference. You can still ask for models and install required updates.
+Custom agents and agents without a known release source keep their usual local checks.
+
+**Update agents by itself while nothing is running** starts off. With it on, a computer waits
+at least 24 hours after first seeing a newer release. Another release during that wait does
+not reset the clock if the first release is still newer than your installed version. The agent's
+installer may install the latest version. If the publisher check fails, a computer can still
+update an agent below the supported minimum.
+
+The computer waits while any session is working or waiting for an answer, another setup is
+running or Whaleshark is updating. That includes sessions kept working between turns,
+background commands, subagents and side chats that are answering.
+If an automatic update fails, the computer tries that release once more after 24 hours, then
+leaves it for you.
 
 ## Name and colour
 
@@ -162,6 +245,61 @@ the model could not be set.
 
 What a new session starts with is in **Settings**, then **Sessions**, as **Agent and model**.
 
+### Copilot context and agents
+
+Open the effort menu beside the message box, or the model sheet on Android. **Context window**
+appears below effort when a Copilot model offers several sizes. The check marks your choice.
+**Default** marks the suggested size. If a conversation has no saved size, the picker leaves
+all sizes unchecked. A larger window lets the model use more tokens at once.
+When the agent reports equal prices, Whaleshark prefers the largest window at that price.
+A larger window can cost more per token. Check the rates beside it before choosing. For example,
+**2× input, 1.5× output** means the price doubles for input and rises by half for output. An
+unknown price difference does not mean the windows cost the same.
+
+The picker and the model list in **Agents** show the retirement schedule and data retention
+when Copilot reports them. A scheduled retirement date can pass while a model still works.
+Custom models show the reasoning levels and default that Copilot reports for that model.
+
+Before sending the first message, open **Agent** to choose a personal agent from
+`~/.copilot/agents` or a repository agent from `.github/agents`. Local Markdown files appear
+before you commit them. Only trusted folders offer repository agents. Choosing an agent never
+changes folder trust. If two files use the same selection name, rename one to choose between them.
+
+Leave **Ordinary session** selected to start without a custom agent. An explicit model choice
+takes precedence over the agent's model. The conversation keeps the agent when you reopen it.
+After moving a project or moving a conversation into a worktree, keep the same agent file name
+and source so Copilot can find it again. A repository agent must be present in the worktree.
+With **Automatic**, a suggested window still lets the computers choose where to start. Choosing
+a window or a custom agent yourself keeps the session on the current computer.
+Start another conversation to choose a different agent. You can still change the context window
+during the conversation. If Copilot cannot confirm the change, check the message before retrying.
+
+## Fast mode and model prices
+
+Open **Usage** and choose **Cost**. When a turn used fast mode, **Cost by speed** splits
+spending between standard and fast answers. **Extra for fast mode** estimates the difference
+for the same tokens at the two rates. It is already in the total. **Partial** means some
+answers could not be compared. **Unknown** means none could be compared. A cost reported
+by an agent always takes priority. If a model has no separate fast rate, Usage estimates
+fast spending at its standard or personal price and leaves the extra unknown for those
+answers. Older history without a speed keeps its usual estimate.
+
+Choose 24 hours, 7 days, 30 days or 90 days and filter by computer or agent. Open a model
+for its tokens, cache hit rate and costs. On desktop, press Enter on the selected row.
+While Usage has focus, C, T and L switch between Cost, Tokens and Limits.
+
+Use **Price overrides** on desktop or **Model prices** on the phone. Or open a model and
+choose **Edit price** or **Set price**. Check the computer and choose one agent or
+**Any agent**. Enter input and output prices in US dollars per million tokens. A blank
+cache price uses the input price. Zero means free. **Personal price** marks your rates.
+
+If two names mean the same model, enter the name to combine and type or choose the other
+name under **Count as**. Give the final name its price. For example, two names with
+840,000 input tokens each now show 1.68 million tokens together. At $2 per million that
+costs $3.36. This changes past and future reports when you save. The original history and
+the model the agent runs stay the same. **Reset** brings back the separate names and any
+price you gave the first name. You can undo a reset before saving or discard the draft.
+
 ## Usage outside Whaleshark
 
 **Usage** can also count what an agent did without Whaleshark, and show the limits of your plan. It
@@ -172,6 +310,46 @@ phone it is on the page of the agent too. Each computer has its own switch.
 The switch says what Whaleshark would read: saved conversations, plan limits or both. Sessions in
 Whaleshark always count. The switch is not there when the agent has neither, or when the server is an
 older one.
+
+## Custom limits
+
+To see a company allowance or your own counter, open **Settings → Agents** on desktop and
+choose one computer. Under **Custom limits**, choose **Add source**. Enter the full HTTPS
+address, a bearer key if needed and a name if you want one. A service on the same computer
+can also use loopback HTTP. Leave the name blank to show the host and port.
+
+Choose **Check and save**. The selected computer reads the address and checks the whole
+answer before changing anything. It keeps the key in a private file there. When you edit,
+leave the key blank to keep it at the same address. A different address needs its own key.
+
+The address should return JSON like this.
+
+```json
+{
+  "accounts": [
+    {
+      "id": "engineering",
+      "label": "Engineering",
+      "windows": [
+        {
+          "id": "week",
+          "label": "Weekly allowance",
+          "percentUsed": 34.5,
+          "resetsAt": 1800230400000
+        }
+      ]
+    }
+  ]
+}
+```
+
+That gives Engineering **65.5% left** under **Usage → Limits → All agents** on desktop
+and Android. You can return up to 16 accounts with up to 16 limits each. Give each a stable
+ID and a short label. Use Unix milliseconds for the next reset, or `null` if unknown.
+If a refresh fails, the card shows when the figures were last read and what went wrong.
+
+Turn the source off to stop requests and hide its cards. **Disconnect** also clears the key.
+The address and name stay available under **Edit**.
 
 ## Permission modes
 

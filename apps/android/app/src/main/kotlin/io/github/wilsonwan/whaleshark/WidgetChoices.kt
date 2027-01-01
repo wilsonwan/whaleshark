@@ -47,7 +47,13 @@ internal fun WidgetChoice.shown(
                 when (kind) {
                     WidgetRows.NEEDS_YOU -> asking
                     WidgetRows.PINNED ->
-                        newest.filter { it.pinnedAt != null }.sortedByDescending { it.pinnedAt }
+                        newest
+                            .filter { it.pinnedAt != null }
+                            .sortedWith(
+                                compareBy<WidgetSession> { it.pinPosition ?: -1 }
+                                    .thenByDescending { it.pinnedAt }
+                                    .thenBy { it.pinKey }
+                            )
                     WidgetRows.RUNNING ->
                         newest.filter { it.state == SessionState.WORKING }.sortedBy { it.away }
                     WidgetRows.FINISHED -> newest.filter { it.state.recentlyFinished(it.at, now) }

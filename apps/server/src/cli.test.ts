@@ -2,10 +2,16 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, test, vi } from "vite-plus/test";
 import { makeBundle, setUpFakeService } from "./bundle/test-bundle.ts";
-import { parseCommand, runInstall, usage } from "./cli.ts";
+import { listenWindows } from "../../../packages/local-server/src/local-server.ts";
+import { standIn } from "../../../packages/local-server/src/test-system.ts";
+import * as service from "./service.ts";
+import { fail } from "./server.ts";
+import { production } from "./production.ts";
+import { parseCommand, runInstall, usage, runCli } from "./cli.ts";
 import { entryPath, serverArgs } from "./paths.ts";
 import { programDir, unitPath } from "./service.ts";
 import {
+  fakeServer,
   removeIsolatedEnvironment,
   startProcess,
   startServer,
@@ -136,3 +142,52 @@ describe("install", () => {
     });
   });
 });
+
+test.each([1, 2, undefined])(
+  "Windows status dispatch with protocol %s skips the service",
+  async (protocol) => {
+    const { system, records, listeners } = standIn();
+    const folder = "D:\\Private Folder";
+    const listener =
+      protocol === undefined
+        ? undefined
+        : await listenWindows(
+            folder,
+            system,
+            fakeServer(protocol, "9.9.9", () => ({})),
+          );
+    const was = process.exitCode;
+    const phone = process.env.WHALESHARK_PHONE;
+    const context = vi.spyOn(service, "defaultServiceContext");
+    let text = "";
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      text += String(chunk);
+      return true;
+    });
+    try {
+      await runCli(["status", "--data-dir", folder], production, system);
+      expect(process.exitCode).toBe(protocol === 1 ? 0 : 1);
+      expect(context).not.toHaveBeenCalled();
+      expect(text).toBe(
+        "Discovery file: " +
+          folder +
+          "\\server.pipe.json\n" +
+          (protocol === 1
+            ? "Server answers: yes\nServer version: 9.9.9\nServer protocol: 1\n"
+            : protocol === 2
+              ? "Server answers: no, the server is incompatible\nServer version: 9.9.9\nServer protocol: 2, and this command speaks protocol 1\n"
+              : "Server answers: no\n"),
+      );
+      expect(records.size).toBe(listener ? 1 : 0);
+      expect(listeners.size).toBe(listener ? 1 : 0);
+    } finally {
+      listener?.close();
+      process.off("uncaughtException", fail);
+      process.off("unhandledRejection", fail);
+      process.exitCode = was;
+      if (phone !== undefined) process.env.WHALESHARK_PHONE = phone;
+      context.mockRestore();
+      stdout.mockRestore();
+    }
+  },
+);

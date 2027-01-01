@@ -15,6 +15,28 @@ To use a session in a script, choose **Copy session ID** in its menu. You can al
 its row on the desktop or press and hold the row on your phone. This copies just the ID, even if
 the session is archived or the computer is offline. Keep track of which computer it belongs to.
 
+## Compare models on one task
+
+In **New session**, choose a connected computer and a Git folder with at least one commit.
+Open the model picker and choose **Compare models**. If the computer does not offer this
+option, update its server. Check two to four models, including models from different agents.
+The current model starts checked when known. Favourites and search show the same checks.
+On desktop, use the arrow keys and press Space or Enter to toggle a row. Choose **Done**.
+
+Check the permission level and base branch. The computer fetches the base once if requested
+and starts each model on its own branch in a new worktree at the same commit. Send a text
+task without attachments. **Send and start another** also works on desktop. The box is
+ready for another task with the same choices. **Use one model** restores the workspace choice.
+
+Open each result by model to read its answer and inspect its changes. In the session list,
+look for the same **Compare** code beside the original agent and model. These labels stay
+with the sessions even if their titles change or you switch models.
+
+If the connection drops, reconnect and choose **Check results**. If a session started but
+its message failed, choose **Recover message** for that model and review the draft before
+sending it. If a session could not start, restore the saved task into an empty box and
+choose only the models that still need it. Use one model if only one failed.
+
 ## Choose how sessions are named
 
 Open **Settings** → **Sessions** → **Titles and branch names**. In **Title instructions**,
@@ -32,6 +54,12 @@ The writer uses your instructions for the first message of a new session and whe
 **Suggest a new name**. Saving instructions leaves existing titles alone, including names you
 chose yourself. If the session’s agent can only name sessions on its own, choose a title writer
 under **Written by**. Until then, the first words of your message stay as the title.
+
+On desktop, **Git writing model** and **Clean-up model** follow **Written by** until you choose
+another agent or a model on the saved connection. The Git choice covers commits, pull requests
+and generated branch names. You can also choose it in **Git writing**. Use **Test** to send a
+short sample and see which model responds. **Follow Written by** restores the link to the default.
+Removing the connection or changing its kind or address resets choices that used it.
 
 ## Continue from the command line
 
@@ -106,8 +134,28 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   On the web and desktop, they go before your unfinished draft. Files can be attached
   only while the computer is connected. On the phone, a message goes out in the background only while
   the app stays connected there. Otherwise it goes out when you open the app again.
-- Type `@` to name a file from the folder. In the chat of a project, `@` also names a
-  [thread](projects.md#threads-in-the-chat).
+- Start a word with `@` to find files and folders where the session works. In a project chat,
+  you can also name a [thread](projects.md#threads-in-the-chat), including a title with spaces.
+  Type a few letters to see matching conversations, other project folders on this computer,
+  models and paths. Check the full path when two folders have the same name. Naming a folder
+  leaves the agent’s permissions unchanged.
+- Pick a session to add its title and the ID the agent can use to read it. **Attach** means
+  a text copy of the conversation will go with your message. This is how you share a side
+  chat or a session on a connected computer that isn’t linked to this one. The file includes
+  questions and answers, leaving out thinking, tool records and attachment contents. Dismiss
+  the list to cancel while the file is being prepared.
+- To ask your agent to delegate, type a model name after `@`. Add a colon and part of the
+  agent’s name to narrow the list, as in `@swift:helper`. Picking a model puts its name and
+  both IDs in your message. Your own agent, model and thinking level stay the same.
+- Type `#` for recent pull requests in this repository, with linked ones first. Try `#42`
+  for a number, including a closed or merged request, or `#sidebar` to search by text.
+  Pick a row to insert a link or the repository and number.
+- In a new or existing session, tap or click a reference, or use Up and Down and press Enter
+  or Tab. Escape or Android Back closes the list. You can edit the result before sending.
+  Older servers can still find files, sessions, models, project folders and pull requests.
+- On Android, available actions come first under `/`. Use `/model` for the model chooser,
+  `/side` for a side chat, `/fork` for a new session from the latest answer you can copy, and
+  `/compact` to see the compaction control. Only the command word leaves your draft.
 - Type `/` at the start of a word to list skills, your saved prompts and the agent's commands.
   Keep typing to narrow the list. Some agents list their commands only after the first answer.
   When you pick a command, it goes first. Any quotes follow it, above the rest of your message.
@@ -124,10 +172,21 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   works on the web and desktop. Escape closes the list. Enter never sends while the list or
   instructions are loading. If the instructions cannot be inserted, retry or dismiss the message.
 - In **Settings → Sessions → Messages**, turn off **Show skills in slash suggestions** to keep
-  only saved prompts and agent commands in the `/` list on this device. Skills stay available
+  saved prompts, agent commands and available app actions in the `/` list on this device. Skills stay available
   through **+ → Skills** and `:`.
 - Press **+**, then **Attach files or images** to add a picture or a file.
-  On the web and desktop, you can choose up to ten files at once. Four upload at a time.
+  A message can have up to 100 attachments and 100 MiB in total. A file, including a video,
+  can be up to 50 MiB. A picture can be up to 10 MiB and a recording up to 5 MiB. Older
+  connections allow 10 attachments, 50 MiB together, 20 MiB per file and 5 MiB per picture.
+  Some agents take less. The app can shrink a still picture of up to 50 MiB to fit. It leaves
+  the original alone and keeps animations intact.
+- On Android, open an existing session and use **+ → Camera**, **Photos** or **Files** even
+  while disconnected. You can choose several photos or drag pictures from the adjacent window
+  in split screen. Wait for **Saved on this phone**, then send with or without words. The message
+  waits for the computer. You can edit it, remove it or undo removal. The app keeps private
+  copies and uploads up to two files at a time. Reopen the app after closing it to resume delivery.
+  A failed file stays in the box so you can retry it or remove it.
+- On the web and desktop, four files upload at a time.
   If you reopen the app after an upload failed or stopped, remove the failed attachment before
   sending. To include the file, attach it again.
   You can also drop files anywhere on the conversation: on its messages, in the empty space or on the
@@ -154,19 +213,59 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   session, a conversation, a side chat, a written answer, a proof note or a comment on a changed
   line or a quote. On the desktop you can also dictate a note on a page you mark in the browser.
   The first time, you may be asked to download a speech model.
+- On Android, you can dictate in an existing session while its computer is off. Open
+  **Settings → Dictation and voice → Dictation**. Under **Dictate with**, choose **This phone**.
+  Check that the phone is ready and allow microphone access. If offline speech is unavailable
+  for the phone’s language, you can choose a computer model or cloud service here when connected.
+- Tap the microphone to start and tap again to finish, or hold it while you speak and release
+  to finish. Check and edit the words in the box. They stay in the draft until you press **Send**.
+  While you see **Waiting for connection**, you can edit a waiting message or remove it and use
+  **Undo**. Even if you reopen the app, the message goes to the same session when its computer
+  reconnects.
 - Bars above the box move with your voice. You can still type, paste, undo or move the cursor.
   The next words go at the cursor and replace any text you still have selected. The preview
   stays separate until the words are ready. If you correct a word, clean-up keeps your correction.
+- **Clean-up by model** in **Settings → Dictation** starts off. Turn it on to follow spoken
+  corrections across pauses. Say “Order four blue folders, no, I mean six blue folders” to get
+  “Order six blue folders.” This works with an empty word list. On desktop, open **Advanced**
+  to change the writer, save instructions or set a **Correction phrase** like “try again”.
+  **Use built-in instructions** and **Clear phrase** restore the defaults. Changes apply to the
+  next recording on the selected computer.
 - Press the red square to stop and check the text. You can keep typing while the last words
   arrive. **Send** waits for them and sends the whole message once. **Add** and **Save** also
   wait when you press them in a comment. If nothing was heard or dictation fails, the box
   explains what happened and nothing is sent.
+- Once all the words appear, **Skip** beside the spinner keeps them with your word-list changes.
+  It completes a **Send**, **Add** or **Save** you already requested. Otherwise the text stays
+  in the box. Clean-up takes up to 20 seconds. If the writer fails, the text stays as transcribed.
+  Recordings over 4,000 characters and words you edit stay as they are.
 - Press **Cancel dictation** or Escape to stop and take back this recording, even after pressing
   **Send**. Text you typed and corrections you made stay. Text replaced only by dictation comes
   back. In a comment, this first Escape leaves the comment open.
 - To hide recording controls and disable the shortcut here, turn off **Enable dictation** in
-  **Settings → Dictation**. This cancels any dictation in progress on this device. Turn it on
-  again to use your previous choices. **Voice conversation** and **Read aloud** still work.
+  **Settings → Dictation** (**Settings → Dictation and voice → Dictation** on Android).
+  This cancels any dictation in progress on this device. Turn it on again to use your previous
+  choices. **Voice conversation** and **Read aloud** still work.
+- In **Settings → Dictation**, choose the computer that recognises your speech. When you use
+  the computer of the session, its own settings apply. Changes from the desktop or phone
+  appear on both and take effect on the next recording.
+- For a local model, leave **Spoken language** on **Automatic** or choose a language by name.
+  A model that only knows English shows English. To keep French speech in French, choose
+  a model that offers **French** and leave **Translate speech into English** off.
+  To try a local translation, select **Whisper Small**, choose **French** and turn on
+  **Translate speech into English** in **Advanced**. Check the result before sending:
+  it can mishear a name or an unusual word.
+- **Filter silence** shortens pauses and trims quiet edges. Turn it off to keep them.
+  **Remove hesitation words** drops “um” and “uh” from English text. If the recogniser
+  gives no language, Whaleshark looks for English words in the same sentence. Short or
+  ambiguous phrases may keep their hesitations. Choose **English** for more consistent
+  removal when speaking English. Both switches start on, work with cloud transcription
+  too, and leave raw audio attachments alone.
+- **Show words while speaking** starts on for models with live text. Turn it off to see just
+  finished pieces. **Run the model on** starts on **Auto**. You can choose **GPU** or **CPU**.
+- **Free model memory after** starts at 15 idle minutes. Choose immediately, 2, 5, 10 or
+  15 minutes, 1 hour or never. **Unload now** frees memory when the model is idle.
+  The next recording loads it from disk without another download.
 - In your dictation word list, include punctuation in **Heard as** if the speech model writes it.
   For example, save `CPP` with `C++` under **Heard as** to turn `Use C++.` into `Use CPP.`
 - On the desktop you can open another page while you speak. A bar at the top shows that Whaleshark
@@ -186,6 +285,53 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   reconnect, Whaleshark checks or retries the message. If the server refuses it, your words
   go back in the message box.
 
+## Move a session to another folder
+
+If you started in the wrong folder, wait for the agent to finish or stop it. Open the
+session menu on the row or in the conversation and choose **Move to folder…**. On a
+phone, press and hold a row for its menu. Search by name or path, then click or tap
+another folder on the same computer. **Current** marks where you are.
+
+On desktop, when sessions are grouped by folder, you can also drag one session onto
+a folder heading. Dropping it opens the same picker with that folder highlighted.
+Use the arrow keys to change the choice, Enter to move or Escape to cancel.
+
+The next message runs in the new folder. The conversation, its history and your draft
+stay together. All files stay behind, including the old worktree, its branch and any
+uncommitted changes. You can’t detach a worktree that another session shares.
+
+Choose **No folder** for a new, empty private folder. Moving from there to an existing
+folder leaves your private files behind. To take those files into a new named folder,
+choose **Make it a folder** instead.
+
+## Give the agent a secret
+
+In a new or existing conversation, choose **+** → **Add secret** or pick `/secret` from the
+suggestions. Enter the value on one line and give it a name such as `BUILD_TOKEN`. The box shows
+a green lock and the name. Write on either side of it or remove the reference before sending.
+
+- **24 hours** is the default. Send up to eight temporary secrets with a message while connected
+  and the agent is idle. The agent gets private files on the computer running the session.
+  Access ends a day after the message is accepted, even across a server restart. The lock
+  remains in the conversation. Before sending, the values are held in memory only. If you
+  close the app, add them again. Temporary secrets cannot go in a queue, a scheduled message,
+  a replacement or a message that steers a running agent. If the agent could not start,
+  **Send again** cannot supply temporary values. Use **Add secret** in a new message instead.
+- **Keep for this folder** saves a private variable immediately. The message shows a lock and
+  `$BUILD_TOKEN`. Subsequent agent runs throughout that folder can use the variable. Removing
+  the reference from the message leaves the saved variable in place. On Android, open the folder
+  on the chosen computer and tap **Saved secrets** to remove or restore it. Remove a current
+  variable before restoring an older value with the same name. Older servers support only
+  the folder choice.
+
+When you paste keys, put each on its own line, alone or after a name and an equals sign.
+Review each recognised key above the box. For a duplicate name, keep the earlier value,
+replace it or rename the new one. Choose **Protect all** to insert the references among
+the other lines. If saving fails, correct the entry and try again before sending.
+
+**Paste as is** asks for confirmation because the literal value can stay in the draft and
+conversation. **Ctrl+Shift+V** or **Cmd+Shift+V** pastes plain text directly.
+
 ## Choose how much work to see
 
 On your phone, open **Settings → Appearance → What to show**. On the desktop or web, open
@@ -199,6 +345,13 @@ You can change it offline. The conversation you have open and earlier messages u
 - **Full** shows progress updates, tool calls and reasoning in order. Press a step to inspect
   its details or output.
 
+Turn on **Fold earlier reports** beside **What to show** to keep the newest answer in view
+when subagents or watched pull requests send several updates in a row. In **Balanced** and
+**Minimal**, choose **2 earlier reports** (or the count shown) to read the earlier messages,
+work and replies. Only short replies of up to 200 characters fold. Your own messages and their
+answers stay in place. This setting starts off on each device. **Full** always shows the original
+sequence.
+
 In **Minimal**, press **Show steps** beside an answer to see the work for that turn, including
 successful calls and reasoning. If the agent stops without answering, look for **Show steps** at
 the end of the turn.
@@ -211,10 +364,37 @@ You may see an extra update and two **Show steps** controls around a correction.
 On the phone you can also tap the activity line while the agent works. Close the sheet on the phone
 or press **Hide steps** on the desktop to return to the shorter view.
 
+## Find words in the conversation
+
+Choose **Find in conversation** beside **Your messages** in the session menu.
+On the desktop and web you can also press Ctrl+F or ⌘F, including while writing
+a message. In a split view, click in the conversation you want first. Open Find
+again to select the words you already typed. This needs a server that offers Find.
+
+Type up to 200 characters. Spaces and punctuation count and letter case does
+not matter. Find starts with the oldest match, even in an earlier day. The
+counter shows your place among all the matches. For example, 2/5 means the
+second of five. Press Enter or the down arrow to go forward, Shift+Enter or
+the up arrow to go back. Both wrap around. The orange highlight is the current
+match. Other matches are yellow. If loading stops, choose **Retry**.
+
+Find includes sent messages, replies, code, questions and recorded answers,
+reasoning and stored tool details. It can show matches in folded work without
+changing your reading settings. A visual counts once for its current title or
+stored page text. Find outlines its card and leaves content created while the
+page runs out of the search. The current plan comes last.
+
+Find stays in this conversation. It skips drafts, secret requests, attachment
+contents, removed visuals and old versions. It does not open links or follow
+subagents. Clear the field to remove matches. Close Find with **Close Find**,
+Escape or Back on the phone. Your draft stays where you left it.
+
 ## Read a long answer
 
 - The name of a file in an answer is a link when the file is in the folder. A name that several
   files share stays plain unless the answer also gives the path of one of them.
+  If a link has an empty or unsupported destination, a file name in its caption can still
+  open a file in the session folder.
   On the desktop and web, click the link or press **Enter** or **Space** to read the file in a dialog
   over the conversation. If the link names a line, the dialog highlights it. Press **Escape** or
   **Close** to return to the link, keeping your place in **Changes** or **Files**.
@@ -223,6 +403,28 @@ or press **Hide steps** on the desktop to return to the shorter view.
   Choose **Open in Files** to keep reading at the linked line in the side pane. Folder links open
   there directly. To open files there by default, go to **Settings → General → Conversations**
   and change **Open file links in** from **Dialog** to **Side pane**. This choice stays on this device.
+- On desktop and web, click a GitHub commit link in an answer or press **Enter** to see its
+  files and diffs under **Changes → Commits**. Choose the commit heading to return to the list.
+  Commits available in the session’s checkout work offline without a GitHub sign-in. If the
+  commit is missing or the server is too old, the link opens in the browser.
+- A GitHub pull request link for the same repository opens in **Forge**, including on Android.
+  Use **Back** to return to the conversation. Android asks before opening commit links and
+  links to other repositories in the browser.
+- To use the browser every time on desktop or web, go to **Settings → General → Conversations**
+  and change **Open commit and pull request links in** to **Browser**. This takes effect right
+  away on this device. For one link, use **Ctrl+click** or **Cmd+click**.
+- A finished answer can also link to one file elsewhere on the session’s computer. The agent
+  must give its full path in the text, in inline code or as a link destination. A path that
+  appears only in a link’s caption does not count. The app reads the file only when you open
+  the link. On Android, **Back** returns to the conversation.
+  Older servers leave these names as text.
+- **Read only · Outside the session folder** shows the full path. You can select it, copy text
+  and read large files in parts. A line such as `:12` or `#L12` opens highlighted in **Raw**.
+  For supported formats, switch between **Shown** and **Raw**. HTML pages up to 4 MiB open
+  without scripts or linked resources, including pictures beside the page. Binary files such as
+  PDFs have no preview here.
+- This link cannot open a folder, search nearby files, edit the file or launch an editor.
+  Network paths, symbolic links, Git’s private folder and server data are off limits.
 - If the desktop app cannot open a web or email link, choose **Copy address** to paste it into
   another app.
 - **Your message** takes you back to what you asked, when it has scrolled away.
@@ -236,11 +438,20 @@ or press **Hide steps** on the desktop to return to the shorter view.
   20 come first, even if you’re reading an earlier part of the conversation. Choose **Show earlier
   messages** for another 20. Pick a message to go to it. On your phone, **Back** closes the list
   and keeps your place.
-- On the desktop, answers and Markdown files show formulas like `\(x^2\)` or `$x^2$` in a line
-  and `\[x^2\]` or `$$x^2$$` on their own. **Copy** keeps the formula as the agent wrote it.
+- In answers and Markdown files, `\(x^2\)` and `$x^2$` appear in a line. Put `\[x^2\]` or
+  `$$x^2$$` on a line of its own for a centred formula. Select and copy a formula to get the
+  original TeX, including its delimiters. You can include the words around it.
+- Android draws common formulas locally, including powers, subscripts, fractions and square roots.
+  An unfinished or unsupported formula stays as text. Swipe sideways on a wide formula or table
+  to see the rest. Table columns fit their contents and longer text wraps. Code in a recognised
+  language uses the colours of your theme. **Copy code** keeps the indentation.
 - Under the last part of an answer you find **Copy**. On the desktop, point at that part to see it.
-- Press **Copy table** to paste a table into a spreadsheet or a document, or as Markdown into a text
-  box. On the phone, hold a word in the table and choose **Copy table** for Markdown.
+- On the desktop or web, **Copy table** at the bottom right copies a table for pasting into a
+  spreadsheet or document. Text boxes get Markdown. Open **Copy table as** beside it to choose
+  **Markdown**, **CSV**, **HTML** source, **Plain columns** for a fixed-width font or **Picture**
+  for a PNG of the whole table, including columns out of sight.
+- On Android, hold a word in a table and choose **Copy table** for Markdown or
+  **Copy table as tab-separated cells** for a spreadsheet.
 
 ## Restart the agent
 
@@ -318,7 +529,17 @@ words, hold them and press **Side chat**.
   that look like keys alone.
 - If the connection drops as you send, the app checks whether the question arrived when it reconnects.
   If it did not arrive, it goes back in the box ahead of anything you typed since.
-- It stays when you close it. **New side chat** and **Delete side chat** are in its menu.
+- **New side chat** starts a separate conversation. On the desktop, use **+** in the tools pane.
+  Each chat has its own tab. Press **A** in that menu or Ctrl+Shift+S to return to your last chat.
+  Selecting words in the main session starts a new draft. Selecting words in a side chat keeps you there.
+- The session summary shows the newest three side chats and whether each is answering, finished,
+  stopped, interrupted or failed. Choose a title to reopen it, or the remaining count to see them all.
+  On the phone, tap **Side chats** above the message box or use the sheet menu to switch chats.
+  Back returns to the list when you opened a chat there.
+- Closing a tab or the sheet keeps every conversation you started. Chats appear on your other devices
+  after the first question. Each device keeps its own drafts and last chat.
+- To put a conversation away, choose **Archive side chat** and confirm its name. Use **Undo** or open
+  the archived side chats and choose **Restore**. Your other chats stay where they are.
 - It uses the model of the session, and its cost counts in **Usage**. In a long conversation, the first
   answer of Codex and Pi costs more. The side chat says so before you ask.
 - Claude Code, Codex, OpenCode and Pi can do this. Other agents do not show it.
@@ -346,6 +567,23 @@ On the phone, press **Read aloud** below an answer, beside **Copy** and **Share*
 - It stays paused while you dictate. When you finish, press **Go on reading** to continue.
 - A phone update waits for the reading to finish. If it is paused, resume it or press **Stop reading**.
 - Code is left out, unless you turn off **Skip code blocks** in the settings.
+
+## Work with Pi extensions
+
+Pi can show short progress messages just above the message box. A question in that space
+takes priority. The latest progress returns when the question closes. These messages last
+only while Pi is running.
+
+For a confirmation, read the message and choose **Yes** or **No**. For a list, choose an
+option. On the desktop, focus the question and press **Alt+1** through **Alt+9** to select
+by position. For a text field, type your answer or choose **Send empty answer**. **Dismiss**
+cancels the question. In an editor you can change the supplied text, including line breaks.
+Answer on either device and the question closes on both.
+
+On the desktop, open **Effort** to turn on **Fast mode** when Pi offers it. On the phone,
+open the model picker and look beside the thinking setting.
+Faster answers may cost more. Normal speed is the default. Changing effort keeps your
+speed choice. Switching to a model without Fast mode turns it off.
 
 ## Answer the agent
 
@@ -385,6 +623,27 @@ It goes away when you write or leave the session.
   files go into the message box when you reconnect.
   **Dismiss** lets the agent go on without one.
 - **Secret:** the agent needs a password or key. Press **Provide** or **Decline**.
+
+### Remember an approval for a folder
+
+**How far this reaches** starts with the shortest choice on every card. To let the same agent
+repeat a command in future sessions, choose **In this folder, including future sessions**.
+Check the full command, rule and folder path, then press **Allow in this folder**.
+Changing the choice alone does nothing. Whaleshark saves the rule after the turn finishes
+successfully. A session approval lasts only in that session.
+
+For example, `npm test` covers exactly that command. Adding an argument asks again.
+`ls *` covers one `ls` command with ordinary arguments, such as `ls -la` or `ls src`.
+A pipeline such as `ls | sort` still needs an answer. Some external tools also let you
+approve the exact inputs shown for the same account. Another folder, checkout, agent or
+computer needs its own approval.
+
+On your phone or desktop, open **Settings → Sessions → Folder approvals** on the computer
+that runs the session. You can also open **Folder approvals** in a folder’s settings to start
+with that folder selected. Check the path if two folders have the same name.
+Press **Revoke** to make the agent ask next time, even in a running session.
+To take back several approvals, filter the list, press **Revoke all shown** and check the
+count and folder before confirming. Work already allowed continues.
 
 ## When the agent fails
 
@@ -457,15 +716,49 @@ that waits there. You can only move or remove it.
 
 ## See where a session stands
 
-On the desktop, the session summary beside the conversation shows the agent's to-do list, the computer
-and the branch, the changes, the subagents, the pull requests and issues, how full the context is and
-what is left of your limit. Press a line to open what it names. **Session summary** at the top shows
-or hides it. In a small window the same button opens it over the page.
+On the desktop and in a browser, **Session summary** at the top shows or hides the card beside the
+conversation. In a small window it opens the same card over the page. Press a line to open what it
+names, such as the files, changes or linked pull requests.
+
+Right-click the card or go to **Settings → General → Look → Session summary** to choose the details
+you want. You can add the to-do list, usage limits, context usage and computer readings. Checked items
+appear when the session has something to show. If you hide everything, press **Choose contents**.
+Right-click a computer name or folder path to copy it.
+
+Drag a handle on the left to move a row within its section or move the whole section. With the
+keyboard, **Tab** to a handle, press **Space** to pick it up, use **Up** or **Down** to move it and
+press **Space** again to drop it. **Escape** cancels. Your layout applies to all sessions on this
+device. **Restore defaults** in either menu restores both the original order and the checked items.
 
 The to-do list changes only when an update succeeds. Switching agents clears the list.
 
-A subagent with its own session appears once in the summary and the **Subagents** panel. The
-conversation keeps a separate entry for each turn.
+## Follow a subagent's work
+
+On the desktop, open **Subagents** from **Tools pane** or press **S** in the tools chooser. On the
+phone, choose **Subagents** in the session menu. You can also press a subagent in the conversation.
+Requests that need you come first in the list, followed by running work. Expand **Finished** for
+earlier answers. **Look further back** searches older parts of the conversation.
+
+When the agent runs a subagent internally, its entry is read-only. Open **Assignment** for what it
+was asked and **Steps** for the latest 64 tool calls in the order they started. The answer follows
+the steps. The entry says when earlier steps were omitted or the report was cut short. Some agents
+and older sessions provide only a short description, progress or a report.
+
+A subagent with its own session appears once in the list and summary. Open its session to read the
+conversation and send a message, even on another connected computer. The parent keeps an entry for
+each turn. On a phone with an older server, **Open its session** appears only when one session
+matches. If several match, choose one from the list.
+
+When the agent waits for subagents or they carry on after its reply, a line above the message box
+shows who is still working. Press the count or **Details** for the list. **Stop** on that line asks
+each of those subagents that can be stopped to finish now. To stop just one, use **Stop** beside it
+in the list. If a stop fails, the entry stays visible. Stopping the whole session is a separate
+action. Changes already made stay in place.
+
+Use **Hide from list** in a finished entry's menu, or press and hold the entry on the phone. Confirm
+to remove it from the list and summary on this device. The conversation, answers, sessions and files
+stay where they are. Choose **Show hidden** and **Restore** to bring an entry back. A subagent that
+starts running again comes back automatically.
 
 If a Codex subagent keeps working after the reply, it appears in the background list. A server
 update waits for it to finish unless you choose **Update now**.
@@ -486,22 +779,6 @@ agent asked for is reported back.
 
 If the starting session has more permissions than the one it started, or is archived, it shows a notice
 and its agent does not go on by itself.
-
-## Follow the subagents on the phone
-
-An agent can give parts of the work to other agents, its subagents. In the conversation they are a
-line with a robot. Press it to see what each one was asked, how it went and its report.
-
-While some run, a line at the top of the conversation says how many. Press **Show** for all of them.
-**Subagents** in the menu of the session shows the earlier ones too. A subagent that has a session of
-its own opens that session, with all its steps. In the list of sessions it stands under the session
-that started it, and shows by itself only when it needs you.
-
-With an older server, **Open its session** appears only when one session matches. If several match,
-choose the session from **Subagents** in the menu.
-
-To end one, press **Stop** beside it. What it has already changed stays. Not every agent can stop a
-single subagent. Then there is no such button.
 
 ## See what changed
 
@@ -544,13 +821,27 @@ Tabs in the same browser and windows in the same desktop app share these marks.
 If a diff fails to load, the mark disappears and **Try again** stays visible even when the file is
 folded. The mark returns if the diff is unchanged.
 
-If you do not like a change, comment on its line:
+You can comment on code in **Changes** or in **Files**, even if the agent has never changed that
+file. In Files, wait for the text to finish loading. Choose **Raw** if you see a preview.
 
-1. On the desktop, click the number of the line. On the phone, tap the line.
-2. Write what you want and press **Add**. The comment waits under its line. You can change it, remove
-   it, and add more.
-3. Press **Send comments**. All of them go to the session in one message, each with its file and line.
-   To write more around them, choose **Add to message** instead, in the menu of the page on the phone.
+- On the desktop, click a line number, then Shift-click another number to select both lines and
+  everything between them. You can also focus a number and press Enter or Space. Hold Shift to
+  extend. In Changes, the first click opens the editor and extending keeps what you wrote.
+- On the phone, tap a line to comment, or hold the first line, scroll if needed and tap the last.
+  In Files, use the line numbers so you can still select and copy words.
+
+Either end can come first. In Changes, stay on one side of a single block in the same file and
+staged or unstaged section. Press Escape or go Back to clear a selection.
+
+Choose **Quote** to put the code and its location in the message box. Choose **Comment** to write
+or dictate a note and press **Add**. In Changes the note waits below its last line. Open the
+comments list in either view to review, edit or remove a note. **Undo** brings it back for eight
+seconds. If the lines change, the note keeps the original code.
+
+**Send comments** sends all waiting comments together, including their paths, line numbers and
+code. You can send them without typing anything else. **Add to message** puts them above the
+message box so you can review them, remove them or write more before sending. On the phone you
+can also find **Add to message** in the Changes menu.
 
 On the desktop and in the browser, comments name files from the session folder. Files outside that
 folder use their full path.
@@ -581,6 +872,12 @@ For Markdown, HTML, CSV, TSV and SVG, choose **Shown** or **Raw** at the top of 
 remembers your choice for each kind, opens a line in **Raw** and shows up to 2,000 rows and 100
 columns in a table, with the first row kept in sight.
 
+In a **Shown** CSV or TSV file on the desktop or web, drag through cells in reading order and
+press **Ctrl+C** or **Cmd+C**. Pasting into a spreadsheet keeps the columns aligned. Include the
+header in your selection to copy it too. Inside one cell you can copy just a few words.
+On Android, **Copy table as tab-separated cells** includes the header and rows out of sight.
+If the preview is incomplete, the button says it copies only the displayed rows and columns.
+
 An HTML file is shown as a page of up to 4 MiB. The page runs no script and loads nothing, so
 pictures and styles from other files are missing, and a line above it says so. Its links lead only to
 places on the same page. When the file changes, the page is drawn again by itself.
@@ -590,6 +887,50 @@ places on the same page. When the file changes, the page is drawn again by itsel
 A large file shows its beginning and says how large it is. **Load all** loads the rest, which you can
 stop and go on with later. On mobile data the phone says so first, with the amount. On the web and
 desktop, Ctrl+End (Cmd+Down on a Mac) goes to the last line.
+
+## Read a PDF
+
+Choose a PDF in **Files**, follow a file name or link in an answer, or open a PDF on a message you
+sent earlier. An attachment opens the copy you sent, even if the session folder has a file with the
+same name. On desktop and web, choose **Open in Files** in a linked file’s dialog to move it to
+the side pane. Close the dialog or go Back on the phone to return to the message.
+
+Scroll through the pages or use the arrows beside the page count. On the phone, pinch to zoom.
+On desktop and web, use **Zoom in** or **Zoom out** and press the percentage to fit the width again.
+
+On desktop and web, click in the PDF and press Ctrl+F (Cmd+F on a Mac). Type a few words to
+search all pages, even ones you haven’t seen yet. Enter goes to the next match and Shift+Enter
+goes to the previous one. Both wrap around. Escape closes the search. A scanned picture of text
+needs a text layer for search to find words.
+
+If the PDF needs a password, enter it and choose **Unlock**. The password stays on this device
+and you’ll need it again when you reopen the file. **Save** gives you the original PDF, still
+protected if it needed a password. You can save even if the file won’t open. If it changed while
+you were reading, choose **Reload** to open the new copy.
+
+## Save, copy or open a file elsewhere
+
+On desktop and web, right-click a file link, a sent attachment, a picture or a player, or focus
+it and press Shift+F10. You can also use **File actions** beside the controls and at the top of
+a file in **Files**. Escape closes the menu.
+
+- **Save as…** saves the whole original file, even if the preview is missing or shows only the
+  beginning. It also works on files and recordings in earlier messages. In a browser the download
+  follows your browser settings.
+- On desktop, **Copy file** lets you paste the file into a folder or attach it to an email.
+  **Copy contents** copies text and **Copy picture** copies pixels. Use **Copy file** to keep
+  the original format and animation. On Linux, **Copy file** needs Python 3 and GTK 3 with
+  X11 or XWayland.
+- **Copy path** starts at the session folder. **Copy full path** includes the folder on the
+  computer holding the file, including a worktree when the session uses one. A sent attachment
+  has **Copy filename**. For a picture or recording on the web, **Copy web address** copies
+  its link without downloading it.
+- For a local file the desktop can reach, **Show in folder** reveals the original. **Open in
+  editor** asks you to choose an editor application. Changes you save there affect the session’s
+  file. A picture from the session folder also has **Open in Files**.
+
+For a file on another computer, check the computer name before starting. **Stop** cancels
+the transfer. Editing a saved or pasted copy changes only that copy.
 
 ## Commit, push and open a pull request
 
@@ -618,6 +959,25 @@ Git shows what the remote took or where the pull left the folder, without undoin
 1. Press **Commit and push**. All changes go in, or only the staged files when you staged some.
 2. The button becomes **Open a PR**. The title and the description are written for you too.
 3. The pull request then stands there with its checks.
+
+An agent can ask to push your current branch before opening or reusing a pull request.
+Its `pull_request_create` tool does this only with `push: true`. It sends the last commit and
+leaves staged and unstaged changes alone.
+
+Git can run a repository script called `pre-push` on the computer hosting your session.
+In **Ask for everything**, **Accept edits** and **Auto**, you decide each time the tool would run one,
+even in a trusted folder. Check the branch, remote name and script paths on desktop or phone.
+**Allow** applies to this push only. **Do not push** declines it. Answer on either device
+and the question closes on both. **Stop** cancels a pending question. In **Full access**,
+Git runs the script without asking.
+
+Git can also run a command from its settings before a push. The card can only show script paths.
+If such a command is active, the tool stops before pushing in the three modes that require approval.
+In **Full access**, Git runs configured commands too.
+
+If the branch, commit, destination or script changes while you decide, the agent must try again.
+A script can stop the push. If the push succeeds but the pull request fails, the branch stays
+on the remote and the agent is told what happened.
 
 If the repository has a pull request template, the suggested description fills it in. Turn this off with
 **Use the repository's template** in the same settings.
@@ -666,6 +1026,21 @@ A file left out because it likely holds a secret stands below the button, with *
 
 **Fetch**, **Pull** and **Push** are in the menu of that page too. If files are in conflict, **Ask the
 agent** puts a request into the message box.
+
+### Keep the default branch up to date
+
+If you work in separate worktrees, the server can keep your main folder ready for your return.
+Open **Settings → Commits and PRs → Default branch** and turn on **Keep the default branch up to date**.
+The switch is off by default on each computer. On the folder page, choose **On**, **Off** or **Use computer setting**.
+Only the last choice follows later changes to that computer’s switch.
+
+About every 30 seconds, even with both apps closed, the server checks the remote for the branch
+your trusted main folder follows. It can advance the default branch without making a merge commit.
+It leaves other branches and linked worktrees alone. You can keep working in a separate worktree.
+
+Look under the folder choice to see how far behind you are and what stopped the update. Even one
+untracked file or an agent working in a subfolder puts it on hold. Once the folder is clean and
+idle, the server tries again. If Git cannot sign in, check your access to the remote on that computer.
 
 ## Play sound and video
 
@@ -727,9 +1102,22 @@ Choose **Show in Browser** in the conversation to see **Agent page**. It has its
 and storage. The agent can read, use and film it. To give it access to **Your page**, use
 **Share with agent**.
 
+Try asking “Open the local shop, add a mug to the cart and show me the result.” The agent can
+take a picture of the visible part of **Agent page** at its current size and colour. Browser covers
+private fields and leaves out the app’s controls and overlays. The picture goes to the agent.
+If your permissions require approval, you can decline the picture separately. Open the proof
+card on desktop or phone to see it full size, even after the page closes.
+
+**Agent browser access** is on by default. In Settings, choose the session’s computer and look
+beside the local server settings. You can also choose a different value in a folder’s settings.
+That choice applies to its worktrees on this computer. **Use computer setting** restores the
+default. Changes apply when the agent next starts. Turning access off also prevents the agent
+from using a page you share or starting a browser recording. You can change this on your phone
+without connecting a desktop. Taking pictures needs a connected, up-to-date desktop app.
+
 Press **Stop** to keep the page for yourself. A later preview opens in a separate tab.
 Close a page to clear its storage. Each time you stop access or close an agent page, the agent
-must wait for your next message before opening another. Pages stay open between replies
+must wait for your next message before opening another, even if you reconnect. Pages stay open between replies
 and close when you archive the session. The phone shows the notices
 when the agent opens a page and when its access ends.
 
@@ -737,10 +1125,25 @@ On the computer, open **Page size and colour** in the browser bar to try a phone
 own size, turn the page on its side or see it in light or dark. The page shrinks to fit, and the agent
 sees the size and colours you chose until you close the tab.
 
-In **Browser** on the desktop, choose **Point at something**, press a place and write what should be
-different. You can switch tools or lose the connection without losing the picture or your words.
-If the agent’s page closes, choose **Picture note** in **Browser** to finish your comment.
-Press Enter to add the picture and comment to your message, or Escape to discard them.
+In **Browser** on the desktop, choose **Point at something** on your page or the agent’s page.
+Use **Pick** to select several things without pressing the buttons or following links. Drag with
+**Box** to select what fits inside, or to mark an empty gap. Use **Draw** to sketch on the page.
+**Erase** removes one mark at a time. **Undo** brings it back.
+
+Write one note for all the marks. Drag the handle to move the note out of the way. **Style** shows
+the selected elements’ values. **Mixed** means they differ. Try a font size of 40 to see both
+buttons with larger lettering. If an edit moves a button out of view, its outline disappears but
+the note keeps the change. Reset a row to restore each element’s own value. The preview ends when
+you leave the page, cancel or attach the picture. Your project files stay as they were.
+
+Press Enter to **Add to message**, Shift+Enter for a new line or Escape to cancel. During dictation,
+Escape stops dictation first. If you switch tools or lose the connection, you can finish the note
+on the saved picture. If the agent’s page closes, choose **Picture note** in **Browser**.
+
+The picture shows the visible page with your marks and proposed styles. Open its chip to check the
+picture, title, note and counts before sending. The agent also gets the page address without its query
+or fragment, the places you marked and the original and proposed style values. Remove the chip to
+remove its note too. Adding a picture leaves the rest of your draft in place and waits for **Send**.
 
 The agent can film a page you opened only while you share it for use.
 Everything on the page is in the film, and nothing else of the app or of your screen. While it films, the
@@ -749,6 +1152,50 @@ the browser again before your next message. The film also ends when you stop the
 or change the page size, including when you turn it on its side. If a server restarts and the
 agent reopens the page on a different port or switches between IPv4 and IPv6, the film ends
 and the agent keeps what it recorded.
+
+## Follow a folder’s repository defaults
+
+Place a UTF-8 file named `whaleshark.json` in the folder you add to Whaleshark. For a
+project with a lockfile and a development server on port 5173, try this example.
+
+```json
+{
+  "icon": "public/logo.png",
+  "worktreeByDefault": true,
+  "commands": [
+    { "name": "Prepare", "line": "npm ci", "setup": true, "waitForSetup": true },
+    { "name": "Develop", "line": "npm run dev", "page": "http://localhost:5173/" }
+  ]
+}
+```
+
+All fields are optional. Whaleshark reads the original folder’s file for every worktree
+and never writes it. Each computer follows its own copy, including changes after a pull.
+Use a relative picture path from the folder’s icon choices, or `""` for its letter.
+Open the source beside **Icon** or **Work in** to see which value applies. Personal choices,
+including **The folder**, come first. Reset a choice to follow the file. Without a file
+value, the icon is automatic and sessions start in the folder.
+
+On desktop or phone, open the folder and choose **Review repository commands**. Read each
+line and page address before choosing **Allow**. This enables that definition for this
+folder on the named computer. It runs nothing immediately. **Not now** keeps the offer
+available. Even a trusted folder needs approval. **Setup** runs automatically in future
+worktrees. With `waitForSetup` the agent waits for it to finish successfully. Both switches
+start off. Without approval the session proceeds without setup.
+
+A changed command stops being available until you approve it again. Compare the new line,
+page and switches with the previous approval. Names match exactly. A rename is a new offer.
+**Revoke** prevents future launches and leaves open terminals and their history alone.
+Personal commands keep their names and the setup role. Up to 20 commands can run from the
+folder’s list, with one setup command. Resolve a conflict by changing the personal list or
+the file, then check the review again.
+
+Use a regular file of at most 128 KiB. Give each command a distinct name of up to 32
+characters and one line of up to 1,024 characters. A page needs a full local address of
+up to 2,048 characters. Only setup can ask the agent to wait. Unknown fields are ignored.
+If the file is invalid, folder settings show the field or JSON line to fix. Until you fix
+it or move the file aside, its defaults and commands are suspended. Personal settings
+and existing sessions stay available.
 
 ## Run a command again
 
@@ -759,6 +1206,18 @@ folder, or to see its terminal if it is still running.
 After a command finishes, you can return to its terminal to see the output and exit code
 until you close it or the server restarts.
 The palette hides these commands while the terminal list loads or a terminal starts.
+
+On desktop, choose **Shortcut** between **Name** and **Command**, press a combination such as
+`Ctrl+Shift+U`, then choose **Save**. While recording, Escape cancels and Backspace clears the key.
+If another command uses it, you can cancel, move the key or share it where offered.
+**Settings → Keyboard shortcuts → Folder commands** shows which command goes first and lets you
+set up to four shortcuts. The folder editor changes the first one.
+
+The shortcut stays on this device. Folders on the same computer share it when the command names
+match exactly. Each session runs its own folder’s command line, in its worktree if it has one.
+Press the shortcut again to focus the running terminal. Clearing a shortcut leaves the command
+and its terminal in place. Removing the last command with that name frees its keys.
+Choose **Undo** in the folder to restore it.
 
 If a command starts a server with a web page, write its address in **Page**: a port such as `5173`,
 or an address on the session’s computer such as `localhost:5173/admin`. Leave it empty for no page.
@@ -808,6 +1267,18 @@ address yourself. An older server can still list ports and offer its usual agent
 
 ## Open a link in the terminal
 
+In a new Linux session terminal you start, a command can ask Whaleshark to open a page, even on a
+computer without a screen. This works for saved commands too. For example, run
+`xdg-open 'http://localhost:4321/sign-in?from=terminal#continue'` while looking at that terminal.
+The session’s **Browser** opens the local page through the session connection. A request for another
+website shows the address first. Choose **Open in browser** to open it yourself.
+
+If you already set `BROWSER`, the terminal keeps your browser and the computer’s usual `xdg-open`.
+Otherwise, Whaleshark supplies both for this terminal. Files and other kinds of links still go to
+the computer’s usual opener. The supplied opener prints the web address even when nobody is watching.
+You can copy it if forwarding is off, the page is unavailable or your app is older. Returning to the
+terminal does not reopen old requests. A program that only prints a link never opens it for you.
+
 On the desktop, hold **Ctrl** (**Command** on a Mac) and click a web address to open it,
 or a file name to go to the line shown in **Files**. On the desktop and phone, pages on the session’s
 computer, such as `http://localhost:3000`, open in the session’s **Browser** and other pages open in
@@ -844,6 +1315,26 @@ The menu also opens another terminal, makes the text larger or smaller, and clos
 the connection is lost, the terminal goes on when it is back. When the phone reconnects or the
 terminal changes width, typing pauses until the screen is ready.
 
+## Browse beside a conversation
+
+On the desktop, open **Browser** in the session. In **Your page**, type a web address,
+search words or a port and press Enter. For example, `example.com/guide` opens over HTTPS.
+A port or a loopback address such as `localhost:3000` opens a development page on the
+session’s computer. Public websites open from your desktop, even in a remote session.
+
+Use Ctrl+L to select the address and Escape to cancel an edit. The current address stays
+visible as you type. Use **Back** and **Forward** to move between pages, **Reload** to retry
+a visit, or **Open in system browser** to open the current website outside the app.
+
+In **Settings → Browser**, choose where to search. For **Custom**, enter a full HTTP or HTTPS
+address such as `https://example.com/search?q=%s`. Use `%s` once for the search words.
+You can also use a local search server on the session’s computer. While the address is
+missing or invalid, Browser uses DuckDuckGo. **Reset** selects DuckDuckGo again.
+
+Close the page to see **Recent pages** above the servers and ports. Select an entry to open
+it again. Each session keeps up to ten different addresses while the desktop window is open.
+You can close and reopen the Browser tab without losing the list.
+
 ## Find words on a page
 
 On the desktop, click the page in **Browser** or its address bar and press Ctrl+F (Command+F on a Mac
@@ -860,6 +1351,11 @@ computer.
 2. The buttons below the page go back, go forward, load it again and show it as wide as on a desktop.
 3. If something is wrong, press the camera. A picture of the page goes into the message box, and you
    write what to change.
+4. To point out several places, choose **Mark page** instead. Tap for numbered points and drag for
+   rectangles, even on a page shown at desktop width. Use **Erase** and **Undo** to correct a mark.
+   Write one note and press **Add to message**. **Back** returns to the page. Choose **Picture note**
+   to continue an unfinished note on its saved picture. **Mark page** always takes a fresh picture.
+   In a short window, look in the Browser menu for the camera and **Mark page**.
 
 Only what comes from that one port loads. Fonts and scripts from the internet, other ports, pages with
 https, downloads and choosing a file do not work here. What the page stored on the phone is deleted
@@ -1074,6 +1570,17 @@ at the same time, or when the folder itself must stay as it is.
   Whaleshark leaves the session and changes in place.
 - When you are done, choose **Remove worktree…**. Whaleshark warns you if work would be lost.
 
+After automatic cleanup, **Clean up worktrees**, or removal with Git, send a message in the same
+conversation to restore the worktree. Opening the conversation leaves the folder alone. Sending
+also works in an archived session. **Remove worktree…** is final for that session.
+
+Whaleshark uses the original folder and the latest commit on the local branch. If the branch
+is gone, it recreates it at the last known commit when that commit is still on the computer.
+A line in the conversation tells you which happened. Uncommitted changes cannot be recovered.
+The usual ignored files are copied again and the currently approved setup command runs again.
+If the path is occupied, the branch is in use elsewhere or the commit is unavailable, your
+message stays available to try again.
+
 When you delete a session that has a worktree, Whaleshark says what happens to it and offers to
 remove it too if no work would be lost. A worktree with changes always stays. To remove one with
 changes, choose **Remove worktree…** in the session's menu on the desktop before you delete the
@@ -1081,6 +1588,18 @@ session.
 
 A worktree does not hold files that Git ignores, such as installed packages. In **Settings**, then
 **Folders**, you can name ignored files to copy.
+
+Under **Settings → Worktrees → New worktrees**, turn on **Prepare worktrees while typing** to
+let the chosen computer check out a local copy as you write your first message. This is off by
+default. It uses disk space before Send. The computer clears unused copies after five minutes
+and leaves any copy with unexpected changes alone. Changing the folder, computer or base
+releases the old copy.
+
+**Fetch first** still happens when you send. If the branch has moved or no copy is ready to use,
+the session can still start normally. If a file needs an external Git filter or the repository
+has a post-checkout hook, Git checks out the files when you send. This lets the hook run on
+the new branch before the computer copies ignored files and runs any approved setup command.
+Your choice about waiting for setup still applies.
 
 ### Run a command in each new worktree
 
@@ -1121,7 +1640,7 @@ before retrying so you don’t start a second copy.
 After failure or cancellation, the worktree, branch and first message stay in place. On either
 device, open **Details** for up to 16 lines of finished output. If the terminal was lost, check
 what finished before trying again. Choose **Edit commands** to correct the line. Changing it
-turns off both switches. Read the whole line, approve it again, choose whether future worktrees
+turns off automatic setup and cleanup. Read the whole line, approve it again, choose whether future worktrees
 should wait and save.
 
 **Retry** runs the currently approved command in the same worktree. The original waiting choice
@@ -1130,6 +1649,60 @@ that already started keeps going. Stopping the turn prevents setup from starting
 
 To stop automatic setup for future worktrees, edit the marked command, turn off
 **Run when creating a worktree** and save. You can still run the command yourself from the terminal menu.
+
+### Run a command when archiving a worktree session
+
+To stop development containers, for example, save the command you use to stop them in
+**Settings → Folders → Commands** on the desktop or phone. Check the full command, turn on
+**Run in the worktree when archiving** and save. The **Cleanup** mark shows which command
+will run. Choosing another moves the mark when you save and keeps both commands. Setup and
+cleanup can use the same command or different ones. Editing the line requires fresh approval.
+
+Use **Archive** as usual. Once the last active session sharing the worktree is archived,
+Whaleshark waits for the other commands, jobs and terminals to stop. It runs cleanup in the
+session’s part of the worktree, never in the main folder. Automatic archive counts too. An
+agent needs full access to trigger cleanup. The computer runs one cleanup command at a time.
+You can leave the conversation while it runs. The saved page stays closed.
+
+**Undo**, **Unarchive** or sending a new message cancels a waiting command or stops a running
+one and its tracked children. This cannot reverse changes it already made. If you try to remove
+the worktree while cleanup is queued or running, Whaleshark refuses the request. Try again
+after cleanup finishes. Archiving alone keeps the worktree and branch.
+
+A successful command finishes quietly. If it fails, the session stays archived. The notification
+points you to the conversation in **Archived**, where a notice gives the reason and the last
+lines of output when available. Whaleshark does not retry automatically.
+
+### Free space while keeping local work
+
+On desktop, open **Settings → Worktrees → Clean up now**. A merged or idle worktree with
+local changes can appear under **Kept**. Wait for work and setup to finish, answer outstanding
+questions and close terminals first. A worktree used in the last hour stays untouched.
+
+Check the listed folders and estimated size. **Clean packages and caches** starts unchecked.
+Choosing it clears any selections for whole worktree removal. Confirm the cleanup to keep your
+branch, worktree and local edits. Make a fresh plan for another action or if the checkout changes.
+
+Only directories Git ignores directly qualify. They must be named `node_modules` or carry a
+valid `CACHEDIR.TAG`. Directories with tracked files, local environment files or configured
+copies stay in place. The server saves symbolic links without following them. Hard-linked
+files count toward the saving only once, and only if every link is being removed.
+
+The server verifies a private compressed copy before removing anything. It must save at least
+50 MB per worktree after counting that copy. The result shows the space actually recovered.
+If you lose the connection, check the conversation and make a new plan before trying again.
+
+On desktop or phone, expand **Cleaned packages and caches** in the conversation for the paths,
+space recovered and location of the recovery copy on the computer. To restore files, extract
+the `.tar.gz` into an empty folder and copy the parts you need back to the same relative paths
+in the worktree. Check for newer files first.
+
+For a fresh installation, choose **Run setup again** on the latest cleanup. Unarchive the
+session first if needed. Approve a command under **Run when creating a worktree** in the
+folder’s commands, or reinstall and rebuild manually. You can inspect the output, cancel a run
+and retry after failure or cancellation. This runs only the approved command in the session
+folder. If the original setup failed or was cancelled, **Retry** also handles the latest
+cleanup. Opening the conversation and sending messages never trigger reinstallation.
 
 ## Keep order
 
@@ -1179,12 +1752,45 @@ shortcut** in the menu of a row, a command gets a second key, and up to four. If
 the key, you can move it or choose **Use for both**. Both rows then say who shares the key, and which
 command runs when both can.
 
+Each shortcut has a **When** control under the command name. **Always** means the shortcut
+works wherever that command normally can. While recording a new shortcut you can choose
+**When** before pressing the keys. For example, give **Terminal** and **Side panel** the same
+**Ctrl+Alt+Y**, with `inTerminal` for the first and `inComposer` for the second. The key then
+works in the terminal and the message box and stays free elsewhere.
+
+Choose **Add condition** and search by name or description. **Not** reverses a condition.
+**All** requires every condition and **Any** needs just one. Use **Add group** to nest them.
+You can also type the rule. For example, `!inTerminal && (sidePanelOpen || inComposer)`
+works outside the terminal when the side panel is visible or the message box has focus.
+Parentheses group conditions, then `!` applies before `&&`, and `&&` before `||`.
+
+Close the editor to keep a valid rule. **Esc** cancels, an invalid rule leaves the old one
+in place, and **Clear rule** restores **Always**. Rules stay on this device. Where rules
+overlap, the most recently assigned shortcut that can run wins, with defaults last.
+You can still use a command directly from a menu or the command palette.
+
 A short **Ctrl+Q** does not quit the desktop app, in case you meant another key. Hold it until the app
 says **Let go to quit**, or press it twice quickly. To quit only with two presses, or with one, open
 **Settings**, then **General**, and change **Quit with Ctrl+Q**.
 
 The menu of a session has **Pin**, **Snooze** and **Archive**. If you unpin a session, choose
-**Undo** to put it back in its old place. Archive keeps the session.
+**Undo** to put it back in its old place. On the desktop you can also press **Ctrl+Z** or
+**Command+Z** in the list while Undo is showing. Archive keeps the session.
+
+A new pin goes to the top. To choose a place on the desktop, drag a session onto the upper
+or lower half of a pinned row. The line shows where it will go. Dragging an ordinary session
+there pins it too. For the first pin, drag onto **Drop here to pin**. Press **Escape** to cancel.
+You can also focus a pinned row and press **Alt+Up** or **Alt+Down**, or choose **Move up**
+or **Move down** in its menu.
+
+On Android, open a session’s menu and choose **Arrange sessions**. Drag the handle to a
+place in **Pinned**, or tap the row and choose **Pin**, **Unpin**, **Move up** or **Move down**.
+TalkBack offers the same actions. Swipe away from the handle to scroll. Dropping saves the
+order, and **Close** or Back returns to Home.
+
+The order follows you when you share settings. A new message leaves pins in place. A pin
+hidden by a filter or a snooze keeps its position. Older servers keep the usual pin controls
+and show the newest pins first.
 
 **Snooze** hides a session until a time. Each choice shows the clock time it means. For any other
 time, choose **Choose a time…** and enter a date and time, or a length such as 40 minutes. It can be
@@ -1200,17 +1806,62 @@ To change the choices in the menu, open **Settings** on the desktop, then **Sess
 
 If a session starts another on a different computer, you can snooze or archive
 one without hiding the other on Android.
+
 On Android, a shortcut you pinned to your home screen still opens the archived session.
 To delete it for good, open **Archived** and choose **Delete** in its menu. Files in the folder stay.
 If the session has a worktree, the question shows its branch and folder. **Also remove the worktree**
 is there if nothing in it is changed and no other session uses it. A branch with commits that are
 nowhere else stays.
 
-In **Settings**, then **Sessions**, you can have the computer archive a session at once, a day or a
-week after all its pull requests have merged and work has stopped. This is off at first and leaves
-alone pinned sessions, sessions of a project and sessions you bring back and write in again.
-If you choose **Unarchive** after a merge, the session stays visible until another pull request
-merges, even if you only read it.
+### Archive sessions automatically
+
+In **Settings → Sessions → Archive**, choose a computer. Its rules run even when both apps are
+closed. Each rule starts off.
+
+- **Archive inactive sessions** waits for 7 days unless you choose another number from 1 to 365.
+  Each day is 24 hours. Starting a session, writing and finishing work count as activity. Reading
+  and checking pull requests do not. The wait starts over when a snooze ends on its own or you
+  choose **Wake now**. Turn on **Keep sessions with pull requests** to skip linked sessions for
+  this rule only.
+- After all linked pull requests merge and work stops, you can archive at once, after a day or
+  after a week.
+- **Archive when a pull request closes without merging** waits for at least one such close, for
+  all other linked pull requests to close or merge and for work to stop.
+
+When you turn on inactivity archiving or edit its days or exception, the computer counts how many
+sessions would move now. Check the count and choose **Apply** or **Cancel**. If the count fails,
+choose **Retry**. Increasing the days or switching off a rule leaves earlier sessions in **Archived**.
+
+A session and its unarchived subagents count as one. Activity in any of them resets the wait.
+A pin, a snooze, work in progress, a question or an unsent message keeps the group visible.
+Project sessions are left alone. To keep a session visible indefinitely, open its menu and choose
+**Automatic archive → Never archive automatically**. A shield marks the choice. You can still
+archive by hand. Choose **Use computer settings** to follow the rules again.
+
+Open an archived conversation and choose **Unarchive**, or just write and send a message to bring
+it back. Bringing it back starts a fresh wait for inactivity. The same completed pull requests
+won’t immediately archive it again. A session you write in again after bringing it back stays
+out of the pull request rules.
+
+### Tidy the session list offline on Android
+
+After a computer has connected with support for checked changes, you can pin, unpin, snooze,
+wake or archive one session while disconnected. Swipe a row, hold it down or use the menu in
+the session. A list saved by an older phone stays read-only until the computer connects again.
+You need the computer online to archive a family of sessions or browse Archived. A running
+session cannot be archived. A waiting message takes priority over an archive.
+
+The phone saves the change before moving the row. **Undo** takes it back while it is waiting.
+Above the list, **Review** shows what is waiting for that computer, even after you close and
+reopen the app. Cancel any change there before the phone starts sending it. Snoozes use the
+wake time you chose, up to 365 days ahead. If that time passes offline, the snooze ends on the
+phone. **Until I wake it** is available when the computer supports it.
+
+With the app running again, the phone checks the latest list as each computer reconnects.
+It leaves a newer change alone and explains any skipped action. A replacement computer or a
+new pairing does not inherit the waiting changes. Choosing the opposite action cancels a
+change when that brings the row back to its original state. Archiving replaces earlier waiting
+changes for that session. Undoing the archive restores them.
 
 ### Act on several sessions at once
 

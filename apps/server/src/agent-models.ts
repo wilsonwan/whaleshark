@@ -32,6 +32,7 @@ export const listingFailedText =
   "Whaleshark could not list the agent's models. Try again in a moment.";
 
 export interface AgentModelsOptions {
+  autoRefresh?: () => boolean;
   /** It never rejects. */
   check: (adapter: AgentAdapter) => Promise<AgentCheck>;
   /** It never rejects. */
@@ -134,7 +135,9 @@ export class AgentModels {
 
   async forConversation(adapter: AgentAdapter, options: CliOptions, id: string) {
     if (!adapter.capabilities.models) return;
-    const reported = options.checkedModels ?? (await adapter.listModels(options));
+    const reported =
+      options.checkedModels ??
+      (await adapter.listModels({ ...options, refreshCatalogue: this.#options.autoRefresh?.() }));
     const listed = this.#read(adapter.id, reported);
     const exact = listed.find((model) => model.id === id);
     if (exact || adapter.id !== "claudecode") return exact;
@@ -189,7 +192,13 @@ export class AgentModels {
       const run = agentEnvironment(await environment(), adapter.id, variables);
       scrub = run.scrub;
       return adapter.listModels(
-        { env: run.env, clean: run.clean, signal: controller.signal },
+        {
+          env: run.env,
+          clean: run.clean,
+          signal: controller.signal,
+          addedModelIds: this.#options.added?.(adapter.id)?.map((row) => row.id),
+          refreshCatalogue: refresh || this.#options.autoRefresh?.() !== false,
+        },
         refresh,
       );
     })();

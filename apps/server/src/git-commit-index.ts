@@ -1,3 +1,4 @@
+import { gitFolderMode, fileMode } from "./private-files.ts";
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -49,14 +50,14 @@ export async function lockCommitIndex(dataDir: string, gitDir: string) {
   const record = join(dataDir, name);
   const temp = join(gitDir, name);
   const lock = join(temp, "lock");
-  await mkdir(temp, { mode: 0o700 });
+  await mkdir(temp, { mode: gitFolderMode(temp) });
   try {
     await writeFile(lock, "", { flag: "wx" });
     const tempId = await fileIdentity(temp);
     const token = await indexToken(lock);
     if (!tempId || !token) throw new Error("Could not identify the Git index lock.");
     const item = { gitDir, tempId, token };
-    await writeFile(record, JSON.stringify(item), { flag: "wx", mode: 0o600 });
+    await writeFile(record, JSON.stringify(item), { flag: "wx", mode: fileMode(record) });
     await link(lock, join(gitDir, "index.lock"));
     return { temporary: join(temp, "index"), release: () => release(record, temp, item) };
   } catch (error) {

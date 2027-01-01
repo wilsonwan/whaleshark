@@ -189,6 +189,15 @@ describe("a request of the adapter's", () => {
     expect(sent().every((message) => !("jsonrpc" in message))).toBe(true);
   });
 
+  test("account checks and changes keep the account identity out of the raw log", async () => {
+    const { rpc, raw } = setup();
+    const result = rpc.request("account/rateLimits/read", {}, 2500);
+    rpc.push('{"id":1,"result":{"accountId":"test-account"}}\n');
+    rpc.push('{"method":"account/updated","params":{"accountId":"test-account"}}\n');
+    expect(await result).toEqual({ accountId: "test-account" });
+    expect(raw.join(" ")).not.toContain("test-account");
+  });
+
   test("sends session instructions to Codex and keeps their contents out of the log", async () => {
     const { rpc, raw, sent } = setup();
     const advice = sessionInstructions(undefined);

@@ -1,5 +1,5 @@
 import { CustomActions } from "./AddAgent";
-import { agentUpdatesFeature } from "@whaleshark/protocol";
+import { agentUpdatesFeature, agentUpdateChecksFeature } from "@whaleshark/protocol";
 import {
   useEffect,
   useLayoutEffect,
@@ -11,13 +11,7 @@ import {
 } from "react";
 import { AgentMark } from "../agent-line";
 import { ConnectionNotice } from "../connection";
-import {
-  listAgents,
-  listModels,
-  useAgentList,
-  useListAgentsWhenShown,
-  type AgentList,
-} from "../new-session";
+import { listAgents, useAgentList, useListAgentsWhenShown, type AgentList } from "../new-session";
 import {
   hasFeature,
   ready,
@@ -28,6 +22,7 @@ import {
 } from "../sessions";
 import {
   putSetting,
+  checkAgentUpdates,
   updateAgents,
   useEveryTarget,
   useSetting,
@@ -58,7 +53,8 @@ import {
   RemovedNotice,
   shownAgent,
 } from "./Removal";
-import { offers, stateWords, unattended } from "./setup";
+import { checkAgents, ReleaseStatus, UpdateMark } from "./ReleaseStatus";
+import { offers, stateWords, unattended, optionalUpdate, versionPair } from "./setup";
 import { checkAgent, SetupActions } from "./SetupActions";
 import { SetupDialog, type Selection } from "./SetupDialog";
 import { setupsOf } from "./setups";
@@ -116,9 +112,12 @@ function summary(copies: Copy[]) {
   ).join(" · ");
 }
 
-const pending = new WeakMap<SessionSource, () => void>();
+const pendingAutomatic = new WeakMap<SessionSource, () => void>();
+const pendingChecks = new WeakMap<SessionSource, () => void>();
 
-function whenConnected(target: SettingsTarget, value: boolean) {
+function whenConnected(target: SettingsTarget, value: boolean, checks: boolean) {
+  const pending = checks ? pendingChecks : pendingAutomatic;
+  const setting = checks ? checkAgentUpdates : updateAgents;
   const { source, machine } = target;
   pending.get(source)?.();
   const stop = source.subscribe((change) => {
@@ -128,11 +127,11 @@ function whenConnected(target: SettingsTarget, value: boolean) {
     if (!retired && !ready(connection)) return;
     stop();
     pending.delete(source);
-    if (!retired && hasFeature(connection, agentUpdatesFeature))
+    if (!retired && hasFeature(connection, checks ? agentUpdateChecksFeature : agentUpdatesFeature))
       void putSetting(
         { ...target, source: current, connection, settings: current.getState()?.settings ?? null },
-        updateAgents,
-        () => current.updateSettings({ updateAgents: value }),
+        setting,
+        () => current.updateSettings(setting.change(value)),
       );
   });
   pending.set(source, stop);
@@ -145,6 +144,13 @@ export function Automatic({
   computers: SettingsTarget[];
   away: SettingsTarget[];
 }) {
+  const checking = computers.filter(
+    (c) =>
+      hasFeature(c.connection, agentUpdateChecksFeature) &&
+      c.settings?.checkAgentUpdates !== undefined,
+  );
+  const checks = useTargetSetting(checkAgentUpdates, [...checking, ...away]);
+  const enabled = checking.filter((c) => c.settings?.checkAgentUpdates).length;
   const supported = computers.filter(
     (c) => hasFeature(c.connection, agentUpdatesFeature) && c.settings?.updateAgents !== undefined,
   );
@@ -153,6 +159,47 @@ export function Automatic({
 
   return (
     <>
+      {checking.length > 0 && (
+        <>
+          <label className="flex items-center justify-between gap-4">
+            <span>
+              Check for agent updates
+              {checks.mixed && (
+                <span className="block text-small text-muted">
+                  On for {enabled} of {checking.length}
+                </span>
+              )}
+            </span>
+            <Switch
+              mixed={checks.mixed}
+              checked={enabled === checking.length}
+              disabled={checks.disabled}
+              onCheckedChange={(value) => {
+                for (const c of away) whenConnected(c, value, true);
+                void checks.write(value);
+              }}
+            />
+          </label>
+          <p className="text-small text-muted">
+            Turning checks off can delay new models and pauses automatic updates.
+          </p>
+          {checks.failure && <p role="alert">{checks.failure}</p>}
+          {computers
+            .filter((c) => !checking.includes(c))
+            .map((c) => (
+              <p key={c.machine}>Update the server on {c.name} to check for agent updates.</p>
+            ))}
+          {checking.map((c) => (
+            <ReleaseStatus
+              key={c.machine}
+              source={c.source}
+              name={computers.length > 1 ? c.name : undefined}
+              enabled={!!c.settings?.checkAgentUpdates}
+              button={computers.length === 1}
+            />
+          ))}
+        </>
+      )}
       {!!supported.length && (
         <label className="flex items-center justify-between gap-4">
           <span>
@@ -168,7 +215,7 @@ export function Automatic({
             checked={on === supported.length}
             disabled={automatic.disabled}
             onCheckedChange={(value) => {
-              for (const c of away) whenConnected(c, value);
+              for (const c of away) whenConnected(c, value, false);
 
               void automatic.write(value);
             }}
@@ -182,7 +229,7 @@ export function Automatic({
           <p key={c.machine}>{c.name} was left out of automatic updates.</p>
         ))}
       {away
-        .filter((c) => pending.has(c.source))
+        .filter((c) => pendingChecks.has(c.source) || pendingAutomatic.has(c.source))
         .map((c) => (
           <p key={c.machine}>{c.name} will get the change when connected while the app is open.</p>
         ))}
@@ -298,18 +345,16 @@ export function ComputerAgents() {
                 Update all
               </Button>
             )}
-            <Button
-              onClick={() => {
-                for (const { source, agents } of computers) {
-                  const inspections = agents
-                    .filter((agent) => agent.acp)
-                    .map((agent) => listModels(source, agent.id, "now"));
-                  void Promise.all(inspections).then(() => listAgents(source, true, true));
-                }
-              }}
-            >
-              Check again
-            </Button>
+            {(computers.length !== 1 ||
+              !hasFeature(computers[0]!.connection, agentUpdateChecksFeature)) && (
+              <Button
+                onClick={() => {
+                  for (const { source, agents } of computers) void checkAgents(source, agents);
+                }}
+              >
+                Check again
+              </Button>
+            )}
           </div>
           {Array.from(rows, ([id, group]) =>
             removed.includes(group) ? null : (
@@ -324,6 +369,13 @@ export function ComputerAgents() {
                   <span className="min-w-0 flex-1">
                     {shownAgent(group).name}{" "}
                     <span className="block truncate text-small text-muted">{summary(group)}</span>
+                    {group
+                      .filter((c) => optionalUpdate(c.agent))
+                      .map((c) => (
+                        <span key={c.machine} className="block text-small text-muted">
+                          {c.name} · {c.agent.version} <UpdateMark />
+                        </span>
+                      ))}
                   </span>
                 </button>
                 {group.map((c) => {
@@ -489,7 +541,7 @@ function Computer({ copy: c }: { copy: Copy }) {
   const words = [
     removed ? "Removed" : off && "Turned off",
     stateWords(agent),
-    agent.version,
+    versionPair(agent),
     agent.message,
   ];
   return (
@@ -497,6 +549,9 @@ function Computer({ copy: c }: { copy: Copy }) {
       <h4 className="font-semibold">{name}</h4>
       <p>{words.filter(Boolean).join(" · ")}</p>
       <div className="flex flex-wrap gap-2">
+        {optionalUpdate(agent) && (
+          <span className="self-center text-small text-accent">Update available</span>
+        )}
         <SetupActions {...{ agent, agents, setups, select, on }} />
         {agent.state === "ready" &&
           !agent.signInUnknown &&
@@ -514,7 +569,7 @@ function Computer({ copy: c }: { copy: Copy }) {
         )}
       </div>
       <InstallNote agent={agent} setups={setups} computer={name} />
-      <CustomActions agent={agent} />
+      <CustomActions agent={agent} setups={setups} select={select} />
       {removed && <RemovedNotice copies={[c]} on={on} />}
       <RemoveAgent copy={c} on={on} />
       {own && !removed && (

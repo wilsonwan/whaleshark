@@ -292,7 +292,7 @@ internal fun ShellScreen(shell: Shell) {
         pages = emptyList()
         place = Place.FORGE
         fun show() {
-            forge.open(project, tab, "${link.number}")
+            forge.open(project, tab, "${link.number}", link.answer)
             sessions.links.visiting = true
         }
         forge.store?.leaving(::show) ?: show()
@@ -671,6 +671,8 @@ internal fun ShellScreen(shell: Shell) {
                 visited?.links?.visiting = false
                 place = Place.SESSIONS
             }
+            over == STARTING && currentMachine?.sessions?.newSession?.choosing != null ->
+                currentMachine.sessions.newSession.stopWaiting()
             over == TERMINAL_BROWSER -> over = TERMINAL
             over != null && over == fromSearch -> backToSearch()
             over == OVERVIEW && !fitsOverview -> openChat()
@@ -784,7 +786,7 @@ internal fun ShellScreen(shell: Shell) {
                     val opened = if (machine != null) session else null
                     fun closeFiles() {
                         if (
-                            (over == FILES || isThreadFile(over)) &&
+                            (over == FILES || isThreadFile(over) || isPdfUpload(over)) &&
                                 place == Place.SESSIONS &&
                                 pages.isEmpty() &&
                                 session == opened &&
@@ -821,6 +823,13 @@ internal fun ShellScreen(shell: Shell) {
                     if (sessions != null && opened != null && place == Place.SESSIONS)
                         FollowDevices(sessions)
                     val started = sessions?.newSession
+                    if (
+                        over == STARTING &&
+                            place == Place.SESSIONS &&
+                            page == null &&
+                            started != null
+                    )
+                        RetainedEffect(started) { onRetire { started.stopWaiting() } }
                     LaunchedEffect(started, started?.destination, started?.pending, over) {
                         if (over != null) sessions?.visuals?.closeFull()
                         if (over != STARTING || started == null || machine?.sessions !== sessions)
@@ -828,6 +837,9 @@ internal fun ShellScreen(shell: Shell) {
                         val destination = started.destination
                         if (destination != null) {
                             threadFrom = ThreadFrom.CHAT
+                            started.startingOn
+                                ?.takeUnless { it === sessions }
+                                ?.let { selected = it.machineId }
                             session = destination
                             over = null
                         } else if (started.pending == null) {
@@ -855,7 +867,8 @@ internal fun ShellScreen(shell: Shell) {
                             (composing ||
                                 form?.draft?.empty == false ||
                                 form?.waiting?.files?.isNotEmpty() == true ||
-                                form?.made != null)
+                                form?.made != null ||
+                                it.sessions?.clones?.incoming != null)
                     }
                     val written = all.find {
                         composingOn == null && it.entry.id == it.sessions?.drafts?.newestStart()
@@ -873,7 +886,7 @@ internal fun ShellScreen(shell: Shell) {
                         RetainedEffect(form, filter) {
                             if (showStart && !wide) form.open(filter, compact = true)
                             else form.restore(filter)
-                            onRetire { form.close() }
+                            onRetire { form.close(starting = over == STARTING) }
                         }
                     }
                     fun compose(machine: Machine) {
@@ -885,6 +898,26 @@ internal fun ShellScreen(shell: Shell) {
                         over = null
                         session = null
                         composing = true
+                    }
+                    val draftMachine = all.find { it.sessions?.clones?.openDraft == true }
+                    LaunchedEffect(draftMachine) {
+                        if (draftMachine != null) {
+                            draftMachine.sessions?.clones?.openDraft = false
+                            compose(draftMachine)
+                            draftMachine.sessions?.newSession?.expand(refresh = true)
+                        }
+                    }
+                    val sentHere = all.find { it.sessions?.clones?.startedHere == true }
+                    LaunchedEffect(sentHere) {
+                        if (sentHere == null) return@LaunchedEffect
+                        sentHere.sessions?.clones?.startedHere = false
+                        if (
+                            sentHere == starting && composing && pages.isEmpty() && session == null
+                        ) {
+                            selected = sentHere.entry.id
+                            composing = false
+                            over = STARTING
+                        }
                     }
                     val adding = all.find { it.sessions?.projects?.startsSession == true }
                     LaunchedEffect(adding) {
@@ -900,6 +933,7 @@ internal fun ShellScreen(shell: Shell) {
                             ::compose,
                         )
                     val sources = all.map { key(it.entry.id) { it.source() } }
+                    val reading = LocalReading.current
                     val connection = only?.takeIf { id -> sources.any { it.id == id } }
                     val folder = shownOnly.filter.project?.resolve(sources, connection)
                     val homeFilter = HomeFilter(connection, folder)
@@ -1136,6 +1170,30 @@ internal fun ShellScreen(shell: Shell) {
                             homeRefresh.start(all) { connect(it.entry) }
                         }
                     var creating by remember { mutableStateOf<AutomationStart?>(null) }
+                    fun openArchive() {
+                        split.hidden = false
+                        go(Place.SESSIONS)
+                        sources
+                            .filter { it.sessions != null }
+                            .maxByOrNull { it.directory.archivedCount() ?: 0 }
+                            ?.sessions
+                            ?.archives
+                            ?.open()
+                    }
+                    fun openSetting(next: String) {
+                        refusal = null
+                        when (next) {
+                            "projects" -> {
+                                for (one in all) one.sessions?.projects?.leaveAlone()
+                                show(next)
+                            }
+                            "archived" -> {
+                                pages = emptyList()
+                                openArchive()
+                            }
+                            else -> show("settings", next)
+                        }
+                    }
                     val home: @Composable (Frame) -> Unit = { homeFrame ->
                         val showing = archived
                         val closingLine = @Composable { ClosingLine { show(WHY_CLOSED) } }
@@ -1220,6 +1278,27 @@ internal fun ShellScreen(shell: Shell) {
                                         if (wide && opened != null && starter != null)
                                             ({ starter.toggle(true) })
                                         else null,
+                                    palette =
+                                        PaletteActions(
+                                            onList = {
+                                                place == Place.SESSIONS &&
+                                                    pages.isEmpty() &&
+                                                    over == null &&
+                                                    if (wide) !split.hidden else session == null
+                                            },
+                                            current = { id ->
+                                                shell.machines.value
+                                                    ?.find { it.entry.id == id }
+                                                    ?.sessions
+                                            },
+                                            starting = starting?.entry?.id,
+                                            start = { starter?.toggle(true) },
+                                            addConnection = { show("choose-add") },
+                                            settings = { show("settings") },
+                                            setting = ::openSetting,
+                                            machine = about,
+                                            machines = all,
+                                        ),
                                     refresh = refreshAll,
                                     openMission = { id, mission, page ->
                                         find(id)?.let {
@@ -1572,16 +1651,6 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     }
                     val inSettings = pages.firstOrNull() == SETTINGS_LIST
-                    fun openArchive() {
-                        split.hidden = false
-                        go(Place.SESSIONS)
-                        sources
-                            .filter { it.sessions != null }
-                            .maxByOrNull { it.directory.archivedCount() ?: 0 }
-                            ?.sessions
-                            ?.archives
-                            ?.open()
-                    }
                     val settingsList: @Composable () -> Unit = {
                         SettingsScreen(
                             pages.getOrNull(1),
@@ -1589,20 +1658,8 @@ internal fun ShellScreen(shell: Shell) {
                             all,
                             activity?.notifications?.allowed,
                             { pages = emptyList() },
-                        ) { next ->
-                            refusal = null
-                            when (next) {
-                                "projects" -> {
-                                    for (one in all) one.sessions?.projects?.leaveAlone()
-                                    show(next)
-                                }
-                                "archived" -> {
-                                    pages = emptyList()
-                                    openArchive()
-                                }
-                                else -> show("settings", next)
-                            }
-                        }
+                            ::openSetting,
+                        )
                     }
                     val starts = place == Place.MISSIONS && missions.starts
                     val listOutside = wide && (place == Place.SESSIONS || starts || inSettings)
@@ -1889,6 +1946,9 @@ internal fun ShellScreen(shell: Shell) {
                                                         shell.openAfterSend(
                                                             currentMachine,
                                                             opened,
+                                                            sources.pinOrder(
+                                                                reading.sessionPinOrder
+                                                            ),
                                                             ::openSession,
                                                         )
                                                 }
@@ -2248,6 +2308,12 @@ internal fun ShellScreen(shell: Shell) {
                                                                                             .SESSIONS,
                                                                                 ::closeFiles,
                                                                             )
+                                                                    isPdfUpload(route) ->
+                                                                        PdfUploadPage(
+                                                                            route,
+                                                                            current.sessions,
+                                                                            ::closeFiles,
+                                                                        )
                                                                     isThreadFile(route) ->
                                                                         if (opened != null)
                                                                             ThreadFileRoute(

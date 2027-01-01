@@ -19,6 +19,7 @@ agents/mock.ts <- notifications/Notifications.dom.test.tsx
 agents/mock.ts <- sessions/mock.ts
 agents/open.ts <- new-session/ComposerPicker.tsx
 agents/preferences.ts <- agent-line/choices.ts
+agents/preferences.ts <- composer/reference-search.ts
 agents/preferences.ts <- new-session/ComposerPicker.tsx
 agents/preferences.ts <- new-session/agents.ts
 agents/setup.ts <- new-session/ComposerPicker.tsx
@@ -304,7 +305,6 @@ git/model.ts <- changes/ChangesView.tsx
 git/model.ts <- files/Viewer.tsx
 git/model.ts <- forge/Files.tsx
 git/paths.ts <- changes/ChangesView.tsx
-git/paths.ts <- composer/KeyDialog.tsx
 git/paths.ts <- diff/DiffView.tsx
 git/paths.ts <- files/Tree.tsx
 git/paths.ts <- files/Viewer.tsx
@@ -433,6 +433,8 @@ history/history.ts <- test/git.tsx
 history/history.ts <- timeline/Timeline.dom.test.tsx
 history/history.ts <- usage/UsageWorkspace.dom.test.tsx
 history/mouse.ts <- App.tsx
+hub/context.ts <- composer/reference-search.ts
+hub/linked-computers.ts <- composer/reference-search.ts
 layout/layout.ts <- commands/keyboard.dom.test.tsx
 layout/layout.ts <- commands/registry.ts
 layout/layout.ts <- git/GitActions.dom.test.tsx

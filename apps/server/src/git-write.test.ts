@@ -31,10 +31,17 @@ import { creationProgress } from "./github-creation.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
-import { authenticationPhrases, GitWriter, GitWriteSlots, writeBusyMessage } from "./git-write.ts";
+import {
+  authenticationPhrases,
+  GitWriter,
+  GitWriteSlots,
+  prePushHooks,
+  writeBusyMessage,
+} from "./git-write.ts";
 import {
   commitAll,
   git,
+  gitExitCode,
   initRepository,
   pathWith,
   testGitEnvironment,
@@ -316,6 +323,166 @@ test.each(["stage", "unstage"] as const)(
     expect(unmerged()).toBe("");
   },
 );
+
+describe("pre-push inspection", () => {
+  function inspect(folder = repo) {
+    const signal = new AbortController().signal;
+    return prePushHooks(
+      {
+        repository: { root: folder, gitDir: join(folder, ".git") },
+        run: (command) =>
+          sharedRun({
+            ...command,
+            startedAt: systemSessionClock.now(),
+            timeLimitMs: 30000,
+            signal,
+          }),
+      },
+      signal,
+    );
+  }
+
+  test("missing, sample, unrelated and non-executable scripts stay inactive", async () => {
+    hook(repo, "pre-push.sample", "exit 1");
+    hook(repo, "pre-commit", "exit 1");
+    expect(await inspect()).toEqual([]);
+    hook(repo, "pre-push", "exit 1");
+    chmodSync(join(repo, ".git/hooks/pre-push"), 0o644);
+    expect(await inspect()).toEqual([]);
+  });
+
+  test("a configured command prevents a path-only preview, even alongside a hook file", async () => {
+    const ran = join(root, "ran");
+    git(env, repo, "config", "hook.check.command", `echo push > '${ran}'`);
+    git(env, repo, "config", "hook.check.event", "pre-commit");
+    expect(await inspect()).toEqual([]);
+    git(env, repo, "config", "--add", "hook.check.event", "pre-push");
+    if (gitExitCode(env, repo, "hook", "list", "pre-push") !== 0) {
+      expect(await inspect()).toEqual([]);
+      return;
+    }
+    expect(await inspect()).toBeNull();
+    hook(repo, "pre-push", "exit 0");
+    expect(await inspect()).toBeNull();
+    git(env, repo, "config", "hook.check.enabled", "false");
+    expect(await inspect()).toMatchObject([{ path: join(repo, ".git/hooks/pre-push") }]);
+    git(env, repo, "config", "hook.disabled\tcheck.event", "pre-push");
+    git(env, repo, "config", "hook.disabled\tcheck.command", "true");
+    expect(await inspect()).toBeNull();
+    git(env, repo, "config", "hook.disabled\tcheck.enabled", "false");
+    git(env, repo, "config", "hook.check.event", "", "^pre-push$");
+    expect(await inspect()).toMatchObject([{ path: join(repo, ".git/hooks/pre-push") }]);
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  test.each(["file", "command", "both"])(
+    "inspection matches a local push when the pre-push event is disabled and re-enabled (%s)",
+    async (kind) => {
+      const { work } = remoteWithClone();
+      const ran = join(root, "ran");
+      if (kind !== "command") hook(work, "pre-push", `echo file >> '${ran}'`);
+      if (kind !== "file") {
+        git(env, work, "config", "hook.check.event", "pre-push");
+        git(env, work, "config", "hook.check.command", `echo command >> '${ran}'`);
+      }
+      const log = () => (existsSync(ran) ? readFileSync(ran, "utf8") : "");
+      for (const enabled of ["false", "true"]) {
+        git(env, work, "config", "hook.pre-push.enabled", enabled);
+        const before = log();
+        const hooks = await inspect(work);
+        expect(log()).toBe(before);
+        git(env, work, "push", "-q", "origin", `HEAD:refs/heads/topic-${enabled}`);
+        const output = log().slice(before.length);
+        if (output.includes("command")) expect(hooks).toBeNull();
+        else if (output.includes("file"))
+          expect(hooks).toMatchObject([{ path: join(work, ".git/hooks/pre-push") }]);
+        else expect(hooks).toEqual([]);
+      }
+    },
+  );
+
+  test("an active command can start with the event-disabled marker", async () => {
+    git(env, repo, "config", "hook.event-disabled\tcheck.event", "pre-push");
+    git(env, repo, "config", "hook.event-disabled\tcheck.command", "exit 1");
+    if (gitExitCode(env, repo, "hook", "list", "pre-push") === 0)
+      expect(await inspect()).toBeNull();
+    else expect(await inspect()).toEqual([]);
+  });
+
+  test("the shared default hook is found from a linked checkout without running it", async () => {
+    write(repo, "a", "one");
+    commitAll(env, repo);
+    const linked = join(root, "linked");
+    git(env, repo, "worktree", "add", "-b", "other", linked);
+    const ran = join(root, "ran");
+    hook(repo, "pre-push", `: > '${ran}'`);
+    const expected = await inspect();
+    expect(expected).toMatchObject([{ path: join(repo, ".git/hooks/pre-push") }]);
+    expect(await inspect(linked)).toEqual(expected);
+    expect(existsSync(ran)).toBe(false);
+    const local = program(join(linked, "local hooks/pre-push"), "exit 1");
+    git(env, repo, "config", "core.hooksPath", "local hooks");
+    expect(await inspect(linked)).toMatchObject([{ path: local }]);
+    expect(await inspect()).toEqual([]);
+  });
+
+  test.for([
+    { code: 0, configured: false },
+    { code: 1, configured: false },
+    { code: 1, configured: true },
+  ])(
+    "Git runs the hook once and reports publication only on success (exit $code, configured $configured)",
+    async ({ code, configured }, { skip }) => {
+      const { remote, work } = remoteWithClone();
+      git(env, work, "switch", "-c", "topic");
+      git(env, work, "config", "push.followTags", "true");
+      git(env, work, "tag", "-a", "extra", "-m", "extra");
+      const ran = join(root, "ran");
+      const body = "echo push >> '" + ran + "'\nexit " + code;
+      if (configured) {
+        git(env, work, "config", "hook.check.command", body);
+        git(env, work, "config", "hook.check.event", "pre-push");
+        if (gitExitCode(env, work, "hook", "list", "pre-push") !== 0) skip();
+      } else hook(work, "pre-push", body);
+      const tool = { check: vi.fn(), pushed: vi.fn() };
+      const location = {
+        folder: work,
+        repository: { root: work, gitDir: join(work, ".git") },
+        folders: [],
+      };
+      const publish = open(work).writer.publish(location, {
+        tool,
+        signal: new AbortController().signal,
+        branch: "topic",
+        remote: "origin",
+        upstream: false,
+        commit: undefined,
+        committed: vi.fn(),
+        expected: undefined,
+        verify: async () => head(work),
+      });
+      if (code) await expect(publish).rejects.toMatchObject({ code: errorCode.hookFailed });
+      else await expect(publish).resolves.toEqual({ branch: "topic", remote: "origin" });
+      expect(tool.check).toHaveBeenCalled();
+      expect(tool.pushed).toHaveBeenCalledTimes(code ? 0 : 1);
+      expect(readFileSync(ran, "utf8")).toBe("push\n");
+      expect(git(env, remote, "tag", "--list")).toBe("");
+      expect(git(env, remote, "branch", "--list", "topic").trim()).toBe(code ? "" : "topic");
+    },
+  );
+
+  test("absolute hooksPath and changed contents are resolved again", async () => {
+    const hooks = join(root, "custom");
+    git(env, repo, "config", "core.hooksPath", hooks);
+    const path = program(join(hooks, "pre-push"), "exit 0");
+    const first = await inspect();
+    expect(first).toMatchObject([{ path }]);
+    program(path, "exit 1");
+    expect(await inspect()).not.toEqual(first);
+    git(env, repo, "config", "core.hooksPath", "broken\npath");
+    await expect(inspect()).rejects.toMatchObject({ code: errorCode.gitFailed });
+  });
+});
 
 describe("git.stage", () => {
   test("one status read checks both checkout and folders before each path write", async () => {

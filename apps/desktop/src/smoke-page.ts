@@ -181,7 +181,12 @@ export function popup(root: ParentNode, label: string): HTMLElement | null {
 /** The option of the open list whose name starts with the label, if any. */
 function optionNamed(root: ParentNode, label: string): HTMLElement | null {
   const options = root.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]');
-  return [...options].find((option) => option.textContent?.startsWith(label)) ?? null;
+  // A suggestion says its kind before its name, so its name is read where it stands alone.
+  return (
+    [...options].find((option) =>
+      (option.querySelector('[data-testid="offer-name"]') ?? option).textContent?.startsWith(label),
+    ) ?? null
+  );
 }
 
 const sessionViewSelector = 'main[aria-label="Main"] [data-view="session"]';
@@ -593,7 +598,7 @@ function dictationModels(root: ParentNode): string[] {
 
 function engineShown(root: ParentNode): boolean {
   const page = settingsPage(root, "Dictation");
-  return !!page?.querySelector('[data-setting-name="Runs on"]');
+  return !!page?.querySelector('[data-setting-name="Run the model on"]');
 }
 
 async function checkDictation() {
@@ -1276,7 +1281,32 @@ async function withSummary(check: () => Promise<void>) {
   if (popup(document, summaryLabel)) await closePopup(summaryLabel);
 }
 
+async function showContextUsage() {
+  const section = () =>
+    document.querySelector(`[aria-label="${summaryLabel}"] [data-summary-section]`);
+  await until(() => !!section(), "the session summary to show its sections");
+  section()!.dispatchEvent(
+    new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }),
+  );
+  const choice = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
+      (item) => item.textContent === "Context usage",
+    );
+  await until(
+    () => choice()?.getAttribute("aria-checked") === "false",
+    "Context usage to be off by default",
+  );
+  choice()!.click();
+  await until(
+    () => choice()?.getAttribute("aria-checked") === "true",
+    "Context usage to be checked",
+  );
+  pressKey(choice()!, "Escape");
+  await until(() => !choice(), "the summary menu to close");
+}
+
 async function checkCompaction() {
+  await showContextUsage();
   await until(
     () => contextPercentShown(document) !== null,
     () => `the context meter to show a percentage, not "${contextMeter(document)?.ariaLabel}"`,

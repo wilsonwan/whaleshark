@@ -1,3 +1,4 @@
+import { folderMode } from "../private-files.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -117,7 +118,7 @@ export async function piProviders(
     killSignal: "SIGKILL" as const,
   };
   function execute(args: string[]) {
-    const start = system.start(program.command, [...program.args, ...args], env);
+    const start = system.start(program.command, [...program.args, ...args], env, env.HOME);
     return new Promise<string>((resolve, reject) => {
       execProgram(system, start, options, (error, stdout) => {
         if (error) reject(error);
@@ -191,7 +192,7 @@ export async function piProviders(
 
       rows.push({ id, account: false, apiKey: true, removable: true });
       setupProviderList.parse(rows);
-      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      mkdirSync(folder, { recursive: true, mode: folderMode(folder) });
       if (!file.exists) created = "file";
       else if (!("providers" in file.value)) created = "providers";
       owned[key(id)] = entryDigest(entry);

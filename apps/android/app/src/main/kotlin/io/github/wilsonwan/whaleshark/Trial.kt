@@ -149,6 +149,7 @@ internal class Trial(private val speech: SpeechOn) {
     private fun receive(event: DictationEvent.Recording) {
         when (event) {
             is DictationEvent.Text -> pieces[event.piece] = event.text
+            is DictationEvent.Cleaning -> Unit
             is DictationEvent.Revised -> pieces[event.piece] = event.text
             is DictationEvent.Preview -> {
                 words = joinPieces(pieces.values + (event.committed + event.tentative))

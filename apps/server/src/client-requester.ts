@@ -3,6 +3,7 @@ import {
   browserDeadlineMs,
   browserFilmFeature,
   browserOpenInUse,
+  browserScreenshotFeature,
   checkedBrowserOpenResult,
   BrowserReadError,
   checkedBrowserResult,
@@ -13,6 +14,8 @@ import {
   maxUploadTransfer,
   readFailureCode,
   type BrowserActParams,
+  type BrowserScreenshotParams,
+  type BrowserScreenshotResult,
   type BrowserActResult,
   type BrowserFilmParams,
   type BrowserOpenParams,
@@ -47,6 +50,10 @@ export interface ClientRequester {
     dispatched?: () => void,
   ): Promise<BrowserOpenResult>;
   release?(share: BrowserShare): void;
+  screenshot?(
+    params: BrowserScreenshotParams,
+    signal: AbortSignal,
+  ): Promise<BrowserScreenshotResult>;
   act?(
     params: BrowserActParams,
     signal: AbortSignal,
@@ -151,6 +158,22 @@ export class ClientRequests implements ClientRequester {
     };
   }
 
+  async screenshot(input: BrowserScreenshotParams, signal: AbortSignal) {
+    const parsed = clientMethods["browser.screenshot"].params.safeParse(input);
+    if (
+      !parsed.success ||
+      !browserOpenInUse(this.features) ||
+      !this.features.includes(browserScreenshotFeature)
+    )
+      throw new BrowserReadError();
+    return this.#request(
+      "browser.screenshot",
+      parsed.data,
+      signal,
+      (value) => clientMethods["browser.screenshot"].result.safeParse(value).data,
+    );
+  }
+
   async checkVisual(input: VisualCheckParams, signal: AbortSignal): Promise<VisualCheckResult> {
     return this.#request(
       "visual.check",
@@ -165,6 +188,7 @@ export class ClientRequests implements ClientRequester {
     params:
       | BrowserReadParams
       | BrowserActParams
+      | BrowserScreenshotParams
       | BrowserFilmParams
       | BrowserOpenParams
       | VisualCheckParams,
@@ -213,7 +237,13 @@ export class ClientRequests implements ClientRequester {
         method,
         finish,
         answer: (reply, size) => {
-          if (size > (visual ? maxVisualReplyBytes : maxBrowserMessageBytes)) return finish();
+          if (
+            size >
+            (visual || method === "browser.screenshot"
+              ? maxVisualReplyBytes
+              : maxBrowserMessageBytes)
+          )
+            return finish();
           if (reply.error) return finish(new BrowserReadError(readFailureCode(reply.error.code)));
           finish(undefined, check(reply.result));
         },

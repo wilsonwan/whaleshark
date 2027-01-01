@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { blank, changedPrices, mergeDraft } from "./prices";
+import { blank, changedPrices, mergeDraft, drafts, validate } from "./prices";
 
 test("names the prices that were added, changed and removed", () => {
   const price = (model: string, input: number, agent: string | null = null) => ({
@@ -30,4 +30,33 @@ test("draft edits and removals survive while untouched prices follow the other d
       [{ ...reef, model: "REEF", input: "5" }, updated, removed],
     ),
   ).toEqual([edited, updated]);
+});
+
+test("cache defaults, explicit free rates and prices behind mappings survive editing", () => {
+  const row = { ...blank, model: "reef", input: "2.25", output: "0", cacheWrite: "0" };
+  expect(validate([{ ...row, input: "" }]).errors[0]?.input).toBeTruthy();
+  expect(validate([{ ...row, output: "" }]).errors[0]?.output).toBeTruthy();
+  const prices = validate([row]).rows!;
+  expect(prices).toEqual([
+    { agent: null, model: "reef", input: 2.25, output: 0, cacheRead: 2.25, cacheWrite: 0 },
+  ]);
+  const aliases = [{ agent: null, model: "reef", countAs: "bay" }];
+  const loaded = drafts(prices, aliases);
+  expect(validate(loaded)).toMatchObject({ rows: prices, aliases });
+  expect(validate([{ ...loaded[0]!, input: "1." }], prices)).toMatchObject({
+    rows: prices,
+    aliases,
+  });
+  const newer = { ...row, input: "7" };
+  const mapped = { ...row, countAs: "bay" };
+  expect(mergeDraft([row], [mapped], [newer])).toEqual([{ ...newer, countAs: "bay" }]);
+  expect(mergeDraft([row], [newer], [mapped])).toEqual([{ ...newer, countAs: "bay" }]);
+  expect(validate(loaded.map((r) => ({ ...r, countAs: "" })))).toMatchObject({
+    rows: prices,
+    aliases: [],
+  });
+  expect(
+    validate([...loaded, { ...blank, agent: "pi", model: "Bay", countAs: "REEF" }]).errors[1]
+      ?.countAs,
+  ).toBeTruthy();
 });

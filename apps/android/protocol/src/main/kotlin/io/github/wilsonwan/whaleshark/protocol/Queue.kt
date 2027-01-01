@@ -12,6 +12,7 @@ const val QUEUE_REVISIONS = "queue-revisions"
 /** Feature of servers that move a queued message, send it during a turn and put it back. */
 const val QUEUE_ACTIONS = "queue-actions"
 
+const val MESSAGE_SECRETS = "message-secrets"
 /** Feature of servers that take a message with a key only once, however often it is sent. */
 const val MESSAGE_KEYS = "message-keys"
 
@@ -59,7 +60,9 @@ data class SubagentWord(val title: String, val question: Boolean)
 private val wordStarts = listOf("Subagent \"", "Session \"")
 
 /** Null for every other entry. */
-fun QueueEntry.subagentWord(): SubagentWord? {
+fun QueueEntry.subagentWord(): SubagentWord? = subagentWord(from, text)
+
+fun subagentWord(from: String?, text: String): SubagentWord? {
     val start = wordStarts.find(text::startsWith)
     if (from == null || start == null) return null
     val closing = "\" ($from) "
@@ -129,12 +132,37 @@ internal fun validAttachmentIds(ids: List<String>) =
         ids.all(attachmentId::matches) &&
         ids.distinct().size == ids.size
 
-fun validAttachments(attachments: List<Attachment>) =
-    validAttachmentIds(attachments.map { it.id }) &&
+const val LARGE_ATTACHMENTS = "large-attachments"
+
+data class AttachmentLimits(
+    val count: Int,
+    val image: Int,
+    val file: Int,
+    val total: Int,
+)
+
+val legacyAttachments = AttachmentLimits(10, 5 * 1024 * 1024, 20 * 1024 * 1024, 50 * 1024 * 1024)
+val largeAttachments =
+    AttachmentLimits(
+        Limits.MAX_MESSAGE_ATTACHMENTS,
+        Limits.MAX_IMAGE_BYTES,
+        Limits.MAX_FILE_BYTES,
+        Limits.MAX_MESSAGE_ATTACHMENT_BYTES,
+    )
+
+fun attachmentLimits(features: Collection<String>) =
+    if (LARGE_ATTACHMENTS in features) largeAttachments else legacyAttachments
+
+fun validAttachments(attachments: List<Attachment>, limits: AttachmentLimits = largeAttachments) =
+    attachments.size <= limits.count &&
+        validAttachmentIds(attachments.map { it.id }) &&
         attachments.all {
             val max =
-                if (it.kind == AttachmentKind.IMAGE) Limits.MAX_IMAGE_BYTES
-                else Limits.MAX_FILE_BYTES
-            it.size in 0L..max.toLong()
+                when (it.kind) {
+                    AttachmentKind.IMAGE -> limits.image.toLong()
+                    AttachmentKind.AUDIO -> MAX_RECORDING_BYTES
+                    AttachmentKind.FILE -> limits.file.toLong()
+                }
+            it.size in 0L..max
         } &&
-        attachments.sumOf { it.size } <= Limits.MAX_MESSAGE_ATTACHMENT_BYTES
+        attachments.sumOf { it.size } <= limits.total

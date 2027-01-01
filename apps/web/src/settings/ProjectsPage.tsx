@@ -21,8 +21,15 @@ import {
   RelocateFolder,
 } from "../projects";
 import { Clones } from "../projects/Clones";
-import { folderCommandsFeature, sessionTitleInstructionsFeature } from "@whaleshark/protocol";
+import { FolderBrowserAccess } from "./FolderBrowserAccess";
+import {
+  agentBrowserAccessFeature,
+  folderCommandsFeature,
+  sessionTitleInstructionsFeature,
+} from "@whaleshark/protocol";
+import { DefaultSource, RepositoryError } from "./RepositoryDefaults";
 import { ProjectCommands } from "./ProjectCommands";
+import { FolderApprovals, supportsApprovals } from "./FolderApprovals";
 import { ProjectVariables } from "./ProjectVariables";
 import { ProjectWorktrees } from "./ProjectWorktrees";
 import { Ellipsis, FolderPlus } from "lucide-react";
@@ -44,6 +51,7 @@ import {
   type Project,
   projectOn,
   SourceProvider,
+  useConnection,
   useSource,
   useSourceState,
   ownSessions,
@@ -416,6 +424,7 @@ function JoinedRow({
       )}
       <div id={id} hidden={!details.open} className="ps-8.5 pb-1.5">
         {details.hasOpened && <TitleInstructionsRow targets={changeable(root, machines, entry)} />}
+        {details.hasOpened && <FolderBrowserAccess targets={changeable(root, machines, entry)} />}
         {details.open && (
           <ProjectComputers
             entry={entry}
@@ -515,12 +524,16 @@ function ProjectRow({
   const machine = useSourceState()?.machines.find((row) => row.id === project.machine);
   const repository = useRepository(project, machine?.name ?? project.machine);
   const offline = !!machine && directorySummary(machine).tone !== "connected";
-  const supportsTitles =
-    !offline && hasFeature(source.getConnection(), sessionTitleInstructionsFeature);
+  const supportsDetails =
+    !offline &&
+    (hasFeature(source.getConnection(), sessionTitleInstructionsFeature) ||
+      hasFeature(source.getConnection(), agentBrowserAccessFeature));
   const titles = useFolderDetails(isRevealed);
   const [worktrees, showWorktrees] = useState(false);
   const [commands, showCommands] = useState(false);
   const supportsCommands = hasFeature(source.getConnection(), folderCommandsFeature);
+  const [approvals, showApprovals] = useState(false);
+  const offersApprovals = supportsApprovals(useConnection());
   const [variables, showVariables] = useState(false);
   const archive = useFolderArchive(entry);
   const { renaming, setRenaming, startRename, actions, menuFocus } = useRenaming();
@@ -534,6 +547,7 @@ function ProjectRow({
         ) : (
           <ProjectIcon own project={project.id} name={project.name} size="-mr-1 size-6" />
         )}
+        <DefaultSource project={project} />
         <div className="flex min-w-40 flex-1 flex-col">
           {renaming ? (
             <NameField
@@ -550,7 +564,7 @@ function ProjectRow({
             </span>
           ) : (
             <span id={nameId} className="min-w-0 truncate text-ui font-medium" title={project.name}>
-              {supportsTitles ? (
+              {supportsDetails ? (
                 <button
                   type="button"
                   className="max-w-full truncate rounded-row text-start hover:underline"
@@ -618,6 +632,11 @@ function ProjectRow({
             <MenuItem onClick={() => openWordList(project.machine, project.id, source.routeKey)}>
               Word list
             </MenuItem>
+            {offersApprovals && (
+              <MenuCheckboxItem closeOnClick checked={approvals} onCheckedChange={showApprovals}>
+                Folder approvals
+              </MenuCheckboxItem>
+            )}
             <MenuCheckboxItem closeOnClick checked={worktrees} onCheckedChange={showWorktrees}>
               Worktrees
             </MenuCheckboxItem>
@@ -642,11 +661,14 @@ function ProjectRow({
         </div>
       </div>
       {!ofEntry && archive.notice}
-      {titles.hasOpened && supportsTitles && (
+      {titles.hasOpened && supportsDetails && (
         <div hidden={!titles.open} className="mx-3.5">
           <TitleInstructionsRow targets={[{ source, project }]} />
+          <FolderBrowserAccess targets={[{ source, project }]} />
         </div>
       )}
+      <RepositoryError project={project} />
+      {offersApprovals && approvals && <FolderApprovals project={project.id} />}
       {worktrees && <ProjectWorktrees project={project.id} />}
       {commands && (
         <Activity mode={supportsCommands ? "visible" : "hidden"}>

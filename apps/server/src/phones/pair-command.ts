@@ -26,6 +26,7 @@ export function firstObject(input: Readable, maxBytes: number): Promise<string |
       clearTimeout(timer);
       input.off("data", take);
       input.off("end", finish);
+      input.off("close", finish);
       resolve(line);
     };
     const take = (chunk: Buffer) => {
@@ -36,7 +37,8 @@ export function firstObject(input: Readable, maxBytes: number): Promise<string |
       else if (held.length > maxBytes) finish();
     };
     input.on("data", take);
-    input.once("end", () => finish());
+    input.once("end", finish);
+    input.once("close", finish);
   });
 }
 

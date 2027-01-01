@@ -1,10 +1,17 @@
 import { maxAgentsAtOnce, type ShareTurn } from "@whaleshark/protocol";
 import { modeName, permissionModes, type PermissionMode } from "../permissions";
-import { SettingsRow } from "../settings";
+import { CompareSetting, SettingsRow, type Compared } from "../settings";
 import { Select, type SelectItem } from "../ui/Select";
 import { Stepper } from "../ui/Stepper";
 import { Switch } from "../ui/Switch";
-import type { LinkSettings } from "./linked-computers";
+import type { HubPicture } from "./computers";
+import {
+  switchKey,
+  type LinkSettings,
+  type WorkChange,
+  type LinkedPicture,
+  type LinkedComputers,
+} from "./linked-computers";
 import type { LinkedPlace } from "./linked-words";
 
 const turns: SelectItem<ShareTurn>[] = [
@@ -86,7 +93,7 @@ export function WorkSettings({
           {turn === "never" ? null : (
             <SettingsRow
               name="Agents at once"
-              description="With this many at work, it gets no more shared work."
+              description={`${countSource(atOnce)}. With this many at work, it gets no more shared work.`}
               control={() => (
                 <Stepper
                   name={`${name}: agents at once`}
@@ -103,6 +110,89 @@ export function WorkSettings({
           )}
         </>
       ) : null}
+    </>
+  );
+}
+
+function countSource(limit: { chosen?: number | undefined; bySize: number }) {
+  return limit.chosen === undefined ? "Based on size" : `Chosen · ${limit.bySize} based on size`;
+}
+
+export function CompareWork({
+  places,
+  linked,
+  links,
+  hub,
+  picture,
+}: {
+  places: LinkedPlace[];
+  linked: LinkedComputers;
+  links: LinkedPicture;
+  hub: string;
+  picture: HubPicture;
+}) {
+  function computers<V>(
+    setting: "shares" | "turn" | "atOnce",
+    read: (settings: NonNullable<LinkedPlace["settings"]>) => V,
+    change: (value: V) => WorkChange,
+  ): Compared<V>[] {
+    return places.map<Compared<V>>(({ computer: id, name, settings, text }) => {
+      const computer = { id, name };
+      const state = links.states.get(id);
+      if (text) return { ...computer, reason: text };
+      if (!settings || !state) return { ...computer, reason: "Server too old" };
+      if (picture.states.get(id)?.hub !== hub)
+        return { ...computer, reason: "Waiting to join the hub" };
+      if (
+        links.off.some((one) => one.computer === id) ||
+        links.switching.has(switchKey(id, "takes")) ||
+        links.switching.has(switchKey(id, "uses"))
+      )
+        return { ...computer, reason: "Work access is changing" };
+      if (setting === "shares" ? !state.uses : !(state.takes || (state.uses && settings.shares)))
+        return {
+          ...computer,
+          reason: setting === "shares" ? "Cannot use other computers" : "Does not take shared work",
+        };
+      if (setting === "atOnce" && settings.turn === "never")
+        return { ...computer, reason: "Never chosen automatically" };
+      return {
+        ...computer,
+        value: read(settings),
+        ...(setting === "atOnce" && { detail: countSource(settings.atOnce) }),
+        save: (value) => linked.copySetting(id, state, change(value)),
+      };
+    });
+  }
+  return (
+    <>
+      <CompareSetting
+        name="Share the work"
+        computers={computers(
+          "shares",
+          (s) => s.shares,
+          (shares) => ({ shares }),
+        )}
+        show={(v) => (v ? "On" : "Off")}
+      />
+      <CompareSetting
+        name="Gets shared work"
+        computers={computers(
+          "turn",
+          (s) => s.turn,
+          (turn) => ({ turn }),
+        )}
+        show={(v) => turns.find((item) => item.value === v)!.label}
+      />
+      <CompareSetting
+        name="Agents at once"
+        computers={computers(
+          "atOnce",
+          ({ atOnce }) => atOnce.chosen ?? atOnce.bySize,
+          (atOnce) => ({ atOnce }),
+        )}
+        show={String}
+      />
     </>
   );
 }

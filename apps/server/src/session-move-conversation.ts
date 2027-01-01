@@ -34,6 +34,7 @@ import {
 } from "./session-move-pack.ts";
 import { check, type Writer } from "./session-move-stream.ts";
 import { movedSchedule, SessionStore, type SessionRecord } from "./session-store.ts";
+import { activeSideChat } from "./side-chats/store.ts";
 import { maxSessions } from "./sessions.ts";
 
 const messages = {
@@ -52,7 +53,7 @@ export function refused(reason: keyof typeof messages): Extract<MoveLook, { stat
   return { state: "refused", reason, message: messages[reason] };
 }
 
-export function family(options: MovePackingOptions, id: string) {
+export function family(options: MovePackingOptions, id: string, preview = false) {
   const { db } = options;
   const store = new SessionStore(db);
   const root = store.session(id);
@@ -88,7 +89,7 @@ export function family(options: MovePackingOptions, id: string) {
     )
       return refused("question");
     if (open.some((item) => item.kind === "subagent")) return refused("subagent-running");
-    if (live.turn || record.state === "working" || open.length)
+    if (!(preview && record === root) && (live.turn || record.state === "working" || open.length))
       return refused(record === root ? "turn" : "subagent-running");
     for (const child of children.all(record.id, maxSessions)) {
       check(records.length < maxSessions);
@@ -102,6 +103,13 @@ export function family(options: MovePackingOptions, id: string) {
 
 export function stays(options: MovePackingOptions, records: SessionRecord[]) {
   const result = {
+    branches:
+      records.filter(
+        (r) =>
+          r.worktree &&
+          r.worktree.state !== "removed" &&
+          r.worktree.id !== records[0]?.worktree?.id,
+      ).length || undefined,
     terminals: 0,
     previews: 0,
     background: 0,
@@ -110,7 +118,7 @@ export function stays(options: MovePackingOptions, records: SessionRecord[]) {
     automations: 0,
   };
   const rows = options.db.prepare(`SELECT
-  (SELECT count(*) FROM side_chats WHERE session_id=? AND deleted_at IS NULL) chats,
+  (SELECT count(*) FROM side_chats WHERE session_id=? AND asked=1 AND ${activeSideChat}) chats,
   (SELECT count(*) FROM guest_links WHERE session=? AND until>? AND loan IS NULL) + (SELECT count(*) FROM guest_loans WHERE session=? AND until>? AND over=0) guests,
   (SELECT count(*) FROM schedules WHERE json_extract(definition,'$.target.kind')='self' AND json_extract(definition,'$.target.session')=?) automations`);
   for (const { id } of records) {

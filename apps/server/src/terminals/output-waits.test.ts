@@ -230,6 +230,12 @@ describe("waits on a terminal's output", () => {
 });
 
 describe("removing control sequences", () => {
+  test("a split screen clear and title end just before the first printable byte", () => {
+    const stripper = new ControlStripper();
+    expect(stripper.push(bytes("\x1b[2"))).toBe("");
+    expect(stripper.push(bytes("J\x1b[H\x1b]0;title\x07🐋"))).toBe("🐋");
+  });
+
   test("keeps text, line feeds and tabs, and drops escapes, strings and other controls", () => {
     const stripper = new ControlStripper();
     const input =

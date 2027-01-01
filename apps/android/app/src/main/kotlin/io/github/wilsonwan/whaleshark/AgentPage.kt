@@ -16,6 +16,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
@@ -137,7 +138,7 @@ internal fun AgentPage(
         return
     }
     val listState = rememberLazyListState()
-    var updating by remember(agent.id) { mutableStateOf<Pair<Connected, AcpEntry>?>(null) }
+    var updating by retain(agent.id) { mutableStateOf<Pair<Connected, AcpEntry>?>(null) }
     updating?.let { (source, entry) ->
         val target = computers.find { it.connection === source }
         if (target != null) {
@@ -333,6 +334,10 @@ internal fun AgentPage(
                     }
                 }
             }
+            if (!several)
+                item("advanced-${sessions.machineId}-${agent.id}") {
+                    AgentAdvanced(sessions, connection, agent)
+                }
             if (several) {
                 item {
                     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -496,6 +501,7 @@ private fun ComputerAgent(
         QuickReplySetting(sessions, agent, copy.connection, name)
         OutsideSetting(sessions, agent, copy.connection, name)
         if (sessions.agentPreferences.current != null) SharedModels(sessions, name)
+        AgentAdvanced(sessions, copy.connection, agent)
     }
 }
 
@@ -682,6 +688,13 @@ private fun ModelSettingRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelMedium,
                     )
+            }
+            model.notes()?.let {
+                Text(
+                    it,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
             if (model.id != model.name)
                 Text(

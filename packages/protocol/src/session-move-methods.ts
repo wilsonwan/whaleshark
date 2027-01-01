@@ -44,6 +44,7 @@ export const sessionMoveMethods = {
           })
           .nullable(),
         stays: z.object({
+          branches: safeCount().optional(),
           terminals: safeCount(),
           previews: safeCount(),
           background: safeCount(),
@@ -54,8 +55,19 @@ export const sessionMoveMethods = {
       }),
     ]),
   },
+  "sessions.decideMove": {
+    params: oneSessionSchema
+      .extend({
+        id: z.uuid(),
+        decision: z.enum(["accept", "decline", "cancel"]),
+        computer: serverIdSchema.optional(),
+      })
+      .refine((value) => value.decision !== "accept" || !!value.computer),
+    result: z.object({}),
+  },
   "sessions.expectMove": {
     params: route.extend({
+      resume: z.literal(true).optional(),
       project: entityIdSchema,
       wanted: choice,
       children,
@@ -77,7 +89,11 @@ export const sessionMoveMethods = {
     ]),
   },
   "sessions.startMove": {
-    params: route.extend({ ticket, compareHistory: z.boolean().optional() }),
+    params: route.extend({
+      proposal: z.uuid().optional(),
+      ticket,
+      compareHistory: z.boolean().optional(),
+    }),
     result: z.object({}),
   },
   "sessions.stopMove": control,

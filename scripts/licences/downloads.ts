@@ -14,6 +14,7 @@ interface Author {
 const hub = "https://huggingface.co/";
 
 const modelAuthors: Readonly<Record<string, Author>> = {
+  "whisper-small": { author: "OpenAI", original: `${hub}openai/whisper-small` },
   "cohere-2-nano": { author: "Cohere", original: `${hub}CohereLabs/cohere-transcribe-2.0-nano` },
   "cohere-2": { author: "Cohere", original: `${hub}CohereLabs/cohere-transcribe-2.0` },
   "parakeet-unified-en": {

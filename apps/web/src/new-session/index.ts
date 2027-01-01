@@ -1,6 +1,8 @@
 export {
   type AgentList,
   listAgents,
+  refreshAgents,
+  checkAgentUpdatesNow,
   useAgentList,
   useCapabilities,
   useKnownAgent,
@@ -17,6 +19,7 @@ export {
   newSessionKey,
   pickedIn,
   remember,
+  rememberFor,
   selectTarget,
   useNewMachine,
   writingNewSession,
@@ -24,7 +27,15 @@ export {
 export { isFavorite, useModelFavorites } from "./favorites";
 export { useUnseenStarts } from "./start-rows";
 export { StartsMark } from "./StartsMark";
-export { askForAutomation, automationRequest, chooseTarget } from "./start";
+export {
+  askForAutomation,
+  automationRequest,
+  chooseTarget,
+  giveToSession,
+  goneText,
+  requestStart,
+  sortStarted,
+} from "./start";
 export { proposalBlocked, proposeMessage, replacesMessage } from "./propose";
 export { ReplaceMessageDialog } from "./ReplaceMessageDialog";
 export { listModels, useModelList, useModelLists, useRefreshModelLists } from "./models";

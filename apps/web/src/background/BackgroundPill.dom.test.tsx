@@ -1,3 +1,4 @@
+import { setSummaryRows } from "../test/summary";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import type { SessionBackground, SessionPort, Terminal } from "@whaleshark/protocol";
@@ -181,6 +182,7 @@ test("a terminal alone opens the list and only a foreground command marks the se
 });
 
 test("unmatched servers have their own section and a keyboard stop cannot open a page or repeat", async () => {
+  setSummaryRows(false, "servers");
   const { user, fake, answer } = await activity();
   expect(fake.waiting()).not.toContain("ports.list");
   await user.click(await pill("Servers"));

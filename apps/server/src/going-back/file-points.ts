@@ -1,3 +1,4 @@
+import { folderMode } from "../private-files.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access, copyFile, lstat, mkdir, readdir, rm } from "node:fs/promises";
@@ -378,7 +379,7 @@ export class FilePoints {
 
   /** The person's index lets Git reuse blobs for unchanged files. */
   async #start(folder: Folder, index: Index) {
-    await mkdir(this.#indexes, { recursive: true, mode: 0o700 });
+    await mkdir(this.#indexes, { recursive: true, mode: folderMode(this.#indexes) });
     await copyFile(join(folder.gitDir, "index"), index.file).catch(() =>
       this.#run(folder, ["read-tree", "--empty"], { index }),
     );

@@ -21,6 +21,7 @@ export type ForgeView = {
   all?: "default" | "chosen";
   repository?: string;
   origin?: { session: string; url: string | null };
+  answerUrl?: string;
   redirected?: boolean;
 };
 export type Fields = Record<string, string>;

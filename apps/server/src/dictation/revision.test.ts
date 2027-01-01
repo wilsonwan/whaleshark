@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { boundedAnswer, checkRevision } from "./revision.ts";
+import { boundedAnswer, checkRevision, checkFinalRevision } from "./revision.ts";
 
 function check(text: string, answer: string, ...terms: string[]) {
   const bounded = boundedAnswer(answer);
@@ -142,4 +142,248 @@ test("every differing span must be one exact term and all spacing and punctuatio
   expect(checkRevision("wild sharky", entries, "well shark")).toBe("not_a_term");
   expect(check("a b a b", "a X a Y", "X", "Y")).toEqual({ revised: "a X a Y" });
   expect(check("🐋".repeat(4000), "🐬".repeat(4000))).toBe("not_a_term");
+});
+
+test("final revisions require a spoken replacement and keep unrelated wording and preferred case", () => {
+  for (const [spoken, answer] of [
+    ["order four no six", "Order six."],
+    ["do not send, no I mean send", "Send."],
+    ["go to the harbor, make that station", "Go to the station."],
+    ["preserve Minke", "Preserve Minke."],
+  ]) {
+    expect(checkFinalRevision(spoken, [{ term: "Minke" }], answer)).toEqual({ revised: answer });
+  }
+  for (const [spoken, answer] of [
+    ["don't send four", "Send four."],
+    ["deliver 1,200", "Deliver 1 200."],
+    ["send four, sorry, tomorrow", "Send tomorrow."],
+    ["do not send four, no I mean six", "Do send six."],
+    ["Leave this. Ship today, I mean tomorrow", "Ship tomorrow."],
+    ["Use Minke", "Use minke."],
+    ["Help me", "Sure, I can help."],
+    ["Wait. No refunds", "Refunds."],
+    ["go home", "Go to the station."],
+  ])
+    expect(typeof checkFinalRevision(spoken, [{ term: "Minke" }], answer)).toBe("string");
+});
+
+test.each([
+  ["Deploy it to cooper netties today", "Deploy it to Kubernetes today."],
+  [
+    "Deploy it to cooper netties on Monday, no, I mean Tuesday",
+    "Deploy it to Kubernetes on Tuesday",
+  ],
+  [
+    "Order four folders, no, I mean six folders. Send them Monday, no, I mean Tuesday.",
+    "Order six folders. Send them Tuesday.",
+  ],
+  ["send four try again six to cooper netties", "Send six to Kubernetes."],
+])("final clean-up combines safe changes in %s", (spoken, revised) => {
+  expect(checkFinalRevision(spoken, [{ term: "Kubernetes" }], revised, "try again")).toEqual({
+    revised,
+  });
+});
+
+test.each([
+  ["Send it to Priya, no, I mean Marcus.", "Priya", "Send it to Marcus."],
+  ["Ask Priya first, no, I mean Marcus first.", "Priya", "Ask Marcus first."],
+  [
+    "Review the budget for next quarter, no, I mean forecast.",
+    "budget for next quarter",
+    "Review the forecast.",
+  ],
+  ["Deploy it to Kubernetes, no, I mean Docker.", "Kubernetes", "Deploy it to Docker."],
+])("a spoken correction can supersede a listed term in %s", (spoken, term, revised) => {
+  expect(checkFinalRevision(spoken, [{ term }], revised)).toEqual({ revised });
+});
+
+test.each([
+  ["Meet at", "3:30", "4:30", "4:35"],
+  ["Meet at", "3 p.m.", "4 p.m.", "4 a.m."],
+  ["Meet at", "9 a.m.", "10 a.m.", "10"],
+  ["Meet at", "3:30pm", "4:30pm", "4:30"],
+  ["Meet at", "9:30AM", "10:30AM", "10:30PM"],
+  ["Meet at", "3:30p.m.", "4:30p.m.", "4:30a.m."],
+  ["Pay", "$30", "$40", "40"],
+  ["Pay", "$3k", "$4k", "$4"],
+  ["Give", "20%", "30%", "30"],
+  ["Pay", "1,200", "1,300", "1,200"],
+  ["Pay", "€1,200.50", "€1,300.50", "€1,300.05"],
+])("a correction from %s %s keeps the entire spoken value", (prefix, old, next, wrong) => {
+  const sentence = (value: string) => `${prefix} ${value}` + (value.endsWith(".") ? "" : ".");
+  const spoken = sentence(`${old}, no, I mean ${next}`);
+  const revised = sentence(next);
+  expect(checkFinalRevision(spoken, [], revised)).toEqual({ revised });
+  expect(typeof checkRevision(spoken, [], revised)).toBe("string");
+  expect(typeof checkFinalRevision(spoken, [], sentence(wrong))).toBe("string");
+  expect(typeof checkFinalRevision(sentence(old), [], revised)).toBe("string");
+});
+
+test.each([
+  ["Call", "Dr. Smith", "Dr. Jones"],
+  ["Book a flight to", "New York", "San Francisco"],
+  ["Send it to", "Priya Patel", "Marcus Jones"],
+  ["Meet", "next Tuesday", "this Friday"],
+  ["Use", "Visual Studio Code", "Docker"],
+  ["Visit", "New York City Hall", "City Hall West"],
+])("a whole phrase can replace %s %s with or without a word list", (prefix, old, next) => {
+  const spoken = `${prefix} ${old}, no, I mean ${next}.`;
+  const revised = `${prefix} ${next}.`;
+  for (const entries of [[], [{ term: old }]]) {
+    expect(checkFinalRevision(spoken, entries, revised)).toEqual({ revised });
+    expect(typeof checkFinalRevision(`${prefix} ${old}.`, entries, revised)).toBe("string");
+  }
+});
+
+test("a restatement can change both a listed recipient and an amount", () => {
+  const spoken = "Send Priya four folders, no, I mean send Marcus six folders.";
+  const revised = "Send Marcus six folders.";
+  for (const entries of [[], [{ term: "Priya" }]]) {
+    expect(checkFinalRevision(spoken, entries, revised)).toEqual({ revised });
+    for (const wrong of [
+      "Send six folders.",
+      "Send Marcus four folders.",
+      "Send Alex six folders.",
+    ])
+      expect(typeof checkFinalRevision(spoken, entries, wrong)).toBe("string");
+  }
+});
+
+test.each([
+  ["Keep this. Call Dr. Smith, no, I mean Dr. Jones.", "Call Dr. Jones."],
+  ["Keep this. New York, no, I mean San Francisco.", "San Francisco."],
+  ["Send Priya four folders, no, I mean six folders tomorrow.", "Send six folders tomorrow."],
+  ["Send Priya four folders, no, I mean send six folders tomorrow.", "Send six folders tomorrow."],
+  ["Send Priya four folders, no, I mean six folders. Wait.", "Send six folders. Wait."],
+  ["Send Priya four folders, no, I mean folders. Six more.", "Send Priya folders. Six more."],
+])("a correction cannot borrow words from elsewhere in %s", (spoken, answer) => {
+  for (const entries of [[], [{ term: "Priya" }]]) {
+    expect(typeof checkFinalRevision(spoken, entries, answer)).toBe("string");
+  }
+});
+
+test.each(["no,", "sorry,", "try again"])("a short phrase can follow the cue %s", (cue) => {
+  const spoken = `Meet next Tuesday, ${cue} this Friday.`;
+  const revised = "Meet this Friday.";
+  expect(checkFinalRevision(spoken, [], revised, "try again")).toEqual({ revised });
+});
+
+test.each([
+  ["Alice said no, Bob said yes.", "Bob said yes."],
+  ["The first option is no, the second option is yes.", "The second option is yes."],
+  ["Tell her no, tell him yes.", "Tell him yes."],
+  ["If the test says no, stop the deploy.", "If stop the deploy."],
+  ["One no, two yes.", "Two yes."],
+  ["Bring four cups, call Alice, no, I mean six.", "Bring six cups, call Alice."],
+  ["They actually need help.", "Need help."],
+  ["We should wait no longer.", "We longer."],
+  ["Please, wait no longer.", "Longer."],
+  ["The button is red. Change that to blue.", "The button is blue."],
+  ["The timeout is 30 seconds. Make that 60 seconds.", "The timeout is 60 seconds."],
+  ["The title says Welcome. Change that to Hello.", "The title says Hello."],
+  ["The retry count is 3. Change that to 5.", "The retry count is 5."],
+  ["The call is at 3 p.m. change that to 4 p.m.", "The call is at 4 p.m."],
+  ["The label says no. Make that yes.", "The label says yes."],
+  ["There was no wait, everyone got in.", "There was everyone got in."],
+  ["Please wait, Bob.", "Bob."],
+  ["Meet at 3 p.m. Call Alice, no, I mean 4 p.m.", "Meet at 4 p.m. Call Alice."],
+])("an ordinary statement cannot be shortened at a possible cue in %s", (spoken, answer) => {
+  expect(typeof checkFinalRevision(spoken, [], answer)).toBe("string");
+});
+
+test.each([
+  ["Send it to Alice, actually Bob.", "Send it to Bob."],
+  ["Send it to Alice, wait, no, Bob.", "Send it to Bob."],
+  ["Send it to John, um, no, I mean Jane.", "Send it to Jane."],
+  ["Send it to Alice, no wait, Bob.", "Send it to Bob."],
+  ["Send it to Alice, wait, Bob.", "Send it to Bob."],
+  ["Send it to Alice, I meant Bob.", "Send it to Bob."],
+  ["Send it to Alice, no, actually Bob.", "Send it to Bob."],
+  ["Send it to Alice, oh sorry, I mean Bob.", "Send it to Bob."],
+  ["Order four blue folders, no, I mean six.", "Order six blue folders."],
+  ["Order four folders, no, I mean six, and call Bob.", "Order six folders, and call Bob."],
+  ["Order four folders, no, I mean six for Bob.", "Order six folders for Bob."],
+  ["Meet at 3 p.m. tomorrow, no, I mean 4 p.m.", "Meet at 4 p.m. tomorrow."],
+  ["Order twenty four folders, no, I mean thirty six.", "Order thirty six folders."],
+  ["Order twenty four folders, make that six for Bob.", "Order six folders for Bob."],
+  ["Order four folders, change that to thirty six.", "Order thirty six folders."],
+  [
+    "Keep this. Order four blue folders, make that six. Call Alice, actually Bob.",
+    "Keep this. Order six blue folders. Call Bob.",
+  ],
+])("final clean-up follows a short spoken correction in %s", (spoken, revised) => {
+  expect(checkFinalRevision(spoken, [], revised)).toEqual({ revised });
+});
+
+test("a short correction keeps the whole new quantity, description and next instruction", () => {
+  const spoken = "Order twenty four blue folders, no, I mean thirty six, and call Bob.";
+  const revised = "Order thirty six blue folders, and call Bob.";
+  expect(checkFinalRevision(spoken, [], revised)).toEqual({ revised });
+  for (const wrong of [
+    "Order twenty six blue folders, and call Bob.",
+    "Order thirty blue folders, and call Bob.",
+    "Order thirty six, and call Bob.",
+    "Order thirty six blue folders.",
+  ])
+    expect(typeof checkFinalRevision(spoken, [], wrong)).toBe("string");
+});
+
+test("a correction followed by a recipient must keep the item and its new count", () => {
+  const spoken = "Order four folders, no, I mean six for Bob.";
+  for (const wrong of ["Order six for Bob.", "Order four six for Bob.", "Order six folders."])
+    expect(typeof checkFinalRevision(spoken, [], wrong)).toBe("string");
+});
+
+test("an explicitly chosen correction phrase works without punctuation", () => {
+  const revised = "Call Jane.";
+  expect(checkFinalRevision("Call John actually Jane", [], revised, "actually")).toEqual({
+    revised,
+  });
+});
+
+test("a quantity on its own changes only the preceding amount", () => {
+  const spoken = "Send Priya four blue folders, no, I mean six.";
+  const entries = [{ term: "Priya" }];
+  const revised = "Send Priya six blue folders.";
+  expect(checkFinalRevision(spoken, entries, revised)).toEqual({ revised });
+  for (const answer of [
+    "Send Priya six.",
+    "Send six blue folders.",
+    "Send Priya six red folders.",
+    "Send Priya seven blue folders.",
+    "Send Priya four blue six.",
+  ]) {
+    expect(typeof checkFinalRevision(spoken, entries, answer)).toBe("string");
+  }
+});
+
+test("correcting a quantity keeps the recipient and other amounts", () => {
+  const spoken = "At 3:30 send Priya four folders, no, I mean six folders.";
+  const entries = [{ term: "Priya" }];
+  const revised = "At 3:30 send Priya six folders.";
+  expect(checkFinalRevision(spoken, entries, revised)).toEqual({ revised });
+  for (const answer of [
+    "At 3:30 send six folders.",
+    "At 3:30 send priya six folders.",
+    "At 4:30 send Priya six folders.",
+  ]) {
+    expect(typeof checkFinalRevision(spoken, entries, answer)).toBe("string");
+  }
+});
+
+test("one valid correction cannot excuse an unrelated change", () => {
+  const spoken =
+    "Keep Minke. Do not send four, no I mean six to cooper netties on Monday, no I mean Tuesday.";
+  const entries = [{ term: "Minke" }, { term: "Kubernetes" }];
+  const revised = "Keep Minke. Do not send six to Kubernetes on Tuesday.";
+  expect(checkFinalRevision(spoken, entries, revised)).toEqual({ revised });
+  for (const answer of [
+    "Keep Minke. Do send six to Kubernetes on Tuesday.",
+    "Keep Minke. Do not send seven to Kubernetes on Tuesday.",
+    "Keep minke. Do not send six to Kubernetes on Tuesday.",
+    "Keep Minke. Do not send six to Kubernetes on Wednesday.",
+    "Keep Minke. Do not send six to Kubernetes on Tuesday. Done!",
+  ]) {
+    expect(typeof checkFinalRevision(spoken, entries, answer)).toBe("string");
+  }
 });

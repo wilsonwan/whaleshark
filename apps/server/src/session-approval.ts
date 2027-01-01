@@ -1,5 +1,6 @@
 import { maxChoiceLabelLength } from "@whaleshark/protocol";
 import { fitsText, type TextCleaner } from "./clean-text.ts";
+import type { FolderOffer } from "./folder-approvals.ts";
 import { secretMark } from "./given-secrets.ts";
 
 export function unchanged(text: string, clean: TextCleaner) {
@@ -18,9 +19,23 @@ export function sessionChoice(label: string, words: string, clean: TextCleaner) 
 export class SessionApprovals {
   #granted = new Set<string>();
   #turn = new Set<string>();
+  #folders = new Map<FolderOffer, () => boolean>();
 
-  allows(key: string) {
-    return this.#granted.has(key) || this.#turn.has(key);
+  folderTurn() {
+    const pending = this.#folders;
+    return {
+      current: () => pending === this.#folders,
+      delivered: (folder: FolderOffer, confirmed = () => true) => pending.set(folder, confirmed),
+    };
+  }
+
+  allows(key: string | undefined, folder?: FolderOffer) {
+    if (key && (this.#granted.has(key) || this.#turn.has(key))) return true;
+    if (!folder) return false;
+    if (folder.allows()) return true;
+    for (const [grant, confirmed] of this.#folders)
+      if (grant.identity === folder.identity && confirmed() && grant.valid()) return folder.valid();
+    return false;
   }
 
   /** A late delivery can only update the turn and mode that offered this choice. */
@@ -32,7 +47,11 @@ export class SessionApprovals {
   }
 
   finish(completed: boolean) {
-    if (completed) for (const key of this.#turn) this.#granted.add(key);
+    if (completed) {
+      for (const key of this.#turn) this.#granted.add(key);
+      for (const [folder, confirmed] of this.#folders) if (confirmed()) folder.save();
+    }
+    this.#folders = new Map();
     this.#turn = new Set();
   }
 

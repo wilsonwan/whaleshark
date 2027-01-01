@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.protocol
 
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -9,6 +10,19 @@ import kotlinx.serialization.json.putJsonArray
 
 /** Feature of servers that keep what the new sessions of a project start with, and its icon. */
 const val PROJECT_CHOICES = "project-choices"
+const val FOLDER_AGENTS = "folder-agents"
+
+fun setFolderAgent(project: String, agent: String, enabled: Boolean?) =
+    choose(project) {
+        require(agentId.matches(agent) && agent.length <= ProtocolLimits.MAX_AGENT_ID_LENGTH)
+        put(
+            "agentOverride",
+            buildJsonObject {
+                put("agent", agent)
+                put("enabled", enabled)
+            },
+        )
+    }
 
 /** What stands for the letter of a project in the place of a picture. */
 const val LETTER_ICON = ""
@@ -49,7 +63,10 @@ fun iconChoices(project: String) =
     )
 
 const val FOLDER_COMMANDS = "folder-commands"
+const val WORKTREE_RESTORE = "worktree-restore"
+const val WORKTREE_ARCHIVE_COMMAND = "worktree-archive-command"
 const val WORKTREE_SETUP = "worktree-setup"
+const val WORKTREE_CACHE_CLEANUP = "worktree-cache-cleanup"
 const val WORKTREE_SETUP_WAIT = "worktree-setup-wait"
 const val MAX_FOLDER_COMMANDS = 20
 
@@ -60,15 +77,18 @@ data class FolderCommand(
     val page: String? = null,
     val setup: Boolean = false,
     val waitForSetup: Boolean = false,
+    val cleanup: Boolean = false,
 ) {
     internal fun json(
         pages: Boolean = false,
         setupSupported: Boolean = false,
         waitSupported: Boolean = false,
+        cleanupSupported: Boolean = false,
     ) = buildJsonObject {
         put("name", name)
         put("line", line)
         if (pages) put("page", page)
+        if (cleanupSupported) put("cleanup", cleanup)
         if (setupSupported) {
             put("setup", setup)
             if (waitSupported) {
@@ -87,17 +107,24 @@ fun setFolderCommands(
     pages: Boolean,
     setupSupported: Boolean = false,
     waitSupported: Boolean = false,
+    cleanupSupported: Boolean = false,
 ) =
     choose(project) {
         if (setupSupported) {
             require(commands.count { it.setup } <= 1)
             require(expectedCommands.count { it.setup } <= 1)
         }
+        require(commands.count { it.cleanup } <= 1)
+        require(expectedCommands.count { it.cleanup } <= 1)
         putJsonArray("commands") {
-            commands.forEach { add(it.json(pages, setupSupported, waitSupported)) }
+            commands.forEach {
+                add(it.json(pages, setupSupported, waitSupported, cleanupSupported))
+            }
         }
         putJsonArray("expectedCommands") {
-            expectedCommands.forEach { add(it.json(pages, setupSupported, waitSupported)) }
+            expectedCommands.forEach {
+                add(it.json(pages, setupSupported, waitSupported, cleanupSupported))
+            }
         }
     }
 
@@ -133,7 +160,7 @@ fun setProjectIcon(project: String, icon: String?, folderMark: FolderMark? = nul
     }
 
 /** Whether new sessions of [project] work in a worktree unless the person says otherwise. */
-fun setWorktreeByDefault(project: String, worktree: Boolean) =
+fun setWorktreeByDefault(project: String, worktree: Boolean?) =
     SessionCall(
         SessionMethods.setWorktreeSettings,
         buildJsonObject {
@@ -141,3 +168,71 @@ fun setWorktreeByDefault(project: String, worktree: Boolean) =
             put("worktreeByDefault", worktree)
         },
     )
+
+const val REPOSITORY_DEFAULTS = "repository-defaults"
+
+data class RepositoryCommand(
+    val command: FolderCommand,
+    val state: String,
+    val previous: FolderCommand?,
+    val reason: String?,
+)
+
+data class RepositoryDefaults(
+    val icon: String?,
+    val worktreeByDefault: Boolean?,
+    val commands: List<RepositoryCommand>,
+    val error: String?,
+)
+
+internal fun readFolderCommand(f: Fields) =
+    FolderCommand(
+        f.text("name", 32),
+        f.text("line", 1024),
+        (f.json["page"] as? JsonPrimitive)
+            ?.takeIf { it.isString }
+            ?.content
+            ?.takeIf(::validCommandPage),
+        f.optional("setup", ::readBoolean) == true,
+        f.optional("waitForSetup", ::readBoolean) == true,
+        f.optional("cleanup", ::readBoolean) == true,
+    )
+
+internal fun readRepositoryDefaults(data: Fields) =
+    RepositoryDefaults(
+        data.optional("icon") { value, path -> readBounded(value, path, MAX_ICON_PATH) },
+        data.optional("worktreeByDefault", ::readBoolean),
+        data.list("commands", max = MAX_FOLDER_COMMANDS) { row ->
+            RepositoryCommand(
+                readFolderCommand(row.fields("command")),
+                row.string("state"),
+                row.optional("previous") { _, _ -> readFolderCommand(row.fields("previous")) },
+                row.optional("reason", ::readString),
+            )
+        },
+        data.optional("error") { _, _ ->
+            val error = data.fields("error")
+            error.string("message") +
+                (error.optional("line") { _, _ -> " Line ${error.count("line")}." } ?: "")
+        },
+    )
+
+fun reviewRepositoryCommand(project: String, command: FolderCommand, allow: Boolean) =
+    SessionCall(
+        SessionMethods.reviewRepositoryCommand,
+        buildJsonObject {
+            put("project", entityId(project))
+            put(
+                "command",
+                command.json(
+                    pages = command.page != null,
+                    setupSupported = true,
+                    waitSupported = true,
+                ),
+            )
+            put("allow", allow)
+        },
+    )
+
+fun setProjectBrowserAccess(project: String, allowed: Boolean?): SessionCall<Unit> =
+    choose(project) { put("agentBrowserAccess", allowed) }

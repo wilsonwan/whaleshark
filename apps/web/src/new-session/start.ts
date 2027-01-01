@@ -155,7 +155,7 @@ export function sortStarted(
 ) {
   const id = outcome.session;
   const refused = outcome.outcome === "not-sent" ? outcome.failure : null;
-  const lost = refused !== null && mayHaveArrived(refused);
+  const lost = !request.secrets && refused !== null && mayHaveArrived(refused);
   const saved =
     !lost ||
     keepTried(
@@ -291,6 +291,14 @@ export async function startNewSession(
       if (failure && !giveToSession(started, request.text, draft.read().chips, failure)) {
         remember({ starting: false });
         return;
+      }
+      if (request.secrets) {
+        if (failure) {
+          const target = draftFor(id, started.machine).secrets;
+          target.values = request.secrets;
+          target.retry = { key: answer.key, text: request.text };
+        }
+        draft.secrets.values = [];
       }
       clearOriginal();
       if (saved && !source.forMachine) clearNewSessionAttachments();

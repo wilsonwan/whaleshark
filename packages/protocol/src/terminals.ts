@@ -22,6 +22,7 @@ export const maxTerminalIdLength = 64;
 export const maxTerminalReadLines = 1000;
 /** The most bytes of the lines of one `terminals.read` together, as UTF-8. */
 export const maxTerminalReadBytes = 64 * 1024;
+export const terminalOpenPageFeature = "terminal-open-page";
 export const terminalReadFeature = "terminal-read";
 export const maxTerminalSnapshotBytes = 4 * 1024 * 1024;
 /** The most bytes of terminal output in one data frame: 64 KiB. */
@@ -99,6 +100,7 @@ export const terminalSchema = z
     title: boundedText(maxTerminalTitleLength).nullable(),
     /** Short name of the foreground program. An idle interactive shell has none. */
     foreground: boundedText(64).optional(),
+    shellWarning: boundedText(128).optional(),
     /** The real path of the working folder it started in. */
     folder: realPathSchema,
     startedBy: z.enum(terminalStartedBy),
@@ -213,4 +215,16 @@ export const terminalsResyncSchema = z.object({
   /** As in the reply to `terminals.attach`: a new snapshot and the output after it follow. */
   offset: safeCount(),
   snapshotBytes: snapshotBytesSchema,
+});
+
+export const terminalPageUrlSchema = boundedText(2048).refine((value) => {
+  if (/[\s\p{Cc}\p{Cs}\\]|%(?![\da-f]{2})/iu.test(value)) return false;
+  const authority = /^https?:\/\/([^/?#]+)/iu.exec(value)?.[1];
+  if (!authority || authority.includes("@") || authority.endsWith(":")) return false;
+  const url = URL.parse(value);
+  return !!url && !!url.hostname && url.port !== "0" && !url.username && !url.password;
+}, "expected a web address without credentials");
+
+export const terminalsOpenPageSchema = terminalsAttachParamsSchema.extend({
+  url: terminalPageUrlSchema,
 });

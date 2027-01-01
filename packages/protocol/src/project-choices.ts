@@ -1,9 +1,13 @@
-import { commandChoicesSchema } from "./folder-commands.ts";
+import {
+  commandChoicesSchema,
+  repositoryCommandsSchema,
+  repositoryCommandSchema,
+} from "./folder-commands.ts";
 import { folderMarkSchema } from "./folder-marks.ts";
 import { projectGitTextSchema } from "./git-text.ts";
 import { titleInstructionsSchema } from "./title-instructions.ts";
 import { z } from "zod";
-import { entityIdSchema, maxProjectIconLength } from "./directory.ts";
+import { agentIdSchema, entityIdSchema, maxProjectIconLength } from "./directory.ts";
 import { permissionModeSchema } from "./permissions.ts";
 import {
   controlCharacter,
@@ -18,6 +22,7 @@ import { newSessionAgentUpdateSchema } from "./settings.ts";
  * `projects.setChoices` and `projects.icons`.
  */
 export const projectChoicesFeature = "project-choices";
+export const folderAgentsFeature = "folder-agents";
 
 /** The most pictures `projects.icons` gives. */
 export const maxIconChoices = 12;
@@ -56,34 +61,70 @@ function decodedBytes(data: string) {
   return (data.length / 4) * 3 - padding;
 }
 
+export const repositoryFileSchema = z.object({
+  icon: projectIconSchema
+    .refine((path) => !path.includes("\\") && !/^[a-z]:/i.test(path))
+    .optional(),
+  worktreeByDefault: z.boolean().optional(),
+  commands: repositoryCommandsSchema.default([]),
+});
+
 export const projectChoicesMethods = {
+  "projects.reviewRepositoryCommand": {
+    params: z.object({
+      project: entityIdSchema,
+      command: repositoryCommandSchema,
+      allow: z.boolean(),
+    }),
+    result: z.object({}),
+  },
   /**
     Changes what was chosen for a project. Null lets it follow its computer again, and what is left
     out stays. The agent, icon, `gitText` and `titleInstructions` count for the same project on
-    the person's other computers. The mode never does.
+    the person's other computers. The mode, automatic updates and agent browser access stay on
+    this computer.
   */
   "projects.setChoices": {
     params: z
       .object({
         project: entityIdSchema,
+        agentOverride: z
+          .object({ agent: agentIdSchema, enabled: z.boolean().nullable() })
+          .optional(),
         commands: commandChoicesSchema.optional(),
         expectedCommands: commandChoicesSchema.optional(),
         startAgent: newSessionAgentUpdateSchema.nullable().optional(),
         startMode: permissionModeSchema.nullable().optional(),
         icon: projectIconSchema.nullable().optional(),
         folderMark: folderMarkSchema.nullable().optional(),
+        agentBrowserAccess: z.boolean().nullable().optional(),
         /** Requires `git-text-rules`. */
         gitText: projectGitTextSchema.optional(),
+        gitAutoPull: z.boolean().nullable().optional(),
         titleInstructions: titleInstructionsSchema.optional(),
       })
       .refine(
-        ({ startAgent, startMode, icon, folderMark, commands, gitText, titleInstructions }) =>
+        ({
+          agentBrowserAccess,
+          agentOverride,
+          startAgent,
+          startMode,
+          icon,
+          folderMark,
+          commands,
+          gitText,
+          gitAutoPull,
+          titleInstructions,
+        }) =>
+          agentOverride !== undefined ||
           commands !== undefined ||
           startAgent !== undefined ||
           startMode !== undefined ||
           icon !== undefined ||
           folderMark !== undefined ||
+          agentBrowserAccess !== undefined ||
           gitText !== undefined ||
+          gitAutoPull !== undefined ||
           titleInstructions !== undefined,
         "expected at least one choice",
       )

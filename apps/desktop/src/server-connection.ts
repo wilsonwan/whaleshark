@@ -6,6 +6,7 @@ import {
   CallError,
   ClientConnection,
   attachmentsUploadParamsSchema,
+  uploadLimit,
   byeReason,
   browserPreviewFeature,
   BrowserReadError,
@@ -420,6 +421,7 @@ export class ServerConnection {
         act?: BrowserShares["act"],
         film?: Parameters<BrowserShares["offer"]>[7],
         opened?: string,
+        capture?: BrowserShares["screenshot"],
       ]
     ) => attempt.browser.offer(attempt.client, this.directory, session, ...args);
   }
@@ -879,6 +881,7 @@ export class ServerConnection {
     const parsed = uploadParams.safeParse(params);
     if (
       !parsed.success ||
+      parsed.data.size > uploadLimit(parsed.data, attempt.client.features) ||
       (!read && (!isArrayBuffer(bytes) || bytes.byteLength !== parsed.data.size)) ||
       typeof id !== "number" ||
       !Number.isSafeInteger(id) ||
@@ -986,6 +989,7 @@ export class ServerConnection {
         app: this.#options.app,
         browserRead: browser.read,
         browserAct: browser.act,
+        browserScreenshot: openBrowser && browser.screenshot,
         browserOpen: openBrowser && {
           open: async (params, signal) => {
             if (this.directory.session(params.session) === "unknown") {

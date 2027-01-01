@@ -4,6 +4,7 @@ import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import {
   useConnection,
+  useSourceState,
   useSource,
   type Base,
   type Bases,
@@ -31,6 +32,8 @@ export function defaultsChanged(...args: Parameters<DefaultsListener>) {
 export function useBases(project: string | null, view: "settings" | "new-session") {
   const source = useSource();
   const connection = useConnection();
+  const fromFile = useSourceState()?.projects.find((row) => row.id === project)?.repositoryDefaults
+    ?.worktreeByDefault;
   const [attempt, retry] = useState(0);
   const [listed, setListed] = useState<{
     source: SessionSource;
@@ -50,7 +53,19 @@ export function useBases(project: string | null, view: "settings" | "new-session
       setListed((current) => {
         if (!current?.result.ok) return current;
         const bases = current.result.value;
-        return { ...current, result: ok({ ...bases, defaults: { ...bases.defaults, ...change } }) };
+        return {
+          ...current,
+          result: ok({
+            ...bases,
+            defaults: {
+              ...bases.defaults,
+              ...change,
+              ...(change.worktreeByDefault !== undefined && {
+                worktreeByDefaultSource: change.worktreeByDefaultSource ?? "personal",
+              }),
+            },
+          }),
+        };
       });
     };
     changes.add(changed);
@@ -67,7 +82,7 @@ export function useBases(project: string | null, view: "settings" | "new-session
     return () => {
       active = false;
     };
-  }, [source, connection, project, attempt]);
+  }, [source, connection, project, attempt, fromFile]);
   const result =
     listed?.source === source &&
     listed.project === project &&

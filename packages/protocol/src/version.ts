@@ -2,12 +2,18 @@ import { gitTextRulesFeature } from "./git-text.ts";
 import { sessionTitleInstructionsFeature } from "./title-instructions.ts";
 import { hubDevicesFeature } from "./hub-devices.ts";
 import { phoneSignOutFeature } from "./phones.ts";
-import { moveSettingsFeature, moveHistoryFeature, sessionMoveFeature } from "./session-move.ts";
-import { webhooksFeature } from "./webhooks.ts";
-import { computerUseFeature } from "./computer-use.ts";
+import {
+  moveSettingsFeature,
+  moveHistoryFeature,
+  moveProposalsFeature,
+  sessionMoveFeature,
+} from "./session-move.ts";
+import { webhooksFeature, webhookDeliveriesFeature } from "./webhooks.ts";
+import { computerUseFeature, computerProcessesFeature } from "./computer-use.ts";
 import { mediaFeature } from "./media.ts";
 import { otherComputersFeature } from "./computers.ts";
 import { forgeSignInFeature, forgeToolFeature } from "./forge-sign-in.ts";
+import { cloneDetailsFeature } from "./clones.ts";
 import { gitHubRepositoriesFeature } from "./github-repositories.ts";
 import {
   guestLoansFeature,
@@ -20,7 +26,12 @@ import { browserPreviewFeature } from "./browser-preview.ts";
 import { browserFilmFeature } from "./browser-film.ts";
 import { computerLinksFeature } from "./computer-links.ts";
 import { hubFeature, hubMcpFeature, hubMcpMovesFeature, hubReachFeature } from "./hub.ts";
-import { mcpAppsFeature, mcpCommandStartupFeature, mcpEditsFeature } from "./mcp.ts";
+import {
+  mcpAgentAddFeature,
+  mcpAppsFeature,
+  mcpCommandStartupFeature,
+  mcpEditsFeature,
+} from "./mcp.ts";
 import {
   missionEditsFeature,
   missionLibraryFeature,
@@ -48,7 +59,7 @@ import { sessionPortsFeature, sessionServersFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
 import { scheduleDeliveryFeature } from "./schedules.ts";
 import { skillsFeature, skillTextFeature } from "./commands.ts";
-import { fileNamesFeature, fileViewsFeature } from "./files.ts";
+import { linkedFileReadFeature, fileNamesFeature, fileViewsFeature } from "./files.ts";
 import { goingBackFeature, guardedEditsFeature } from "./going-back.ts";
 import {
   conversationSearchFeature,
@@ -70,6 +81,8 @@ import {
   devicePairFeature,
   devicePhonesFeature,
   devicesFeature,
+  deviceTestControlsFeature,
+  deviceHelperSettingsFeature,
   deviceStartFeature,
   devicePauseFeature,
   deviceUseFeature,
@@ -78,13 +91,18 @@ import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
 import { folderCustomIconsFeature } from "./folder-marks.ts";
-import { commandPagesFeature, folderCommandsFeature } from "./folder-commands.ts";
+import {
+  commandPagesFeature,
+  folderCommandsFeature,
+  repositoryDefaultsFeature,
+} from "./folder-commands.ts";
 import { folderArchiveFeature, projectRemovalCountFeature } from "./projects.ts";
-import { projectChoicesFeature } from "./project-choices.ts";
+import { folderAgentsFeature, projectChoicesFeature } from "./project-choices.ts";
 import {
   projectPlacesFeature,
   projectRelocationFeature,
   sessionFolderRecoveryFeature,
+  sessionFolderMoveFeature,
 } from "./project-places.ts";
 import { sharedProjectsFeature, folderPinsFeature, folderOrderFeature } from "./shared-projects.ts";
 import {
@@ -97,12 +115,18 @@ import {
   checkedSessionActionsFeature,
   checkedReadsFeature,
   restorePinFeature,
+  timelineFindFeature,
   manualWakeFeature,
   suggestNameFeature,
 } from "./sessions.ts";
-import { quickRepliesFeature, sideChatsFeature } from "./side-chats.ts";
-import { terminalReadFeature } from "./terminals.ts";
-import { savedSettingsFeature } from "./settings-sync.ts";
+import {
+  composerReferencesFeature,
+  quickRepliesFeature,
+  sideChatListFeature,
+  sideChatsFeature,
+} from "./side-chats.ts";
+import { terminalOpenPageFeature, terminalReadFeature } from "./terminals.ts";
+import { savedSettingsFeature, sessionPinOrderFeature } from "./settings-sync.ts";
 import { speechRecommendationFeature } from "./speech-recommendation.ts";
 
 /**
@@ -110,10 +134,20 @@ import { speechRecommendationFeature } from "./speech-recommendation.ts";
  * change that cannot be made by growth alone.
  */
 export const protocolMajor = 1;
+export const worktreeRestoreFeature = "worktree-restore";
+export const worktreeArchiveCommandFeature = "worktree-archive-command";
+export const copilotOptionsFeature = "copilot-options";
+export const gitAutoPullFeature = "git-auto-pull";
+export const worktreeCacheCleanupFeature = "worktree-cache-cleanup";
+export const worktreePreparationFeature = "worktree-preparation";
 export const worktreeSetupFeature = "worktree-setup";
 export const worktreeSetupWaitFeature = "worktree-setup-wait";
+export const agentLaunchFeature = "agent-launch";
 export const agentUpdatesFeature = "agent-updates";
+export const agentUpdateChecksFeature = "agent-update-checks";
 export const acpDetailsFeature = "acp-details";
+export const acpDownloadsFeature = "acp-downloads";
+export const acpOffersFeature = "acp-offers";
 export const customAcpFeature = "custom-acp";
 export const acpUpdateTargetFeature = "acp-update-target";
 export const cancelUploadFeature = "cancel-upload";
@@ -121,15 +155,20 @@ export const cancelUploadFeature = "cancel-upload";
 export const forgeCheckRunFeature = "forge-check-run";
 export const forgeSinceLookFeature = "forge-since-look";
 export const cliConversationsFeature = "cli-conversations";
+export const customLimitsFeature = "custom-limits";
+export const checkedSessionListWritesFeature = "checked-session-list-writes";
+export const usagePricingFeature = "usage-pricing";
 export const usageChoiceFeature = "usage-choice";
 export const resetIdFeature = "reset-id";
 export const archiveAfterMergeFeature = "archive-after-merge";
+export const automaticArchiveFeature = "automatic-archive";
 export const forgeCommentKindFeature = "forge-comment-kind";
 export const forgeStartRemoteFeature = "forge-start-remote";
 export const forgeComparisonFeature = "forge-comparison";
 export const forgeIssueVersionFeature = "forge-issue-version";
 export const forgeConfirmationFeature = "forge-confirmation";
 export const forgeRevertFeature = "github-revert";
+export const forgeStackMergeFeature = "github-stack-merge";
 export const keptFiltersFeature = "kept-filters";
 export const portForwardFamilyFeature = "portForwardFamily";
 export const phoneDoorFeature = "phoneDoor";
@@ -140,9 +179,12 @@ export const gitStatusPagesFeature = "git-status-pages";
 export const gitInitFeature = "git-init";
 export const gitCommitIndexFeature = "git-commit-index";
 export const gitCommitCheckoutFeature = "git-commit-checkout";
+export const gitPushHooksFeature = "git-push-hooks";
 export const gitPushCheckoutFeature = "git-push-checkout";
 export const gitPushExpectedFeature = "git-push-expected";
 export const gitCommitsFeature = "git-commits";
+export const gitBranchReviewFeature = "git-branch-review";
+export const gitCommitLookupFeature = "git-commit-lookup";
 export const gitWhitespaceOnlyFeature = "git-whitespace-only";
 export const gitSwitchFeature = "git-switch";
 export const gitCreateBranchFeature = "git-create-branch";
@@ -153,13 +195,17 @@ export const queuedFileReuseFeature = "queued-file-reuse";
 export const heldMessagesFeature = "held-messages";
 export const queueRevisionsFeature = "queue-revisions";
 export const queueEditsFeature = "queue-edits";
+export const folderApprovalsFeature = "folder-approvals";
 export const answerAttachmentsFeature = "answer-attachments";
 export const questionLimitsFeature = "question-limits";
 export const sayInsteadFeature = "say-instead";
+export const subagentStepsFeature = "subagent-steps";
 export const backgroundRequestsFeature = "background-requests";
 export const goOnFeature = "go-on";
 export const sessionsGoOnFeature = "sessions-go-on";
 export const quotePlacesFeature = "quote-places";
+export const modelComparisonFeature = "model-comparison";
+export const messageSecretsFeature = "message-secrets";
 export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
@@ -171,6 +217,8 @@ export const voiceRepliesFeature = "voice-replies";
 export const questionFieldStartFeature = "question-field-start";
 export const queueActionsFeature = "queue-actions";
 export const browserOpenFeature = "browserOpen";
+export const browserScreenshotFeature = "browserScreenshot";
+export const agentBrowserAccessFeature = "agent-browser-access";
 
 export function browserOpenInUse(features: readonly string[]) {
   return (
@@ -179,6 +227,8 @@ export function browserOpenInUse(features: readonly string[]) {
     features.includes("browserActions")
   );
 }
+
+export const windowsShellFeature = "windows-shell";
 
 /**
  * The features this client supports. It announces them in its hello except for
@@ -190,10 +240,14 @@ export const supportedFeatures: readonly string[] = [
   "project-icons",
   faviconFeature,
   "dictation-engines",
+  "dictation-corrections",
+  "short-text-writers",
+  "dictation-options",
   "checked-word-edits",
   voiceRepliesFeature,
   questionFieldStartFeature,
   "audio-attachments",
+  "large-attachments",
   "favorites",
   "read-aloud",
   "automation-notifications",
@@ -201,6 +255,7 @@ export const supportedFeatures: readonly string[] = [
   "git-stop",
   "phones",
   phoneSignOutFeature,
+  timelineFindFeature,
   "timeline-edits",
   forgeSignInFeature,
   forgeToolFeature,
@@ -210,9 +265,11 @@ export const supportedFeatures: readonly string[] = [
   forgeConfirmationFeature,
   forgeIssueVersionFeature,
   forgeRevertFeature,
+  forgeStackMergeFeature,
   forgeCheckRunFeature,
   forgeSinceLookFeature,
   savedSettingsFeature,
+  sessionPinOrderFeature,
   keptFiltersFeature,
   newFolderFeature,
   firstCommitFeature,
@@ -222,6 +279,8 @@ export const supportedFeatures: readonly string[] = [
   gitCreateBranchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
+  gitBranchReviewFeature,
+  gitCommitLookupFeature,
   gitWhitespaceOnlyFeature,
   "git-auto-stage",
   "pull-publish-expected",
@@ -232,9 +291,11 @@ export const supportedFeatures: readonly string[] = [
   gitCommitCheckoutFeature,
   gitCommitIndexFeature,
   gitPushCheckoutFeature,
+  gitPushHooksFeature,
   "review-requests",
   "pull-chains",
   gitHubRepositoriesFeature,
+  cloneDetailsFeature,
   "github-run-approval",
   hubFeature,
   hubMcpFeature,
@@ -249,22 +310,28 @@ export const supportedFeatures: readonly string[] = [
   guestNoticesFeature,
   guestLoansFeature,
   webhooksFeature,
+  webhookDeliveriesFeature,
   changeNoticesFeature,
   conversationSearchFeature,
   projectConversationSearchFeature,
   missionConversationSearchFeature,
   sessionSearchFeature,
   speechRecommendationFeature,
+  folderApprovalsFeature,
   answerAttachmentsFeature,
   questionLimitsFeature,
   sayInsteadFeature,
+  subagentStepsFeature,
   backgroundRequestsFeature,
   sharedProjectsFeature,
+  composerReferencesFeature,
   sideChatsFeature,
+  sideChatListFeature,
   quickRepliesFeature,
   replaceSideChatFeature,
   sideChatKeysFeature,
   terminalReadFeature,
+  terminalOpenPageFeature,
   queueEditsFeature,
   queueRevisionsFeature,
   queueActionRevisionsFeature,
@@ -276,6 +343,8 @@ export const supportedFeatures: readonly string[] = [
   desktopPasteFeature,
   desktopVideoFeature,
   devicesFeature,
+  deviceTestControlsFeature,
+  deviceHelperSettingsFeature,
   deviceInputFeature,
   devicePauseFeature,
   deviceUseFeature,
@@ -288,10 +357,13 @@ export const supportedFeatures: readonly string[] = [
   buildFilesFeature,
   proofsFeature,
   fileNamesFeature,
+  linkedFileReadFeature,
   fileViewsFeature,
   mediaFeature,
   cancelUploadFeature,
+  modelComparisonFeature,
   messageKeysFeature,
+  messageSecretsFeature,
   changedVariablesFeature,
   changedSettingsFeature,
   changedQuickRepliesFeature,
@@ -301,15 +373,23 @@ export const supportedFeatures: readonly string[] = [
   projectPlacesFeature,
   projectRelocationFeature,
   sessionFolderRecoveryFeature,
+  sessionFolderMoveFeature,
   skillsFeature,
   skillTextFeature,
   projectChoicesFeature,
+  folderAgentsFeature,
   folderCustomIconsFeature,
   projectRemovalCountFeature,
   folderCommandsFeature,
+  repositoryDefaultsFeature,
   commandPagesFeature,
+  worktreeRestoreFeature,
+  copilotOptionsFeature,
+  worktreeCacheCleanupFeature,
+  worktreePreparationFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
+  worktreeArchiveCommandFeature,
   folderPinsFeature,
   folderOrderFeature,
   folderArchiveFeature,
@@ -321,12 +401,14 @@ export const supportedFeatures: readonly string[] = [
   checkedReadsFeature,
   restorePinFeature,
   manualWakeFeature,
+  checkedSessionListWritesFeature,
   suggestNameFeature,
   deleteSessionFeature,
   privateFilesFeature,
   deleteSessionWorktreeFeature,
   sessionMoveFeature,
   moveHistoryFeature,
+  moveProposalsFeature,
   moveSettingsFeature,
   missionsFeature,
   missionEditsFeature,
@@ -351,21 +433,36 @@ export const supportedFeatures: readonly string[] = [
   mcpAppsFeature,
   mcpEditsFeature,
   mcpCommandStartupFeature,
+  mcpAgentAddFeature,
   startAnewFeature,
   restartAgentFeature,
   computerUseFeature,
+  computerProcessesFeature,
+  agentLaunchFeature,
   agentUpdatesFeature,
+  acpOffersFeature,
+  agentUpdateChecksFeature,
   customAcpFeature,
+  acpDownloadsFeature,
   acpDetailsFeature,
   acpUpdateTargetFeature,
   archiveAfterMergeFeature,
+  automaticArchiveFeature,
   resetIdFeature,
   cliConversationsFeature,
   usageChoiceFeature,
+  customLimitsFeature,
+  usagePricingFeature,
   scheduleDeliveryFeature,
   gitTextRulesFeature,
+  gitAutoPullFeature,
   sessionTitleInstructionsFeature,
+  "pi-extension-ui",
+  "pi-fast",
+  windowsShellFeature,
+  agentBrowserAccessFeature,
   browserOpenFeature,
+  browserScreenshotFeature,
 ];
 
 /**
@@ -382,7 +479,8 @@ export const androidAppName = "whaleshark-android";
  * `voice-replies`: `dictation.begin` takes `voiceReply` for short spoken answers.
  * `dictation-engines`: `dictation.begin` takes `engine` and `terms`. `audio-attachments`: it stores
  * recordings, attachments of the kind `audio`, and answers `attachments.read`; without the flag in
- * use, it shows a recording to the client as a `file`. `favorites`: it keeps
+ * use, it shows a recording to the client as a `file`. `large-attachments` raises the negotiated
+ * limits on count, file, image and total bytes for session messages. `favorites`: it keeps
  * the starred models, with the `favorites.*` methods and the directory entity of that kind.
  * `read-aloud`: it reads text aloud with the `readAloud.*` methods. `automation-notifications`: it
  * also notifies when an automation's run fails, with a notification that names the automation in
@@ -393,6 +491,7 @@ export const androidAppName = "whaleshark-android";
  * `visualChecks`: it may ask the client to draw a visual out of sight,
  * with the client method `visual.check`. `grown-items`: to a client that also announces it, a
  * `timeline.changed` event sends only the text added to an item, in `grown`.
+ * `timeline-find`: it searches one page of a conversation with `timeline.find`.
  * `timeline-edits`: it answers `timeline.edits`. `agent-fields`: it keeps
  * the variables of agents when a phone without the flag saves `agentPreferences`. `phoneDoor`: with
  * `portForwardStreams` also in use, a client may open streams to the SSH server for phones, and
@@ -417,12 +516,16 @@ export const androidAppName = "whaleshark-android";
  * `git-init`: it can start Git in a working folder.
  * `git-commit-index`: staging, committing and publishing can check the reviewed index.
  * `git-commit-checkout`: a commit checks the displayed checkout before staging.
+ * `git-push-hooks`: an agent can push before opening a pull request, with one-use hook approval.
  * `git-push-checkout`: an ordinary push checks the displayed checkout.
  * `git-push-expected`: it checks the repository, branch and commit before a push.
  * `git-commits`: it lists branch commits and reads their changes.
+ * `git-branch-review`: it compares exact branches and reads commit details and history.
+ * `git-commit-lookup`: it resolves a local commit by full or abbreviated ID.
  * `git-whitespace-only`: it names the files with only whitespace changes with `git.whitespaceOnly`.
  * `git-create-branch`: it creates and switches to an exact local name with `git.createBranch`.
  * `git-switch`: it lists and switches branches with `git.branches` and `git.switchBranch`.
+ * `clone-details`: clone updates include transfer speed and a redacted Git diagnosis.
  * `github-repositories`: it lists the repositories on GitHub with `forge.repositories` and
  * `projects.repositories`, and `projects.clone` chooses the folder. `hub`: it can
  * collect the notices of the person's other computers, or hand its own over, with the `hub.*` methods.
@@ -450,6 +553,7 @@ export const androidAppName = "whaleshark-android";
  * `sessions-go-on`: it writes down what a stop cuts off, so that every session goes on after a
  * restart, and an update need not wait for the sessions.
  * `quote-places`: it keeps the places of quoted answers with sent messages.
+ * `message-secrets`: keyed messages can give commands temporary files. Folder secrets can be restored.
  * `message-keys`: `sessions.send` takes `key`, so that a message sent twice arrives once.
  * `changed-variables`: `projects.setVariables` takes `changed`, so that two apps can change
  * different variables at once. `changed-settings`: `settings.update` takes `changed` for its lists.
@@ -463,6 +567,7 @@ export const androidAppName = "whaleshark-android";
  * notification that names neither a session nor an automation.
  * `guest-loans`: it lends its sessions to its hub with `guests.lend`, and as the hub it lets guests
  * watch what other computers lend.
+ * `webhook-deliveries`: grouping, delivery inspection and samples on the hub.
  * `webhooks`: the hub receives signed deliveries with the `webhooks.*` methods.
  * `guests-outside`: it lets guests in from outside of its computer once a person chose that with
  * `guests.outside`.
@@ -478,6 +583,7 @@ export const androidAppName = "whaleshark-android";
  * alongside a steer. The server sends quickReplies.changed alongside a subscribed timeline.
  * `side-chats`: it keeps a chat beside a session, with the `sideChats.*` methods, for agents whose
  * capabilities have `sideChat`.
+ * `side-chat-list`: it lists, creates, opens and archives independent side chats of a session.
  * `side-chat-keys`: it takes a side question once and checks its key when reopening.
  * `replace-side-chat`: it checks the current chat id before replacing a side chat.
  * `terminal-read`: it gives the lines of a terminal as text with `terminals.read`.
@@ -499,6 +605,7 @@ export const androidAppName = "whaleshark-android";
  * `proofs`: its agents show their work as items of the kind `proof`. To a client without it, such an
  * item is a notice with its title and advice.
  * `file-views`: files can be shown as Markdown, tables or drawings with SVG support in `images.read`.
+ * `linked-file-read`: files.readLinked reads one file named by a completed answer.
  * `file-names`: it says which files the names in a text mean with `files.locate`.
  * `cancel-upload`: `attachments.cancelUpload` discards an unfinished transfer on this connection.
  * `media`: it gives parts of files and attachments with `media.read`.
@@ -511,10 +618,17 @@ export const androidAppName = "whaleshark-android";
  * with `projects.relocate`.
  * `session-folder-recovery`: `sessions.continueWithoutFolder` lets one session whose folder
  * is missing continue in a new private folder.
+ * `session-folder-move`: `sessions.moveToFolder` changes where the next turn runs on the same
+ * computer and leaves files behind. `no-folder` requests a fresh private folder.
  * `skills`: it finds the skills of an agent before it starts with `skills.list`.
  * `skill-text`: it offers local skill instructions as editable text with `skills.read`.
+ * `repository-defaults`: folder defaults and per-command review for whaleshark.json.
  * `folder-commands`: saves commands with `projects.setChoices` and runs one with `terminals.create`.
  * `command-pages`: a saved command has the address of its page in `page`.
+ * `worktree-restore`: a person can send to restore a missing or cleaned worktree.
+ * `worktree-archive-command`: run one approved command when the last worktree session is archived.
+ * `worktree-cache-cleanup`: review ignored caches and run approved setup after cleanup.
+ * `worktree-preparation`: a draft can request a detached checkout and pass its UUID at start.
  * `worktree-setup-wait`: the first agent turn can wait for approved setup to succeed.
  * `worktree-setup`: a folder can run one approved command in a new worktree and track its attempts.
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
@@ -522,6 +636,7 @@ export const androidAppName = "whaleshark-android";
  * `folder-custom-icons`: a folder can have a coloured symbol, an emoji or initials in `folderMark`.
  * `project-removal-count`: `projects.remove` checks the confirmed session count.
  * `folder-archive`: `projects.setArchived` changes the live folder’s `archived` flag.
+ * `session-pin-order`: shares the order of pinned sessions through saved settings.
  * `folder-order`: shared manual folder positions and the choice of ordering.
  * `folder-pins`: the order of pinned folders follows the person in `sidebar.pinnedFolders`.
  * `going-back`: it answers `sessions.points`, `sessions.goBack`, `sessions.undoGoBack` and
@@ -530,6 +645,7 @@ export const androidAppName = "whaleshark-android";
  * `start-anew`: `sessions.switchAgent` takes `giveSummary` to start the same agent anew.
  * `restart-agent`: `sessions.restartAgent` closes the idle agent and keeps its conversation.
  * `session-move-settings`: it can negotiate Fast mode and Ultracode on moves.
+ * `session-move-proposals`: it can confirm a proposal and continue on the receiving computer.
  * `session-move-history`: it can compare Git histories for a manually selected project.
  * `session-move`: it can send and receive sessions over a computer link.
  * `delete-session-files`: apps can check the size of a private folder and ask to delete its files.
@@ -540,6 +656,7 @@ export const androidAppName = "whaleshark-android";
  * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
  * directory entity `mission`. A client that announces it shows their sessions inside them.
  * `mcp-edits`: `mcp.update` checks the original fields in `ifUnchanged` before saving.
+ * `mcp-agent-add`: a local MCP server can be added from a turn with private key entry.
  * `mcp-command-startup`: local commands start on demand unless `startWithSession` is true.
  * `mission-edits`: `missions.update` checks the original values in `ifUnchanged` before saving.
  * `mission-looks`: a mission keeps a `color`.
@@ -579,6 +696,8 @@ export const androidAppName = "whaleshark-android";
  * `mission-restart`: a person starts the agent of a coordinator again, with
  * `missions.restartCoordinator`, and the field `silentSince` of the entity `mission` says when a
  * coordinator that works has given no sign for a while.
+ * `custom-limits`: it checks and reads one private HTTP limit source on this computer.
+ * `usage-pricing` supports modelAliases, changed.modelAliases, speed costs and personal price labels.
  * `usage-choice`: it reads usage outside Whaleshark only of the agents that `usageSources` allows,
  * takes `changed.usageSources`, and lists what can be read with `usage.sources`.
  * `schedule-delivery`: the `self` target of a schedule takes `delivery`, to join the running turn or to
@@ -588,6 +707,8 @@ export const androidAppName = "whaleshark-android";
  * `projects.setChoices` for one project.
  * `session-title-instructions`: `titleInstructions` in `settings.update` and `projects.setChoices`
  * guides automatic and requested session titles. A nonblank folder value replaces the computer's.
+ * `agent-browser-access`: settings and folder choices can set local agent access to Browser.
+ * `browserScreenshot`: with `browserOpen`, the desktop can capture the agent's page by document.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
@@ -595,7 +716,9 @@ export const androidAppName = "whaleshark-android";
  * with `browser.open` and release control of it with `browser.release`.
  */
 export const serverFeatures: readonly string[] = [
+  acpOffersFeature,
   customAcpFeature,
+  acpDownloadsFeature,
   acpDetailsFeature,
   acpUpdateTargetFeature,
   agentDesktopsFeature,
@@ -610,14 +733,19 @@ export const serverFeatures: readonly string[] = [
   "browserActions",
   browserFilmFeature,
   browserOpenFeature,
+  browserScreenshotFeature,
   browserPreviewFeature,
   "project-icons",
   faviconFeature,
   "dictation-engines",
+  "dictation-corrections",
+  "short-text-writers",
+  "dictation-options",
   "checked-word-edits",
   voiceRepliesFeature,
   questionFieldStartFeature,
   "audio-attachments",
+  "large-attachments",
   "favorites",
   "read-aloud",
   "automation-notifications",
@@ -628,6 +756,7 @@ export const serverFeatures: readonly string[] = [
   "phone-names",
   "visualChecks",
   "grown-items",
+  timelineFindFeature,
   "timeline-edits",
   agentFieldsFeature,
   phoneDoorFeature,
@@ -639,9 +768,11 @@ export const serverFeatures: readonly string[] = [
   forgeConfirmationFeature,
   forgeIssueVersionFeature,
   forgeRevertFeature,
+  forgeStackMergeFeature,
   forgeCheckRunFeature,
   forgeSinceLookFeature,
   savedSettingsFeature,
+  sessionPinOrderFeature,
   keptFiltersFeature,
   newFolderFeature,
   firstCommitFeature,
@@ -651,6 +782,8 @@ export const serverFeatures: readonly string[] = [
   gitCreateBranchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
+  gitBranchReviewFeature,
+  gitCommitLookupFeature,
   gitWhitespaceOnlyFeature,
   "git-auto-stage",
   "pull-publish-expected",
@@ -661,9 +794,11 @@ export const serverFeatures: readonly string[] = [
   gitCommitCheckoutFeature,
   gitCommitIndexFeature,
   gitPushCheckoutFeature,
+  gitPushHooksFeature,
   "review-requests",
   "pull-chains",
   gitHubRepositoriesFeature,
+  cloneDetailsFeature,
   "github-run-approval",
   hubFeature,
   hubMcpFeature,
@@ -681,7 +816,9 @@ export const serverFeatures: readonly string[] = [
   queueActionRevisionsFeature,
   heldMessagesFeature,
   queuedFileReuseFeature,
+  modelComparisonFeature,
   messageKeysFeature,
+  messageSecretsFeature,
   changedVariablesFeature,
   changedSettingsFeature,
   changedQuickRepliesFeature,
@@ -692,6 +829,7 @@ export const serverFeatures: readonly string[] = [
   guestNoticesFeature,
   guestLoansFeature,
   webhooksFeature,
+  webhookDeliveriesFeature,
   guestsOutsideFeature,
   changeNoticesFeature,
   conversationSearchFeature,
@@ -699,17 +837,24 @@ export const serverFeatures: readonly string[] = [
   missionConversationSearchFeature,
   sessionSearchFeature,
   speechRecommendationFeature,
+  folderApprovalsFeature,
   answerAttachmentsFeature,
   questionLimitsFeature,
   sayInsteadFeature,
+  subagentStepsFeature,
   backgroundRequestsFeature,
   sharedProjectsFeature,
+  composerReferencesFeature,
   sideChatsFeature,
+  sideChatListFeature,
   quickRepliesFeature,
   replaceSideChatFeature,
   sideChatKeysFeature,
   terminalReadFeature,
+  terminalOpenPageFeature,
   devicesFeature,
+  deviceTestControlsFeature,
+  deviceHelperSettingsFeature,
   deviceInputFeature,
   devicePauseFeature,
   deviceUseFeature,
@@ -722,6 +867,7 @@ export const serverFeatures: readonly string[] = [
   buildFilesFeature,
   proofsFeature,
   fileNamesFeature,
+  linkedFileReadFeature,
   fileViewsFeature,
   mediaFeature,
   cancelUploadFeature,
@@ -730,15 +876,23 @@ export const serverFeatures: readonly string[] = [
   projectPlacesFeature,
   projectRelocationFeature,
   sessionFolderRecoveryFeature,
+  sessionFolderMoveFeature,
   skillsFeature,
   skillTextFeature,
   projectChoicesFeature,
+  folderAgentsFeature,
   folderCustomIconsFeature,
   projectRemovalCountFeature,
   folderCommandsFeature,
+  repositoryDefaultsFeature,
   commandPagesFeature,
+  worktreeRestoreFeature,
+  copilotOptionsFeature,
+  worktreeCacheCleanupFeature,
+  worktreePreparationFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
+  worktreeArchiveCommandFeature,
   folderPinsFeature,
   folderOrderFeature,
   folderArchiveFeature,
@@ -750,9 +904,11 @@ export const serverFeatures: readonly string[] = [
   checkedReadsFeature,
   restorePinFeature,
   manualWakeFeature,
+  checkedSessionListWritesFeature,
   suggestNameFeature,
   sessionMoveFeature,
   moveHistoryFeature,
+  moveProposalsFeature,
   moveSettingsFeature,
   deleteSessionFeature,
   privateFilesFeature,
@@ -780,17 +936,29 @@ export const serverFeatures: readonly string[] = [
   mcpAppsFeature,
   mcpEditsFeature,
   mcpCommandStartupFeature,
+  mcpAgentAddFeature,
   startAnewFeature,
   restartAgentFeature,
   computerUseFeature,
+  computerProcessesFeature,
+  agentLaunchFeature,
   agentUpdatesFeature,
+  agentUpdateChecksFeature,
   archiveAfterMergeFeature,
+  automaticArchiveFeature,
   resetIdFeature,
   cliConversationsFeature,
   usageChoiceFeature,
+  customLimitsFeature,
+  usagePricingFeature,
   scheduleDeliveryFeature,
   gitTextRulesFeature,
+  gitAutoPullFeature,
   sessionTitleInstructionsFeature,
+  "pi-extension-ui",
+  "pi-fast",
+  windowsShellFeature,
+  agentBrowserAccessFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

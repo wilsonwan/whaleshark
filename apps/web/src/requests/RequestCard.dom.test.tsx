@@ -2,6 +2,7 @@ import { Answering, unsentAnswerCount } from "./answering";
 import { writeSavedSetting } from "../saved-settings";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { connectedState } from "../test/server";
 import { useFastClock } from "../test/fast-clock";
 import { Draft, draftFor } from "../composer";
 import type { FileChange } from "../diff";
@@ -284,6 +285,54 @@ describe("an approval", () => {
     expect(buttonNames(region).slice(-2)).toEqual(["Deny", "Allow"]);
   });
 
+  test.each(["allow", "deny", "elsewhere"])(
+    "the pre-push question shows every path and closes on %s",
+    async (action) => {
+      const asks = "Run repository scripts before pushing?";
+      const reason =
+        "These scripts run on the computer hosting this session. Approval applies to this push only.";
+      const branch = "feature/" + "long".repeat(40);
+      const hooks = ["/work/.git/hooks/pre-push", "/work/hidden\u202e/pre-push"];
+      const request = approvalRequest("r1", {
+        title: asks,
+        asks,
+        reason,
+        subject: {
+          kind: "tool",
+          name: "pull_request_create",
+          input: JSON.stringify({ branch, remote: "origin", hooks }),
+        },
+        choices: approvalChoices([
+          { id: "allow", label: "Allow once", allows: true, reach: "once" },
+          { id: "deny", label: "Do not push", allows: false },
+        ]),
+      });
+      const { user, source } = start([asking(request)]);
+      const answer = vi.spyOn(source, "answer");
+      await open();
+      const region = card(asks);
+      const body = within(region);
+      body.getByText(reason);
+      expect(body.getByText("Branch").nextElementSibling?.textContent).toBe(branch);
+      expect(body.getByText("Remote").nextElementSibling?.textContent).toBe("origin");
+      const paths = body.getByText("Hooks").nextElementSibling!;
+      expect(paths.textContent).toBe(hooks.join("\n"));
+      expect(paths.querySelector('[data-hidden-character="U+202E"]')).not.toBeNull();
+      expect(buttonNames(region)).toEqual(["Do not push", "Allow"]);
+      expect(body.queryByRole("combobox")).toBeNull();
+      if (action === "elsewhere") {
+        act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+        expect(answer).not.toHaveBeenCalled();
+      } else {
+        await user.click(
+          body.getByRole("button", { name: action === "allow" ? "Allow" : "Do not push" }),
+        );
+        expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "approval", choice: action });
+      }
+      await waitFor(() => expect(queryCard()).toBeNull());
+    },
+  );
+
   test("keeps the reason before another tool's name and input", async () => {
     start([
       asking(
@@ -320,6 +369,65 @@ describe("how far a yes reaches", () => {
     { id: "folder", label: "Allow — It", allows: true, reach: "always", words: "In this folder" },
     { id: "deny", label: "Deny", allows: false },
   ]);
+
+  test.each([true, false])(
+    "the exact folder rule needs a separate press when negotiated (%s)",
+    async (supported) => {
+      const request = approvalRequest("r1", {
+        asks: "Run the tests?",
+        subject: { kind: "command", command: "npm test" },
+        choices: approvalChoices([reaching[0]!, reaching[1]!, reaching[3]!]),
+        folderChoice: {
+          id: "allow-folder",
+          allows: true,
+          label: "Allow in this folder",
+          words: "Exactly npm test",
+          reach: "always",
+          project: "p1",
+          path: "/work/site",
+        },
+      });
+      const { user, source } = start(
+        [asking(request)],
+        supported
+          ? undefined
+          : {
+              source: "server",
+              state: connectedState(1, "0.0.0", [], "cellar"),
+              live: true,
+              tooOld: false,
+              machine: "cellar",
+            },
+      );
+      const answer = vi.spyOn(source, "answer");
+      await open();
+      const line = within(card("Run the tests?")).getByRole("combobox");
+      expect(line.textContent).toBe("Only this time");
+      await user.click(line);
+      await screen.findByRole("option", { name: "Only this time" });
+      const option = screen.queryByRole("option", { name: /including future sessions/ });
+      if (!supported) {
+        expect(option).toBeNull();
+        return;
+      }
+      await user.click(option!);
+      expect(screen.getByText("Exactly npm test")).toBeTruthy();
+      expect(screen.getByText("/work/site")).toBeTruthy();
+      expect(answer).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Allow in this folder" }));
+      expect(answer).toHaveBeenCalledExactlyOnceWith("a", "r1", {
+        kind: "approval",
+        choice: "allow-folder",
+      });
+      expect(await screen.findByText(/You allowed a command in this folder/)).toBeTruthy();
+      ask(source, asking({ ...request, id: "r2" }));
+      await waitFor(() =>
+        expect(within(card("Run the tests?")).getByRole("combobox").textContent).toBe(
+          "Only this time",
+        ),
+      );
+    },
+  );
 
   test("a rule stays visible until the final press, which sends only its ID", async () => {
     const asks = "List the files?";
@@ -626,6 +734,104 @@ describe("hidden characters", () => {
 });
 
 describe("a question", () => {
+  test("Pi confirmation keeps the message separate and Alt+2 chooses No only inside the card", async () => {
+    const entry = asking({
+      id: "r1",
+      kind: "question",
+      questions: [
+        {
+          header: null,
+          text: "Proceed?\nFirst line\nSecond line",
+          piDialog: { method: "confirm", titleLength: 8 },
+          written: false,
+          multiple: false,
+          options: [
+            { label: "Yes", description: null },
+            { label: "No", description: null },
+          ],
+        },
+      ],
+    });
+    const { user, source } = start([entry]);
+    const send = vi.spyOn(source, "answer");
+    await open();
+    const region = within(queryCard()!);
+    expect(region.getByText("Proceed?")).toBeTruthy();
+    expect(region.getByText(/First line/).textContent).toBe("First line\nSecond line");
+    const no = region.getByRole("radio", { name: /No/ });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Message" }), { key: "2", altKey: true });
+    expect(no.getAttribute("aria-checked")).toBe("false");
+    queryCard()!.focus();
+    fireEvent.keyDown(queryCard()!, { key: "2", altKey: true });
+    expect(no.getAttribute("aria-checked")).toBe("true");
+    await user.click(region.getByRole("button", { name: "Send answer" }));
+    expect(send).toHaveBeenCalledWith("a", "r1", {
+      kind: "question",
+      answers: [{ chosen: ["No"], written: null }],
+    });
+    await waitFor(() => expect(queryCard()).toBeNull());
+    expect(await screen.findByText(/Proceed\? · No/)).toBeTruthy();
+  });
+
+  test("Pi editor starts with the prefill, preserves edits on refresh and sends line breaks", async () => {
+    const entry = asking({
+      id: "r1",
+      kind: "question",
+      questions: [
+        {
+          header: null,
+          text: "🦈 Notes\nFirst\r\n\tdraft",
+          piDialog: { method: "editor", titleLength: 8 },
+          written: true,
+          multiple: false,
+          options: [],
+        },
+      ],
+    });
+    const { source, user } = start([entry]);
+    const send = vi.spyOn(source, "answer");
+    await open();
+    const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Your answer" });
+    expect(screen.getByText("🦈 Notes")).toBeTruthy();
+    expect(field().value).toBe("First\n\tdraft");
+    fireEvent.change(field(), { target: { value: "My\n\tdraft" } });
+    act(() => source.put({ sessions: [{ ...entry, piStatus: ["Reading"] }] }));
+    expect(field().value).toBe("My\n\tdraft");
+    await user.click(screen.getByRole("button", { name: "Send answer" }));
+    expect(send).toHaveBeenCalledWith("a", "r1", {
+      kind: "question",
+      answers: [{ chosen: [], written: "My\r\n\tdraft" }],
+    });
+  });
+
+  test("Pi input uses its hint only as a placeholder and can send an explicit empty answer", async () => {
+    const entry = asking({
+      id: "r1",
+      kind: "question",
+      questions: [
+        {
+          header: null,
+          text: "Name",
+          piDialog: { method: "input", titleLength: 4, placeholder: "Your name" },
+          written: true,
+          multiple: false,
+          options: [{ label: "Send empty answer", description: null }],
+        },
+      ],
+    });
+    const { source, user } = start([entry]);
+    const send = vi.spyOn(source, "answer");
+    await open();
+    expect(screen.getByPlaceholderText<HTMLTextAreaElement>("Your name").value).toBe("");
+    await user.click(screen.getByRole("radio", { name: /Send empty answer/ }));
+    await user.click(screen.getByRole("button", { name: "Send answer" }));
+    expect(send).toHaveBeenCalledWith("a", "r1", {
+      kind: "question",
+      answers: [{ chosen: ["Send empty answer"], written: null }],
+    });
+    expect(await screen.findByText("Name · Send empty answer")).toBeTruthy();
+  });
+
   test("shows each question with its text and options, and its header as a tooltip, named by its text, and Dismiss sends a dismissal", async () => {
     const { user, source } = start([asking(questionRequest())]);
     const answer = vi.spyOn(source, "answer");
@@ -810,7 +1016,9 @@ describe("a question", () => {
     },
   );
 
-  function answerWindow({ id, questions } = questionRequest()) {
+  function answerWindow(
+    { id, questions }: Extract<Request, { kind: "question" }> = questionRequest(),
+  ) {
     const box = new Draft();
     const answer = new Answering(
       "cellar",
@@ -826,6 +1034,61 @@ describe("a question", () => {
     const upload = () => field.update({ chips: [{ state: "ready", file, since: Date.now() }] });
     return { answer, field, box, upload };
   }
+
+  test("an untouched or undone Pi prefill never becomes unsent writing when another device answers", () => {
+    const editor: Request = {
+      id: "r1",
+      kind: "question",
+      questions: [
+        {
+          header: null,
+          text: "Notes\nFirst\r\ndraft",
+          piDialog: { method: "editor", titleLength: 5 },
+          multiple: false,
+          written: true,
+          options: [],
+        },
+      ],
+    };
+    const { answer, field, box } = answerWindow(editor);
+    expect(answer.hasUnsentWriting).toBe(false);
+    field.update({ text: "changed" });
+    expect(answer.hasUnsentWriting).toBe(true);
+    field.update({ text: "First\ndraft" });
+    expect(answer.hasUnsentWriting).toBe(false);
+    answer.close();
+    expect(box.read().text).toBe("");
+    const edited = answerWindow(editor);
+    edited.field.update({ text: "Keep mine" });
+    edited.answer.close();
+    expect(edited.box.read().text).toBe("Keep mine");
+    const other = answerWindow(editor);
+    answerWindow(editor).upload();
+    other.answer.close();
+    expect(other.box.read().text).toBe("");
+    expect(other.box.read().chips).toHaveLength(1);
+  });
+
+  test("reopening a cleared Pi editor leaves the draft empty", () => {
+    const request: Request = {
+      id: "r1",
+      kind: "question",
+      questions: [
+        {
+          header: null,
+          text: "Notes\nPrefill",
+          piDialog: { method: "editor", titleLength: 5 },
+          multiple: false,
+          written: true,
+          options: [],
+        },
+      ],
+    };
+    const { field } = answerWindow(request);
+    expect(field.read().text).toBe("Prefill");
+    field.update({ text: "" });
+    expect(answerWindow(request).field.read().text).toBe("");
+  });
 
   test("different questions edited in two windows survive reopening", () => {
     const first = answerWindow();
@@ -1215,6 +1478,52 @@ describe("a secret", () => {
     expect(input.value === "").toBe(true);
     expect(input.type).toBe("password");
   };
+
+  test.each([true, false])(
+    "an MCP key stays private when saving or declining (save %s)",
+    async (save) => {
+      const mcp = { name: "notes", variable: "NOTES_KEY", scope: "project" as const };
+      const { source, user } = start([
+        asking({
+          ...secretRequest(),
+          mcp,
+          why: "The program notes-reader receives NOTES_KEY for the current folder.",
+        }),
+      ]);
+      const answer = vi.spyOn(source, "answer");
+      await open();
+      const region = card("Save NOTES_KEY for notes?");
+      const input = within(region).getByLabelText<HTMLInputElement>("NOTES_KEY");
+      const submit = within(region).getByRole("button", { name: "Save key" });
+      expect(region.textContent).toContain("notes-reader");
+      expect(region.textContent).toContain("The agent never receives it");
+      expect(input.type).toBe("password");
+      for (const value of ["abc", "abcd\u0001", "🐋".repeat(2049)]) {
+        fireEvent.change(input, { target: { value } });
+        expect(submit.getAttribute("aria-disabled")).toBe("true");
+      }
+      fireEvent.change(input, { target: { value: "sample-notes-key" } });
+      await user.click(within(region).getByRole("button", { name: "Show" }));
+      expect(input.type).toBe("text");
+      if (save) await user.type(input, "{Enter}");
+      else await user.click(within(region).getByRole("button", { name: "Decline" }));
+      cleared(input);
+      expect(answer).toHaveBeenCalledWith("a", "r1", {
+        kind: "secret",
+        value: save ? "sample-notes-key" : null,
+      });
+      await waitFor(() => expect(queryCard()).toBeNull());
+      await waitFor(() =>
+        expect(document.body.textContent).toContain(
+          save ? "NOTES_KEY saved privately" : "NOTES_KEY declined",
+        ),
+      );
+      expect(document.body.textContent).not.toContain("You gave a secret");
+      expect(JSON.stringify((await source.fetchTimeline("a")).items)).not.toContain(
+        "sample-notes-key",
+      );
+    },
+  );
 
   test("a hidden null character makes the secret invalid and explains how to retry", async () => {
     start([asking(secretRequest())]);

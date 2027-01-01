@@ -1,3 +1,4 @@
+import { offersAgent } from "../test-acp-offers.ts";
 import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -229,4 +230,52 @@ test("sign-in stops on a crash", async () => {
   server.child.kill("SIGKILL");
   await server.exited;
   await waitUntilGone(pid);
+});
+
+test("added agent terminal sign-in stays private and can be stopped or completed", async () => {
+  await launch();
+  const owner = await connect();
+  const other = await connect();
+  const agent = (await owner.client.call("agents.acp", offersAgent(home))).id!;
+  const login = { agent, action: "signIn" as const, acpMethod: "login" };
+  await expect(
+    owner.client.call("agents.setupStart", { ...login, acpMethod: "missing" }),
+  ).rejects.toThrow();
+  for (const cancel of [true, false]) {
+    const { run } = await owner.client.call("agents.setupStart", login);
+    await owner.waitForEvent(
+      (e) =>
+        e.name === "agents.setupOutput" &&
+        e.data.run === run.id &&
+        e.data.text.includes("Account code"),
+    );
+    expect(output(other)).toEqual([]);
+    expect(
+      (await other.client.call("agents.setupRuns", {})).runs.find((item) => item.id === run.id),
+    ).not.toHaveProperty("text");
+    await expect(
+      other.client.call("agents.setupInput", { run: run.id, text: "1234" }),
+    ).rejects.toThrow(/starting connection/);
+    await expect(other.client.call("agents.setupStop", { run: run.id })).rejects.toThrow(
+      /starting connection/,
+    );
+    if (cancel) await owner.client.call("agents.setupStop", { run: run.id });
+    else await owner.client.call("agents.setupInput", { run: run.id, text: "1234" });
+    expect((await finished(owner, run.id)).state).toBe(cancel ? "stopped" : "succeeded");
+  }
+});
+
+test("agent sign-in offers its link only to the owner and verifies it in a new process", async () => {
+  await launch();
+  const owner = await connect();
+  const other = await connect();
+  const agent = (await owner.client.call("agents.acp", offersAgent(home))).id!;
+  const { run } = await owner.client.call("agents.setupStart", {
+    agent,
+    action: "signIn",
+    acpMethod: "device",
+  });
+  expect((await finished(owner, run.id)).state).toBe("succeeded");
+  expect(output(owner).some((row) => row.link === "https://example.org/verify")).toBe(true);
+  expect(output(other)).toEqual([]);
 });

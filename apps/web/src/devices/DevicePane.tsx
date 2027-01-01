@@ -1,11 +1,12 @@
 import { useRef, useState, type ReactNode } from "react";
 import {
   deviceInputFeature,
+  deviceTestControlsFeature,
   deviceUseFeature,
   type Device,
   type DeviceInput,
 } from "@whaleshark/protocol";
-import { ArrowLeft, Camera, Circle, RotateCwSquare } from "lucide-react";
+import { ArrowLeft, Camera, Circle, RotateCwSquare, Square } from "lucide-react";
 import { useAttach } from "../composer";
 import { hasFeature, useConnection, type Session } from "../sessions";
 import { IconButton } from "../ui/IconButton";
@@ -14,11 +15,13 @@ import { DesktopScreen } from "./DesktopScreen";
 import { DeviceScreen, type ScreenHandle } from "./DeviceScreen";
 import { DeviceUseLine } from "./DeviceUseLine";
 import { photograph } from "./photo";
-import type { DevicePort } from "./source";
+import { TestConditions } from "./TestConditions";
+import type { DevicePort, ShownScreen } from "./source";
 
 const buttons: { label: string; icon: ReactNode; input: DeviceInput }[] = [
   { label: "Back", icon: <ArrowLeft />, input: { type: "key", key: "back" } },
   { label: "Home", icon: <Circle />, input: { type: "key", key: "home" } },
+  { label: "Recents", icon: <Square />, input: { type: "key", key: "recents" } },
   { label: "Turn the device", icon: <RotateCwSquare />, input: { type: "rotate" } },
 ];
 
@@ -41,6 +44,7 @@ export function DevicePane({
   children: ReactNode;
 }) {
   const screen = useRef<ScreenHandle>(null);
+  const [shown, setShown] = useState<ShownScreen>();
   const [isLive, setLive] = useState(false);
   const [isTaking, setTaking] = useState(false);
   const attach = useAttach(session);
@@ -67,6 +71,9 @@ export function DevicePane({
               onClick={() => screen.current?.act(input)}
             />
           ))}
+        {device.platform === "android" && hasFeature(connection, deviceTestControlsFeature) && (
+          <TestConditions device={device} screen={shown} />
+        )}
         {attach && (
           <IconButton
             label="Add a picture to your message"
@@ -87,6 +94,7 @@ export function DevicePane({
           device={device}
           takesInput={takesInput}
           onLive={setLive}
+          onScreen={setShown}
         />
       )}
       {!desktop && hasFeature(connection, deviceUseFeature) && (

@@ -1,3 +1,4 @@
+import { folderMode, fileMode } from "./private-files.ts";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import {
@@ -65,8 +66,8 @@ export function claimHold(dataDir: string) {
   const path = join(dataDir, "hold");
   const name = `${process.pid}-${randomBytes(8).toString("hex")}`;
   const made = `${path}.${name}`;
-  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  writeFileSync(made, name, { mode: 0o600 });
+  mkdirSync(dataDir, { recursive: true, mode: folderMode(dataDir) });
+  writeFileSync(made, name, { mode: fileMode(made) });
   renameSync(made, path);
   const held = () => {
     try {

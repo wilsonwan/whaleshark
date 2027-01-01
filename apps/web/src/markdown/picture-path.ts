@@ -1,14 +1,5 @@
+import { unescaped } from "@whaleshark/protocol";
 const pictureName = /[^/]\.(?:png|jpe?g|gif|webp|svg)$/i;
-
-export function unescaped(address: string) {
-  return address.replaceAll(/(?:%[0-9a-f]{2})+/gi, (run) => {
-    try {
-      return decodeURIComponent(run);
-    } catch {
-      return run;
-    }
-  });
-}
 
 /**
  * The path of the picture file that the address of a Markdown image names on the session's

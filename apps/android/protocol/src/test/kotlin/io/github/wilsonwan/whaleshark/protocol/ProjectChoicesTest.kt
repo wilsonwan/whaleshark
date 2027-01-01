@@ -35,6 +35,55 @@ class ProjectChoicesTest {
         )
 
     @Test
+    fun automaticPullDistinguishesOffFromFollowingTheComputer() {
+        for (value in listOf(true, false, null)) {
+            val params = setProjectAutoPull("shop", value).params
+            assertEquals(JsonPrimitive(value), params.getValue("gitAutoPull"))
+        }
+        val project =
+            entity(
+                buildJsonObject {
+                    put("gitAutoPull", false)
+                    putJsonObject("gitAutoPullStatus") {
+                        put("state", "skipped")
+                        put("reason", "untracked")
+                        put("behind", 2)
+                    }
+                }
+            )
+        assertEquals(false, project.gitAutoPull)
+        assertEquals(GitAutoPullStatus("skipped", null, 2L, "untracked"), project.gitAutoPullStatus)
+        assertNull(entity(buildJsonObject {}).gitAutoPull)
+    }
+
+    @Test
+    fun folderAgentChoicesReadBothValuesAndResetOneAgent() {
+        fun read(choices: JsonObject) =
+            entity(buildJsonObject { put("agentOverrides", choices) }).agentOverrides
+        assertTrue(entity(JsonObject(emptyMap())).agentOverrides.isEmpty())
+        val choices = buildJsonObject {
+            put("one", false)
+            put("two", true)
+        }
+        assertEquals(mapOf("one" to false, "two" to true), read(choices))
+        for (enabled in listOf(true, false, null)) {
+            val request = setFolderAgent("p", "two", enabled)
+            val expected = buildJsonObject {
+                put("project", "p")
+                putJsonObject("agentOverride") {
+                    put("agent", "two")
+                    put("enabled", enabled?.let { JsonPrimitive(it) } ?: JsonNull)
+                }
+            }
+            assertEquals(expected, request.params)
+        }
+        assertThrows(JsonReadException::class.java) { read(buildJsonObject { put("!", true) }) }
+        assertThrows(JsonReadException::class.java) {
+            read(buildJsonObject { for (i in 0..ProtocolLimits.MAX_AGENTS) put("a$i", true) })
+        }
+    }
+
+    @Test
     fun aProjectCarriesWhatWasChosenForItAndNothingElse() {
         val chosen = buildJsonObject {
             putJsonObject("startAgent") {
@@ -55,6 +104,21 @@ class ProjectChoicesTest {
         assertNull(plain.startMode)
         assertNull(plain.icon)
         assertNull(plain.folderMark)
+    }
+
+    @Test
+    fun aFolderCanRestoreInheritedBrowserAccessWithoutChangingOtherSettings() {
+        for (allowed in listOf(false, true)) {
+            val computer = changeSettings(SettingsChange(agentBrowserAccess = allowed)).params
+            val choice = setProjectBrowserAccess("shop", allowed).params
+            assertEquals(buildJsonObject { put("agentBrowserAccess", allowed) }, computer)
+            assertEquals(JsonPrimitive("shop"), choice["project"])
+            assertEquals(computer, JsonObject(choice - "project"))
+            assertEquals(allowed, entity(computer).agentBrowserAccess)
+        }
+        assertEquals(JsonNull, setProjectBrowserAccess("shop", null).params["agentBrowserAccess"])
+        assertNull(entity(JsonObject(emptyMap())).agentBrowserAccess)
+        assertFalse("agentBrowserAccess" in changeSettings(SettingsChange(keepAwake = true)).params)
     }
 
     @Test

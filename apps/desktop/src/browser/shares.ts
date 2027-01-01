@@ -5,6 +5,8 @@ import {
   browserOpenFeature,
   maxBrowserCalls,
   type BrowserActParams,
+  type BrowserScreenshotParams,
+  type BrowserScreenshotResult,
   type BrowserActResult,
   type BrowserFilmEnding,
   type BrowserFilmParams,
@@ -18,6 +20,10 @@ import type { Directory } from "../setup/directory";
 import type { FilmLine } from "./film";
 
 type Reader = (params: BrowserReadParams, signal: AbortSignal) => Promise<BrowserReadResult>;
+type Capture = (
+  params: BrowserScreenshotParams,
+  signal: AbortSignal,
+) => Promise<BrowserScreenshotResult>;
 type Actor = (params: BrowserActParams, signal: AbortSignal) => Promise<BrowserActResult>;
 /** Where a film of the shared page goes. */
 export interface FilmedLine extends FilmLine {
@@ -45,6 +51,7 @@ interface Route {
   opened: boolean;
   read?: Reader;
   act?: Actor;
+  capture?: Capture;
   film?: Filmer;
   /** By their transfers. */
   films: Map<number, Film>;
@@ -73,6 +80,16 @@ export class BrowserShares {
 
   release = (params: Pick<BrowserOpenParams, "session" | "generation">) => {
     this.#route(params)?.stop("stopped", false);
+  };
+
+  screenshot: Capture = async (params, signal) => {
+    signal.throwIfAborted();
+    const route = this.#route(params);
+    if (!route?.opened || !route.capture) throw new BrowserReadError("browser_not_shared");
+    const result = await route.capture(params, signal);
+    if (this.#route(params) !== route) throw new BrowserReadError("browser_not_shared");
+    signal.throwIfAborted();
+    return result;
   };
 
   act: Actor = async (params, signal) => {
@@ -141,6 +158,7 @@ export class BrowserShares {
     act?: Actor,
     film?: Filmer,
     opened?: string,
+    capture?: Capture,
   ) {
     if (
       !client.features.includes("clientRequests") ||
@@ -212,6 +230,7 @@ export class BrowserShares {
       if (!accepted || client.end || !eligible()) return stop("failed");
       route.read = read;
       route.act = act;
+      route.capture = opened ? capture : undefined;
       route.film = act && film;
       update("shared");
     };

@@ -12,8 +12,12 @@ const changing = [
   "pullRequests.publish",
   "sessions.delete",
   "sessions.moveToWorktree",
+  "sessions.moveToFolder",
   "sessions.continueWithoutFolder",
   "sessions.start",
+  "sessions.startComparison",
+  "worktrees.cleanCaches",
+  "sessions.setupAfterCleanup",
   "worktrees.cleanUp",
   "worktrees.remove",
 ] as const satisfies readonly MethodName[];

@@ -556,6 +556,20 @@ test("only a ready merged checkout with a deletable branch reaches removal", asy
   await cleanup.close();
 });
 
+test("a queued archive command protects the worktree from an earlier plan and the automatic sweep", async () => {
+  const { cleanup, options, batch, removed, clock, toggle } = setup();
+  const { plan } = await cleanup.plan();
+  options.archiveCommands = { held: (id) => id === "1" };
+  expect((await batch(plan)).results).toMatchObject([{ outcome: "refused", code: "session_busy" }]);
+  expect((await cleanup.plan()).skipped).toMatchObject([{ session: "1", reason: "terminal" }]);
+  toggle(true);
+  clock.advance(minute);
+  await tick();
+  expect(removed).not.toHaveBeenCalled();
+  options.archiveCommands.held = () => false;
+  expect((await cleanup.plan()).proposed).toMatchObject([{ session: "1" }]);
+});
+
 test("a terminal opened after review, including an exited one, refuses removal", async () => {
   const { cleanup, options, batch, removed } = setup();
   const { plan } = await cleanup.plan();

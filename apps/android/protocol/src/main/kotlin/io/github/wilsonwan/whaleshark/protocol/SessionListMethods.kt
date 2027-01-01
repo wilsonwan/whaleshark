@@ -11,9 +11,26 @@ const val RESTART_AGENT = "restart-agent"
 const val CHECKED_SESSION_ACTIONS = "checked-session-actions"
 const val RESTORE_PIN = "restore-pin"
 const val MANUAL_WAKE = "manual-wake"
+const val CHECKED_SESSION_LIST_WRITES = "checked-session-list-writes"
+
+internal fun kotlinx.serialization.json.JsonObjectBuilder.checkRevision(revision: Cursor?) {
+    if (revision == null) return
+    require(
+        revision.epoch.length in 1..Limits.MAX_EPOCH_LENGTH && revision.seq in 0..MAX_SAFE_INTEGER
+    )
+    put(
+        "ifUnchanged",
+        buildJsonObject {
+            put("epoch", revision.epoch)
+            put("seq", revision.seq)
+        },
+    )
+}
+
 const val UNTIL_WOKEN = 8_640_000_000_000_000L
 const val SUGGEST_NAME = "suggest-name"
 const val ARCHIVE_AFTER_MERGE = "archive-after-merge"
+const val AUTOMATIC_ARCHIVE = "automatic-archive"
 const val DELETE_SESSION = "delete-session"
 
 const val PRIVATE_FILES = "delete-session-files"
@@ -74,6 +91,26 @@ private const val MAX_KEPT_REASON = 200
 
 const val KEEP_RUNS = "keep-runs"
 
+fun setAutoArchive(session: String, neverAutoArchive: Boolean) =
+    SessionCall(
+        SessionMethods.setAutoArchive,
+        buildJsonObject {
+            put("session", entityId(session))
+            put("neverAutoArchive", neverAutoArchive)
+        },
+    )
+
+fun previewArchive(active: Boolean, days: Int, keepPullRequests: Boolean) =
+    SessionCall(
+        SessionMethods.previewArchive,
+        buildJsonObject {
+            require(days in 1..365)
+            put("archiveInactive", active)
+            put("archiveIdleDays", days)
+            put("archiveKeepPullRequests", keepPullRequests)
+        },
+    )
+
 fun unsentSessions(device: String, sessions: List<String>) =
     SessionCall(
         SessionMethods.unsent,
@@ -117,12 +154,18 @@ fun renameSession(session: String, title: String, expected: String? = null) =
         },
     )
 
-fun pinSession(session: String, pinned: Boolean, restore: Long? = null) =
+fun pinSession(
+    session: String,
+    pinned: Boolean,
+    restore: Long? = null,
+    ifUnchanged: Cursor? = null,
+) =
     SessionCall(
         SessionMethods.pin,
         buildJsonObject {
             put("session", entityId(session))
             put("pinned", pinned)
+            checkRevision(ifUnchanged)
             if (restore != null) {
                 require(pinned && restore in 0..MAX_SAFE_INTEGER)
                 put("restore", restore)
@@ -155,10 +198,12 @@ fun snoozeSession(
     until: Long?,
     expected: Long? = null,
     checking: Boolean = expected != null,
+    ifUnchanged: Cursor? = null,
 ) =
     SessionCall(
         SessionMethods.snooze,
         buildJsonObject {
+            checkRevision(ifUnchanged)
             if (checking) put("expected", expected)
             require(until == null || until in 0..MAX_SAFE_INTEGER)
             put("session", entityId(session))

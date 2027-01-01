@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
@@ -59,6 +60,7 @@ import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.protocol.TerminalRecord
 import io.github.wilsonwan.whaleshark.protocol.TerminalState
+import io.github.wilsonwan.whaleshark.protocol.WINDOWS_SHELL
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
@@ -105,7 +107,13 @@ internal fun TerminalRoute(
     val project = row?.project?.let { projectOf(sessions, it) }
     val commands =
         if (connection != null && FOLDER_COMMANDS in connection.features && row?.archivedAt == null)
-            project?.commands.orEmpty()
+            project?.commands.orEmpty() +
+                project
+                    ?.repositoryDefaults
+                    ?.commands
+                    .orEmpty()
+                    .filter { it.state == "approved" }
+                    .map { it.command }
         else emptyList()
     val settings = sessions.serverSettings.current
     val page =
@@ -123,6 +131,46 @@ internal fun TerminalRoute(
                 terminals.await(connection, page)
             }
     }
+    var requested by remember(terminals.shown, connection) { mutableStateOf<PageRequest?>(null) }
+    val receive by
+        rememberUpdatedState<(String) -> Unit> { url ->
+            if (
+                active &&
+                    connection != null &&
+                    lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            ) {
+                val address = requestedAddress(url)
+                val problem =
+                    when (address) {
+                        is WebAddress.Here -> {
+                            val browser = sessions.browser(id)
+                            when {
+                                settings?.allowPortForwardStreams == false ->
+                                    "Port forwarding is off."
+                                browser.tooOld(connection) ->
+                                    "Update the server to forward this page."
+                                browser.needs != null -> browser.needs
+                                row?.archivedAt != null ->
+                                    "Unarchive this session to open the page."
+                                else -> {
+                                    browser.open(address, url)
+                                    if (browser.notice == null) showBrowser()
+                                    browser.notice
+                                }
+                            }
+                        }
+                        WebAddress.Encrypted -> ENCRYPTED_PAGE
+                        WebAddress.Unreadable -> "This phone cannot display that address."
+                        is WebAddress.Web -> "This website opens in your own browser."
+                    }
+                requested = problem?.let { PageRequest(url, it, address is WebAddress.Web) }
+            }
+        }
+    DisposableEffect(terminals, active, connection) {
+        if (active) terminals.openPage = { receive(it) }
+        onDispose { terminals.openPage = null }
+    }
+    requested?.let { RequestedPage(it) { requested = null } }
     val composer = sessions.composer?.takeIf { it.id == id && row?.archivedAt == null }
     TerminalScreen(
         terminals,
@@ -279,6 +327,35 @@ internal fun TerminalScreen(
     }
 }
 
+private data class PageRequest(val url: String, val reason: String, val external: Boolean)
+
+@Composable
+private fun RequestedPage(request: PageRequest, dismiss: () -> Unit) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Page requested by terminal") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(request.reason)
+                Revealed(request.url)
+            }
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                if (request.external)
+                    Action("Open in browser", "terminal-open-site") {
+                        if (context.openPage(request.url)) dismiss()
+                    }
+                Action("Copy address", "terminal-copy-address") {
+                    if (context.copyText(request.url)) dismiss()
+                }
+            }
+        },
+        dismissButton = { Action("Cancel", "terminal-dismiss-page", onClick = dismiss) },
+    )
+}
+
 private fun Context.copiedText() =
     getSystemService(ClipboardManager::class.java)
         .primaryClip
@@ -422,6 +499,8 @@ private fun TerminalTabs(
 @Composable
 private fun Notes(terminals: SessionTerminals, awayFrom: String?) {
     val shown = terminals.shown
+    if (WINDOWS_SHELL in terminals.machine.connection?.features.orEmpty())
+        shown?.record?.shellWarning?.let { Note(it.marked()) }
     val end = shown?.record?.takeIf { it.state == TerminalState.EXITED }?.end
     if (end != null) Note("Process $end")
     if (awayFrom != null)

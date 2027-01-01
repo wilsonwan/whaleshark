@@ -11,6 +11,8 @@ import { maxDataBytes, maxTransfer } from "./frame.ts";
 import { boundedText } from "./messages.ts";
 
 /** The server shows devices with the `devices.*` methods. */
+export const deviceTestControlsFeature = "device-test-controls";
+export const deviceHelperSettingsFeature = "device-helper-settings";
 export const devicesFeature = "devices";
 export const desktopPasteFeature = "desktop-paste";
 export const devicePauseFeature = "device-pause";
@@ -183,6 +185,7 @@ export const emulatorsSchema = z.object({
 
 export const deviceListSchema = z.object({
   tools: z.enum(deviceToolsStates),
+  androidOff: z.literal(true).optional(),
   desktopSetup: z
     .object({
       missing: z.array(boundedText(80)).max(12),
@@ -212,7 +215,58 @@ export type DeviceList = z.output<typeof deviceListSchema>;
 export type DeviceQuality = (typeof deviceQualities)[number];
 export type DeviceEnding = (typeof deviceEndings)[number];
 
+const appearance = z.enum(["light", "dark", "auto"]);
+const network = z.enum(["normal", "slow", "fast"]);
+const coordinates = {
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+};
+export const fontScales = [0.85, 1, 1.15, 1.3, 1.5, 2] as const;
+export const deviceConditionChange = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("appearance"), value: appearance }),
+  z.strictObject({ kind: z.literal("fontScale"), value: z.literal(fontScales) }),
+  z.strictObject({ kind: z.literal("location"), ...coordinates }),
+  z.strictObject({ kind: z.literal("network"), value: network }),
+  z.strictObject({ kind: z.literal("folded"), value: z.boolean() }),
+]);
+const conditions = z.object({
+  app: z.string().max(512).optional(),
+  appearance: appearance.optional(),
+  fontScale: z.number().positive().optional(),
+  location: z.object(coordinates).optional(),
+  network: network.optional(),
+  folded: z.boolean().optional(),
+  available: z.array(z.enum(["appearance", "fontScale", "location", "network", "folded"])).max(5),
+});
+const helperStatus = z.object({
+  enabled: z.boolean(),
+  tools: z
+    .array(
+      z.object({
+        name: z.enum(["adb", "emulator", "video"]),
+        running: z.boolean(),
+        installed: z.string().max(100).optional(),
+        required: z.string().max(100).optional(),
+        state: z.enum(["ready", "missing", "unknown", "incompatible"]),
+      }),
+    )
+    .max(3),
+});
+export type DeviceConditions = z.output<typeof conditions>;
+export type DeviceConditionChange = z.output<typeof deviceConditionChange>;
+export type DeviceHelperStatus = z.output<typeof helperStatus>;
+
 export const deviceMethods = {
+  "devices.conditions": {
+    params: z.strictObject({ transfer: transferSchema }),
+    result: conditions,
+  },
+  "devices.setCondition": {
+    params: z.strictObject({ transfer: transferSchema, change: deviceConditionChange }),
+    result: conditions,
+  },
+  "devices.helperStatus": { params: z.strictObject({}), result: helperStatus },
+  "devices.setHelpers": { params: z.strictObject({ enabled: z.boolean() }), result: helperStatus },
   /** Lists the devices, and with `watch` starts sending each later list as `devices.changed`. */
   "devices.list": {
     params: z.object({ watch: z.boolean().optional() }),

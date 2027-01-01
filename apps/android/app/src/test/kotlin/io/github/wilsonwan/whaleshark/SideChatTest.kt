@@ -307,6 +307,23 @@ class SideChatTest : ConversationFixture() {
     }
 
     @Test
+    fun sideQuestionsRequireReviewAndOnlyOfferFolderSecrets() = runTest {
+        val fake = show { features += "message-secrets" }
+        openFromMenu()
+        box().performClick().performTextInput("Which port? ")
+        box().performTextInput(pastedKey)
+        tag("temporary-key").assertIsNotEnabled()
+        tag("send-side-chat").assertIsNotEnabled()
+        compose.runOnIdle { assertFalse(sessions.sideChat("s").send()) }
+        tag("cancel-key").performClick()
+        box().performTextReplacement("use 🔒TOKEN")
+        tag("send-side-chat").assertIsNotEnabled()
+        box().performClick().performKeyInput { pressKey(Key.Enter) }
+        settle()
+        assertTrue(fake.params("sideChats.send").isEmpty())
+    }
+
+    @Test
     fun physicalReturnSendsTheSideQuestionAndNeverStopsTheReply() = runTest {
         val fake = show()
         openFromMenu()
@@ -519,10 +536,88 @@ class SideChatTest : ConversationFixture() {
     }
 
     @Test
+    fun switchingKeepsEachQuestionAndDraftAndRestoringLeavesTheOtherChat() = runTest {
+        val fake = show { features = features + SIDE_CHAT_LIST }
+        tag("side-chat-count").assertDoesNotExist()
+        openFromMenu()
+        askAside("Which port?")
+        fake.answerAside("side-1", "Port 4100.")
+        repeat(3) { settle() }
+        box().performTextInput("First draft")
+        tag("side-chat-menu").performClick()
+        tag("new-side-chat").performClick()
+        repeat(3) { settle() }
+        assertEquals(JsonPrimitive(true), fake.params("sideChats.open").last()["create"])
+        askAside("Which folder?")
+        fake.answerAside("side-2", "The top folder.")
+        repeat(3) { settle() }
+        box().performTextInput("Second draft")
+        tag("close-side-chat").performClick()
+        settle()
+        tag("side-chat-count").assertTextContains("Side chats (2)").performClick()
+        repeat(3) { settle() }
+        tag("side-chat-side-1").performClick()
+        repeat(3) { settle() }
+        box().assertTextContains("First draft")
+        await(hasText("Port 4100."))
+        tag("side-chat-menu").performClick()
+        tag("archive-side-chat").performClick()
+        text("Archive “Which port?”?").assertExists()
+        tag("confirm").performClick()
+        repeat(3) { settle() }
+        tag("undo-side-chat").performClick()
+        repeat(3) { settle() }
+        box().assertTextContains("First draft")
+        tag("side-chat-menu").performClick()
+        tag("switch-side-chat").performClick()
+        repeat(3) { settle() }
+        tag("side-chat-side-2").performClick()
+        repeat(3) { settle() }
+        box().assertTextContains("Second draft")
+        assertEquals(JsonPrimitive("side-2"), fake.params("sideChats.open").last()["chat"])
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        repeat(3) { settle() }
+        tag("side-chat-side-1").assertIsDisplayed()
+        tag("side-chat-side-2").assertIsDisplayed()
+        tag("close-side-chat").performClick()
+        settle()
+        timeline.assertIsDisplayed()
+        openFromMenu()
+        box().assertTextContains("Second draft")
+        assertEquals(0, fake.count("sessions.send"))
+    }
+
+    @Test
+    fun anArchivedChatCanBeRestoredFromTheListAfterClosingTheSheet() = runTest {
+        val fake = show { features = features + SIDE_CHAT_LIST }
+        openFromMenu()
+        askAside("Where is the entry point?")
+        fake.answerAside("side-1", "In the first file.")
+        repeat(3) { settle() }
+        tag("side-chat-menu").performClick()
+        tag("archive-side-chat").performClick()
+        tag("confirm").performClick()
+        repeat(3) { settle() }
+        tag("close-side-chat").performClick()
+        settle()
+        tag("side-chat-count").assertDoesNotExist()
+        openFromMenu()
+        tag("side-chat-menu").performClick()
+        tag("switch-side-chat").performClick()
+        tag("side-chat-archives").performClick()
+        repeat(3) { settle() }
+        tag("side-chat-side-1").performClick()
+        repeat(3) { settle() }
+        assertEquals(JsonPrimitive("side-1"), fake.params("sideChats.restore").single()["chat"])
+        await(hasText("In the first file."))
+    }
+
+    @Test
     fun aNewOneCanBeUndoneAndADeletedOneToo() = runTest {
         val fake = show()
         openFromMenu()
         tag("side-chat-menu").assertDoesNotExist()
+        assertEquals(0, fake.count("sideChats.list"))
         askAside("Which port?")
         fake.answerAside("side-1", "Port 4100.")
         repeat(3) { settle() }
@@ -696,6 +791,52 @@ class SideChatTest : ConversationFixture() {
             listOf("Why?", "Next?"),
             fake.params("sideChats.send").map { it.getValue("text").jsonPrimitive.content },
         )
+    }
+
+    @Test
+    fun aLostReplyIsCheckedInTheIndependentChat() = runTest {
+        val fake = show { features = features + SIDE_CHAT_LIST }
+        openFromMenu()
+        val held = fake.hold("sideChats.send")
+        askAside("Why?")
+        val sent = fake.params("sideChats.send").single()
+        fake.answerAside("side-1", "Because.")
+        fake.drop()
+        settle()
+        held.complete(Unit)
+        box().performTextInput("Follow up")
+        fake.connect()
+        repeat(3) { settle() }
+        val reopened = fake.params("sideChats.open").last()
+        assertEquals(sent.getValue("chat"), reopened.getValue("chat"))
+        assertEquals(sent.getValue("key"), reopened.getValue("check"))
+        box().assertTextContains("Follow up")
+        assertEquals(1, fake.count("sideChats.send"))
+    }
+
+    @Test
+    fun aFirstQuestionComesBackAfterClosingTheSheetWhileOffline() = runTest {
+        val fake = show { features = features + SIDE_CHAT_LIST }
+        openFromMenu()
+        val stalled = fake.stall("sideChats.send")
+        askAside("Which file should I open?")
+        val sent = fake.params("sideChats.send").single()
+        fake.drop()
+        stalled.complete(Unit)
+        settle()
+        tag("close-side-chat").performClick()
+        settle()
+        fake.connect()
+        repeat(3) { settle() }
+        assertEquals(sent.getValue("key"), fake.params("sideChats.received").single()["key"])
+        openFromMenu()
+        box().assertTextContains("Which file should I open?")
+        assertEquals(sent.getValue("chat"), fake.params("sideChats.open").last()["chat"])
+        assertEquals(1, fake.count("sideChats.send"))
+        tag("side-chat-menu").performClick()
+        tag("switch-side-chat").performClick()
+        repeat(3) { settle() }
+        tag("draft-side-1").assertTextContains("Draft · Which file should I open?")
     }
 
     @Test

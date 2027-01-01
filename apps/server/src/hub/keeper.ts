@@ -15,7 +15,7 @@ import { newEpoch } from "../directory.ts";
 import { osReason } from "../exit.ts";
 import type { GuestNotice } from "../guests/own-copy.ts";
 import { MethodError } from "../method-error.ts";
-import { AuthorizedKeys, KeysFileError } from "../phones/authorized-keys.ts";
+import { AuthorizedKeys, type KeyStore, KeysFileError } from "../phones/authorized-keys.ts";
 import { computerName } from "../phones/code.ts";
 import { encodedKey, computerLineText, instanceOf, type OwnLine } from "../phones/key-lines.ts";
 import type { PhonesOptions } from "../phones/phones.ts";
@@ -37,12 +37,12 @@ type Admitted = Result<"hub.admit">;
 export interface KeeperOptions {
   db: DatabaseSync;
   dataDir: string;
-  uid: number;
+  uid: number | undefined;
   clock: SessionClock;
   log: (line: string) => void;
   displayName: () => string | undefined;
   /** Without it no other computer can join. */
-  account: Pick<PhonesOptions, "home" | "program" | "ssh" | "user"> | undefined;
+  account: Pick<PhonesOptions, "home" | "program" | "ssh" | "user" | "builtInSsh"> | undefined;
   /** Why no other computer can join, for a person. */
   closed: string | undefined;
   changed: () => void;
@@ -57,7 +57,7 @@ export class Keeper {
   readonly epoch = newEpoch();
   readonly #options: KeeperOptions;
   readonly #instance: string;
-  readonly #keys: AuthorizedKeys | undefined;
+  readonly #keys: KeyStore | undefined;
   readonly #notices: HubNotices;
   readonly #followers = new Set<Follower>();
   readonly #stop = new AbortController();
@@ -70,12 +70,16 @@ export class Keeper {
     this.#options = options;
     this.#instance = instanceOf(options.dataDir);
     this.#keys =
-      options.account &&
-      new AuthorizedKeys({
-        home: options.account.home,
-        uid: options.uid,
-        instance: this.#instance,
-      });
+      options.account?.builtInSsh?.keys ??
+      (options.account && options.uid !== undefined
+        ? new AuthorizedKeys({
+            home: options.account.home,
+            uid: options.uid,
+            instance: this.#instance,
+          })
+        : undefined);
+    if (options.account?.builtInSsh)
+      options.account.builtInSsh.member = (id, key) => this.#allows(id, key);
     this.#notices = new HubNotices(options.db, options.clock);
   }
 
@@ -83,6 +87,7 @@ export class Keeper {
   use(isHub: boolean): void {
     if (this.#isHub !== isHub) this.#generation++;
     this.#isHub = isHub;
+    if (!isHub) this.#options.account?.builtInSsh?.recheck();
     this.#problem = undefined;
     if (isHub) {
       this.#matchLines();
@@ -106,6 +111,7 @@ export class Keeper {
 
   stop(): void {
     this.#stop.abort();
+    this.#options.account?.builtInSsh?.recheck();
     this.#notices.stop();
   }
 
@@ -137,6 +143,15 @@ export class Keeper {
   take(computer: string, notices: readonly unknown[]): void {
     const kept = this.#notices.keep(computer, notices);
     if (kept.length) for (const follower of this.#followers) follower.notices(kept);
+  }
+
+  #allows(id: string, key: string) {
+    if (this.#stop.signal.aborted || !this.#isHub || this.#options.closed !== undefined)
+      return false;
+    const rows = this.#options.db
+      .prepare("SELECT line,key FROM hub_members WHERE line = ? OR key = ?")
+      .all(id, key);
+    return rows.length === 1 && rows[0]?.line === id && rows[0]?.key === key;
   }
 
   /** The computer whose line this is, while it is one of this hub. */
@@ -203,6 +218,8 @@ export class Keeper {
       this.#keys?.change({ remove: ({ kind, id }) => kind === "hub" && id === line });
     } catch (error) {
       if (!(error instanceof KeysFileError)) throw error;
+      if (this.#options.account?.builtInSsh)
+        throw new MethodError(errorCode.notAllowed, error.message);
       throw new MethodError(
         errorCode.notAllowed,
         `The hub stopped accepting notices from ${name}, but could not remove its key. ${error.message} On the hub, open ~/.ssh/authorized_keys and remove only the line that ends in ${line}.`,
@@ -323,13 +340,15 @@ export class Keeper {
     }
     const id = randomBytes(16).toString("hex");
     const publicKey = Buffer.from(key, "base64");
-    const line = computerLineText({
-      kind: "hub",
-      id,
-      instance: this.#instance,
-      publicKey,
-      command: hubTakeCommand(account.program(), id),
-    });
+    const line: OwnLine | string = account.builtInSsh
+      ? { kind: "hub", id, key: encodedKey(publicKey) }
+      : computerLineText({
+          kind: "hub",
+          id,
+          instance: this.#instance,
+          publicKey,
+          command: hubTakeCommand(account.program(), id),
+        });
     const remove = (other: string) => (one: OwnLine) => one.kind === "hub" && one.id === other;
     this.#keys.change({
       remove: (one) => one.kind === "hub" && one.key === encodedKey(publicKey),
@@ -386,6 +405,7 @@ export class Keeper {
           if (line) lines.set(id, line);
           continue;
         }
+        if (account.builtInSsh) continue;
         const command = hubTakeCommand(account.program(), id);
         if (line.command === command) continue;
         this.#keys.change({

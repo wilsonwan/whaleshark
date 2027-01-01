@@ -25,6 +25,17 @@ test("every example of an item parses to itself", () => {
   for (const item of itemExamples) expect(read(item)).toEqual(item);
 });
 
+test("a cleanup notice carries the ID that lets a session request setup", () => {
+  const notice = {
+    ...envelope,
+    kind: "notice",
+    text: "Cleaned packages",
+    cacheCleanup: "cleanup-1",
+  };
+  expect(read(notice)).toEqual(notice);
+  expect(itemContentSchema.safeParse({ ...notice, cacheCleanup: "" }).success).toBe(false);
+});
+
 test("a browser notice carries only a bounded tab identifier alongside its words", () => {
   const notice = {
     ...envelope,
@@ -352,6 +363,23 @@ describe("the request item", () => {
     const secret = { kind: "secret", label: "Package registry token", reason: null };
     const item = (fields: Record<string, unknown>) => requestItem({ details: secret, ...fields });
 
+    test("an MCP destination can accompany the legacy explanation but never the key", () => {
+      const mcp = { name: "notes", scope: "project", variable: "NOTES_KEY" };
+      const details = { ...secret, mcp };
+      expect(requestItemSchema.parse(item({ outcome: "open", details })).details).toEqual(details);
+      expect(accepts(requestItemSchema, item({ outcome: "open" }))).toBe(true);
+      for (const extra of [{ scope: "other" }, { variable: "123" }, { value: "private" }])
+        expect(
+          accepts(
+            requestItemSchema,
+            item({ outcome: "open", details: { ...details, mcp: { ...mcp, ...extra } } }),
+          ),
+        ).toBe(false);
+      expect(
+        accepts(requestItemSchema, item({ outcome: "answered", details, value: "private" })),
+      ).toBe(false);
+    });
+
     test("an answered one carries no other field, as an item or in a timeline", () => {
       for (const extra of [
         { value: "not-a-real-token-0000" },
@@ -459,6 +487,34 @@ describe("approval limits", () => {
   const valid = (fields: Record<string, unknown>) =>
     accepts(requestDetailsSchema, approval(fields));
 
+  test("the separate folder choice carries the complete bounded rule and cannot shadow another choice", () => {
+    const folderChoice = {
+      id: "allow-folder",
+      reach: "always",
+      allows: true,
+      label: "Allow in this folder",
+      words: "ls * (one ls command with ordinary arguments)",
+      project: id,
+      path: "/work/site",
+    };
+    expect(requestDetailsSchema.parse(approval({ folderChoice }))).toEqual(
+      approval({ folderChoice }),
+    );
+    for (const fields of [
+      { id: "other" },
+      { reach: "once" },
+      { allows: false },
+      { project: "" },
+      { path: "x".repeat(4097) },
+      { label: "x".repeat(101) },
+      { words: "x".repeat(101) },
+    ])
+      expect(valid({ folderChoice: { ...folderChoice, ...fields } })).toBe(false);
+    expect(
+      valid({ folderChoice, choices: [choice("allow-folder", true), choice("no", false)] }),
+    ).toBe(false);
+  });
+
   test("at least one choice allows and one denies", () => {
     expect(valid({ choices: [choice("a", true), choice("b", true)] })).toBe(false);
     expect(valid({ choices: [choice("a", false), choice("b", false)] })).toBe(false);
@@ -512,6 +568,17 @@ describe("question limits", () => {
     ];
     expect(valid({ options: same })).toBe(false);
     expect(accepts(requestDetailsSchema, questions(question(), question()))).toBe(true);
+  });
+
+  test("a Pi title ends at the UTF-16 boundary before the message or at the end", () => {
+    const text = "🐋\nColour";
+    const accepted = (titleLength: number) =>
+      valid({ text, piDialog: { method: "confirm", titleLength } });
+    expect(accepted(2)).toBe(true);
+    expect(accepted(1)).toBe(false);
+    expect(accepted(3)).toBe(false);
+    expect(accepted(text.length)).toBe(true);
+    expect(accepted(text.length + 1)).toBe(false);
   });
 
   test("a form field starts after a newline within the question", () => {

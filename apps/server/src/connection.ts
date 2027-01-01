@@ -12,8 +12,10 @@ import {
   errorCode,
   featuresInUse,
   folderCommandsFeature,
+  worktreePreparationFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
+  worktreeArchiveCommandFeature,
   ForwardStreams,
   isMethodName,
   maxFrameLength,
@@ -23,12 +25,15 @@ import {
   protocolMajor,
   readTrace,
   serverFeatures,
+  windowsShellFeature,
   desktopControlFeature,
   desktopPasteFeature,
   desktopVideoFeature,
   agentDesktopsFeature,
+  copilotOptionsFeature,
   sessionMoveFeature,
   moveHistoryFeature,
+  moveProposalsFeature,
   moveSettingsFeature,
   sessionMoveMethods,
   type EventData,
@@ -120,6 +125,7 @@ export const systemClock: Clock = {
 };
 
 export interface ConnectionOptions {
+  canReadFiles?: Call["canReadFiles"];
   io: ConnectionIo;
   /** The program and its version, for the hello. */
   app: { name: string; version: string };
@@ -153,6 +159,7 @@ export class ServerConnection {
   #app = "";
   #helloTimer: unknown;
   #failed = false;
+  #canReadFiles: Call["canReadFiles"];
   #handlers: Handlers;
   #disconnect?: () => void;
   #escalate: (error: unknown) => void;
@@ -182,6 +189,7 @@ export class ServerConnection {
     this.#io = options.io;
     this.#log = options.log;
     this.#clock = options.clock ?? systemClock;
+    this.#canReadFiles = options.canReadFiles;
     this.#handlers = options.handlers;
     this.#escalate = options.escalate ?? (() => {});
     this.#maxHeldOutputBytes = options.maxHeldOutputBytes ?? maxHeldOutputBytes;
@@ -190,14 +198,17 @@ export class ServerConnection {
       protocol: protocolMajor,
       features: serverFeatures.filter(
         (feature) =>
+          (feature !== windowsShellFeature || !!options.handlers.offersWindowsShell?.()) &&
           (!desktopFeatures.includes(feature) || process.platform === "linux") &&
           ((feature !== sessionMoveFeature &&
             feature !== moveHistoryFeature &&
+            feature !== moveProposalsFeature &&
             feature !== moveSettingsFeature) ||
             !!options.handlers.offersSessionMoves?.()) &&
           ((feature !== folderCommandsFeature &&
             feature !== worktreeSetupFeature &&
-            feature !== worktreeSetupWaitFeature) ||
+            feature !== worktreeSetupWaitFeature &&
+            feature !== worktreeArchiveCommandFeature) ||
             options.handlers.offersFolderCommands?.() !== false),
       ),
       app: { name: options.app.name, version: options.app.version },
@@ -392,6 +403,15 @@ export class ServerConnection {
     const { id, method } = request;
     if (
       !isMethodName(method) ||
+      (method === "copilot.agents" && !this.#features.includes(copilotOptionsFeature)) ||
+      (!this.#features.includes(moveProposalsFeature) &&
+        (method === "sessions.decideMove" ||
+          (request.params &&
+            typeof request.params === "object" &&
+            ((method === "sessions.startMove" && "proposal" in request.params) ||
+              (method === "sessions.expectMove" && "resume" in request.params))))) ||
+      ((method === "worktrees.prepare" || method === "worktrees.release") &&
+        !this.#features.includes(worktreePreparationFeature)) ||
       (Object.hasOwn(sessionMoveMethods, method) && !this.#features.includes(sessionMoveFeature))
     ) {
       return this.#replyError(id, {
@@ -425,6 +445,7 @@ export class ServerConnection {
       for (const { stream, entry } of started) this.#unsubscribe(stream, entry);
     };
     const call: Call = {
+      canReadFiles: (session) => this.#state === "open" && !!this.#canReadFiles?.(session),
       requester: this.#requester,
       features: this.#features,
       app: this.#app,

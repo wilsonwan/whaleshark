@@ -51,6 +51,7 @@ test("adopting an older host keeps its terminals but hides folder commands", asy
   ]);
   expect((await client.ready).features).not.toContain("folder-commands");
   expect((await client.ready).features).not.toContain("worktree-setup");
+  expect((await client.ready).features).not.toContain("worktree-archive-command");
 }, 60000);
 
 test("an archived session cannot start a saved command", async () => {
@@ -310,4 +311,97 @@ test("setup follows explicit approval and survives only unchanged commands on ol
   await stop(server);
   await startTerminalServer();
   expect(await saved()).toEqual([switched, { ...renamed, page }]);
+}, 60000);
+
+test("a stale terminal request cannot use a pending, changed or revoked repository command", async () => {
+  await startTerminalServer();
+  const owner = await terminalClient();
+  const { client } = owner;
+  const file = join(folder, "whaleshark.json");
+  const command = { name: "Where", line: "pwd" };
+  const save = (page: string) =>
+    writeFileSync(file, JSON.stringify({ commands: [{ ...command, page }] }));
+  const page = "http://localhost:3000/";
+  save(page);
+  const project = await addProject(owner, folder);
+  const { session } = await client.call("sessions.start", { project, agent: "fake" });
+  const target = { session: session.id };
+  const run = () => client.call("terminals.create", { target, command, cols: 80, rows: 24 });
+  const review = (allow: boolean) =>
+    client.call("projects.reviewRepositoryCommand", {
+      project,
+      command: { ...command, page },
+      allow,
+    });
+  expect(await refusal(run())).toMatchObject({ code: "not_found" });
+  await review(true);
+  save("http://localhost:3001/");
+  expect(await refusal(run())).toMatchObject({ code: "not_found" });
+  expect(await refusal(review(true))).toMatchObject({ code: "conflict" });
+  expect((await client.call("terminals.list", { target })).terminals).toEqual([]);
+  save(page);
+  const { terminal } = await run();
+  expect(terminal).toMatchObject({ folder, command });
+  await review(false);
+  expect(await refusal(run())).toMatchObject({ code: "not_found" });
+  expect((await client.call("terminals.list", { target })).terminals.map((t) => t.id)).toEqual([
+    terminal.id,
+  ]);
+}, 60000);
+
+test("cleanup transfers without losing setup, rejects stale approval and survives a restart and unchanged old edits", async () => {
+  const server = await startTerminalServer();
+  const owner = await terminalClient();
+  expect((await owner.client.ready).features).toContain("worktree-archive-command");
+  const project = await addProject(owner, folder);
+  const first = {
+    name: "Dev",
+    line: "make dev",
+    setup: true,
+    waitForSetup: true,
+    page: "http://localhost:3000/",
+  };
+  const both = { ...first, cleanup: true };
+  const other = { name: "Stop", line: "make stop" };
+  const cleanup = { ...other, cleanup: true };
+  const save = (
+    commands: Params<"projects.setChoices">["commands"],
+    expectedCommands?: Params<"projects.setChoices">["expectedCommands"],
+  ) => owner.client.call("projects.setChoices", { project, commands, expectedCommands });
+  const saved = async () => (await entityData(await connect(), "project", project)).commands;
+  await save([both, other]);
+  expect(await saved()).toEqual([both, other]);
+  await save([first, cleanup], [both, { ...other, cleanup: false }]);
+  expect(await saved()).toEqual([first, cleanup]);
+  expect(await refusal(save([both, other], [both, other]))).toMatchObject({ code: "conflict" });
+  expect(await refusal(save([both, other], [first, { ...other, cleanup: false }]))).toMatchObject({
+    code: "conflict",
+  });
+  await save([first, { ...other, cleanup: false }], [first, cleanup]);
+  expect(await saved()).toEqual([first, other]);
+  await save([first, cleanup]);
+  await stop(server);
+  await startTerminalServer();
+  expect(await saved()).toEqual([first, cleanup]);
+  const old = await connect(undefined, "worktree-archive-command");
+  await old.client.call("projects.setChoices", {
+    project,
+    commands: [other, first],
+    expectedCommands: [first, other],
+  });
+  expect(await saved()).toEqual([cleanup, first]);
+  for (const edit of [
+    { ...other, line: "make down" },
+    { ...other, name: "Down" },
+  ]) {
+    await (
+      await connect()
+    ).client.call("projects.setChoices", { project, commands: [cleanup, first] });
+    await old.client.call("projects.setChoices", {
+      project,
+      commands: [edit, first],
+      expectedCommands: [other, first],
+    });
+    expect(await saved()).toEqual([edit, first]);
+  }
 }, 60000);

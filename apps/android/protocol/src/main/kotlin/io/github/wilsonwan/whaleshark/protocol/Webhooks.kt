@@ -26,6 +26,8 @@ data class WebhookCondition(val path: String, val op: WebhookOp, val text: Strin
 
 data class WebhookFilter(val events: List<String>, val conditions: List<WebhookCondition>)
 
+data class WebhookGroup(val path: String, val seconds: Int = 120)
+
 data class WebhookPlan(
     val name: String,
     val project: String,
@@ -38,6 +40,7 @@ data class WebhookPlan(
     val thinkingLevel: String? = null,
     val filter: WebhookFilter? = null,
     val perHour: Int = Webhooks.DEFAULT_RUNS,
+    val coalesce: WebhookGroup? = null,
 )
 
 data class Webhook(
@@ -62,6 +65,8 @@ enum class DeliveryOutcome(val wire: String) {
     OVER_LIMIT("over-limit"),
     TOO_LARGE("too-large"),
     OFF("off"),
+    WAITING("waiting"),
+    SUPERSEDED("superseded"),
 }
 
 data class WebhookDelivery(
@@ -74,10 +79,36 @@ data class WebhookDelivery(
     val outcome: DeliveryOutcome,
     val session: String?,
     val reason: String?,
+    val dueAt: Long? = null,
+    val replacedBy: String? = null,
+)
+
+data class WebhookDetail(
+    val delivery: WebhookDelivery,
+    val headers: Map<String, String>?,
+    val body: String?,
+    val prompt: String?,
+)
+
+data class WebhookPreview(
+    val matches: Boolean,
+    val reason: String?,
+    val group: String?,
+    val prompt: String?,
 )
 
 object Webhooks {
     const val FEATURE = "webhooks"
+    const val DELIVERIES = "webhook-deliveries"
+    const val MAX_BODY_BYTES = 256 * 1024
+    private val headers =
+        setOf(
+            "x-github-event",
+            "x-github-delivery",
+            "x-webhook-event",
+            "x-webhook-id",
+            "x-webhook-timestamp",
+        )
     const val MAX_WEBHOOKS = 20
     const val MAX_NAME = 60
     const val MAX_PROMPT = 8000
@@ -148,6 +179,14 @@ object Webhooks {
             level,
             f.orNull("filter") { _, _ -> readFilter(f.fields("filter")) },
             runs.toInt(),
+            f.nullable("coalesce") { _, _ ->
+                val group = f.fields("coalesce")
+                val path = group.string("path")
+                val seconds = group.count("seconds")
+                if (!validPath(path)) invalid(group.at("path"), "invalid path")
+                if (seconds !in 10..3600) invalid(group.at("seconds"), "invalid wait")
+                WebhookGroup(path, seconds.toInt())
+            },
         )
     }
 
@@ -170,7 +209,10 @@ object Webhooks {
             DeliveryOutcome.entries.find { it.wire == word }
                 ?: invalid(f.at("outcome"), "unknown outcome")
         f.presentIf("session", outcome == DeliveryOutcome.STARTED)
-        f.presentIf("reason", outcome == DeliveryOutcome.FAILED)
+        if (outcome != DeliveryOutcome.FILTERED)
+            f.presentIf("reason", outcome == DeliveryOutcome.FAILED)
+        f.presentIf("dueAt", outcome == DeliveryOutcome.WAITING)
+        f.presentIf("replacedBy", outcome == DeliveryOutcome.SUPERSEDED)
         val bytes = f.count("bytes")
         val kept = f.boolean("kept")
         if (kept && (bytes > MAX_KEPT_BYTES || outcome == DeliveryOutcome.TOO_LARGE))
@@ -184,7 +226,11 @@ object Webhooks {
             kept,
             outcome,
             f.optional("session") { v, p -> readText(v, p, Limits.MAX_ENTITY_ID_LENGTH) },
-            f.optional("reason") { v, p -> readText(v, p, 500) },
+            f.optional("reason") { v, p ->
+                readText(v, p, if (outcome == DeliveryOutcome.FILTERED) 3000 else 500)
+            },
+            f.optional("dueAt") { _, _ -> f.count("dueAt") },
+            f.optional("replacedBy") { _, _ -> f.matching("replacedBy", randomId) },
         )
     }
 
@@ -199,6 +245,12 @@ object Webhooks {
         put("model", plan.model)
         put("thinkingLevel", plan.thinkingLevel)
         put("perHour", plan.perHour)
+        plan.coalesce?.let {
+            putJsonObject("coalesce") {
+                put("path", it.path)
+                put("seconds", it.seconds)
+            }
+        }
         val filter = plan.filter
         if (filter == null) put("filter", JsonNull)
         else
@@ -262,6 +314,7 @@ object Webhooks {
             put("ifUpdatedAt", hook.updatedAt)
             val old = planJson(hook.plan)
             require(plan != hook.plan)
+            if (hook.plan.coalesce != null && plan.coalesce == null) put("coalesce", JsonNull)
             for ((key, value) in planJson(plan)) {
                 if (
                     old[key] != value ||
@@ -278,6 +331,57 @@ object Webhooks {
     fun deliveries(id: String) =
         call("deliveries", { it.list("deliveries", max = MAX_DELIVERIES, read = ::readDelivery) }) {
             key(id)
+        }
+
+    private fun Fields.message() =
+        orNull("prompt") { v, p -> readText(v, p, MAX_PROMPT + 32768 + 256) }
+
+    fun delivery(id: String, delivery: String) =
+        call(
+            "delivery",
+            { f ->
+                WebhookDetail(
+                    readDelivery(f.fields("delivery")),
+                    f.orNull("headers") { _, path ->
+                        f.obj("headers").mapValues { (name, value) ->
+                            if (name !in headers) invalid(path, "unknown header")
+                            readString(value, path).also {
+                                if (it.length > 16384) invalid(path, "header too long")
+                            }
+                        }
+                    },
+                    f.orNull("body") { v, p ->
+                        readString(v, p).also {
+                            if (it.encodeToByteArray().size > MAX_KEPT_BYTES)
+                                invalid(p, "body too large")
+                        }
+                    },
+                    f.message(),
+                )
+            },
+        ) {
+            key(id)
+            require(randomId.matches(delivery))
+            put("delivery", delivery)
+        }
+
+    fun preview(id: String, event: String?, body: String) =
+        call(
+            "preview",
+            { f ->
+                WebhookPreview(
+                    f.boolean("matches"),
+                    f.orNull("reason") { v, p -> readText(v, p, 3000) },
+                    f.orNull("group") { v, p -> readText(v, p, MAX_BODY_BYTES) },
+                    f.message(),
+                )
+            },
+        ) {
+            key(id)
+            require(event == null || event.codePointCount(0, event.length) in 1..256)
+            require(body.encodeToByteArray().size <= MAX_BODY_BYTES)
+            put("event", event)
+            put("body", body)
         }
 
     fun again(id: String, delivery: String) =

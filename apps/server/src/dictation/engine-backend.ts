@@ -1,5 +1,7 @@
 import type {
   EngineDevice,
+  SpeechTask,
+  Transcript,
   EngineSystem,
   LoadedModel,
   ModelPaths,
@@ -13,8 +15,12 @@ export interface EngineBackend {
   loadVoiceDetection(path: string): Promise<void>;
   detectVoice(pcm: Int16Array): Promise<Float32Array>;
   resetVoice(): Promise<void>;
-  transcribe(pcm: Int16Array, wordList: readonly string[]): Promise<string>;
-  startPreview(): Promise<void>;
+  transcribe(
+    pcm: Int16Array,
+    wordList: readonly string[],
+    options: SpeechTask,
+  ): Promise<Transcript>;
+  startPreview(options?: SpeechTask): Promise<void>;
   feedPreview(pcm: Int16Array): Promise<PreviewText>;
   endPreview(): Promise<void>;
   /** Frees what the backend holds. The program exits once it resolves. */

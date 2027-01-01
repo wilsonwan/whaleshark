@@ -7,6 +7,7 @@ import {
 } from "../saved-settings";
 import {
   archiveAfterMergeFeature,
+  gitAutoPullFeature,
   savedSettingsFeature,
   sessionTitleInstructionsFeature,
   settingsEntityId,
@@ -19,11 +20,11 @@ import { currentView, getHistory } from "../history/history";
 import { createWorkspace } from "../machines/workspace";
 import { createMockSource, sampleSettings } from "../sessions/mock";
 import { openSettings, type SettingsPage } from "../shell/overlays";
-import { renderApp } from "../test/app";
+import { createMockGitSource, renderApp } from "../test/app";
 import { setup as withFiles } from "../test/files";
-import { openSession } from "../test/git";
+import { openSession, repositoryOf } from "../test/git";
 import { agentItem } from "../test/timeline";
-import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
+import { anvilId, fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, onLocal, result } from "../test/server";
 import { asksFirst } from "./confirmations";
 import { findSettings, findShortcuts, settingsItems } from "./search";
@@ -45,6 +46,48 @@ const found = (page: HTMLElement, name: string) =>
   page.querySelector(`[data-setting-name="${name}"]`)?.hasAttribute("data-found");
 
 describe("settings window", () => {
+  test("the Git link preference changes existing answers and respects modifier clicks", async () => {
+    const git = createMockGitSource({ repositories: { s1: repositoryOf() } });
+    const { source, user, unmount } = withFiles({}, {}, git);
+    await openSession("s1");
+    await act(async () =>
+      source.write(
+        "s1",
+        agentItem(1, "[View commit](https://github.com/sample/whaleshark/commit/aaaaaaa)"),
+      ),
+    );
+    const title = "Open commit and pull request links in";
+    expect(findSettings("commit", undefined)).toContainEqual(
+      expect.objectContaining({ name: title }),
+    );
+    const link = () => screen.findByRole("link", { name: "View commit" });
+    const group = async () => {
+      act(() => openSettings("general"));
+      return within(await screen.findByRole("group", { name: title }));
+    };
+    const read = vi.spyOn(git, "commits");
+    for (const options of [{ ctrlKey: true }, { metaKey: true }, { button: 1 }])
+      expect(fireEvent.click(await link(), options)).toBe(true);
+    expect(read).not.toHaveBeenCalled();
+    await user.click(await link());
+    await waitFor(() => expect(read).toHaveBeenCalledWith("s1", 0, undefined, "aaaaaaa"));
+    const setting = await group();
+    expect(setting.getByRole("button", { name: "Whaleshark" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    await user.click(setting.getByRole("button", { name: "Browser" }));
+    await user.keyboard("{Escape}");
+    read.mockClear();
+    expect(fireEvent.click(await link())).toBe(true);
+    expect(read).not.toHaveBeenCalled();
+    expect(storedSetting("reader.gitLinks")).toBe("browser");
+    unmount();
+    resetSavedSettings();
+    renderApp();
+    expect(
+      (await group()).getByRole("button", { name: "Browser" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
   test("the header containing Close is capped at the page width plus its padding on large screens", async () => {
     renderApp({ width: 3840 });
     act(() => openSettings("general"));
@@ -513,6 +556,20 @@ describe("General page", () => {
     }
   });
 
+  test("folding reports starts off and is remembered when settings reopen", async () => {
+    const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
+    const open = async () => {
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      return screen.findByRole("switch", { name: "Fold earlier reports" });
+    };
+    const reports = await open();
+    expect(reports.getAttribute("aria-checked")).toBe("false");
+    await user.click(reports);
+    expect(readSavedSetting("reader.foldReports")).toBe(true);
+    await user.keyboard("{Escape}");
+    expect((await open()).getAttribute("aria-checked")).toBe("true");
+  });
+
   test("Minimal disables reasoning without losing the saved choice", async () => {
     const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
     await user.click(screen.getByRole("button", { name: "Settings" }));
@@ -885,6 +942,22 @@ describe("Notifications page", () => {
   });
 });
 
+test("Agent browser access saves locally and keeps its confirmed value on refusal", async () => {
+  const source = createMockSource({ projects: [], sessions: [] });
+  const save = vi.spyOn(source, "updateSettings");
+  const { user } = renderApp({ source });
+  act(() => openSettings("sessions"));
+  const toggle = await screen.findByRole("switch", { name: "Agent browser access" });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  await user.click(toggle);
+  expect(save).toHaveBeenCalledExactlyOnceWith({ agentBrowserAccess: false });
+  await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
+  save.mockResolvedValueOnce(failed("Could not save access."));
+  await user.click(toggle);
+  await screen.findByText(/Could not save access/);
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+});
+
 describe("session title instructions", () => {
   async function open() {
     const source = createMockSource({ projects: [], sessions: [] });
@@ -1039,6 +1112,7 @@ describe("Applies to, with two connections", () => {
   ];
 
   async function start({
+    third = false,
     desk = {} as Settings,
     harbor = {} as Settings | null,
     features = [] as string[],
@@ -1048,10 +1122,16 @@ describe("Applies to, with two connections", () => {
     const local = localSummary(connectedState(1, undefined, deskFeatures), { name });
     const state = connectedState(1, "1", features, forgeId);
     const remote = sshSummary(forgeId, "harbor", undefined, { state });
-    const machines = fakeMachines(harbor ? [local, remote] : [local]);
+    const away = { state: "connecting", ...onLocal, machine: anvilId } as const;
+    const anvil = sshSummary(anvilId, "anvil", undefined, { state: away });
+    const machines = fakeMachines(
+      third ? [local, remote, anvil] : harbor ? [local, remote] : [local],
+    );
     const a = fakeServer(local.state, true);
     const b = fakeServer(state, true);
-    machines.part.server = (id) => (id === "local" ? a.server : b.server);
+    const c = fakeServer(away, true);
+    machines.part.server = (id) =>
+      id === anvilId ? c.server : id === "local" ? a.server : b.server;
     const desktop = { machines: machines.part, server: a.server };
     const workspace = createWorkspace(desktop);
     const { user } = renderApp({ workspace, desktop });
@@ -1072,7 +1152,7 @@ describe("Applies to, with two connections", () => {
     );
     const lose = () =>
       act(async () => b.setState({ state: "connecting", ...onLocal, machine: forgeId }));
-    return { user, a, b, lose, source: workspace.source };
+    return { user, a, b, c, lose, source: workspace.source };
   }
 
   type User = Awaited<ReturnType<typeof start>>["user"];
@@ -1114,6 +1194,88 @@ describe("Applies to, with two connections", () => {
     await page("sessions", "Sessions");
     await choose(user, "harbor");
     expect(screen.getByText("Applies to all computers")).toBeTruthy();
+  });
+
+  const power = "Keep awake while an agent works";
+  const copy = (value: string) =>
+    screen.getByRole("button", { name: `Use this on all connected computers · ${value}` });
+
+  test.each([true, false])(
+    "compare Power without a hub, copy %s once and change one computer afterwards",
+    async (value) => {
+      const { user, a, b, c } = await start({
+        desk: { keepAwake: true },
+        harbor: { keepAwake: false },
+        third: true,
+      });
+      await page("sessions", "Sessions");
+      const row = screen.getByRole("button", { name: `${power} · Values differ` });
+      row.focus();
+      await user.keyboard("{Enter}");
+      const panel = within(screen.getByRole("dialog", { name: power }));
+      expect(panel.getByText("desk")).toBeTruthy();
+      expect(panel.getByText("harbor")).toBeTruthy();
+      expect(panel.getByText(/anvil · Not connected/)).toBeTruthy();
+      expect([updates(a), updates(b), updates(c)]).toEqual([[], [], []]);
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(document.activeElement).toBe(row));
+      await user.keyboard(" ");
+      const label = value ? "On" : "Off";
+      copy(label).focus();
+      await user.keyboard("{Enter}");
+      const target = value ? b : a;
+      expect(updates(target)).toEqual([{ keepAwake: value }]);
+      expect([updates(value ? a : b), updates(c)]).toEqual([[], []]);
+      expect(copy(label).hasAttribute("disabled")).toBe(true);
+      await act(async () => {
+        target.changed(
+          1,
+          "e",
+          1,
+          2,
+          entities(2, value ? "harbor" : "desk", { ...base, keepAwake: value }),
+        );
+        target.replyTo("settings.update", result({}));
+      });
+      await waitFor(() => expect(row.textContent).toBe(label));
+      expect(screen.queryByRole("button", { name: /Use this on all/ })).toBeNull();
+      await act(async () => c.setState(connectedState(2, "1", [], anvilId)));
+      await waitFor(() => expect(c.waiting()).toContain("directory.subscribe"));
+      await act(async () =>
+        c.subscribed(2, {
+          epoch: "e",
+          seq: 1,
+          reset: true,
+          entities: entities(1, "anvil", { ...base, keepAwake: !value }),
+        }),
+      );
+      await waitFor(() => expect(row.textContent).toBe("Values differ"));
+      await user.keyboard("{Escape}");
+      await choose(user, "harbor");
+      await user.click(screen.getByRole("switch", { name: power }));
+      expect([updates(a), updates(b), updates(c)]).toEqual([[], [{ keepAwake: !value }], []]);
+    },
+  );
+
+  test("Power distinguishes a refusal from a missing reply and shows older servers", async () => {
+    const { user, a, b } = await start({ desk: { keepAwake: true }, harbor: { keepAwake: false } });
+    await page("sessions", "Sessions");
+    await user.click(screen.getByRole("button", { name: `${power} · Values differ` }));
+    await user.click(copy("On"));
+    await act(async () =>
+      b.replyTo("settings.update", { outcome: "error", code: "failed", message: "Busy." }),
+    );
+    expect(await screen.findByText(/harbor · Refused · Busy/)).toBeTruthy();
+    await user.click(copy("On"));
+    await act(async () =>
+      b.replyTo("settings.update", { outcome: "failure", reason: "connection_lost" }),
+    );
+    expect(await screen.findByText(/harbor · Save unconfirmed/)).toBeTruthy();
+    await act(async () =>
+      a.changed(1, "e", 1, 2, entities(2, "desk", { ...base, keepAwake: undefined })),
+    );
+    expect(await screen.findByText(/desk · Server too old/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Use this on all/ })).toBeNull();
   });
 
   test("a change for all goes once to each server, the row saves until all answered, and a server that drops is named", async () => {
@@ -1347,6 +1509,23 @@ describe("Applies to, with two connections", () => {
     expect([updates(a), updates(b)]).toEqual([[], [{ archiveAfterMerge: "day" }]]);
   });
 
+  test("automatic updates are off initially and each switch changes just its computer", async () => {
+    const { user, a, b } = await start({
+      features: [gitAutoPullFeature],
+      deskFeatures: [gitAutoPullFeature],
+      harbor: { gitAutoPull: true },
+    });
+    const commits = await page("commits", "Commits and PRs");
+    const keep = "Keep the default branch up to date on ";
+    const desk = commits.getByRole("switch", { name: keep + "desk" });
+    expect(desk.getAttribute("aria-checked")).toBe("false");
+    expect(
+      commits.getByRole("switch", { name: keep + "harbor" }).getAttribute("aria-checked"),
+    ).toBe("true");
+    await user.click(desk);
+    expect([updates(a), updates(b)]).toEqual([[{ gitAutoPull: true }], []]);
+  });
+
   test("a computer without the choices for commits and pull requests gets none, and one that is alone says so", async () => {
     const old = {
       gitTextStyle: undefined,
@@ -1356,6 +1535,7 @@ describe("Applies to, with two connections", () => {
     };
     const { user, a, b } = await start({ harbor: old });
     const commits = await page("commits", "Commits and PRs");
+    expect(commits.queryByText(/Keep the default branch/)).toBeNull();
     expect(commits.getAllByText(/The server on harbor is too old for this setting/)).toHaveLength(
       3,
     );

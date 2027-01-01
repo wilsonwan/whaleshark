@@ -11,6 +11,7 @@ export type ToolsTab =
   | "device"
   | "subagents"
   | "side-chat"
+  | `side-chat:${string}`
   | `page:${string}`;
 
 let current: ToolsTab = "git";

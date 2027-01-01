@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import android.text.format.DateFormat
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
@@ -84,6 +85,156 @@ class SessionChangesTest : ShellFixture() {
         repeat(3) { settle() }
         fake.change(FakeMachine.session("s1"))
         repeat(3) { settle() }
+    }
+
+    @Test
+    fun anAutomaticAdvanceRefreshesTheOpenChanges() = runTest {
+        val fake = oneFile()
+        openFiles()
+        val before = fake.params("git.status").size
+        fake.change(
+            FakeMachine.project().sessionData {
+                putJsonObject("gitAutoPullStatus") {
+                    put("state", "updated")
+                    put("branch", "trunk")
+                }
+            }
+        )
+        repeat(4) { settle() }
+        assertEquals(before + 1, fake.params("git.status").size)
+    }
+
+    @Test
+    fun anUnchangedFileAndADiffReopenAndSendTogether() = runTest {
+        val fake = oneFile()
+        fake.features += MESSAGE_KEYS
+        fake.restart()
+        repeat(3) { settle() }
+        val files = fake.files
+        files.list = { files.listing("", listOf("fee.ts")) }
+        files.read = { files.page("1\n2\n3\n4\nfee\nrate", size = 16) }
+        files.diffs["unstaged:src/cart.ts"] =
+            files.diff("src/cart.ts", listOf("1", "2", "3", "4", "subtotal", "  **tax**", "total"))
+        openFiles("session-files")
+        tap("entry-0")
+        repeat(3) { settle() }
+        tag("file-lines").performScrollToIndex(4)
+        tag("line-number-5").performSemanticsAction(SemanticsActions.OnLongClick)
+        tap("line-number-6")
+        tap("range-comment")
+        settle()
+        tag("comment-field").performTextInput("Check rates")
+        tap("comment-add")
+        settle()
+        tap("back")
+        tap("back")
+        settle()
+        tap("menu-New session")
+        tap("session-changes")
+        val list = awaitNode(hasTestTag("changes"))
+        val last = line("Line 7, added: total")
+        awaitFile(0, "cart.ts, Changed, in src, 7 added")
+        tap("comments-list")
+        tap("waiting-1")
+        awaitNode(hasTestTag("comment-field")).assert(hasText("Check rates"))
+        compose.onNodeWithText("Original lines unavailable", substring = true).assertDoesNotExist()
+        tap("comment-cancel")
+        settle()
+        list.performScrollToNode(last)
+        compose.onNode(last).performSemanticsAction(SemanticsActions.OnLongClick)
+        val first = line("Line 5, added: subtotal")
+        list.performScrollToNode(first)
+        compose.onNode(first).performClick()
+        compose.onNodeWithText("Lines 5–7 · 3 lines").assertExists()
+        tap("range-comment")
+        settle()
+        tag("comment-field").performTextInput("Round")
+        tap("comment-add")
+        settle()
+        list.performScrollToNode(hasTestTag("comment-2"))
+        tag("comment-2").assertTextContains("lines 5–7")
+        assertTrue(
+            tag("comment-2").fetchSemanticsNode().boundsInRoot.top >=
+                compose.onNode(last).fetchSemanticsNode().boundsInRoot.bottom
+        )
+        tap("comment-fold-2")
+        tag("comment-2").assert(!hasText("Round"))
+        tap("comment-fold-2")
+        tap("comment-2")
+        settle()
+        tag("comment-field").performTextInput(" tax")
+        tap("comment-add")
+        settle()
+        tap("back")
+        settle()
+        tap("back")
+        settle()
+        openFiles()
+        awaitTag("comments-send")
+        fake.failNext("sessions.send", "failed", "Try later.")
+        tap("comments-send")
+        repeat(3) { settle() }
+        tag("comments-send").assertTextEquals("Send 2 comments").performClick()
+        repeat(3) { settle() }
+        val expected =
+            "fee.ts, lines 5–6\n> fee\n> rate\n\nCheck rates\n\n" +
+                "src/cart.ts, lines 5–7\n> subtotal\n>   **tax**\n> total\n\nRound tax"
+        val sends = fake.params("sessions.send")
+        assertEquals(
+            listOf(expected, expected),
+            sends.map { it.getValue("text").jsonPrimitive.content },
+        )
+        assertNotNull(sends.first()["key"])
+        assertEquals(sends.first()["key"], sends.last()["key"])
+        awaitNode(hasText(expected)).assertExists()
+        tap("back")
+        settle()
+        tap("session-s1")
+        awaitNode(hasText(expected)).assertExists()
+    }
+
+    @Test
+    fun openingADiffCommentFromFilesDoesNotReportChangedLines() = runTest {
+        oneFile()
+        openFiles()
+        write("Line 1, added: const a = 1;", "Check this")
+        tap("back")
+        settle()
+        tap("menu-New session")
+        tap("session-files")
+        awaitNode(hasTestTag("comments-list")).performClick()
+        tap("waiting-1")
+        awaitNode(hasTestTag("comment-field")).assert(hasText("Check this"))
+        compose.onNodeWithText("1  const a = 1;").assertExists()
+        compose.onNodeWithText("Original lines unavailable", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun losingTheFirstLineKeepsTheRangeForEditingAndUndo() = runTest {
+        val files = oneFile().files
+        openFiles()
+        awaitNode(line("Line 1, added: const a = 1;"))
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNode(line("Line 1, removed: return 0;")).performClick()
+        compose.onNodeWithText("Choose lines on one side", substring = true).assertExists()
+        compose.onNode(line("Line 2, added: return a;")).performClick()
+        tap("range-comment")
+        settle()
+        tag("comment-field").performTextInput("Why?")
+        tap("comment-add")
+        settle()
+        files.diffs["unstaged:src/cart.ts"] =
+            files.diff("src/cart.ts", listOf("let a = 2;", "return a;"))
+        menu("git-refresh")
+        awaitNode(hasText("Original lines unavailable", substring = true))
+        tap("comment-1")
+        settle()
+        compose.onNodeWithText("1  const a = 1;\n2  return a;").assertExists()
+        tap("comment-remove")
+        settle()
+        tap("comment-undo")
+        settle()
+        tag("comment-1").assertTextContains("Why?")
     }
 
     @Test fun refreshingDropsCommitsThatReachedTheBase() = runTest { refreshCommits(false) }
@@ -248,6 +399,34 @@ class SessionChangesTest : ShellFixture() {
     }
 
     @Test
+    fun aWorkingTreeCommentStaysAvailableInACommitAndWhileRereading() = runTest {
+        val fake = withCommits()
+        write("Line 1, added: working", "Check this")
+        fun checkComment() {
+            awaitNode(hasTestTag("comments-list")).performClick()
+            tap("waiting-1")
+            awaitNode(hasTestTag("comment-field")).assert(hasText("Check this"))
+            compose.onNodeWithText("1  working").assertExists()
+            compose
+                .onNodeWithText("Original lines unavailable", substring = true)
+                .assertDoesNotExist()
+            tap("comment-cancel")
+            settle()
+        }
+        menu("changes-commits")
+        awaitNode(hasText("Latest")).performClick()
+        awaitNode(line("Line 1, added: saved"))
+        compose.onNodeWithText("Original lines unavailable", substring = true).assertDoesNotExist()
+        checkComment()
+        val reply = fake.hold("git.diff")
+        menu("changes-working")
+        compose.onNode(line("Line 1, added: working")).assertDoesNotExist()
+        checkComment()
+        reply.complete(Unit)
+        awaitNode(hasTestTag("comment-1")).assertTextContains("Check this")
+    }
+
+    @Test
     fun leavingACommitSavesTheOpenComment() = runTest {
         withCommits()
         menu("changes-commits")
@@ -259,6 +438,132 @@ class SessionChangesTest : ShellFixture() {
         awaitNode(line("Line 1, added: working"))
         tag("comments-send").assertTextEquals("Send 1 comment")
         tag("comment-1").assertTextContains("Check this.")
+    }
+
+    @Test
+    fun aFinishedTurnKeepsTheBaseFileFoldedWhileRefreshingItsLines() = runTest {
+        val fake = machineWithCommits()
+        fake.features += "git-branch-review"
+        fake.files.diffs["base:docs/note"] = fake.files.diff("docs/note", listOf("before"))
+        openList(fake)
+        openFiles()
+        menu("changes-base")
+        awaitFile(0, "note, Changed, in docs, 1 added").performClick()
+        folds(0, true)
+
+        val calls = fake.params("git.baseFiles").size
+        val reply = fake.hold("git.baseFiles")
+        fake.files.diffs["base:docs/note"] = fake.files.diff("docs/note", listOf("after", "next"))
+        finishTurn(fake)
+        assertEquals(calls + 1, fake.params("git.baseFiles").size)
+        folds(0, true).assert(hasContentDescription("note, Changed, in docs, 1 added"))
+
+        reply.complete(Unit)
+        awaitFile(0, "note, Changed, in docs, 2 added")
+        folds(0, true).performClick()
+        awaitNode(line("Line 1, added: after")).assertExists()
+    }
+
+    @Test
+    fun comparisonJumpsToTheEighthFileAndKeepsItsBaseAndCommitPages() = runTest {
+        val fake = machineWithCommits()
+        fake.features += "git-branch-review"
+        fake.files.commits = { params ->
+            val first = params.getValue("offset").jsonPrimitive.int == 0
+            val page =
+                if (first) commitPage(true, "b" to "Latest")
+                else commitPage(false, "a" to "Previous")
+            buildJsonObject {
+                for ((key, value) in page) put(key, value)
+                put("base", "stable")
+                put("scope", "branch")
+            }
+        }
+        val paths = (1..10).map { "docs/part-$it" }
+        for (path in paths) fake.files.diffs["base:$path"] =
+            fake.files.diff(path, listOf("Body $path"))
+        fake.answers("git.branches") {
+            buildJsonObject {
+                putJsonArray("branches") {
+                    addJsonObject {
+                        put("name", "stable")
+                        put("remote", JsonNull)
+                        put("inUse", true)
+                    }
+                    addJsonObject {
+                        put("name", "stable")
+                        put("remote", "origin")
+                        put("inUse", false)
+                    }
+                }
+            }
+        }
+        fake.answers("git.baseFiles") { params ->
+            val commit = params["commit"]
+            buildJsonObject {
+                put(
+                    "base",
+                    commit
+                        ?: JsonPrimitive(
+                            if (params["comparison"] is JsonObject) "stable" else "main"
+                        ),
+                )
+                if (commit != null)
+                    putJsonObject("details") {
+                        put("message", "Previous\n\nA second paragraph")
+                        put("author", "Ada")
+                        put("authoredAt", 1700000000000L)
+                    }
+                putJsonArray("files") {
+                    for (path in if (commit != null) listOf("docs/note") else paths) addJsonObject {
+                        put("path", path)
+                        put("change", "modified")
+                    }
+                }
+                put("more", false)
+            }
+        }
+        openList(fake)
+        openFiles()
+        menu("changes-base")
+        awaitNode(hasText("Base · Automatic · main"))
+        assertEquals(JsonPrimitive("auto"), fake.params("git.baseFiles").last()["comparison"])
+        tap("review-base")
+        awaitNode(hasTestTag("review-search")).performTextInput("sta")
+        awaitNode(hasTestTag("review-origin/stable"))
+        tag("review-stable").performClick()
+        awaitNode(hasText("Base · stable"))
+        val choice = buildJsonObject {
+            put("name", "stable")
+            put("remote", JsonNull)
+        }
+        assertEquals(JsonPrimitive(true), fake.params("git.branches").last()["forComparison"])
+        assertEquals(choice, fake.params("git.baseFiles").last()["comparison"])
+        awaitFile(0, "part-1, Changed, in docs, 1 added")
+        assertEquals(choice, fake.params("git.diff").last()["comparison"])
+        assertEquals(JsonPrimitive("base"), fake.params("git.diff").last()["side"])
+        tag("git-next").assertDoesNotExist()
+        menu("fold-all")
+        tap("jump-to-file")
+        awaitNode(hasTestTag("jump-7")).performClick()
+        awaitNode(line("Line 1, added: Body docs/part-8")).assertIsDisplayed()
+        tag("jump-7").assertDoesNotExist()
+        tag("change-7").assertIsDisplayed()
+        menu("changes-commits")
+        awaitNode(hasText("Commits outside stable"))
+        awaitNode(hasTestTag("more-commits")).performClick()
+        awaitNode(hasText("Previous")).performClick()
+        awaitNode(hasText("Previous\n\nA second paragraph"))
+        awaitNode(line("Line 1, added: saved"))
+        assertEquals(choice, fake.params("git.commits").last()["comparison"])
+        assertEquals(JsonPrimitive(true), fake.params("git.baseFiles").last()["details"])
+        assertFalse("comparison" in fake.params("git.baseFiles").last())
+        tag("git-next").assertDoesNotExist()
+        val pages = fake.params("git.commits").size
+        systemBack()
+        awaitNode(hasText("Previous"))
+        assertEquals(pages, fake.params("git.commits").size)
+        tag("more-commits").assertDoesNotExist()
     }
 
     @Test
@@ -278,6 +583,8 @@ class SessionChangesTest : ShellFixture() {
         awaitNode(hasText("Previous")).performClick()
         awaitNode(line("Line 1, added: saved"))
         assertEquals(id, fake.params("git.diff").last().getValue("commit").jsonPrimitive.content)
+        assertFalse("details" in fake.params("git.baseFiles").last())
+        assertFalse("comparison" in fake.params("git.commits").last())
         assertEquals(
             id,
             fake.params("git.baseFiles").last().getValue("commit").jsonPrimitive.content,
@@ -579,6 +886,26 @@ class SessionChangesTest : ShellFixture() {
         awaitNode(hasContentDescription("From 1 comment: ", substring = true)).assertExists()
         tag("changes-page").assertDoesNotExist()
         assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun aTransferredRangeCanBeSentWithoutTyping() = runTest {
+        val fake = oneFile()
+        openFiles()
+        awaitNode(line("Line 1, added: const a = 1;"))
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNode(line("Line 2, added: return a;")).performClick()
+        tap("range-comment")
+        settle()
+        tag("comment-field").performTextInput("Use a name")
+        tap("comment-add")
+        settle()
+        tap("waiting-add")
+        awaitNode(hasContentDescription("From 1 comment: ", substring = true))
+        tag("send").assertIsEnabled().performClick()
+        repeat(4) { settle() }
+        val sent = fake.params("sessions.send").single().getValue("text").jsonPrimitive.content
+        assertEquals("src/cart.ts, lines 1–2\n> const a = 1;\n> return a;\n\nUse a name", sent)
     }
 
     @Test

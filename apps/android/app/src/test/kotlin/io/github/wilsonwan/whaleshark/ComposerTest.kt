@@ -38,6 +38,47 @@ class ComposerTest : ConversationFixture() {
     private val resume
         get() = tag("resume")
 
+    @Test
+    fun piStatusLinesYieldToTheQuestionAndReturnWithTheLatestText() = runTest {
+        fun status(first: String) =
+            FakeMachine.session("s", agent = "pi").sessionData {
+                putJsonArray("piStatus") {
+                    add(first)
+                    add("Two files")
+                }
+            }
+        val fake = open(0) { change(status("Checking")) }
+        await(hasText("Checking"))
+        val second = text("Two files").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(
+            second.top >= text("Checking").assertIsDisplayed().getUnclippedBoundsInRoot().bottom
+        )
+        assertTrue(second.bottom <= message.getUnclippedBoundsInRoot().top)
+        fake.play("s", Turn.QUESTION)
+        settle()
+        await(hasText("Which file?"))
+        fake.change(
+            status("Finishing").sessionData {
+                put("state", "needs-you")
+                putJsonObject("request") {
+                    put("id", "r-1")
+                    put("kind", "question")
+                    put("at", 1)
+                    put("seq", 1)
+                }
+            }
+        )
+        settle()
+        text("Finishing").assertDoesNotExist()
+        compose.collapseRequest()
+        await(hasText("Finishing"))
+        fake.change(status("Finished"))
+        await(hasText("Finished"))
+        fake.change(FakeMachine.session("s", agent = "pi"))
+        settle()
+        text("Two files").assertDoesNotExist()
+    }
+
     private fun end(seq: Int, outcome: String, stoppedBy: String? = null) = buildJsonObject {
         put("kind", "turn-end")
         put("id", "end-$seq")
@@ -616,7 +657,11 @@ class ComposerTest : ConversationFixture() {
         val activity = compose.activity
         compose.runOnUiThread {
             activity.setContent {
-                CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                CompositionLocalProvider(
+                    LocalSaveableStateRegistry provides registry,
+                    io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors provides
+                        io.github.wilsonwan.whaleshark.theme.WhalesharkColors(false),
+                ) {
                     DraftField(
                         composer.input,
                         androidx.compose.ui.Modifier,

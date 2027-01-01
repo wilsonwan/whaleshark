@@ -15,6 +15,16 @@ import { methods } from "./methods.ts";
 
 const project = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
 const session = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
+
+test("commit lookup accepts only lowercase hexadecimal prefixes and leaves pagination alone", () => {
+  const schema = methods["git.commits"].params;
+  const page = { target: { session }, offset: 50 };
+  expect(schema.parse(page)).toEqual(page);
+  for (const lookup of ["abcdef0", "1".repeat(64)])
+    expect(schema.parse({ ...page, lookup }).lookup).toBe(lookup);
+  for (const lookup of ["abcdef", "ABCDEFA", "0".repeat(65), "HEAD~10", 1234567])
+    expect(schema.safeParse({ ...page, lookup }).success).toBe(false);
+});
 const head = "7154d8d982607159990765d4ccdda1f12ee8eaa7";
 
 const repository = (fields: Record<string, unknown> = {}) => ({
@@ -260,4 +270,74 @@ test("status preserves a zero push count and rejects negative counts", () => {
   expect(result.repository).toMatchObject({ pushAhead: 0, pushBehind: 1 });
   expect(status({ pushBehind: -1 })).toBe(false);
   expect(status({ pushAhead: -1 })).toBe(false);
+});
+
+test("branch review accepts exact local and remote choices and keeps commit reads separate", () => {
+  const target = { session };
+  const comparison = { name: "topic/note", remote: null };
+  const files = methods["git.baseFiles"];
+  expect(files.params.parse({ target })).toEqual({ target });
+  expect(files.params.safeParse({ target, details: true }).success).toBe(false);
+  expect(files.params.safeParse({ target, comparison, commit: head }).success).toBe(false);
+  files.params.parse({ target, commit: head, details: true });
+  const row = { path: "new", oldPath: "old", change: "renamed" };
+  files.result.parse({
+    base: head,
+    files: [row],
+    more: false,
+    details: { message: "One\n\nTwo", author: "Ada", authoredAt: 12 },
+  });
+  expect(
+    files.result.safeParse({ base: head, files: [{ path: "new", change: "renamed" }], more: false })
+      .success,
+  ).toBe(false);
+  methods["git.branches"].params.parse({ target, forComparison: true });
+  expect(methods["git.branches"].params.safeParse({ target, forComparison: false }).success).toBe(
+    false,
+  );
+  for (const value of ["auto", comparison, { name: "main", remote: "team" }]) {
+    files.params.parse({ target, comparison: value });
+    methods["git.commits"].params.parse({ target, offset: 0, comparison: value });
+    const side = { side: "base", comparison: value };
+    gitWhitespaceOnlyParamsSchema.parse({ target, ...side });
+    gitDiffParamsSchema.parse({ target, ...side, path: "a", more: [row] });
+    methods["images.read"].params.parse({
+      source: { kind: "change", session, ...side, path: "a", end: "before" },
+    });
+  }
+  for (const name of ["main~1", "HEAD", "a..b", "a^", "branch@{1}", "-foo"]) {
+    expect(files.params.safeParse({ target, comparison: { ...comparison, name } }).success).toBe(
+      false,
+    );
+    expect(
+      files.params.safeParse({ target, comparison: { ...comparison, remote: name } }).success,
+    ).toBe(false);
+  }
+  gitDiffParamsSchema.parse({
+    target,
+    side: "commit",
+    commit: head,
+    path: "b",
+    oldPath: "a",
+    more: [row],
+  });
+  for (const side of ["staged", "unstaged", "commit"]) {
+    const bad = { target, side, comparison, ...(side === "commit" && { commit: head }) };
+    expect(gitDiffParamsSchema.safeParse({ ...bad, path: "a" }).success).toBe(false);
+    expect(gitWhitespaceOnlyParamsSchema.safeParse(bad).success).toBe(false);
+    expect(
+      methods["images.read"].params.safeParse({
+        source: {
+          kind: "change",
+          session,
+          path: "a",
+          end: "after",
+          side,
+          comparison,
+          ...(side === "commit" && { commit: head }),
+        },
+      }).success,
+    ).toBe(false);
+  }
+  methods["git.commits"].result.parse({ scope: "history", base: null, commits: [], more: false });
 });

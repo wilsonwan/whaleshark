@@ -5,6 +5,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ComposerMethodsTest {
+    @Test
+    fun foldersAndShortSideChatTitlesDecodeWithTheOldFileResultStillValid() {
+        val target = FileTarget.Project("shop")
+        assertFalse("folders" in findFiles(target, "").params)
+        assertEquals(JsonPrimitive(true), findFiles(target, "", folders = true).params["folders"])
+        val plain = files("shop/list")
+        assertTrue(SessionMethods.findFiles.result(plain).folders.isEmpty())
+        val result = plain.with("folders", JsonArray(listOf(JsonPrimitive("shop"))))
+        assertEquals(listOf("shop"), SessionMethods.findFiles.result(result).folders)
+        val chats = buildJsonObject {
+            putJsonArray("chats") {
+                addJsonObject {
+                    put("id", "chat")
+                    put("session", "parent")
+                    put("title", "Shop plans")
+                }
+            }
+        }
+        val find = SideChats.find("shop")
+        assertEquals("shop", find.params.str("query"))
+        assertEquals(listOf(FoundChat("chat", "parent", "Shop plans")), find.method.result(chats))
+        assertThrows(IllegalArgumentException::class.java) { SideChats.find("x".repeat(201)) }
+    }
+
     private val row = buildJsonObject {
         put("name", "🐋")
         put("hint", JsonNull)
@@ -20,6 +44,41 @@ class ComposerMethodsTest {
     private fun files(path: String, count: Int = 1) = buildJsonObject {
         put("paths", JsonArray(List(count) { JsonPrimitive(path) }))
         put("complete", false)
+    }
+
+    @Test
+    fun addedAgentChoicesUseTheSameWireFormWhenStartingAndChanging() {
+        val selected = mapOf("profile" to "writer", "mode" to "plan")
+        val started = startSession("p", "acpink", acpOptions = selected)
+        val changed = setModel("s", null, null, acpOptions = selected)
+        val expected =
+            Json.parseToJsonElement(
+                """[{"id":"profile","value":"writer"},{"id":"mode","value":"plan"}]"""
+            )
+        assertEquals(expected, started.params["acpOptions"])
+        assertEquals(expected, changed.params["acpOptions"])
+        assertFalse("acpOptions" in startSession("p", "acpink").params)
+        assertFalse("acpOptions" in setModel("s", null, null).params)
+        assertEquals(
+            JsonArray(emptyList()),
+            setModel("s", null, null, acpOptions = emptyMap()).params["acpOptions"],
+        )
+        val offers = acpOffers("acpink", FileTarget.Project("p"), "model")
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"agent":"acpink","target":{"project":"p"},"model":"model"}"""
+            ),
+            offers.params,
+        )
+        val parsed =
+            SessionMethods.acpOffers.result(
+                Json.parseToJsonElement(
+                        """{"options":[],"known":true,"commands":[],"auth":[{"kind":"environment","id":"key","name":"Account key","variables":["INK_TOKEN"]}]}"""
+                    )
+                    .jsonObject
+            )
+        assertTrue(parsed.commands.known)
+        assertEquals(listOf("INK_TOKEN"), parsed.auth.single().variables)
     }
 
     @Test

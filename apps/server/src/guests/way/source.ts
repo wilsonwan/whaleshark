@@ -1,3 +1,4 @@
+import { folderMode } from "../../private-files.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -82,7 +83,7 @@ export function releasedWay(folder: string, list: WayList, get: Get = getOverHtt
       const program = await promisify(gunzip)(packed, { maxOutputLength: list.program.size });
       if (!isRight(program, list.program)) throw new Error("The program is not the right one");
       signal.throwIfAborted();
-      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      mkdirSync(folder, { recursive: true, mode: folderMode(folder) });
       for (const name of readdirSync(folder))
         if (name.startsWith("program-")) rmSync(join(folder, name), { recursive: true });
       const partial = `${path}.part`;

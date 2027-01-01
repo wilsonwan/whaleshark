@@ -1,13 +1,22 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontStyle
 import io.github.wilsonwan.whaleshark.theme.ColorToken
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.WhalesharkColors
 
 internal enum class Ink(val token: ColorToken) {
     KEYWORD(ColorTokens.synKw),
     STRING(ColorTokens.synStr),
     NUMBER(ColorTokens.synNum),
-    COMMENT(ColorTokens.textMuted),
+    COMMENT(ColorTokens.synComment);
+
+    fun style(colors: WhalesharkColors) =
+        SpanStyle(
+            color = colors[token],
+            fontStyle = if (this == COMMENT && colors.italicComments) FontStyle.Italic else null,
+        )
 }
 
 internal data class Inked(val start: Int, val end: Int, val ink: Ink)
@@ -77,6 +86,40 @@ private val languages =
         )
         .flatMap { (endings, language) -> endings.split(' ').map { it to language } }
         .toMap()
+
+internal fun fencedColours(language: String?, text: String): List<Inked> {
+    val extension =
+        when (val name = language?.lowercase()) {
+            "javascript" -> "js"
+            "typescript" -> "ts"
+            "kotlin" -> "kt"
+            "rust" -> "rs"
+            "golang" -> "go"
+            "c++" -> "cpp"
+            "csharp",
+            "c#" -> "cs"
+            "python" -> "py"
+            "ruby" -> "rb"
+            "perl" -> "pl"
+            "shell" -> "sh"
+            null -> return emptyList()
+            else -> name
+        }
+    val colours = CodeColours("answer.$extension")
+    if (!colours.known) return emptyList()
+    return buildList {
+        var offset = 0
+        var comment = false
+        for (line in text.lineSequence()) {
+            val (spans, next) = colours.of(line, comment)
+            for (span in spans) add(Inked(offset + span.start, offset + span.end, span.ink))
+            comment = next
+            offset += line.length
+            if (text.startsWith("\r\n", offset)) offset++
+            offset++
+        }
+    }
+}
 
 /** Finds what to colour in the code of one file, line after line. */
 internal class CodeColours(path: String) {

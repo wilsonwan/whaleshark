@@ -1,4 +1,5 @@
 import type {
+  GitComparison,
   Params,
   Result,
   LinkedPullRequest,
@@ -39,9 +40,10 @@ export type BranchCommits = Result<"git.commits">;
 
 export interface DiffRequest {
   path: string;
-  /** For a staged rename or copy only. */
+  /** For a rename or staged copy. */
   oldPath?: string;
   side: DiffSide;
+  comparison?: GitComparison;
   commit?: string;
   ignoreWhitespace?: boolean;
   /** More files to diff the same way; the answer's `more` holds them in order, possibly cut short. */
@@ -57,6 +59,7 @@ export type BaseFiles = GitBaseFilesResult;
 
 export interface WhitespaceSide {
   side: DiffSide;
+  comparison?: GitComparison;
   /** With the side `commit` only. */
   commit?: string;
 }
@@ -108,8 +111,18 @@ export interface GitSource {
   subscribeConnection: (listener: () => void) => () => void;
   status: (session: string, after?: GitStatus["next"]) => Promise<Outcome<GitStatus>>;
   diff: (session: string, request: DiffRequest) => Promise<Outcome<GitDiff>>;
-  commits: (session: string, offset: number) => Promise<Outcome<BranchCommits>>;
-  baseFiles: (session: string, commit?: string) => Promise<Outcome<BaseFiles>>;
+  commits: (
+    session: string,
+    offset: number,
+    comparison?: GitComparison,
+    lookup?: string,
+  ) => Promise<Outcome<BranchCommits>>;
+  baseFiles: (
+    session: string,
+    commit?: string,
+    comparison?: GitComparison,
+    details?: true,
+  ) => Promise<Outcome<BaseFiles>>;
   whitespaceOnly: (session: string, of: WhitespaceSide) => Promise<Outcome<WhitespaceOnly>>;
   stage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;
   unstage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;
@@ -117,7 +130,7 @@ export interface GitSource {
   writeMessage: (session: string, staged: boolean) => Promise<Outcome<WrittenMessage>>;
   canCreateBranch: () => boolean;
   canSwitch: () => boolean;
-  branches: (session: string) => Promise<Outcome<Result<"git.branches">>>;
+  branches: (session: string, forComparison?: true) => Promise<Outcome<Result<"git.branches">>>;
   switchBranch: (session: string, branch: BranchTarget) => Promise<Outcome<WriteResult>>;
   startBranch: (session: string, hint: string) => Promise<Outcome<StartedBranch>>;
   commit: (
@@ -145,12 +158,27 @@ export interface GitSource {
 
 const GitContext = createContext<GitSource | null>(null);
 
-export function GitProvider({ source, children }: { source: GitSource; children: ReactNode }) {
-  return createElement(GitContext.Provider, { value: source }, children);
+export function GitProvider({
+  source,
+  children,
+  gitFor,
+}: {
+  source: GitSource;
+  children: ReactNode;
+  gitFor?: (machine: string) => GitSource;
+}) {
+  return createElement(
+    GitForMachine.Provider,
+    { value: gitFor ?? null },
+    createElement(GitContext.Provider, { value: source }, children),
+  );
 }
 
-export function useGitSource(): GitSource {
-  const source = useContext(GitContext);
+const GitForMachine = createContext<((machine: string) => GitSource) | null>(null);
+export function useGitSource(machine?: string): GitSource {
+  const own = useContext(GitContext);
+  const byMachine = useContext(GitForMachine);
+  const source = machine && byMachine ? byMachine(machine) : own;
   if (!source) throw new Error("No Git source");
   return source;
 }

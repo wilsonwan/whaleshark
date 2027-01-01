@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -12,8 +13,10 @@ import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
+import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_LIST_WRITES
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.MissionThreadState
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
@@ -30,12 +33,99 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.annotation.Config
 
 class HomePaneTest : ShellFixture() {
+    private suspend fun TestScope.disconnected(): FakeMachine {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(listComputer(), FakeMachine.project(), FakeMachine.session("s")),
+            )
+        fake.features = listOf(CHECKED_SESSION_LIST_WRITES, MANUAL_WAKE)
+        openList(fake)
+        flush()
+        fake.disconnect(MachineState.Reconnecting(0, "away"))
+        waitForList("0 changes waiting")
+        return fake
+    }
+
+    private fun TestScope.waitForList(text: String) {
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun offlineMenusSwipesAndUndoShareTheWaitingList() = runTest {
+        val fake = disconnected()
+        val row = tag("session-s")
+        val labels =
+            row.fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label }
+        assertTrue(labels.containsAll(listOf("Pin", "Archive", "Snooze")))
+        more("s")
+        tag("menu-Archive").assertIsEnabled()
+        tag("menu-Rename").assertIsNotEnabled()
+        tap("menu-Snooze")
+        tag("snooze-manual").performScrollTo().performClick()
+        waitForList("1 change waiting")
+        tag("snoozed").assertExists()
+        tap("undo")
+        waitForList("0 changes waiting")
+        row.performTouchInput { swipeRight() }
+        waitForList("1 change waiting")
+        row.assertContentDescriptionContains("Change waiting", substring = true)
+        more("s")
+        tag("menu-Unpin").assertIsEnabled()
+        tap("menu-Archive")
+        waitForList("Session archived")
+        row.assertDoesNotExist()
+        compose.onNodeWithText("Reconnecting · 1 change waiting", substring = true).assertExists()
+        tap("undo")
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithTag("session-s").fetchSemanticsNodes().isNotEmpty()
+        }
+        row.assertContentDescriptionContains("pinned", substring = true)
+        assertTrue(fake.params("sessions.pin").isEmpty())
+        assertTrue(fake.params("sessions.archive").isEmpty())
+    }
+
+    @Test
+    fun theOpenSessionOffersTheSameOfflineActions() = runTest {
+        val fake = disconnected()
+        tap("session-s")
+        awaitTag("conversation")
+        compose.onNodeWithContentDescription("Menu").performClick()
+        tag("menu-Archive").assertIsEnabled()
+        tag("menu-Snooze").assertIsEnabled()
+        tag("menu-Rename").assertIsNotEnabled()
+        tap("menu-Pin")
+        waitForList("Session pinned")
+        compose.onNodeWithContentDescription("Menu").performClick()
+        tag("menu-Unpin").assertIsEnabled()
+        assertTrue(fake.params("sessions.pin").isEmpty())
+    }
+
+    @Test
+    fun aFailedSaveLeavesTheSessionInPlace() = runTest {
+        disconnected()
+        val location = app.noBackupFilesDir.resolve("session-list-changes")
+        assertTrue(location.createNewFile())
+        more("s")
+        tap("menu-Archive")
+        waitForList("Could not save the list changes")
+        tag("session-s").assertExists()
+        tag("undo").assertDoesNotExist()
+        compose.onNodeWithText("0 changes waiting", substring = true).assertExists()
+    }
+
     private val sources = mutableStateOf(emptyList<HomeSource>())
     private val filter = mutableStateOf(HomeFilter())
     private val numbered = mutableStateOf(false)
@@ -123,6 +213,200 @@ class HomePaneTest : ShellFixture() {
         show(source("m", project, "s" to session(SessionState.WORKING, 10, title = title)))
         compose.waitForIdle()
         return tag("session-s").getUnclippedBoundsInRoot().let { it.bottom - it.top }.value
+    }
+
+    private suspend fun TestScope.arrangement(count: Int): FakeMachine {
+        val server = buildJsonObject {
+            put("id", "server")
+            put("seq", 1)
+            put("kind", "machine")
+            putJsonObject("data") {
+                put("name", "Studio")
+                put("hostName", "studio")
+                put("icon", "")
+                put("serverId", "10000000-0000-4000-8000-000000000001")
+            }
+        }
+        val time = System.currentTimeMillis()
+        val rows =
+            (1..count).map { index ->
+                FakeMachine.session("s$index").sessionData {
+                    put("title", "Plan $index")
+                    put("lastActivity", time - index)
+                    if (index <= 3) put("pinnedAt", 40 - index * 10)
+                }
+            }
+        val fake = FakeMachine(backgroundScope, listOf(server, FakeMachine.project()) + rows)
+        fake.keepsSettings()
+        fake.features += listOf("session-pin-order", "restore-pin")
+        openList(fake)
+        flush()
+        more("s1")
+        tag("arrange-sessions").reach().performClick()
+        tag("arrange-page").assertIsDisplayed()
+        return fake
+    }
+
+    private fun arrangeRow(id: Int) = tag("arrange-m/s$id")
+
+    private fun handle(id: Int) = compose.onNodeWithTag("handle-m/s$id", useUnmergedTree = true)
+
+    private fun dragTo(id: Int, target: Int, after: Boolean, cancelled: Boolean = false) {
+        val origin = handle(id).fetchSemanticsNode().boundsInRoot.center
+        val bounds = arrangeRow(target).fetchSemanticsNode().boundsInRoot
+        val y = bounds.top + bounds.height * if (after) 0.75f else 0.25f
+        handle(id).performTouchInput {
+            down(center)
+            moveBy(Offset(0f, y - origin.y))
+            if (cancelled) cancel() else up()
+        }
+    }
+
+    @Test
+    fun aHandleReordersOrPinsWhileTheRestOfTheRowScrolls() = runTest {
+        val fake = arrangement(24)
+        compose.onNodeWithText("Pinned (3)").assertIsDisplayed()
+        compose.onNodeWithText("Active (21)").assertIsDisplayed()
+        handle(1).assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        fun order() = app.reading.sessionPinOrder.map { it.substringAfterLast('/') }
+        dragTo(3, 1, true, cancelled = true)
+        assertTrue(order().isEmpty())
+        dragTo(3, 1, true)
+        flush()
+        assertEquals(listOf("s1", "s3", "s2"), order())
+        assertTrue(fake.params("sessions.pin").isEmpty())
+        dragTo(4, 3, false)
+        flush()
+        assertEquals(listOf("s1", "s4", "s3", "s2"), order())
+        assertEquals(1, fake.params("sessions.pin").size)
+        fun offset() =
+            tag("arrange-list")
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.VerticalScrollAxisRange]
+                .value()
+        val before = offset()
+        arrangeRow(3).performTouchInput { swipeUp() }
+        assertTrue(offset() > before)
+        compose.waitForIdle()
+        assertEquals(listOf("s1", "s4", "s3", "s2"), order())
+        tag("arrange-list").performScrollToKey("m/s24")
+        arrangeRow(24).assertIsDisplayed()
+        tap("close-arrange")
+        assertEquals(
+            listOf("session-s1", "session-s4", "session-s3", "session-s2"),
+            shown().take(4),
+        )
+    }
+
+    @Test
+    fun aFullOrderDropsObsoletePinsButKeepsUndoAndAnUnavailableComputer() = runTest {
+        arrangement(4)
+        val desk = "10000000-0000-4000-8000-000000000001"
+        val away = "20000000-0000-4000-8000-000000000002/1/gone"
+        val obsolete = List(70) { "$desk/1/${10 + it}" + "é".repeat(211) }
+        val second = "$desk/20/s2"
+        compose.runOnIdle {
+            assertTrue(app.reading.arrangeSessions(obsolete + second + away + "$desk/1/s4"))
+        }
+        flush()
+        arrangeRow(2).performClick()
+        compose.onNodeWithText("Unpin").performClick()
+        flush()
+        dragTo(3, 1, false)
+        flush()
+        assertEquals(
+            listOf("$desk/10/s3", "$desk/30/s1", second, away),
+            app.reading.sessionPinOrder,
+        )
+        tap("arrange-undo")
+        flush()
+        tap("close-arrange")
+        assertEquals(listOf("session-s3", "session-s1", "session-s2"), shown().take(3))
+    }
+
+    @Test
+    fun accessibleActionsAndRowMenusMovePinsAndUndoRestoresThePosition() = runTest {
+        val fake = arrangement(4)
+        fun actions(id: Int) =
+            arrangeRow(id).fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        fun perform(id: Int, name: String) {
+            val action = actions(id).single { it.label == name }
+            compose.runOnIdle { assertTrue(action.action()) }
+            flush()
+        }
+        assertEquals(listOf("Unpin", "Move down"), actions(1).map { it.label })
+        assertEquals(listOf("Pin"), actions(4).map { it.label })
+        perform(3, "Move up")
+        compose.onNodeWithText("Plan 3, Pinned, 2 of 3").assertIsDisplayed()
+        arrangeRow(3).performClick()
+        compose.onNodeWithText("Move up").performClick()
+        flush()
+        assertEquals(listOf("Unpin", "Move down"), actions(3).map { it.label })
+        perform(1, "Unpin")
+        tap("arrange-undo")
+        flush()
+        assertEquals(2, fake.params("sessions.pin").size)
+        tap("close-arrange")
+        assertEquals(listOf("session-s3", "session-s1", "session-s2"), shown().take(3))
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    fun paletteFocusClearingAndDismissalLeaveTheFilteredListWhereItWas() {
+        val rows =
+            (1..30).map { "s$it" to session(SessionState.DONE, it.toLong(), title = "Plan $it") }
+        filter.value = HomeFilter("studio")
+        show(
+            source("studio", project, *rows.toTypedArray()),
+            source("desk", project, "extra" to session(SessionState.DONE, title = "Zephyr")),
+        )
+        tag("sessions").performScrollToKey("studio/s15")
+        val before = tag("session-s15").getUnclippedBoundsInRoot().top
+        compose
+            .onNodeWithContentDescription("Search and run commands")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .performClick()
+        val field = tag("palette-search").assertIsFocused()
+        tag("palette-command/ADD_FOLDER").assertIsSelected()
+        field.performTextInput("zep")
+        tag("palette-session/desk/extra")
+            .assertIsSelected()
+            .assertHeightIsAtLeast(48.dp)
+            .assertTextContains("app · desk")
+        field.performTextReplacement("no-such-thing")
+        compose.onNodeWithText("No matches.").assertIsDisplayed()
+        tap("palette-search-clear")
+        tag("palette-command/START").assertIsDisplayed()
+        field.performTextInput("the")
+        tag("palette-setting/appearance").assertIsDisplayed()
+        dialogBack()
+        field.assertDoesNotExist()
+        assertEquals(before, tag("session-s15").getUnclippedBoundsInRoot().top)
+        assertEquals(HomeFilter("studio"), filter.value)
+        assertTrue(events.isEmpty())
+        tap("command-palette")
+        field.assertIsFocused()
+        assertEquals("", field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        dismissSheet("Search and run commands")
+        tag("search").assertIsDisplayed()
+        tag("session-filters").assertIsDisplayed()
+    }
+
+    @Test
+    fun aPaletteQueryDoesNotReplaceTheConversationSearch() {
+        show(source("desk", project, "s" to session(SessionState.DONE, title = "Plan")))
+        tap("search")
+        tag("session-search").performTextInput("pla")
+        tag("session-s").assertIsDisplayed()
+        tap("command-palette")
+        tag("palette-search").assertIsFocused().performTextInput("xyzzy")
+        dismissSheet()
+        tag("session-search").assertTextContains("pla")
+        tag("session-s").assertIsDisplayed()
+        tag("filter-all").assertIsSelected()
+        tap("session-search-close")
+        tag("search").assertIsDisplayed()
     }
 
     @Test

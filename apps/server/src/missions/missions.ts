@@ -18,6 +18,7 @@ import {
   type NamedThreads,
   type ParsedParams,
   permissionModes,
+  type ModelAlias,
   type PriceRow,
   timelineItemSchema,
   type PermissionMode,
@@ -3447,6 +3448,7 @@ export class Missions {
   async usage(
     { id, ...question }: ParsedParams<"missions.usage">,
     overrides?: PriceRow[],
+    aliases?: ModelAlias[],
   ): Promise<Result<"missions.usage">> {
     this.#store.get(id);
     const threads = this.#parts(id, this.#store.everyId(id)).map(({ id, title, session }) => ({
@@ -3458,7 +3460,7 @@ export class Missions {
       throw new MethodError(errorCode.notFound, "There is no such thread in this project.");
     return missionUsageReport(
       this.#options.sessions.usage,
-      { ...question, sessions: this.#store.sessionsWithSubagents(id), threads },
+      { ...question, sessions: this.#store.sessionsWithSubagents(id), threads, aliases },
       overrides,
     );
   }

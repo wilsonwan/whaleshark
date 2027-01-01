@@ -9,6 +9,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
+import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.TakePicture
@@ -155,8 +156,8 @@ private fun rememberSelection(): LaunchSelection {
         else if (picker?.pending == expected) picker.pending = reading
     }
     val photo =
-        rememberLauncherForActivityResult(PickVisualMedia()) {
-            receive(Pick.Photo, listOfNotNull(it))
+        rememberLauncherForActivityResult(PickMultipleVisualMedia(100)) {
+            receive(Pick.Photo, it)
         }
     val documents =
         rememberLauncherForActivityResult(OpenMultipleDocuments()) { receive(Pick.Documents, it) }

@@ -15,6 +15,37 @@ const accepts = (schema: { safeParse(value: unknown): { success: boolean } }, va
 const base64 = (bytes: number) => btoa("\u0001".repeat(bytes));
 const pcm = (samples: number) => base64(samples * 2);
 
+test("final clean-up bounds count Unicode characters and allow reverting both settings", () => {
+  const point = "🐋";
+  const configure = methods["dictation.configure"].params;
+  for (const [field, max] of [
+    ["cleanUpInstructions", 2000],
+    ["correctionPhrase", 100],
+  ] as const) {
+    for (const n of [0, max, max + 1])
+      expect(accepts(configure, { [field]: point.repeat(n) })).toBe(n <= max);
+  }
+  for (const n of [250, 251]) {
+    const text = point.repeat(n);
+    expect(
+      accepts(methods["dictation.begin"].params, {
+        finalCleanUp: true,
+        context: { before: text, after: text },
+      }),
+    ).toBe(n === 250);
+  }
+  for (const n of [0, 4000, 4001]) {
+    expect(
+      accepts(dictationEndedSchema, {
+        dictation: id,
+        message: null,
+        reason: "finished",
+        replacement: point.repeat(n),
+      }),
+    ).toBe(n === 4000);
+  }
+});
+
 describe("the audio chunk", () => {
   test("takes 1 to 16,000 samples of whole 16-bit values", () => {
     expect(maxAudioChunkSamples).toBe(16_000);
@@ -157,4 +188,48 @@ test("a revision uses the piece bounds even with maximum escaping", () => {
     { text: "x".repeat(4001) },
   ])
     expect(accepts(schema, { ...data, ...change })).toBe(false);
+});
+
+test("recognition settings are independent, including explicit false and null", () => {
+  const old = dictationStateSchema.parse(eventExamples["dictation.changed"][0]);
+  const options = {
+    language: "fr",
+    translateToEnglish: true,
+    filterSilence: false,
+    removeFillers: false,
+    liveText: false,
+    unloadAfterMinutes: null,
+  };
+  const extended = {
+    ...old,
+    ...options,
+    models: old.models.map((model) => ({
+      ...model,
+      languageCodes: ["en", "fr"],
+      canTranslateToEnglish: true,
+    })),
+  };
+  for (const schema of [methods["dictation.subscribe"].result, events["dictation.changed"].data]) {
+    expect(schema.parse(old)).toEqual(old);
+    expect(schema.parse(extended)).toEqual(extended);
+  }
+  const configure = methods["dictation.configure"].params;
+  for (const [key, value] of Object.entries(options))
+    expect(configure.parse({ [key]: value })).toEqual({ [key]: value });
+  expect(
+    configure.parse({ language: null, translateToEnglish: false, unloadAfterMinutes: 0 }),
+  ).toEqual({ language: null, translateToEnglish: false, unloadAfterMinutes: 0 });
+  for (const bad of [
+    { language: "FR" },
+    { language: "french" },
+    { unloadAfterMinutes: 3 },
+    { liveText: null },
+    { removeFillers: 1 },
+    { filterSilence: "yes" },
+  ]) {
+    expect(accepts(configure, bad)).toBe(false);
+    expect(accepts(dictationStateSchema, { ...old, ...bad })).toBe(false);
+  }
+  expect(methods["dictation.unload"].params.parse({})).toEqual({});
+  expect(methods["dictation.unload"].result.parse({})).toEqual({});
 });

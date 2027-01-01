@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark.protocol
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 const val COMPUTER_USE = "computer-use"
 
@@ -40,3 +42,61 @@ internal fun readComputerUse(f: Fields): ComputerUse {
 }
 
 fun computerUse() = SessionCall(SessionMethods.computerUse, JsonObject(emptyMap()))
+
+const val COMPUTER_PROCESSES = "computer-processes"
+
+data class ComputerProcess(
+    val id: String,
+    val parent: String?,
+    val pid: Long,
+    val name: String,
+    val kind: String,
+    val session: String?,
+    val processor: Long?,
+    val cpuMs: Long?,
+    val bytes: Long?,
+    val readBytes: Long?,
+    val writtenBytes: Long?,
+    val stopToken: String?,
+)
+
+data class ComputerProcesses(
+    val sampledAt: Long,
+    val speedLimit: Long?,
+    val processes: List<ComputerProcess>,
+)
+
+internal fun readComputerProcesses(f: Fields) =
+    ComputerProcesses(
+        f.count("sampledAt"),
+        f.optional("speedLimit", ::readCount),
+        f.list("processes") { row ->
+            ComputerProcess(
+                row.string("id"),
+                row.optional("parent", ::readString),
+                row.count("pid").also { if (it == 0L) invalid(row.at("pid"), "expected a PID") },
+                row.text("name", 80),
+                row.one("kind", "server", "agent", "terminal", "child", "monitor"),
+                row.optional("session", ::readString),
+                row.optional("processor", ::readCount),
+                row.optional("cpuMs", ::readCount),
+                row.optional("bytes", ::readCount),
+                row.optional("readBytes", ::readCount),
+                row.optional("writtenBytes", ::readCount),
+                row.optional("stopToken", ::readString),
+            )
+        },
+    )
+
+fun computerProcesses() = SessionCall(SessionMethods.computerProcesses, JsonObject(emptyMap()))
+
+fun stopProcess(session: String, stopToken: String, action: String) =
+    SessionCall(
+        SessionMethods.stopProcess,
+        buildJsonObject {
+            require(action == "interrupt" || action == "force")
+            put("session", entityId(session))
+            put("stopToken", entityId(stopToken))
+            put("action", action)
+        },
+    )

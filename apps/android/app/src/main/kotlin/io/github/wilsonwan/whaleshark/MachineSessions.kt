@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
+import kotlinx.coroutines.withContext
 
 /** An item in the conversation of a session, and how many pixels of it are above the page. */
 internal data class SessionPlace(
@@ -63,6 +64,8 @@ internal class MachineSessions(
     internal val scope = parent + SupervisorJob(parent.coroutineContext.job)
     var useWarning by mutableStateOf<Pair<Connected, String?>?>(null)
     val actions = SessionActions(link, { this.name }, scope, worker, log = androidLog::line)
+    var computers: () -> List<MachineSessions> = { listOf(this) }
+    var linkedServer: (MachineSessions) -> String? = { null }
     val dictation = ComposerDictation(this)
     var microphone: io.github.wilsonwan.whaleshark.dictation.Microphone? = null
 
@@ -88,6 +91,7 @@ internal class MachineSessions(
     /** Keeps the videos of proofs on this phone while the app runs. */
     lateinit var proofVideos: ProofVideos
 
+    var pdfSurface: @Composable (PdfReading) -> Unit = { PdfSurface(it) }
     var mediaFilms: (android.media.MediaDataSource) -> Film = { PhoneFilm(it) }
     var films: (File) -> Film = { PhoneFilm(it) }
 
@@ -133,6 +137,7 @@ internal class MachineSessions(
     val selected = MutableStateFlow<String?>(null)
 
     /** Where in a session its conversation goes once it is open. */
+    var conversationFind by mutableStateOf<ConversationFind?>(null)
     var place by mutableStateOf<SessionPlace?>(null)
 
     /** Where the open conversation is being read, or null at its end. */
@@ -151,6 +156,13 @@ internal class MachineSessions(
     val connection
         get() = link.state.value as? Connected
 
+    var folderApprovalsSupported by
+        mutableStateOf(FOLDER_APPROVALS in connection?.features.orEmpty())
+        private set
+
+    var lastAttachmentLimits by mutableStateOf(attachmentLimits(connection?.features.orEmpty()))
+        private set
+
     var restartSupported by mutableStateOf(RESTART_AGENT in connection?.features.orEmpty())
         private set
 
@@ -164,16 +176,20 @@ internal class MachineSessions(
     val automations = AutomationBook(this)
     val missions = MissionBook(this)
     val projectMoves = ProjectMoves(this)
+    val folderMoves = mutableStateMapOf<String, Unit>()
     val projectUsage = ProjectUsage(this)
     val cards = CardBook(this, keptCards)
     val library = LibraryBook(this)
     val suggestions = SuggestionActs(this)
     val rowActions = RowActions(this)
+    val listChanges = ListChanges(this)
     val identity = IdentityChange(this)
     val serverSettings = ServerSettings(this)
+    val priceEdits = PriceEdits()
     val outside = OutsideSources(this)
     val agentPreferences = AgentPreferenceStore(this)
     val reads = ReadMarks(this)
+    val lastSideChats = places.sideChats
     val unseen = Unseen(this, places)
     val openedRows = OpenedRows(this)
     val agents = AgentList(this, clock)
@@ -221,12 +237,25 @@ internal class MachineSessions(
         }
     }
 
-    private val changeViews = mutableMapOf<String, SessionChanges>()
+    private val changeViews = mutableMapOf<String, Pair<String?, SessionChanges>>()
 
     /** The changes of a session, with what was typed for its next commit. */
-    fun changes(id: String) = changeViews.getOrPut(id) { SessionChanges(this, id) }
+    fun changes(id: String): SessionChanges {
+        val project = (shownDirectory().session(id)?.data as? EntityData.Session)?.project
+        changeViews[id]?.let { if (it.first == project) return it.second }
+        return SessionChanges(this, id).also { changeViews[id] = project to it }
+    }
 
     private val sideChats = mutableMapOf<String, SideChatState>()
+    private val chatBooks = mutableMapOf<String, SideChatBook>()
+
+    fun chatBook(session: String) = chatBooks.getOrPut(session) { SideChatBook(this, session) }
+
+    fun askAside(session: String, excerpt: Excerpt) {
+        if (SIDE_CHAT_LIST in connection?.features.orEmpty()) chatBook(session).selection = excerpt
+        else sideChat(session).ask(excerpt)
+        sideChat(session).showRequested = true
+    }
 
     /** The side chat of a session, which stays when its sheet is closed. */
     fun sideChat(id: String) = sideChats.getOrPut(id) { SideChatState(this, id) }
@@ -318,10 +347,24 @@ internal class MachineSessions(
 
     init {
         unsent.follow()
+        drafts.copies?.let { copies ->
+            scope.launch {
+                val (large, previous) =
+                    withContext(worker) { copies.previous(machineId) } ?: return@launch
+                if (connection == null && agents.cached.isEmpty()) {
+                    agents.restore(previous)
+                    lastAttachmentLimits = if (large) largeAttachments else legacyAttachments
+                }
+            }
+        }
         scope.launch {
             combine(selected, link.directory.snapshot, link.state, ::Triple).collect {
                 (id, snapshot, state) ->
-                if (state is Connected) restartSupported = RESTART_AGENT in state.features
+                if (state is Connected) {
+                    lastAttachmentLimits = attachmentLimits(state.features)
+                    restartSupported = RESTART_AGENT in state.features
+                    folderApprovalsSupported = FOLDER_APPROVALS in state.features
+                }
                 drafts.forge.follow(link, machineId)
                 watching.observe()
                 links.observe()
@@ -340,6 +383,7 @@ internal class MachineSessions(
                 val shown = last?.until(snapshot) ?: snapshot
                 icons.observe(shown)
                 fun session(key: String) = shown.session(key)?.data as? EntityData.Session
+                worktreeFolders.keys.removeAll { session(it)?.worktree == null }
                 fun waiting(row: EntityData.Session?) =
                     row?.request?.takeIf { row.state == SessionState.NEEDS_YOU }
                 val answers = drafts.answers
@@ -359,10 +403,18 @@ internal class MachineSessions(
                     val row = session(key)
                     val summary = waiting(row)
                     val known = controls.epoch
-                    val removed = known != null && known != epoch || row == null && key != id
+                    val expired = known != null && known != epoch || row == null && key != id
+                    val listening =
+                        expired &&
+                            epoch != null &&
+                            row != null &&
+                            controls.shown &&
+                            dictation.current(controls)?.onPhone == true
+                    if (listening) controls.follow(epoch)
+                    val removed = expired && !listening
                     if (!removed && row != null)
                         controls.folderRecovery.follow(row, state as? Connected)
-                    if (removed || controls.request?.summary != summary) {
+                    if (expired || controls.request?.summary != summary) {
                         controls.request?.let { old ->
                             controls.request = null
                             if (summary != null) controls.files.carry(old, summary)
@@ -481,6 +533,10 @@ internal class AgentList(private val machine: MachineSessions, private val clock
     var cached by mutableStateOf(emptyList<Agent>())
         private set
 
+    private var offline by mutableStateOf(emptyList<Agent>())
+
+    fun last(id: String) = (if (source == null) offline else cached).find { it.id == id }
+
     private var removed by mutableStateOf(emptyMap<String, String>())
 
     fun removedName(id: String) = removed[id]?.let { "$it (removed)" }
@@ -509,6 +565,10 @@ internal class AgentList(private val machine: MachineSessions, private val clock
     private var previousDirectory = machine.link.directory.snapshot.value
     private var nextExtra = clock.markNow()
 
+    fun restore(agents: List<Agent>) {
+        offline = agents
+    }
+
     fun observe(id: String?, snapshot: DirectorySnapshot, connection: Connected?) {
         val opened = id != null && id != previousSession
         val previous = previousDirectory
@@ -519,9 +579,10 @@ internal class AgentList(private val machine: MachineSessions, private val clock
             refresh(connection)
         } else if (
             snapshot !== previous &&
-                previous.settings()?.agentDetails.let {
-                    it != null && it != snapshot.settings()?.agentDetails
-                }
+                (previous.settings()?.checkAgentUpdates != snapshot.settings()?.checkAgentUpdates ||
+                    previous.settings()?.agentDetails.let {
+                        it != null && it != snapshot.settings()?.agentDetails
+                    })
         ) {
             update(connection)
         } else if (
@@ -556,7 +617,7 @@ internal class AgentList(private val machine: MachineSessions, private val clock
             if (before is SessionResult.Success) {
                 if (
                     read !is SessionResult.Success ||
-                        read.value == before.value && read.value.removed == removed
+                        visible(read.value) == before.value && read.value.removed == removed
                 )
                     return@launch
                 machine.setups.invalidateReview()
@@ -565,15 +626,68 @@ internal class AgentList(private val machine: MachineSessions, private val clock
         }
     }
 
+    var checking by mutableStateOf<Connected?>(null)
+        private set
+
+    var unavailable by mutableStateOf<Connected?>(null)
+        private set
+
+    fun checkUpdates(connection: Connected) {
+        if (connection !== machine.connection || checking === connection) return
+        if (
+            AGENT_UPDATE_CHECKS !in connection.features ||
+                machine.serverSettings.current?.checkAgentUpdates == false
+        ) {
+            refresh(connection, fresh = true)
+            return
+        }
+        checking = connection
+        val before = revision
+        machine.scope.launch {
+            val read = machine.actions.agents(connection, checkUpdates = true)
+            if (checking === connection) checking = null
+            if (machine.connection !== connection) return@launch
+            unavailable = connection.takeIf { read is SessionResult.Failure }
+            if (read !is SessionResult.Success) return@launch
+            if (before != revision) {
+                update(connection)
+                return@launch
+            }
+            machine.setups.invalidateReview()
+            take(read)
+        }
+    }
+
+    private fun visible(agents: ListedAgents): List<Agent> {
+        if (
+            AGENT_UPDATE_CHECKS in source?.features.orEmpty() &&
+                machine.serverSettings.current?.checkAgentUpdates != false
+        )
+            return agents
+        return agents.map { if (it.release == null) it else it.copy(release = null) }
+    }
+
     private fun take(read: SessionResult<ListedAgents>) {
         if (read is SessionResult.Success) {
             removed = read.value.removed
-            cached = read.value
-            machine.newSession.updateAgents(read.value)
-        }
-        result = read
+            val rows = visible(read.value)
+            cached = rows
+            val large = machine.lastAttachmentLimits == largeAttachments
+            machine.drafts.copies?.let { copies ->
+                machine.scope.launch(machine.worker) {
+                    try {
+                        copies.remember(machine.machineId, rows, large)
+                    } catch (_: java.io.IOException) {
+                        return@launch
+                    }
+                }
+            }
+            machine.newSession.updateAgents(rows)
+            result = SessionResult.Success(rows)
+        } else result = read
         machine.setups.agentsRead()
         machine.models.observe()
+        machine.unsent.agentsRead()
     }
 
     fun refresh(connection: Connected, fresh: Boolean = false) {

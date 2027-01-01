@@ -10,6 +10,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 const val AGENT_UPDATES = "agent-updates"
+const val AGENT_BROWSER_ACCESS = "agent-browser-access"
+const val AGENT_UPDATE_CHECKS = "agent-update-checks"
 
 /** What new sessions start with. A null [model] or [thinkingLevel] is the agent's default. */
 data class NewSessionAgent(
@@ -66,6 +68,13 @@ fun checkTitleApi(endpoint: TitleEndpoint?, key: String?, withoutKey: Boolean) =
 data class TitleApiState(val keySet: Boolean, val canWriteTitles: Boolean)
 
 fun titleApiState() = SessionCall(SessionMethods.titleApiState, JsonObject(emptyMap()))
+
+data class ShortWriter(val writer: TitleWriter, val model: String? = null)
+
+internal fun readShortWriter(value: JsonElement, path: String): ShortWriter =
+    if (value is JsonObject && value["api"] == JsonPrimitive(true))
+        ShortWriter(TitleWriter.Api, Fields(value, path).text("model", 256))
+    else ShortWriter(readTitleWriter(value, path))
 
 internal fun readTitleWriter(value: JsonElement, path: String): TitleWriter =
     when (value) {
@@ -138,16 +147,25 @@ data class SettingsChange(
     val gitTextRules: String? = null,
     val pullRequestTemplate: Boolean? = null,
     val dropAgentCredit: Boolean? = null,
+    val gitAutoPull: Boolean? = null,
     val continueAfterLimit: Boolean? = null,
     val archiveAfterMerge: String? = null,
+    val archiveInactive: Boolean? = null,
+    val archiveIdleDays: Int? = null,
+    val archiveKeepPullRequests: Boolean? = null,
+    val archiveOnClose: Boolean? = null,
     val snoozeUntilLimit: Boolean? = null,
     val promptSuggestions: Boolean? = null,
     val keepAwake: Boolean? = null,
     val keepRecord: Boolean? = null,
+    val prepareWorktrees: Boolean? = null,
     val worktreeSweep: Boolean? = null,
     val updateByItself: Boolean? = null,
     val updateAgents: Boolean? = null,
+    val checkAgentUpdates: Boolean? = null,
     val worktreeIdleDays: Int? = null,
+    val windowsShell: WindowsShell? = null,
+    val agentBrowserAccess: Boolean? = null,
     val allowPortForwardStreams: Boolean? = null,
     val discoverSessionPorts: Boolean? = null,
     /** Replaces every agent's preferences. */
@@ -157,6 +175,8 @@ data class SettingsChange(
     val quickReplies: Map<String, Boolean>? = null,
     /** Only for a server that announces [USAGE_CHOICE]. */
     val usageSources: Map<String, Boolean>? = null,
+    val priceOverrides: List<PriceRow>? = null,
+    val modelAliases: List<ModelAlias>? = null,
     /** Replaces the details of every agent. Only for a server that gives them. */
     val agentDetails: Map<String, AgentDetail>? = null,
     val scope: SettingsScope? = null,
@@ -213,21 +233,32 @@ data class SettingsChange(
         gitTextRules?.let { put("gitTextRules", it) }
         pullRequestTemplate?.let { put("pullRequestTemplate", it) }
         dropAgentCredit?.let { put("dropAgentCredit", it) }
+        gitAutoPull?.let { put("gitAutoPull", it) }
         continueAfterLimit?.let { put("continueAfterLimit", it) }
         archiveAfterMerge?.let { put("archiveAfterMerge", it) }
+        archiveInactive?.let { put("archiveInactive", it) }
+        archiveIdleDays?.let { put("archiveIdleDays", it) }
+        archiveKeepPullRequests?.let { put("archiveKeepPullRequests", it) }
+        archiveOnClose?.let { put("archiveOnClose", it) }
         snoozeUntilLimit?.let { put("snoozeUntilLimit", it) }
         promptSuggestions?.let { put("promptSuggestions", it) }
         keepAwake?.let { put("keepAwake", it) }
         keepRecord?.let { put("keepRecord", it) }
+        prepareWorktrees?.let { put("prepareWorktrees", it) }
         worktreeSweep?.let { put("worktreeSweep", it) }
         updateByItself?.let { put("updateByItself", it) }
         updateAgents?.let { put("updateAgents", it) }
+        checkAgentUpdates?.let { put("checkAgentUpdates", it) }
         worktreeIdleDays?.let { put("worktreeIdleDays", it) }
+        windowsShell?.let { put("windowsShell", it.wire) }
+        agentBrowserAccess?.let { put("agentBrowserAccess", it) }
         allowPortForwardStreams?.let { put("allowPortForwardStreams", it) }
         discoverSessionPorts?.let { put("discoverSessionPorts", it) }
         agentPreferences?.let { put("agentPreferences", agentPreferencesJson(it)) }
         quickReplies?.let { put("quickReplies", switchesJson(it)) }
         usageSources?.let { put("usageSources", switchesJson(it)) }
+        priceOverrides?.let { put("priceOverrides", JsonArray(it.map(PriceRow::json))) }
+        modelAliases?.let { put("modelAliases", JsonArray(it.map(ModelAlias::json))) }
         onlyModels?.let { put("onlyModels", onlyModelsJson(it)) }
         agentDetails?.let { put("agentDetails", agentDetailsJson(it)) }
     }
@@ -246,12 +277,15 @@ fun changeSettings(change: SettingsChange): SessionCall<Unit> {
     require(!(change.clearProjectsFolder && change.projectsFolder != null))
     change.projectsFolder?.let { require(validClientPath(it)) }
     change.worktreeIdleDays?.let { require(it in 1..365) }
+    change.archiveIdleDays?.let { require(it in 1..365) }
     change.gitTextRules?.let { require(validGitTextRules(it)) }
     change.titleInstructions?.let { require(validGitTextRules(it)) }
     change.newSessionAgent?.let { require(agentId.matches(it.agent)) }
     change.agentPreferences?.let(::checkAgentPreferences)
     change.onlyModels?.let(::checkOnlyModels)
     change.agentDetails?.let(::checkAgentDetails)
+    change.priceOverrides?.let { require(validPrices(it)) }
+    change.modelAliases?.let { require(validAliases(it)) }
     change.usageSources?.let { sources ->
         require(sources.size <= Limits.MAX_AGENTS && sources.keys.all(agentId::matches))
     }

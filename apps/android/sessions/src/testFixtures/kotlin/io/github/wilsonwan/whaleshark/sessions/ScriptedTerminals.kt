@@ -84,6 +84,7 @@ class ScriptedTerminals(private val machine: FakeMachine) {
         byAgent: Boolean = false,
         session: String = "s1",
         foreground: String? = null,
+        shellWarning: String? = null,
     ) {
         rows[id] = buildJsonObject {
             put("id", id)
@@ -91,6 +92,7 @@ class ScriptedTerminals(private val machine: FakeMachine) {
             put("name", name)
             put("title", title)
             if (foreground != null) put("foreground", foreground)
+            if (shellWarning != null) put("shellWarning", shellWarning)
             put("folder", "/work/app")
             put("startedBy", if (byAgent) "agent" else "user")
             put("cols", 80)

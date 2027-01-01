@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, test } from "vite-plus/test";
-import type { Desktop, DesktopPlatform } from "../desktop";
+import { describe, expect, test, vi } from "vite-plus/test";
+import { readDesktop, type BackgroundState, type Desktop, type DesktopPlatform } from "../desktop";
 import { openSettings } from "../shell";
 import { createWorkspace, renderApp } from "../test/app";
 import { categoriesOn, existsOn } from "./pages";
@@ -61,6 +61,80 @@ describe.each(systems)("on $system", ({ platform, windows }) => {
     expect(!!palette.queryByRole("group", { name: "Settings" })).toBe(windows);
   });
 });
+
+const running = "Keep running in the background";
+
+test("the Linux tray switch follows the desktop, waits for a save and keeps the last working state", async () => {
+  let tell!: (state: BackgroundState) => void;
+  let fail!: (reply: { ok: false; message: string }) => void;
+  const set = vi.fn<NonNullable<Desktop["background"]>["set"]>().mockResolvedValue({ ok: true });
+  const desktop = readDesktop({
+    platform: "linux",
+    background: {
+      state: async () => ({ on: false, trayAvailable: true }),
+      onChange(listener: typeof tell) {
+        tell = listener;
+        return () => {};
+      },
+      set,
+      onClosed: () => () => {},
+    },
+  });
+  const { user } = renderApp({ desktop });
+  act(() => openSettings("general"));
+  const group = within(await screen.findByRole("region", { name: "Your devices" }));
+  const toggle = group.getByRole("switch", { name: running });
+  await group.findByText(/notifications continue/);
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await user.click(toggle);
+  expect(set).toHaveBeenCalledExactlyOnceWith(true);
+  act(() => tell({ on: true, trayAvailable: true }));
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  set.mockReturnValueOnce(
+    new Promise((resolve) => {
+      fail = resolve;
+    }),
+  );
+  await user.click(toggle);
+  expect(set).toHaveBeenLastCalledWith(false);
+  expect(toggle.hasAttribute("data-disabled")).toBe(true);
+  await act(async () => fail({ ok: false, message: "Could not save the change." }));
+  expect(group.getByRole("alert").textContent).toBe("Could not save the change.");
+  expect(toggle.hasAttribute("data-disabled")).toBe(false);
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  act(() => tell({ on: true, trayAvailable: false }));
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  expect(toggle.hasAttribute("data-disabled")).toBe(true);
+  expect(group.getByText(/no usable system tray.*Closing the window quits/)).toBeTruthy();
+});
+
+test("without a Linux tray bridge the switch explains ordinary closing before the first close", async () => {
+  const { user } = start("linux");
+  act(() => openSettings("general"));
+  const toggle = await screen.findByRole("switch", { name: running });
+  expect(toggle.hasAttribute("data-disabled")).toBe(true);
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  expect(screen.getByText(/no usable system tray/)).toBeTruthy();
+  await user.click(pages().getByRole("searchbox", { name: "Search settings" }));
+  await user.paste("tray");
+  expect(pages().getByRole("button", { name: "General" })).toBeTruthy();
+  for (const term of ["tray", "background", "close window"]) {
+    expect(findSettings(term, "linux")).toContainEqual(
+      expect.objectContaining({ page: "general", name: running }),
+    );
+  }
+});
+
+test.each(["windows", "macos", undefined] as const)(
+  "General omits the Linux tray switch on %s",
+  async (platform) => {
+    renderApp({ desktop: { platform } });
+    act(() => openSettings("general"));
+    await screen.findByRole("group", { name: "General" });
+    expect(screen.queryByRole("switch", { name: running })).toBeNull();
+    expect(findSettings("tray", platform).some((item) => item.page === "general")).toBe(false);
+  },
+);
 
 test("a single setting can be on fewer systems than its page", () => {
   const on = (query: string, platform?: DesktopPlatform) =>

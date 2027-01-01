@@ -234,55 +234,97 @@ describe("on one Pi server", () => {
     expect(known(await timeline(client, session)).at(-1)).toMatchObject({ text: "0" });
   });
 
-  test("a reconnected client can answer all four Pi questions", async () => {
-    const { client, session } = await openShared();
-    const bytes: Buffer[] = [];
-    const observe = (chunk: Buffer) => bytes.push(chunk);
-    client.socket.prependListener("data", observe);
-    await client.client.call("timeline.subscribe", { session });
-    await client.client.call("sessions.send", { session, text: "ask four questions" });
-    const requests = await waitForOpenRequests(client, session, 4);
-    expect(requests.map((item) => item.details)).toMatchObject([
-      { questions: [{ text: "Colour", options: [{ label: "Blue" }, { label: "Green" }] }] },
-      { questions: [{ text: "Continue?\nCheck the colour." }] },
-      { questions: [{ text: "Name", written: true }] },
-      { questions: [{ text: "Notes\nA first draft", written: true }] },
-    ]);
-    client.close();
-    const next = await connectProtocolClient(socketPath);
-    next.socket.prependListener("data", observe);
-    try {
-      expect((await entityData(next, "session", session)).state).toBe("needs-you");
-      const snapshot = await next.client.call("timeline.subscribe", { session });
-      expect(snapshot.items.slice(1)).toEqual(requests);
-      const answers = [
-        { chosen: ["Green"], written: null },
-        { chosen: ["Yes"], written: null },
-        { chosen: [], written: "Alex" },
-        { chosen: [], written: "A second draft" },
-      ];
-      for (const [i, item] of [...requests.entries()].reverse())
-        await next.client.call("sessions.answer", {
-          session,
-          request: item.id,
-          answer: { kind: "question", answers: [answers[i]!] },
+  test.each(["written", "empty", "dismissed"])(
+    "a reconnected client can answer all four Pi questions (%s)",
+    async (mode) => {
+      const { client, session } = await openShared();
+      const bytes: Buffer[] = [];
+      const observe = (chunk: Buffer) => bytes.push(chunk);
+      client.socket.prependListener("data", observe);
+      await client.client.call("timeline.subscribe", { session });
+      await client.client.call("sessions.send", { session, text: "ask four questions" });
+      const requests = await waitForOpenRequests(client, session, 4);
+      expect(requests.map((item) => item.details)).toMatchObject([
+        { questions: [{ text: "Colour", options: [{ label: "Blue" }, { label: "Green" }] }] },
+        {
+          questions: [
+            {
+              text: "Continue?\nCheck the colour.",
+              piDialog: { method: "confirm", titleLength: 9 },
+            },
+          ],
+        },
+        {
+          questions: [
+            {
+              text: "Name",
+              written: true,
+              piDialog: { method: "input", placeholder: "Your name", titleLength: 4 },
+            },
+          ],
+        },
+        {
+          questions: [
+            {
+              text: "Notes\nA first draft",
+              written: true,
+              piDialog: { method: "editor", titleLength: 5 },
+            },
+          ],
+        },
+      ]);
+      client.close();
+      const next = await connectProtocolClient(socketPath);
+      next.socket.prependListener("data", observe);
+      try {
+        expect(await entityData(next, "session", session)).toMatchObject({
+          state: "needs-you",
+          piStatus: ["Awaiting feedback"],
         });
-      await waitForState(next, session, "done");
-      const items = known(await timeline(next, session));
-      expect(items.slice(1, 5).map((item) => item.kind === "request" && item.outcome)).toEqual(
-        Array(4).fill("answered"),
-      );
-      expect(items.at(-1)).toMatchObject({
-        text: "select Green\nconfirm true\ninput Alex\neditor A second draft",
-      });
-      const wire = Buffer.concat(bytes).toString();
-      expect(wire).toContain('"outcome":"open"');
-      expect(wire).toContain('"outcome":"answered"');
-      expect(wire).not.toContain("personOnly");
-    } finally {
-      next.close();
-    }
-  });
+        const snapshot = await next.client.call("timeline.subscribe", { session });
+        expect(snapshot.items.slice(1)).toEqual(requests);
+        const answers = [
+          { chosen: ["Green"], written: null },
+          { chosen: [mode === "written" ? "Yes" : "No"], written: null },
+          mode === "empty"
+            ? { chosen: ["Send empty answer"], written: null }
+            : { chosen: [], written: "Alex" },
+          { chosen: [], written: "A second\ndraft" },
+        ];
+        for (const [i, item] of [...requests.entries()].reverse())
+          await next.client.call("sessions.answer", {
+            session,
+            request: item.id,
+            answer: {
+              kind: "question",
+              answers: mode === "dismissed" && i === 2 ? null : [answers[i]!],
+            },
+          });
+        await waitForState(next, session, "done");
+        const items = known(await timeline(next, session));
+        expect(items.slice(1, 5).map((item) => item.kind === "request" && item.outcome)).toEqual([
+          "answered",
+          "answered",
+          mode === "dismissed" ? "dismissed" : "answered",
+          "answered",
+        ]);
+        expect(items.at(-1)).toMatchObject({
+          text:
+            "select Green\nconfirm " +
+            String(mode === "written") +
+            "\ninput " +
+            (mode === "empty" ? "" : mode === "dismissed" ? "cancelled" : "Alex") +
+            "\neditor A second\ndraft",
+        });
+        const wire = Buffer.concat(bytes).toString();
+        expect(wire).toContain('"outcome":"open"');
+        expect(wire).toContain('"outcome":"answered"');
+        expect(wire).not.toContain("personOnly");
+      } finally {
+        next.close();
+      }
+    },
+  );
 
   test("each identical steer reaches a separate tool step while a trust change clears commands", async () => {
     const { client, session, project } = await openShared();

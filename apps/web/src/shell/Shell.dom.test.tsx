@@ -1010,6 +1010,7 @@ describe("tool tabs", () => {
       "BrowserB",
       "SubagentsS",
       "Side chatA",
+      "New side chatN",
       "TerminalT",
     ]);
     expect(screen.queryByRole("button", { name: "Open a tab" })).toBeNull();

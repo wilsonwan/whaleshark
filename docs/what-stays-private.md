@@ -33,6 +33,11 @@ your own computers.
   the phone keeps [the reason](when-something-does-not-work.md#when-the-phone-app-closed-by-itself) for
   seven days, for you alone. Only the last one is kept.
 - Each computer keeps [a record of what happened](#the-record-of-what-happened) for itself.
+- With **This phone** selected for dictation on Android, the sound stays on the phone. Whaleshark
+  keeps no recording or preview and sends nothing for clean-up. The final words become ordinary
+  draft text. When you press **Send**, the message goes to the session’s computer, or waits on
+  the phone until that computer reconnects. This choice stays on this phone. If offline speech
+  is unavailable, Whaleshark asks you to choose where to dictate.
 - Dictation with **A model on a computer** turns speech into text on the computer you choose. The
   sound goes no further.
 - **Test microphone** in **Settings** records and plays inside the app, and the recording is not kept.
@@ -41,6 +46,24 @@ your own computers.
 - When a computer has no tools for Android, **Device** in the tools pane asks Google for the list of
   them, and downloads them from Google once you accept. The list of versions for a new emulator does the same. Google sees the address of that computer, as with any
   download, and nothing of what you do.
+- In the desktop **Browser**, public websites receive requests from your desktop. Your chosen
+  search engine receives search words only when you press Enter. The search settings stay on
+  this device. **Recent pages** keeps titles and addresses, including search queries, in the
+  window’s memory. The list stays out of conversations, settings sync and agent tools.
+- Websites use temporary storage separate from development pages, agent pages and your system
+  browser. Closing the page clears that storage. Switching from a shared development page to
+  a website stops sharing. Websites have no **Share with agent** switch.
+- **Agent browser access** is on by default on each computer. Only you can change it. A folder
+  can override that computer’s setting for itself and its worktrees. Choose **Use computer setting**
+  to undo the override. Changes apply when the agent next starts, including for pages you share.
+- **Agent page** has separate cookies and storage. Only **Share with agent** gives access to
+  **Your page**. **Stop** leaves the agent’s page with you. After Stop or closing the page, the
+  agent must wait for your next message to open another, even across a reconnect.
+- A picture of **Agent page** goes from the desktop to the session’s computer and the agent.
+  Private fields are covered and app controls and overlays are left out. Other visible words and
+  images can still be private. Use made-up data. The computer keeps the picture for up to a day
+  for the agent to use as proof. A proof keeps its own copy in the conversation, available on
+  desktop and phone after the page closes. The server’s activity log leaves out the image bytes.
 - When an agent films the browser that you share, the film goes from your app to the computer of the
   session and stays there. One that the agent never shows you is deleted after a day. Whaleshark's record
   holds nothing of the page.
@@ -157,9 +180,17 @@ not what they are called. The receiver also sees the internet address the comput
   **Written by**. The writer receives your [title instructions](working-in-a-session.md#choose-how-sessions-are-named)
   separately from the messages it uses to name a session. The instructions stay out of the
   conversation. If you add or remove a key for **Model by API key**, the other apps connected
-  to that computer show whether the key is set.
+  to that computer show whether the key is set. The key stays on the computer. **Test** sends a
+  fixed sample to the selected model. The **Git writing model** can receive changes and context
+  for commits, pull requests and branch names. You can choose it separately from **Written by**.
 - **Dictation**, if you choose **A cloud service**, sends your recordings to the company you choose.
   The computer you choose holds the key and sends them.
+- **Clean-up by model** starts off. When enabled, the writer shown in **Dictation** receives
+  dictated text and up to 250 characters of your draft on either side of the insertion. It never
+  receives audio for clean-up. It may charge for usage. Your instructions and correction phrase
+  are saved on the computer doing the transcription and included in its request. **Skip** stops
+  waiting and cannot take back text already sent. Older versions send individual pieces without
+  nearby draft text.
 - **Read aloud**, if you choose **A cloud service**, sends the text of the answers you listen to, also
   in a voice conversation, to the company you choose. It may charge you for that. The computer you
   choose holds the key and sends the text.

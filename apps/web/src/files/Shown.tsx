@@ -1,7 +1,7 @@
 import { fileViewsFeature, maxReadSvgBytes } from "@whaleshark/protocol";
-import { memo, useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import { useSavedSetting } from "../saved-settings";
-import { Markdown } from "../markdown";
+import { FollowAnswerLink, Markdown, separatedRows } from "../markdown";
 import { hasFeature, useConnection } from "../sessions";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { ClosedPage } from "./ClosedPage";
@@ -19,7 +19,8 @@ function formatOf(file: OpenFile) {
     return file.fitsInMemory ? "markdown" : undefined;
   if (extension === "html" || extension === "htm")
     return file.size <= maxPageBytes ? "html" : undefined;
-  if (extension === "svg") return file.size <= maxReadSvgBytes ? "svg" : undefined;
+  if (!file.linkedItem && extension === "svg")
+    return file.size <= maxReadSvgBytes ? "svg" : undefined;
   if (extension === "csv" || extension === "tsv") return extension;
 }
 
@@ -49,13 +50,58 @@ export function useFileView(file: OpenFile, store: Pick<FilesStore, "showRaw">, 
 }
 
 const Table = memo(function Table({ rows, path }: { rows: string[][]; path?: string }) {
+  const ref = useRef<HTMLTableElement>(null);
+  useEffect(() => {
+    const table = ref.current!;
+    function copy(event: ClipboardEvent) {
+      const selection = document.getSelection();
+      if (
+        event.defaultPrevented ||
+        !event.clipboardData ||
+        !selection ||
+        selection.rangeCount !== 1 ||
+        selection.isCollapsed
+      )
+        return;
+      const range = selection.getRangeAt(0);
+      if (!table.contains(range.startContainer) || !table.contains(range.endContainer)) return;
+      function cellAt(node: Node) {
+        return (node instanceof Element ? node : node.parentElement)?.closest<HTMLTableCellElement>(
+          "td,th",
+        );
+      }
+      let first = cellAt(range.startContainer);
+      let last = cellAt(range.endContainer);
+      if (!first || !last) {
+        for (const row of table.rows) {
+          if (!range.intersectsNode(row)) continue;
+          for (const cell of row.cells) {
+            if (!range.intersectsNode(cell)) continue;
+            first ??= cell;
+            last = cell;
+          }
+        }
+      }
+      if (!first || !last || first === last) return;
+      const start = first.closest("tr")!.rowIndex;
+      const end = last.closest("tr")!.rowIndex;
+      const values = rows.slice(start, end + 1);
+      const column = first.cellIndex;
+      values[0] = values[0]!.map((value, index) => (index < column ? "" : value));
+      values[end - start] = values[end - start]!.slice(0, last.cellIndex + 1);
+      event.clipboardData.setData("text/plain", separatedRows(values, "\t"));
+      event.preventDefault();
+    }
+    document.addEventListener("copy", copy);
+    return () => document.removeEventListener("copy", copy);
+  }, [rows]);
   return (
     <div
       data-reading-area=""
       {...(path !== undefined && readingArea(path))}
       className="-outline-offset-2 min-h-0 flex-1 overflow-auto overscroll-contain select-text"
     >
-      <table className="w-full text-left whitespace-pre">
+      <table ref={ref} className="w-full text-left whitespace-pre">
         <thead className="sticky top-0 z-10 bg-sheet">
           <tr>
             {rows[0]?.map((cell, i) => (
@@ -114,7 +160,9 @@ export function Shown({
         {...(inDialog && readingArea(file.path))}
         className="-outline-offset-2 min-h-0 flex-1 overflow-auto p-2 select-text"
       >
-        <Markdown formulas text={text.replace(/^\uFEFF/, "")} />
+        <FollowAnswerLink value={null}>
+          <Markdown formulas text={text.replace(/^\uFEFF/, "")} />
+        </FollowAnswerLink>
       </div>
     );
   return (

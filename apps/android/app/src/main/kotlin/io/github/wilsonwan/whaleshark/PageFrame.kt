@@ -136,6 +136,7 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
     }
 
     private var channel: McpChannel? = null
+    private var pdf: PdfClient? = null
     private var client: PageClient? = null
     private val pixels = resources.displayMetrics.density
     private var reply = ReplyHeight((CUT_HEIGHT * pixels).toInt(), (CUT_SLACK * pixels).toInt())
@@ -319,7 +320,13 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
         load(mcpDocument, current, stopped)
     }
 
-    @SuppressLint("SetJavaScriptEnabled") // The page has no storage or way into the app.
+    fun loadPdf(reader: PdfClient, stopped: (PageStop) -> Unit) {
+        pdf = reader
+        whole = true
+        load(byteArrayOf(), { true }, stopped)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled") // Network and storage are restricted for each page.
     fun load(
         bytes: ByteArray,
         current: () -> Boolean,
@@ -356,23 +363,6 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
                 stopped(PageStop.UPDATE)
                 return
             }
-        val page =
-            PageClient(
-                bytes,
-                current,
-                app?.policy,
-                scripts,
-                {
-                    if (this.view === view) {
-                        app?.start(view)
-                        drawn()
-                    }
-                },
-            ) { reason ->
-                release()
-                stopped(reason)
-            }
-        client = page
         addView(view)
         view.isSaveEnabled = false
         view.isSaveFromParentEnabled = false
@@ -397,9 +387,32 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
         }
         arrange(view)
         cookies.setAcceptThirdPartyCookies(view, false)
-        view.webViewClient = page
         view.webChromeClient = PageChrome { logged(it) }
         view.setDownloadListener { _, _, _, _, _ -> }
+        val reader = pdf
+        if (reader != null) {
+            view.webViewClient = reader
+            waiting = reader.address
+            return
+        }
+        val page =
+            PageClient(
+                bytes,
+                current,
+                app?.policy,
+                scripts,
+                {
+                    if (this.view === view) {
+                        app?.start(view)
+                        drawn()
+                    }
+                },
+            ) { reason ->
+                release()
+                stopped(reason)
+            }
+        client = page
+        view.webViewClient = page
         waiting = page.address
     }
 
@@ -429,6 +442,8 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
     }
 
     fun release() {
+        pdf?.close()
+        pdf = null
         channel?.close()
         channel = null
         client?.close()

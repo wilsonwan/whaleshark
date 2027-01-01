@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands";
 import type { Microphone } from "../dictation";
 import type { DesktopNotifications } from "../desktop";
-import { writeSavedSetting } from "../saved-settings";
+import { writeBindings, writeSavedSetting } from "../saved-settings";
 import { currentConversation, ok, type Session, type SessionSource } from "../sessions";
 import { createAgentSource } from "../test/agents";
 import {
@@ -131,6 +131,22 @@ test("Send and go to next stays in the thread", async () => {
   await waitFor(() => expect(threadBox().value).toBe(""));
   expect(view()).toEqual(laptop);
   expect(current()).toBe("laptop");
+});
+
+test("a shortcut uses the agent and draft of the conversation last used", async () => {
+  writeBindings({ "layout.thread": { keys: "Ctrl+Alt+Y", when: "agentRunning && composerEmpty" } });
+  const { user } = await open();
+  const keys = "{Control>}{Alt>}y{/Alt}{/Control}";
+  await user.type(chatBox(), "A draft");
+  await user.click(threadBox());
+  await user.keyboard(keys);
+  await waitFor(() => expect(document.activeElement).toBe(chatBox()));
+  await user.clear(chatBox());
+  await user.keyboard(keys);
+  expect(document.activeElement).toBe(chatBox());
+  await user.type(threadBox(), "A reply");
+  await user.keyboard(keys);
+  expect(document.activeElement).toBe(threadBox());
 });
 
 test("the command for the thread follows its changed keys, and is there only with a thread", async () => {

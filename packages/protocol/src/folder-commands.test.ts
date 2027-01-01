@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { entityKinds } from "./directory.ts";
 import { readCommandPage } from "./folder-commands.ts";
-import { projectChoicesMethods } from "./project-choices.ts";
+import { projectChoicesMethods, repositoryFileSchema } from "./project-choices.ts";
 import { terminalsCreateParamsSchema } from "./terminals.ts";
 
 const takesPage = (page: unknown) =>
@@ -144,4 +144,67 @@ test("only one command can run at worktree creation in either list", () => {
       command: first,
     }).command,
   ).toEqual({ name: first.name, line: first.line });
+});
+
+test("repository defaults ignore additions but validate the whole recognized file", () => {
+  const command = { name: "Dev", line: " run ", page: "http://localhost:3111/" };
+  expect(repositoryFileSchema.parse({ extra: 1, commands: [{ ...command, extra: true }] })).toEqual(
+    { commands: [command] },
+  );
+  expect(repositoryFileSchema.parse({ icon: "", worktreeByDefault: false }).commands).toEqual([]);
+  const twenty = Array.from({ length: 20 }, (_, i) => ({ ...command, name: String(i) }));
+  expect(repositoryFileSchema.safeParse({ commands: twenty }).success).toBe(true);
+  for (const file of [
+    null,
+    [],
+    { worktreeByDefault: 0 },
+    { icon: "../logo.png" },
+    { commands: [...twenty, command] },
+    { commands: [command, command] },
+    {
+      commands: [
+        { ...command, setup: true },
+        { ...command, name: "B", setup: true },
+      ],
+    },
+  ])
+    expect(repositoryFileSchema.safeParse(file).success).toBe(false);
+  const review = projectChoicesMethods["projects.reviewRepositoryCommand"].params;
+  const request = { project: "a", command, allow: false };
+  expect(review.parse(request)).toEqual(request);
+  expect(review.safeParse({ ...request, allow: undefined }).success).toBe(false);
+  for (const change of [
+    { page: "https://example.org/" },
+    { page: "http://localhost/" + "x".repeat(2048) },
+    { waitForSetup: true },
+    { name: "x".repeat(33) },
+    { line: "x".repeat(1025) },
+    { line: "run\nnext" },
+  ]) {
+    const invalid = { ...command, ...change };
+    expect(repositoryFileSchema.safeParse({ commands: [invalid] }).success).toBe(false);
+    expect(review.safeParse({ ...request, command: invalid }).success).toBe(false);
+  }
+});
+
+test("cleanup has a single approval independent of setup in saved and expected commands", () => {
+  const params = projectChoicesMethods["projects.setChoices"].params;
+  const both = { name: "Build", line: "make", setup: true, waitForSetup: true, cleanup: true };
+  const other = { name: "Stop", line: "make stop", cleanup: true };
+  const choices = { project: "tools", commands: [both, { ...other, cleanup: false }] };
+  expect(params.parse(choices)).toEqual(choices);
+  for (const field of ["commands", "expectedCommands"]) {
+    expect(params.safeParse({ ...choices, [field]: [both, other] }).success).toBe(false);
+    expect(params.safeParse({ ...choices, [field]: [{ ...both, cleanup: "true" }] }).success).toBe(
+      false,
+    );
+  }
+  expect(
+    terminalsCreateParamsSchema.parse({
+      target: { session: "s" },
+      cols: 80,
+      rows: 24,
+      command: both,
+    }).command,
+  ).toEqual({ name: "Build", line: "make" });
 });

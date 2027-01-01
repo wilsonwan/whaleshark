@@ -185,7 +185,7 @@ private fun List<JoinedProject>.joinKeptPlaces(chosen: ProjectFilter?): List<Joi
 internal fun JoinedProject.computers(sources: List<HomeSource>) =
     sources.filter { on(it.id) != null }.joinToString { it.name }
 
-/** Shows and changes which connection a page is about. Absent while there is only one. */
+/** A null [current] selects [automatic] in a new session, or [all] on a list. */
 @Composable
 internal fun ConnectionChip(
     machines: List<Machine>,
@@ -194,11 +194,12 @@ internal fun ConnectionChip(
     enabled: Boolean = true,
     all: (() -> Unit)? = null,
     showUse: Boolean = false,
+    automatic: (() -> Unit)? = null,
     choose: (String) -> Unit,
 ) {
-    if (machines.size < 2) return
+    if (machines.size < 2 && automatic == null) return
     var open by rememberSaveable { mutableStateOf(false) }
-    val name = current?.name ?: "All computers"
+    val name = current?.name ?: if (automatic != null) "Automatic" else "All computers"
     Chip(
         name,
         "choose-connection",
@@ -211,30 +212,66 @@ internal fun ConnectionChip(
         open = true
     }
     if (open)
-        Sheet("Connection", { open = false }) {
-            LazyColumn(
-                Modifier.weight(1f, fill = false),
-                contentPadding = PaddingValues(vertical = 8.dp),
-            ) {
-                if (all != null)
-                    item {
-                        Option("All computers", "connection-all", current == null) {
-                            open = false
-                            all()
-                        }
+        ConnectionChoices(
+            machines,
+            { open = false },
+            current,
+            automatic,
+            all,
+            showUse,
+            choose = choose,
+        )
+}
+
+@Composable
+internal fun ConnectionChoices(
+    machines: List<Machine>,
+    dismiss: () -> Unit,
+    current: Machine? = null,
+    automatic: (() -> Unit)? = null,
+    all: (() -> Unit)? = null,
+    showUse: Boolean = false,
+    unavailable: (String) -> String? = { null },
+    detail: (String) -> String? = { null },
+    choose: (String) -> Unit,
+) {
+    Sheet("Connection", dismiss) {
+        LazyColumn(
+            Modifier.weight(1f, fill = false),
+            contentPadding = PaddingValues(vertical = 8.dp),
+        ) {
+            if (automatic != null)
+                item {
+                    Option("Automatic", "connection-automatic", current == null) {
+                        dismiss()
+                        automatic()
                     }
-                items(machines, { it.entry.id }) { machine ->
-                    Option(
-                        machine.name,
-                        "connection-${machine.entry.id}",
-                        machine.entry.id == current?.entry?.id,
-                        detail = trouble(machine.name, machine.state())?.let { "Not connected" },
-                    ) {
-                        open = false
-                        choose(machine.entry.id)
-                    }
-                    if (showUse) UseWarning(machine)
                 }
+            if (all != null)
+                item {
+                    Option("All computers", "connection-all", current == null) {
+                        dismiss()
+                        all()
+                    }
+                }
+            items(machines, { it.entry.id }) { machine ->
+                val id = machine.entry.id
+                val problem = unavailable(id)
+                Option(
+                    machine.name,
+                    "connection-$id",
+                    id == current?.entry?.id,
+                    enabled = problem == null,
+                    detail =
+                        problem
+                            ?: detail(id)
+                            ?: trouble(machine.name, machine.state())?.let { "Not connected" },
+                ) {
+                    dismiss()
+                    choose(id)
+                }
+                if (showUse) UseWarning(machine)
             }
         }
+    }
 }

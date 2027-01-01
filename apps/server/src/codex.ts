@@ -65,6 +65,8 @@ import {
   type CodexModel,
 } from "./codex-models.ts";
 import { CodexTools, toolsUnavailable } from "./codex-tools.ts";
+import { unchanged } from "./session-approval.ts";
+import { planAccount } from "./usage/identity.ts";
 import { codexAccount, CodexLimits } from "./codex-limits.ts";
 import { codexWriter } from "./codex-title.ts";
 import { CodexSteers } from "./codex-steers.ts";
@@ -294,6 +296,8 @@ class CodexSession implements AdapterSession {
   #rpc: CodexRpc;
   #mapping: CodexMapping;
   #limits: CodexLimits;
+  #accountKey?: string;
+  #accountGeneration = 0;
   #requests: CodexRequests;
   #agent: AgentProcess | undefined;
   #thread: string | undefined;
@@ -379,6 +383,21 @@ class CodexSession implements AdapterSession {
       log: open.log,
       asksPerson: (tool) => letsThrough(this.#mode) && !!tools?.asksPerson?.includes(tool),
       mayRemember: () => !this.#open.onlyTools && letsThrough(this.#mode),
+      offerFolder: open.offerFolder,
+      accountKey: () => (this.#switching ? undefined : this.#accountKey),
+      readAccount: async () => {
+        const generation = this.#accountGeneration;
+        const account = await this.#rpc
+          .request("account/rateLimits/read", {}, 2500)
+          .catch(() => null);
+        if (generation !== this.#accountGeneration) return;
+        const id = isFields(account) ? account.accountId : undefined;
+        this.#accountKey =
+          typeof id === "string" && id.trim() === id && unchanged(id, open.clean)
+            ? planAccount(undefined, id).account?.key
+            : undefined;
+        return this.#accountKey;
+      },
     });
     this.#limits = new CodexLimits(clock, {
       clean: open.clean,
@@ -857,6 +876,10 @@ class CodexSession implements AdapterSession {
   #notification(method: string, params: unknown): void {
     if (this.#over || this.#failure) return;
     this.#background.notification(method, params, this.#turn === undefined);
+    if (method === "account/updated") {
+      this.#accountGeneration++;
+      this.#accountKey = undefined;
+    }
     if (method === "account/rateLimits/updated") return this.#limits.update(params);
     if (method === "mcpServer/startupStatus/updated") return this.#tools?.notification(params);
     if (method === "thread/settings/updated") return this.#settings(params);

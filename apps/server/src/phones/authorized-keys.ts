@@ -1,3 +1,4 @@
+import { folderMode, tightenFolder, owned } from "../private-files.ts";
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -41,7 +42,7 @@ export interface AuthorizedKeysOptions {
 
 export interface KeysChange {
   remove?: (line: OwnLine) => boolean;
-  add?: string;
+  add?: string | OwnLine;
 }
 
 interface KeyLines {
@@ -49,7 +50,9 @@ interface KeyLines {
   hasElsewhere: (key: string) => boolean;
 }
 
-type Edit = KeysChange | ((lines: KeyLines) => Pick<KeysChange, "remove">);
+export type KeyStore = Pick<AuthorizedKeys, "read" | "change" | "removePartials">;
+
+export type Edit = KeysChange | ((lines: KeyLines) => Pick<KeysChange, "remove">);
 
 interface Held {
   fd: number;
@@ -148,6 +151,7 @@ export class AuthorizedKeys {
       return !own || !remove?.(own);
     });
     if (add !== undefined) {
+      if (typeof add !== "string") throw new KeysFileError("Expected an authorized_keys line.");
       if (lines.at(-1) === "") lines.splice(-1, 0, add);
       else lines.push(add);
     }
@@ -159,13 +163,13 @@ export class AuthorizedKeys {
     let stats = statsOf(folder);
     if (!stats) {
       if (!create) return;
-      mkdirSync(folder, { mode: 0o700 });
-      chmodSync(folder, 0o700);
+      mkdirSync(folder, { mode: folderMode(folder) });
+      tightenFolder(folder);
       stats = lstatSync(folder);
     }
     if (stats.isSymbolicLink()) throw new KeysFileError(`${folder} is a link to another folder.`);
     if (!stats.isDirectory()) throw new KeysFileError(`${folder} is not a folder.`);
-    if (stats.uid !== this.#options.uid)
+    if (!owned(stats, this.#options.uid))
       throw new KeysFileError(`${folder} belongs to another user.`);
     if (!(stats.mode & ownerCanWrite)) throw new KeysFileError(`${folder} is read-only.`);
     if (create && stats.mode & othersCanWrite)
@@ -178,7 +182,7 @@ export class AuthorizedKeys {
     if (stats.isSymbolicLink() || (stats.isFile() && stats.nlink > 1))
       throw new KeysFileError(`${this.path} is a link to another file.`);
     if (!stats.isFile()) throw new KeysFileError(`${this.path} is not a file.`);
-    if (stats.uid !== this.#options.uid)
+    if (!owned(stats, this.#options.uid))
       throw new KeysFileError(`${this.path} belongs to another user.`);
     if (stats.size > maxKeysFileBytes)
       throw new KeysFileError(`${this.path} is too large for Whaleshark to change.`);

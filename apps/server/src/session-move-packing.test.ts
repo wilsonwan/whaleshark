@@ -37,6 +37,9 @@ import {
   type GitEnvironment,
 } from "./git-test-support.ts";
 import type { IncomingMove, MovePackingOptions } from "./session-move-pack.ts";
+import { Programs } from "./program.ts";
+import { undoCheckout } from "./session-move-checkout.ts";
+import { testWorktreeFiles } from "./test-worktree-files.ts";
 import { SessionMovePacking } from "./session-move-packing.ts";
 import { session as published } from "./session-entity.ts";
 import { SessionStore } from "./session-store.ts";
@@ -919,13 +922,17 @@ test("a folder outside Git takes only the conversation and never creates a workt
 });
 
 test("counts what stays and refuses oversized new files before copying", async () => {
-  a.db.exec(`INSERT INTO side_chats(id,session_id,agent,created) VALUES('side','first','fake',1);
+  a.db.exec(`INSERT INTO side_chats(id,session_id,agent,created,asked,deleted_at) VALUES
+      ('side','first','fake',1,1,NULL),
+      ('another','first','fake',2,1,${Number.MAX_SAFE_INTEGER}),
+      ('archived','first','fake',3,1,${Number.MAX_SAFE_INTEGER - 1}),
+      ('blank','first','fake',4,0,${Number.MAX_SAFE_INTEGER});
     INSERT INTO guest_links(id,session,name,scope,after,lasts,suggest,made,until,secret) VALUES('guest','first','G','all',1,'hour',0,1,9000000000000,'secret');
     INSERT INTO schedules(id,definition,enabled,updated_at) VALUES('job','{"target":{"kind":"self","session":"first"}}',1,2)`);
   write(source, "big", "");
   truncateSync(join(source, "big"), 1_000_000_010);
   expect(await sender.look(session)).toMatchObject({
-    stays: { sideChats: 1, guestLinks: 1, automations: 1 },
+    stays: { sideChats: 2, guestLinks: 1, automations: 1 },
   });
   await expect(sender.pack(session, true, [])).rejects.toMatchObject({
     name: "MoveProblem",
@@ -1464,6 +1471,22 @@ test.each(["model", "thinking level"])(
   },
 );
 
+test("a finished child's model choice is checked in the receiving folder", async () => {
+  addMoveFamily(a, "p");
+  a.db.exec("UPDATE sessions SET model='small' WHERE id='child'");
+  b.db.exec("UPDATE projects SET id='destination' WHERE id='p'");
+  const checked: { project: string; agent: string }[] = [];
+  b.choose = async ({ project, ...wanted }) => {
+    checked.push({ project, agent: wanted.agent });
+    return wanted;
+  };
+  const packed = await sender.pack(session, false, []);
+  const move = { ...offer(packed.bytes, false), project: "destination" };
+  await receiver.receive(move, packed.stream);
+  await receiver.finish(move.id);
+  expect(checked).toEqual([{ project: "destination", agent: "fake" }]);
+});
+
 test("a finished child's accepted speed is checked again on import", async () => {
   addMoveFamily(a, "p");
   a.db.exec(
@@ -1571,4 +1594,56 @@ test("a worktree whose ownership mark was replaced by a link stays out of the mo
   write(root, "copy", there.worktree!.id);
   symlinkSync(join(root, "copy"), mark);
   await expect(receiver.pack(there.id, true, [])).rejects.toMatchObject({ name: "MoveProblem" });
+});
+
+test("Windows checkout rollback keeps a checkout with an unknown reparse point for retry", async () => {
+  const plan = new SessionStore(b.db).worktree((await roundTrip(false)).worktree!.id)!;
+  const checkout = { root: target, plan };
+  const files = testWorktreeFiles();
+  const run = vi.fn(b.git);
+  const options = {
+    ...b,
+    windowsFiles: files,
+    system: new Programs(true, { isFile: vi.fn(), readLauncher: vi.fn(), checkExecute: vi.fn() }),
+    git: run,
+  };
+  files.hooks.unknown.add(join(plan.folder, "file"));
+  await expect(undoCheckout(options, checkout)).rejects.toThrow(/Could not finish/);
+  expect(files.removed).toEqual([]);
+  files.hooks.unknown.clear();
+  await undoCheckout(options, checkout);
+  expect(existsSync(plan.folder)).toBe(false);
+  expect(files.removed.at(-2)).toBe(plan.folder);
+  expect(
+    run.mock.calls.some(
+      ([command]) => command.args.includes("remove") || command.args.includes("prune"),
+    ),
+  ).toBe(false);
+});
+
+test("a moved message retains the complete excerpt and keeps comments and page context in the handover", async () => {
+  const text = [
+    "main.ts, line 24",
+    "> old",
+    "Fix the label",
+    "From Terminal 1:\n\n```\n" + "output\n".repeat(1000) + "```",
+    "Keep this detail",
+    "https://example.org/cart · button.pay",
+    "x".repeat(3500),
+  ].join("\n\n");
+  a.db.prepare("UPDATE timeline_items SET body=json_set(body,'$.text',?) WHERE id='msg'").run(text);
+  const record = await roundTrip(false);
+  const store = new SessionStore(b.db);
+  expect(store.firstMessage(record.id)?.text).toBe(text);
+  const summary = store.handover(record.id, record.pendingHandover!, "fake");
+  for (const detail of [
+    "main.ts, line 24",
+    "Fix the label",
+    "Terminal 1",
+    "output",
+    "Keep this detail",
+    "https://example.org/cart",
+    "button.pay",
+  ])
+    expect(summary).toContain(detail);
 });

@@ -1,9 +1,8 @@
 import type { SavedSetting, SettingStamp } from "@whaleshark/protocol";
-import { act, render, renderHook, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { ColourThemes } from "../settings";
-import { InStepText } from "../settings";
+import { ColourThemes, InStepText, ThemeEditorHost } from "../settings";
 import { connectedState, fakeServer, result } from "../test/server";
 import { restoreRealTimers } from "../test/timers";
 import {
@@ -14,6 +13,7 @@ import {
   useInStep,
   writeSavedSetting,
 } from ".";
+import { customThemes, presets } from "../theme";
 import { quietMs } from "./sync";
 
 const kiln = "kiln";
@@ -64,6 +64,31 @@ test("a folder order from one computer follows the person to another", async () 
   const other = await connect([], "studio");
   await quiet();
   expect(sent(other)).toEqual([[["sidebar.pinnedFolders", pins]]]);
+});
+
+test("only computers offering session pin order can send or receive it", async () => {
+  const name = "sidebar.sessionPinOrder";
+  const offered = [...features, "session-pin-order"];
+  const server = "a0000000-0000-0000-0000-000000000000";
+  const pins = [server + "/1/a", server + "/2/b"];
+  const phone = await connect([setting(name, pins)], kiln, offered);
+  const old = await connect([setting(name, [], now)], "old");
+  expect(readSavedSetting(name)).toEqual(pins);
+  for (const [from, update] of [
+    [phone, setting(name, pins.toReversed(), now)],
+    [old, setting(name, [], now + 1)],
+  ] as const)
+    from.emit({
+      kind: "event",
+      connection: 1,
+      name: "savedSettings.changed",
+      data: { settings: [update] },
+    });
+  expect(readSavedSetting(name)).toEqual(pins.toReversed());
+  const other = await connect([], "other", offered);
+  await quiet();
+  expect(sent(other)).toEqual([[[name, pins.toReversed()]]]);
+  expect(sent(old)).toEqual([]);
 });
 
 test("a manual order follows changes from another device while a pins-only server keeps sharing pins", async () => {
@@ -389,9 +414,33 @@ test("an older peer can change mode without losing the new themes", async () => 
   );
 });
 
+test("only saving sends the selection colour alongside a readable base theme", async () => {
+  const server = await connect([]);
+  render(
+    <ThemeEditorHost>
+      <ColourThemes />
+    </ThemeEditorHost>,
+  );
+  fireEvent.click(screen.getAllByRole("button", { name: "Make your own" })[0]!);
+  fireEvent.change(screen.getByLabelText("Sidebar selection"), { target: { value: "#d0c4ee" } });
+  await quiet();
+  expect(sent(server)).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Save theme" }));
+  await quiet();
+  const key = "colourTheme/" + readSavedSetting("theme.light");
+  const changes = new Map(sent(server).flat() as [string, unknown][]);
+  expect(changes.get(key)).toMatchObject({ name: "Original copy" });
+  expect(changes.get(key)).not.toHaveProperty("selection");
+  expect(changes.get(key + "/selection")).toBe("#d0c4ee");
+});
+
 test("offline themes survive a newer preset and deleted themes stay deleted", async () => {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<ColourThemes />);
+  render(
+    <ThemeEditorHost>
+      <ColourThemes />
+    </ThemeEditorHost>,
+  );
   await user.click(screen.getAllByRole("button", { name: "Make your own" })[0]!);
   await user.click(screen.getByRole("button", { name: "Save theme" }));
   const server = await connect([setting("theme.light", "Paper", now + 1000)]);
@@ -413,11 +462,33 @@ test("offline themes survive a newer preset and deleted themes stay deleted", as
 
 test("offline choices of a light and a dark theme both survive reconnecting", async () => {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-  render(<ColourThemes />);
+  render(
+    <ThemeEditorHost>
+      <ColourThemes />
+    </ThemeEditorHost>,
+  );
   await user.click(screen.getByRole("button", { name: "Paper" }));
   const other = await connect([setting("theme.dark", "Midnight", now + 1000)]);
   await quiet();
   for (const name of ["Paper", "Midnight"])
     expect(screen.getByRole("button", { name }).getAttribute("aria-pressed")).toBe("true");
   expect(sent(other)).toEqual([[["theme.light", "Paper"]]]);
+});
+
+test("a theme and its code colours travel independently through saved settings", async () => {
+  const key = "colourTheme/ocean";
+  const syntax = { comment: "#aadfef", italicComments: true, number: "#f2ff57" };
+  const theme = { ...presets.dark[0]!, name: "Ocean" };
+  await connect([setting(key + "/syntax", syntax)]);
+  expect(customThemes().size).toBe(0);
+  await connect([setting(key, theme)], "studio");
+  expect(customThemes().get("ocean")).toEqual({ ...theme, syntax });
+  const other = await connect([], "reader");
+  await quiet();
+  expect(sent(other).flat()).toEqual(
+    expect.arrayContaining([
+      [key, theme],
+      [key + "/syntax", syntax],
+    ]),
+  );
 });

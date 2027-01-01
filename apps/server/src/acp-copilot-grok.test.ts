@@ -55,6 +55,77 @@ describe("GitHub Copilot CLI", () => {
     modelDefaultsFile: join(root, "defaults", "session.json"),
   });
 
+  test("Copilot confirms the tier with effort and permissions on start, refusal and resume", async () => {
+    const options = {
+      ...conversationOptions(),
+      model: "two",
+      thinkingLevel: "high",
+      contextTier: "long_context",
+    };
+    const run = await openWith(copilot, options);
+    await run.session.startTurn("models", []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual(["two high"]);
+    expect(sent(run, "session/set_config_option").at(-1)).toContain(
+      '"contextTier","value":"long_context"',
+    );
+    const reference = run.events.find((event) => event.type === "reference")?.reference;
+    await run.session.close();
+    const resumed = await openWith(copilot, { ...options, folder: run.folder, reference });
+    await resumed.session.startTurn("models", []);
+    await turnEnd(resumed);
+    expect(sent(resumed, "session/set_config_option").join(" ")).toContain("contextTier");
+    expect(agentTexts(resumed)).toEqual(["two high"]);
+    const refused = await openWith(copilot, {
+      ...conversationOptions(),
+      startScript: "refuse-tier",
+    });
+    await refused.session.startTurn("models", []);
+    await turnEnd(refused);
+    expect(
+      await refused.session.setModel("two", "high", undefined, undefined, "long_context"),
+    ).toMatchObject({ outcome: "refused", text: expect.stringContaining("context window") });
+    const since = refused.events.length;
+    await refused.session.startTurn("models", []);
+    await turnEnd(refused, since);
+    expect(agentTexts(refused)).toEqual(["one low", "one low"]);
+    const drift = await openWith(copilot, { ...options, startScript: "tier-policy" });
+    await drift.session.startTurn("models", []);
+    expect(await turnEnd(drift)).toMatchObject({
+      type: "turn-ended",
+      outcome: "failed",
+      error: acpTexts.contextRefused,
+    });
+    expect(sent(drift, "session/set_config_option").join(" ")).toContain("contextTier");
+    expect(sent(drift, "session/prompt")).toHaveLength(0);
+  });
+  test("custom models take their own live effort selector and default", async () => {
+    const run = await openWith(copilot, {
+      program: program(["conversation", "delete", "resume", "close"]),
+    });
+    writeFileSync(
+      join(home, "models"),
+      JSON.stringify({
+        result: {
+          models: [
+            { id: "two", customModel: {} },
+            { id: "four", customModel: {} },
+          ],
+        },
+      }),
+    );
+    const models = await run.adapter.listModels({
+      clean: plainText,
+      env: env(),
+      signal: new AbortController().signal,
+    });
+    expect(models[0]).toMatchObject({
+      id: "two",
+      defaultThinkingLevel: "medium",
+      thinkingLevels: expect.arrayContaining([{ id: "high", name: expect.any(String) }]),
+    });
+    expect(models[1]).toMatchObject({ id: "four", defaultThinkingLevel: null, thinkingLevels: [] });
+  });
   test("a resumed conversation can return to the original model and effort", async () => {
     const options = conversationOptions();
     const run = await openWith(copilot, options);
@@ -149,6 +220,13 @@ describe("GitHub Copilot CLI", () => {
       signal: new AbortController().signal,
     });
     expect(models.map((row) => row.id)).toEqual(["one", "two", "three", "four", "auto"]);
+    expect(models[1]).toMatchObject({
+      contextTiers: [
+        { id: "default", tokens: 200000, extraCost: false },
+        { id: "long_context", tokens: 936000, extraCost: true, priceNote: "2× input, 1.5× output" },
+      ],
+      retentionNote: "Kept for one day",
+    });
     expect(models.at(-1)?.thinkingLevels).toMatchObject([
       { id: "low" },
       { id: "medium" },

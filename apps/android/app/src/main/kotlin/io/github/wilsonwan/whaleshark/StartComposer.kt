@@ -21,7 +21,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -43,7 +45,10 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.CLI_CONVERSATIONS
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_AGENTS
+import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
+import io.github.wilsonwan.whaleshark.protocol.MODEL_COMPARISON
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SetupAction
@@ -102,38 +107,99 @@ internal fun StartComposer(
     val agents = sessions.agents
     val read = agents.current(connection)
     val choices = form.choices(directory, list)
-    val busy = form.pending != null
+    val incoming = sessions.clones.incoming
+    val busy = form.pending != null || incoming?.waiting != null
     val held = busy || form.dictating
     val draft = choices.draft
     val problem = choices.attachmentProblem
     val warning = draft.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)
     val offline = offline(machine.name, state)
     val agent = choices.agent
+    val secretProblem = form.input.secretProblem()
+    val agentFolderId = choices.project?.id
+    val agentFolder = agentFolderId?.let(directory::project)
+    val agentPreferences = sessions.folderPreferences(agentFolder)
+    val eligible = offeredAgents(agents.cached, agentPreferences, null)
+    val allOff =
+        agentFolder != null &&
+            connection?.features?.contains(FOLDER_AGENTS) == true &&
+            agents.cached.isNotEmpty() &&
+            eligible.isEmpty()
+    val enableAgent = "Enable an agent for this folder before sending."
     val blocked =
-        when {
-            busy -> "Starting the session."
-            offline != null -> offline.text
-            archived -> ARCHIVED_DRAFT
-            choices.project == null -> "Choose a folder."
-            choices.project.id != NO_FOLDER && !form.worktree.ready ->
-                if (form.worktree.known) "Choose where to work."
-                else "Checking where the session can work."
-            read == null -> "Loading agents."
-            read is SessionResult.Failure -> read.message
-            agent == null -> "No agent can run"
-            choices.modeProblem != null -> choices.modeProblem
-            form.unavailable -> "Choose a model and thinking level that the agent offers."
-            !choices.choice.offeredBy(connection?.let { sessions.models.offered(it, agent.id) }) ->
-                "Waiting for the model list."
-            form.waiting.files.isNotEmpty() -> "Shared files wait to be attached."
-            warning != null -> warning
-            problem != null -> problem
-            else -> null
-        }
+        form.comparison.problem(connection, choices)
+            ?: when {
+                busy -> "Starting the session."
+                secretProblem != null -> secretProblem
+                offline != null -> offline.text
+                incoming != null && !incoming.accepts -> "Wait for the folder before sending."
+                archived -> ARCHIVED_DRAFT
+                incoming == null && choices.project == null -> "Choose a folder."
+                incoming == null && choices.project?.id != NO_FOLDER && !form.worktree.ready ->
+                    if (form.worktree.known) "Choose where to work."
+                    else "Checking where the session can work."
+                read == null -> "Loading agents."
+                read is SessionResult.Failure -> read.message
+                allOff -> enableAgent
+                agent == null -> "No agent can run"
+                choices.modeProblem != null -> choices.modeProblem
+                form.unavailable -> "Choose a model and thinking level that the agent offers."
+                !choices.choice.offeredBy(
+                    connection?.let { sessions.models.offered(it, agent.id) }
+                ) -> "Waiting for the model list."
+                form.waiting.files.isNotEmpty() -> "Shared files wait to be attached."
+                warning != null -> warning
+                problem != null -> problem
+                else -> null
+            }
     val disabled = blocked ?: "Enter a message.".takeIf { !draft.sendable }
-    fun begin(sent: StartChoices): Boolean {
-        val began = connection != null && form.start(connection, sent)
-        if (began && form.shown) actions.started()
+    val directories = connections.map { key(it.entry.id) { it.entry.id to it.directory() } }
+    val joinedProject =
+        remember(directories, machine.entry.id, choices.project?.id) {
+            choices.project?.id?.let { project ->
+                joinProjects(directories).forNewSessions().find {
+                    it.on(machine.entry.id)?.id == project
+                }
+            }
+        }
+    val linked = LocalHub.current?.linked
+    val picture = linked?.picture?.collectAsState()?.value
+    val ready = connections.mapNotNull { other ->
+        key(other.entry.id) {
+            val activity = other.sessions?.link?.directory?.activity?.collectAsState()?.value
+            val connected = other.state() is Connected
+            other.sessions?.takeIf { connected && activity?.current == true }
+        }
+    }
+    val automatic =
+        if (linked == null || picture?.states.isNullOrEmpty() || !form.mayShare(choices)) null
+        else
+            AutomaticStart.forFolder(sessions, joinedProject, ready) { linked.picture.value.states }
+    val mayChoose = automatic != null
+    val enabled = directory.settings()?.prepareWorktrees
+    DisposableEffect(form) { onDispose { form.releasePreparation() } }
+    LaunchedEffect(
+        form,
+        connection,
+        choices.project?.id,
+        choices.base,
+        draft.text.isNotBlank(),
+        enabled,
+        mayChoose,
+        form.named,
+        archived,
+        busy,
+        form.worktree.ready,
+    ) {
+        form.prepare(mayChoose)
+    }
+    fun begin(sent: StartChoices, withoutFetch: Boolean = false): Boolean {
+        if (incoming != null)
+            return connection != null &&
+                sessions.clones.incoming === incoming &&
+                incoming.send(sent)
+        val began = connection != null && form.start(connection, sent, automatic, withoutFetch)
+        if (began && form.shown && form.comparison.rows == null) actions.started()
         return began
     }
     fun start(sent: StartChoices) {
@@ -159,8 +225,8 @@ internal fun StartComposer(
         manager.clearFocus()
         actions.close()
     }
-    LaunchedEffect(focus, form, opened) {
-        if (opened && !withoutKeyboard) focus.requestFocus()
+    LaunchedEffect(focus, form, opened, incoming?.id) {
+        if (opened && (!withoutKeyboard || incoming != null)) focus.requestFocus()
     }
     BackHandler(enabled = opened) {
         if (form.input.suggestions != null) form.input.dismiss() else close()
@@ -181,13 +247,21 @@ internal fun StartComposer(
                     form.chooseModel(connection, agent.id, choices.choice, it)
             },
             chooseMode = { if (agent != null) form.chooseMode(agent, it) },
-            agents = agents.cached,
+            agents = eligible,
             starting = true,
+            comparison =
+                form.comparison.takeIf { MODEL_COMPARISON in connection?.features.orEmpty() },
+            customTarget =
+                choices.project?.id?.takeUnless { it == NO_FOLDER }?.let { FileTarget.Project(it) },
+            customId = choices.copilotAgent,
+            chooseCustom = { id -> choices.project?.id?.let { form.chooseCopilot(it, id) } },
+            acp = form.acpControls(agent, connection),
             modeMissing = choices.modeProblem != null,
             stars = sessions.stars.on(connection),
             chooseOther = { form.chooseModelOf(it.agent, it.model) },
-            preferences = sessions.agentPreferences.current,
+            preferences = agentPreferences,
         )
+    ComposerActions(form.input, agentChoices, form.modelSheet)
     Column(
         Modifier.fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceBright)
@@ -197,14 +271,24 @@ internal fun StartComposer(
             Column(Modifier.reveal(if (wide) 1f else share)) {
                 Notices(room) {
                     DictationNotes(form)
+                    ComparisonNotices(form.comparison, connection, choices, held, actions.started)
                     offline?.let { OfflineLine(it) }
                     if (!busy && archived) MessageLine(ARCHIVED_DRAFT)
                     if (connection != null && read == null)
                         LinearProgressIndicator(Modifier.fillMaxWidth().testTag("loading-agents"))
                     if (connection != null) AgentFailures(sessions, connection, agent)
                     if (connection != null && read is SessionResult.Success && agent == null) {
-                        MessageLine("No agent can run")
-                        StoppedAgent(machine, read.value)
+                        if (allOff) {
+                            MessageLine(enableAgent)
+                            ChooseFolderAgents(
+                                sessions,
+                                agentFolderId,
+                                agentFolder.startAgent?.agent,
+                            )
+                        } else {
+                            MessageLine("No agent can run")
+                            StoppedAgent(machine, eligible)
+                        }
                     }
                     if (!busy && form.unavailable)
                         MessageLine(
@@ -226,40 +310,51 @@ internal fun StartComposer(
                     if (!busy) choices.modeProblem?.let { MessageLine(it) }
                     warning?.let { MessageLine(it) }
                     form.failure?.let { MessageLine(it) }
-                    if (form.fetchFailed && !busy && connection != null)
+                    if (
+                        form.fetchFailed &&
+                            form.comparison.rows == null &&
+                            !busy &&
+                            connection != null
+                    )
                         Chip(
                             "Start without fetching",
                             "start-unfetched",
                             enabled = disabled == null,
                         ) {
                             form.worktree.skipFetch()
-                            start(form.choices(directory, list))
+                            begin(form.choices(directory, list), withoutFetch = true)
                         }
-                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("starting"))
+                    if (form.pending != null)
+                        LinearProgressIndicator(Modifier.fillMaxWidth().testTag("starting"))
                 }
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                     Arrangement.spacedBy(8.dp),
                 ) {
+                    if (incoming != null)
+                        Text(incoming.name.marked(), Modifier.testTag("incoming-folder"))
                     ProjectChip(machine, connections, choices.project, !held, actions)
-                    val projects =
-                        joinProjects(
-                                connections.map {
-                                    key(it.entry.id) { it.entry.id to it.directory() }
+                    ConnectionChip(
+                        connections,
+                        machine.takeIf { automatic == null || form.named },
+                        enabled = !held,
+                        showUse = true,
+                        automatic = automatic?.let { { form.nameComputer(false) } },
+                    ) { id ->
+                        if (id == machine.entry.id) form.nameComputer(true)
+                        else
+                            connections
+                                .find { it.entry.id == id }
+                                ?.let {
+                                    actions.move(it, joinedProject?.on(id)?.id)
+                                    it.sessions?.newSession?.nameComputer(true)
                                 }
-                            )
-                            .forNewSessions()
-                    ConnectionChip(connections, machine, enabled = !held, showUse = true) { id ->
-                        if (id == machine.entry.id) return@ConnectionChip
-                        val project =
-                            choices.project?.id?.let { here ->
-                                projects.find { it.on(machine.entry.id)?.id == here }
-                            }
-                        connections
-                            .find { it.entry.id == id }
-                            ?.let { actions.move(it, project?.on(id)?.id) }
                     }
-                    if (choices.project != null && choices.project.id != NO_FOLDER)
+                    if (
+                        incoming == null &&
+                            choices.project != null &&
+                            choices.project.id != NO_FOLDER
+                    )
                         PlaceChip(form.worktree, !held)
                 }
             }
@@ -320,7 +415,13 @@ internal fun StartComposer(
         ) {
             when {
                 talking && form.dictating -> Unit
-                talking || busy || listening || !empty || dictation == null -> EndButton(sendEnd)
+                form.comparison.rows != null ||
+                    incoming != null ||
+                    talking ||
+                    busy ||
+                    listening ||
+                    !empty ||
+                    dictation == null -> EndButton(sendEnd)
                 else ->
                     EndButton(
                         EndAction(
@@ -337,7 +438,14 @@ internal fun StartComposer(
                     )
             }
         }
-        if (options && !held && CLI_CONVERSATIONS in connection?.features.orEmpty()) {
+        if (options && incoming != null)
+            CloneStrip(sessions, incoming, connection, directory) { focus.requestFocus() }
+        if (
+            options &&
+                incoming == null &&
+                !held &&
+                CLI_CONVERSATIONS in connection?.features.orEmpty()
+        ) {
             val folder =
                 choices.project
                     ?.id
@@ -361,10 +469,11 @@ private fun ProjectChip(
     actions: StartActions,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
+    val cloning = machine.sessions?.clones?.incoming != null
     Chip(
-        current?.name ?: "Folder",
+        if (cloning) "Change folder" else current?.name ?: "Folder",
         "new-project",
-        label = "Folder: ${current?.name ?: "none"}",
+        label = if (cloning) "Change folder" else "Folder: ${current?.name ?: "none"}",
         icon = {
             if (current == null || current.id == NO_FOLDER)
                 Icon(LineIcons.folder, contentDescription = null, Modifier.size(16.dp))
@@ -452,26 +561,18 @@ private const val LONG_LIST = 6
 /** What was sent, until the session exists and its conversation can open. */
 @Composable
 internal fun StartingPane(machine: Machine, sessions: MachineSessions, back: () -> Unit) {
-    val pending = sessions.newSession.pending
+    val form = sessions.newSession
+    val pending = form.pending
     Page(
         "New session",
         back,
         Modifier.testTag("starting-pane"),
-        detail = { PlaceLine(machine.name, pending?.project?.name) },
+        detail = { PlaceLine(form.startingOn?.name ?: machine.name, pending?.project?.name) },
     ) {
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             Arrangement.spacedBy(20.dp),
         ) {
-            if (pending != null) {
-                if (pending.draft.text.isNotBlank()) UserText(ItemContent.User(pending.draft.text))
-                for (chip in pending.draft.chips) Text(
-                    chip.name,
-                    Modifier.align(Alignment.End),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
             Row(
                 Modifier.semantics(mergeDescendants = true) {
                     liveRegion = LiveRegionMode.Polite
@@ -481,8 +582,20 @@ internal fun StartingPane(machine: Machine, sessions: MachineSessions, back: () 
             ) {
                 RunningMark()
                 Text(
-                    if (pending?.base != null) "Creating the worktree" else "Starting",
+                    form.choosing
+                        ?: if (pending?.base != null) "Creating the worktree" else "Starting",
                     color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (form.choosing != null)
+                Action("Stop waiting", "stop-waiting", onClick = form::stopWaiting)
+            if (pending != null) {
+                if (pending.draft.text.isNotBlank()) UserText(ItemContent.User(pending.draft.text))
+                for (chip in pending.draft.chips) Text(
+                    chip.name,
+                    Modifier.align(Alignment.End),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
         }

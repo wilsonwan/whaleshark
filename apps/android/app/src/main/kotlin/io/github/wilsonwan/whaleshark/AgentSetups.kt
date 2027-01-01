@@ -9,11 +9,17 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.*
 import kotlinx.coroutines.*
 
+internal val Agent.optionalUpdate
+    get() = release?.newer == true && (state == AgentState.READY || state == AgentState.SIGNED_OUT)
+
+internal val Agent.updating
+    get() = state == AgentState.OUTDATED || optionalUpdate
+
 internal fun Agent.offers(action: SetupAction): Boolean =
     when (action) {
         INSTALL ->
             setup?.install != null &&
-                state in listOf(AgentState.MISSING, AgentState.OUTDATED, AgentState.UNKNOWN)
+                (updating || state == AgentState.MISSING || state == AgentState.UNKNOWN)
         SIGN_IN ->
             setup?.signIn != null && state != AgentState.MISSING && state != AgentState.OUTDATED
     }
@@ -21,7 +27,12 @@ internal fun Agent.offers(action: SetupAction): Boolean =
 internal val Agent.unattended
     get() = setup?.install?.unattended == true
 
-internal class SetupReview(val connection: Connected, val agent: Agent, val action: SetupAction) {
+internal class SetupReview(
+    val connection: Connected,
+    val agent: Agent,
+    val action: SetupAction,
+    val acpMethod: AcpMethod? = null,
+) {
     val provider = action == SIGN_IN && agent.setup?.signIn?.provider == true
     val signIn = agent.setup?.signIn?.takeIf { action == SIGN_IN }
 
@@ -39,7 +50,7 @@ internal class SetupReview(val connection: Connected, val agent: Agent, val acti
 
     fun accepts(value: String) =
         (if (provider) validProvider(value) else value.isEmpty()) &&
-            command(value)?.let(::validSetupCommand) == true
+            (acpMethod != null || command(value)?.let(::validSetupCommand) == true)
 
     var valid by mutableStateOf(true)
 
@@ -402,7 +413,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
                 active.values
                     .find { it.action == INSTALL && !it.waiting }
                     ?.let { "Waiting for ${machine.agents.name(it.agent).marked()}" } ?: "Waiting…"
-            agent.state == AgentState.OUTDATED -> "Updating…"
+            agent.updating -> "Updating…"
             else -> "Installing…"
         }
     }
@@ -437,7 +448,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
     fun sending(id: String) = id in sending
 
     fun updates(agents: List<Agent>) = agents.filter {
-        it.state == AgentState.OUTDATED &&
+        it.updating &&
             it.unattended &&
             it.setup?.install?.command != null &&
             blocked(it.id, INSTALL) == null
@@ -495,6 +506,36 @@ internal class AgentSetups(private val machine: MachineSessions) {
         val opened = SetupView(agent.id, action, review, session)
         view = opened
         if (review.guided && !review.provider) start(opened, "") { true }
+    }
+
+    fun signIn(source: Connected, agent: Agent, method: AcpMethod) {
+        if (
+            ACP_OFFERS !in source.features ||
+                source !== connection ||
+                !canBegin(source, agent, SIGN_IN)
+        )
+            return
+        leave()
+        val opened = SetupView(agent.id, SIGN_IN, SetupReview(source, agent, SIGN_IN, method))
+        view = opened
+        start(opened, "") { true }
+    }
+
+    suspend fun addService(review: SetupReview, service: ProviderConfig): String? {
+        if (review.signIn?.canAdd != true) return "This agent cannot add services."
+        val result =
+            machine.actions.setup(review.connection, addProvider(review.agent.id, service)) {
+                view?.review === review && review.valid
+            }
+        return when (result) {
+            is Success -> {
+                review.providers = result
+                if (result.value.any { it.id == service.id && it.apiKey }) null
+                else "The computer did not offer this service for API-key sign-in."
+            }
+            is Failure -> result.displayMessage()
+            null -> "Reconnect and choose the agent again."
+        }
     }
 
     fun readProviders(review: SetupReview) {
@@ -602,6 +643,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
                         target.action,
                         provider.takeIf { review.provider },
                         apiKey,
+                        review.acpMethod?.id,
                     ),
                     ::eligible,
                 )

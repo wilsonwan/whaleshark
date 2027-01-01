@@ -153,6 +153,8 @@ const own: Record<string, LucideIcon> = {
   "appearance.light": Sun,
   "appearance.dark": Moon,
   "appearance.system": Monitor,
+  "appearance.themes": SunMoon,
+  "appearance.cycle": SunMoon,
   "appearance.switch": SunMoon,
   "browser.show": Globe,
   "files.go": FileSearch,

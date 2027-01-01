@@ -1,3 +1,4 @@
+import type { BuiltInSsh } from "./built-in-ssh.ts";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { hostname, userInfo } from "node:os";
 import {
@@ -18,7 +19,12 @@ import { osReason } from "../exit.ts";
 import { MethodError } from "../method-error.ts";
 import type { Call } from "../methods.ts";
 import type { SessionClock } from "../timeline.ts";
-import { AuthorizedKeys, KeysFileError, type AuthorizedKeysOptions } from "./authorized-keys.ts";
+import {
+  AuthorizedKeys,
+  type KeyStore,
+  KeysFileError,
+  type AuthorizedKeysOptions,
+} from "./authorized-keys.ts";
 import { computerName, pairingCode, phoneNumber, validUser } from "./code.ts";
 import {
   encodedKey,
@@ -72,9 +78,10 @@ interface Pairing {
 }
 
 export interface PhonesOptions {
+  builtInSsh?: BuiltInSsh;
   /** The folder that holds the `.ssh` of the account the server runs as. */
   home: string;
-  uid: number;
+  uid: number | undefined;
   dataDir: string;
   program: () => PhoneProgram;
   clock: SessionClock;
@@ -93,7 +100,7 @@ export class Phones {
   #ssh: Ssh;
   #user: string;
   #instance: string;
-  #keys: AuthorizedKeys;
+  #keys: KeyStore;
   #notes: PhoneNotes;
   #pairings = new Map<number, Pairing>();
   #lastNumber = 0;
@@ -106,17 +113,22 @@ export class Phones {
     this.#ssh = options.ssh ?? systemSsh;
     this.#user = options.user ?? userInfo().username;
     this.#instance = instanceOf(options.dataDir);
-    this.#keys = new AuthorizedKeys({
-      home: options.home,
-      uid: options.uid,
-      instance: this.#instance,
-      step: options.keysStep,
-    });
+    if (options.builtInSsh) this.#keys = options.builtInSsh.keys;
+    else {
+      if (options.uid === undefined) throw new Error("Account SSH needs a user ID.");
+      this.#keys = new AuthorizedKeys({
+        home: options.home,
+        uid: options.uid,
+        instance: this.#instance,
+        step: options.keysStep,
+      });
+    }
     this.#notes = new PhoneNotes(options.dataDir, options.log);
   }
 
   /** Removes the one-time keys that a server which ended badly left behind. */
   start(): void {
+    if (this.#options.builtInSsh) return;
     this.#keys.removePartials();
     this.#removeOnce();
   }
@@ -200,6 +212,12 @@ export class Phones {
   }
 
   async pair(params: ParsedParams<"phones.pair">, call: Peer): Promise<Result<"phones.pair">> {
+    if (this.#options.builtInSsh)
+      return {
+        state: "unavailable",
+        reason: "code-unavailable",
+        message: "Adding a phone by code is not available yet on Windows.",
+      };
     for (const pairing of this.#pairings.values())
       if (pairing.owner.transfers === call.transfers) this.#end(pairing, "closed");
     if (this.#pairings.size >= maxPairings)
@@ -396,7 +414,7 @@ export class Phones {
     fromHub?.(id);
     this.#keys.change({
       remove: (line) => line.kind === "phone" && line.key === encoded,
-      add: phoneLineText(id, key),
+      add: this.#options.builtInSsh ? { kind: "phone", id, key: encoded } : phoneLineText(id, key),
     });
     const previous = before[0] && this.#notes.get(before[0].id);
     for (const phone of before) this.#notes.delete(phone.id);
@@ -601,7 +619,12 @@ export class Phones {
         return { remove: (item) => item.kind === "phone" && item.id === id };
       });
     } catch (error) {
-      throw keysFailure(error, `Remove the line that ends in whaleshark-phone-${id} by hand.`);
+      throw keysFailure(
+        error,
+        this.#options.builtInSsh
+          ? ""
+          : `Remove the line that ends in whaleshark-phone-${id} by hand.`,
+      );
     }
     await this.#endConnections(disconnect);
     return { keyElsewhere };
@@ -627,9 +650,11 @@ export class Phones {
     }
     this.#changed();
     try {
-      await endSshSessions(ids, this.#options.uid, async () => {
+      const close = async () => {
         await Promise.all(Array.from(ids, (id) => this.#cutConnections(id, problem)));
-      });
+      };
+      if (this.#options.builtInSsh || this.#options.uid === undefined) await close();
+      else await endSshSessions(ids, this.#options.uid, close);
     } catch (error) {
       failed = true;
       this.#options.log(`Could not end the SSH connections of a device: ${osReason(error)}`);

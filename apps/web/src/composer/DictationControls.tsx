@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ongoingSound } from "../dictation";
 import { useSavedSetting } from "../saved-settings";
 import { cx } from "../ui/classes";
+import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { SoundBars } from "../ui/SoundBars";
 import { Tooltip } from "../ui/Tooltip";
@@ -49,6 +50,24 @@ function Progress({
   loading: boolean;
   worksElsewhere: boolean;
 }) {
+  if (bar.kind === "transcribing" && bar.skipCleanUp)
+    return (
+      <>
+        <LoaderCircle
+          role="img"
+          aria-label="Cleaning up dictation"
+          className="size-4 text-accent motion-safe:animate-spin"
+        />
+        <Button
+          size="small"
+          variant="quiet"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={bar.skipCleanUp}
+        >
+          Skip
+        </Button>
+      </>
+    );
   const finishing = bar.kind === "transcribing" || (bar.kind === "recording" && !!bar.sending);
   const waiting = finishing
     ? undefined

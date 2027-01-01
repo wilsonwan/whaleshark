@@ -1,3 +1,4 @@
+import { fileMode, windowsFiles } from "../private-files.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, renameSync, rmSync, writeFileSync, unlinkSync } from "node:fs";
 import { errorCode } from "@whaleshark/protocol";
@@ -139,6 +140,7 @@ export function readFile(path: string) {
     json: string | undefined,
     beforeRename?: (stamp: ReturnType<typeof fingerprint>) => void,
   ) {
+    fileMode(path);
     if (json === undefined) {
       unchanged();
       unlinkSync(path);
@@ -147,8 +149,8 @@ export function readFile(path: string) {
     if (Buffer.byteLength(json) > limit) invalid("The provider file would exceed 1 MiB.");
     const temp = path + "." + randomUUID();
     try {
-      writeFileSync(temp, json, { flag: "wx", mode: 0o600 });
-      chmodSync(temp, original?.stamp.mode ?? 0o600);
+      writeFileSync(temp, json, { flag: "wx", mode: fileMode(temp) });
+      if (!windowsFiles()) chmodSync(temp, original?.stamp.mode ?? fileMode(temp)!);
       const stamp = fingerprint(temp, json);
       beforeRename?.(stamp);
       unchanged();

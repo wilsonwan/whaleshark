@@ -8,13 +8,14 @@ import {
 } from "../permissions";
 import {
   newProjectsFolder,
+  worktreePreparationFeature,
   type ArchiveAfterMerge,
   type BranchNamingChoice,
   type GitTextStyle,
   type NewSessionAgent,
   type TitleWriter,
 } from "@whaleshark/protocol";
-import type { MachineSettings, SettingsChange } from "../sessions";
+import { hasFeature, type MachineSettings, type SettingsChange } from "../sessions";
 import type { Setting } from "./setting";
 
 type Key = keyof MachineSettings;
@@ -176,6 +177,8 @@ export const pullRequestTemplate: Setting<boolean> = {
   show: (value) => (value ? "On" : "Off"),
 };
 
+export const gitAutoPull = flag("gitAutoPull");
+
 export const dropAgentCredit: Setting<boolean> = {
   id: "dropAgentCredit",
   read: (settings) => settings.dropAgentCredit,
@@ -212,14 +215,21 @@ export const archiveAfterMerge: Setting<ArchiveAfterMerge> = {
 };
 
 export const worktreeIdleDays = count("worktreeIdleDays", worktrees);
+export const prepareWorktrees: Setting<boolean> = {
+  ...flag("prepareWorktrees", worktrees),
+  supports: (connection) => hasFeature(connection, worktreePreparationFeature),
+  read: (settings) => settings.prepareWorktrees ?? false,
+};
 export const worktreeSweep = flag("worktreeSweep", worktrees);
 export const continueAfterLimit = flag("continueAfterLimit");
 export const snoozeUntilLimit = flag("snoozeUntilLimit");
 export const updateByItself = flag("updateByItself");
 export const updateAgents = flag("updateAgents");
+export const checkAgentUpdates = flag("checkAgentUpdates");
 export const promptSuggestions = flag("promptSuggestions");
 export const keepAwake = flag("keepAwake");
 export const keepRecord = flag("keepRecord");
+export const agentBrowserAccess = flag("agentBrowserAccess");
 export const allowPortForwardStreams = flag("allowPortForwardStreams");
 export const discoverSessionPorts = flag("discoverSessionPorts");
 export const subagentDepth = count("subagentDepth");

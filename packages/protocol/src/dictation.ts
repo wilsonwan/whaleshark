@@ -80,6 +80,27 @@ export const modelMeasuresSchema = z.object({
 
 export type ModelMeasures = z.output<typeof modelMeasuresSchema>;
 
+const languageCode = z.string().regex(/^[a-z]{2,3}$/);
+export const unloadMinutes = [0, 2, 5, 10, 15, 60] as const;
+export const dictationOptionsSchema = z.object({
+  language: languageCode.nullable(),
+  translateToEnglish: z.boolean(),
+  filterSilence: z.boolean(),
+  removeFillers: z.boolean(),
+  liveText: z.boolean(),
+  unloadAfterMinutes: z.literal(unloadMinutes).nullable(),
+});
+export type RecognitionOptions = z.output<typeof dictationOptionsSchema>;
+export const defaultRecognitionOptions: RecognitionOptions = {
+  language: null,
+  translateToEnglish: false,
+  filterSilence: true,
+  removeFillers: true,
+  liveText: true,
+  unloadAfterMinutes: 15,
+};
+const optionFields = dictationOptionsSchema.partial().shape;
+
 export const dictationModelSchema = z.object({
   id: dictationModelIdSchema,
   name: modelText,
@@ -87,6 +108,8 @@ export const dictationModelSchema = z.object({
   licence: modelText,
   /** The languages it hears, in words, such as `English` or `Multilingual`. */
   languages: modelText,
+  languageCodes: z.array(languageCode).max(256).optional(),
+  canTranslateToEnglish: z.boolean().optional(),
   /** Whether it takes a word list. The loaded library's answer replaces the list's claim. */
   wordList: z.boolean(),
   /** Whether it gives live text. The loaded library's answer replaces the list's claim. */
@@ -169,7 +192,12 @@ export const dictationStateSchema = z.object({
   gpu: gpuStateSchema,
   /** Whether a dictation runs on the machine, whichever connection began it. */
   dictating: z.boolean(),
+  /** Work can still be finishing after a recording was cancelled. */
+  engineBusy: z.boolean().optional(),
+  ...optionFields,
   cleanUp: z.boolean().optional(),
+  cleanUpInstructions: optionalText(2000).optional(),
+  correctionPhrase: optionalText(100).optional(),
   cloud: cloudStateSchema.optional(),
 });
 
@@ -186,7 +214,10 @@ export const dictationConfigureParamsSchema = z
     cloudModels: z.partialRecord(cloudProviderSchema, cloudModelSchema).optional(),
     customAddress: customAddressSchema.nullable().optional(),
     cloudFallback: z.boolean().optional(),
+    ...optionFields,
     cleanUp: z.boolean().optional(),
+    cleanUpInstructions: optionalText(2000).optional(),
+    correctionPhrase: optionalText(100).optional(),
   })
   .refine(
     (params) => Object.values(params).some((value) => value !== undefined),
@@ -214,7 +245,9 @@ export const dictationCancelDownloadResultSchema = z.object({});
 export const dictationDeleteModelParamsSchema = dictationModelParamsSchema;
 export const dictationDeleteModelResultSchema = z.object({});
 export const dictationResetGpuParamsSchema = z.object({});
+export const dictationUnloadParamsSchema = z.object({});
 export const dictationResetGpuResultSchema = z.object({});
+export const dictationUnloadResultSchema = z.object({});
 
 export const dictationChangedSchema = dictationStateSchema;
 
@@ -327,6 +360,8 @@ export const wordListMethods = {
 export const maxBeginTerms = wordListLimit;
 
 export const dictationBeginParamsSchema = z.object({
+  finalCleanUp: z.literal(true).optional(),
+  context: z.strictObject({ before: optionalText(250), after: optionalText(250) }).optional(),
   voiceReply: z.boolean().optional(),
   /** A project of this server, whose word list is used. */
   project: entityIdSchema.optional(),
@@ -400,12 +435,14 @@ export const dictationEndedSchema = z.discriminatedUnion("reason", [
   z.object({
     dictation: dictationIdSchema,
     cleanUp,
+    replacement: boundedText(maxPieceTextLength).optional(),
     reason: z.enum(["finished", "cancelled"]),
     message: z.null(),
   }),
   z.object({
     dictation: dictationIdSchema,
     cleanUp,
+    replacement: boundedText(maxPieceTextLength).optional(),
     reason: z.enum(["limit", "too_slow", "failed"]),
     message: boundedText(maxDictationEndMessageLength),
   }),

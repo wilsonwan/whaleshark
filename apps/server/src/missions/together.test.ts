@@ -233,17 +233,18 @@ test("a command, a message that is to wait and all after them stay behind", asyn
   }
 });
 
-test("more than ten files, or more words than a message has, do not go together", async () => {
+test("more than a hundred files, or more words than a message has, do not go together", async () => {
   const { h, chief } = await withFiles();
   const open = heldOpening(h);
-  const given = files(h, 11);
-  await send(h, chief, first, { delivery: "start", attachments: given.slice(0, 5) });
-  await send(h, chief, second, { attachments: given.slice(5) });
+  const given = files(h, 110);
+  await send(h, chief, first, { delivery: "start", attachments: given.slice(0, 10) });
+  for (let at = 10; at < 110; at += 10)
+    await send(h, chief, second, { attachments: given.slice(at, at + 10) });
   await open();
   const agent = h.agentOf(chief);
-  expect(agent.turnAttachments[0]).toHaveLength(5);
+  expect(agent.turnAttachments[0]).toHaveLength(100);
   expect(agent.steers).toHaveLength(1);
-  expect(agent.steerAttachments.get(agent.steers[0]!.key)).toHaveLength(6);
+  expect(agent.steerAttachments.get(agent.steers[0]!.key)).toHaveLength(10);
 
   for (const [length, together] of [
     [maxMessageLength - first.length, true],

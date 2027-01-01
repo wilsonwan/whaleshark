@@ -38,11 +38,13 @@ export function GroupHeading({
 
 export function ProjectGroupHeading({
   entry,
+  drop,
   pinKeys,
   pinned,
   move,
   machine,
 }: {
+  drop?: HTMLAttributes<HTMLLIElement> | undefined;
   entry: JoinedProject;
   pinKeys: string[] | undefined;
   pinned: boolean;
@@ -56,7 +58,7 @@ export function ProjectGroupHeading({
   const archive = useFolderArchive(entry);
   const heading = (
     <GroupHeading
-      drag={move?.drag}
+      drag={{ ...move?.drag, ...drop }}
       icon={<ProjectIcon project={project.id} name={entry.name} />}
       end={
         <>

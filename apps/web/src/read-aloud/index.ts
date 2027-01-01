@@ -1,5 +1,6 @@
 export { PlayerBar, speedLabel } from "./PlayerBar";
-export { ReadAloudButton } from "./ReadAloudButton";
+export { registerAnswer } from "./positions";
+export { ReadAloudButton, useReadFromHere } from "./ReadAloudButton";
 export {
   chooseVoice,
   deviceVoice,

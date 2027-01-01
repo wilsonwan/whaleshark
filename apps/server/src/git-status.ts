@@ -1,3 +1,6 @@
+import { isSystemError } from "./exit.ts";
+import { localFolder } from "./host-paths.ts";
+import { programs } from "./program.ts";
 import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -187,6 +190,7 @@ export async function readOperation(
   run: Run,
   root: string,
   folders: readonly string[],
+  system = programs,
 ): Promise<(typeof gitOperations)[number] | null> {
   const output = await run({
     cwd: root,
@@ -196,13 +200,21 @@ export async function readOperation(
   });
   checkExit(output, { folders });
   const paths = outputLines(output.stdout, operationFiles.length);
+  if (system.windows && paths.length !== operationFiles.length)
+    throw new MethodError(errorCode.gitFailed, "Git did not report every operation path.");
+  for (const path of paths) localFolder(path, system);
   for (const [index, [, operation]] of operationFiles.entries()) {
     const path = paths[index];
     if (path === undefined) break;
     try {
       await lstat(isAbsolute(path) ? path : join(root, path));
       return operation;
-    } catch {
+    } catch (error) {
+      if (system.windows && (!isSystemError(error) || error.code !== "ENOENT"))
+        throw new MethodError(
+          errorCode.gitFailed,
+          "Could not check Git operations in " + root + ".",
+        );
       continue;
     }
   }

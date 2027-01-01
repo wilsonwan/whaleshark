@@ -2,14 +2,17 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -21,6 +24,7 @@ import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.MAX_RENAME_INPUT
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
+import io.github.wilsonwan.whaleshark.protocol.REPOSITORY_DEFAULTS
 import io.github.wilsonwan.whaleshark.protocol.projectName
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -180,7 +184,8 @@ internal fun ProjectPage(
     val now = sessionClock(sources)
     val doors = LocalProjectDoors.current
     val sessionsMenu = rowMenu(sources, now) { id, row, to -> doors?.place?.invoke(id, row, to) }
-    val rows = remember(project, sources, now) { project.sessions(sources, now) }
+    val saved = LocalReading.current.sessionPinOrder
+    val rows = remember(project, sources, now, saved) { project.sessions(sources, now, saved) }
     val place = if (several) project.address else data.path
     Page(
         data.name.marked(),
@@ -202,11 +207,35 @@ internal fun ProjectPage(
                 }
             }
         }
+        val scroll = rememberLazyListState()
+        LaunchedEffect(sheet, sheet.focusAgent) {
+            if (sheet.focusAgent != null) {
+                withFrameNanos {}
+                val after =
+                    if (several) 0
+                    else reachable.count { FOLDER_COMMANDS in it.connection.features }
+                scroll.scrollToItem(
+                    (scroll.layoutInfo.totalItemsCount - 1 - after).coerceAtLeast(0)
+                )
+            }
+        }
         LazyColumn(
             Modifier.weight(1f).imePadding().testTag("project-rows"),
+            state = scroll,
             contentPadding = PaddingValues(vertical = 8.dp),
         ) {
             if (busy) item("busy") { LinearProgressIndicator(side.fillMaxWidth()) }
+            if (!data.withoutFolder)
+                item("saved-secrets") {
+                    Column(side) {
+                        SavedSecrets(
+                            checkNotNull(machine.sessions),
+                            connection,
+                            checkNotNull(project.on(machine.entry.id)).id,
+                            data,
+                        )
+                    }
+                }
             if (!several && connection != null)
                 item("relocate") {
                     Column(side) { RelocateFolder(checkNotNull(machine.sessions), sheet.id) }
@@ -250,18 +279,47 @@ internal fun ProjectPage(
                         archive.problem?.let { MessageLine(it) }
                     }
                 }
+            for (one in reachable) {
+                if (REPOSITORY_DEFAULTS !in one.connection.features) continue
+                val defaults = one.project.data.repositoryDefaults ?: continue
+                defaults.error?.let { error ->
+                    item("repository-error-${one.machine.entry.id}") {
+                        Column(side) { MessageLine("${one.sessions.name} · $error") }
+                    }
+                }
+                if (defaults.commands.isNotEmpty() && FOLDER_COMMANDS in one.connection.features)
+                    item("commands-${one.machine.entry.id}") { FolderCommands(one, several) }
+            }
             projectSessions(rows, sources, now, several, sheet, sessionsMenu)
             if (reachable.isNotEmpty())
                 item("start") {
-                    Column { ProjectStart(sheet, projects, reachable, keeping, several) }
+                    Column {
+                        ProjectStart(sheet, projects, reachable, keeping, several)
+                        if (!several) FolderAgents(reachable.first(), sheet)
+                    }
                 }
+            for (place in project.places) {
+                val host = machines.find { it.entry.id == place.machine }?.sessions ?: continue
+                if (host.folderApprovalsSupported)
+                    item("approvals-${place.machine}") {
+                        FolderApprovalEntry(host, several, place.project.id)
+                    }
+            }
             for (one in reachable) {
-                if (FOLDER_COMMANDS in one.connection.features)
+                item("variables-${one.machine.entry.id}-${one.project.id}") {
+                    FolderVariables(one, several)
+                }
+                if (
+                    FOLDER_COMMANDS in one.connection.features &&
+                        (REPOSITORY_DEFAULTS !in one.connection.features ||
+                            one.project.data.repositoryDefaults?.commands.isNullOrEmpty())
+                )
                     item("commands-${one.machine.entry.id}") {
                         FolderCommands(one, several)
                     }
             }
-            if (several) item("computers") { Column { Computers(project, sheet, machines) } }
+            if (several)
+                item("computers") { Column { Computers(project, sheet, machines, reachable) } }
         }
     }
     sheet.iconDraft?.let { draft ->
@@ -297,7 +355,12 @@ private fun Rename(
 
 /** The computers that have the project, then those that it can come to. */
 @Composable
-private fun Computers(project: JoinedProject, sheet: ProjectEditor, machines: List<Machine>) {
+private fun Computers(
+    project: JoinedProject,
+    sheet: ProjectEditor,
+    machines: List<Machine>,
+    reachable: List<StartPlace>,
+) {
     Group("Computers")
     val (here, missing) = machines.partition { project.on(it.entry.id) != null }
     for (machine in here) key(machine.entry.id) {
@@ -320,6 +383,7 @@ private fun Computers(project: JoinedProject, sheet: ProjectEditor, machines: Li
             sheet.error = null
             sheet.trusting = machine.entry.id
         }
+        reachable.find { it.machine === machine }?.let { FolderAgents(it, sheet) }
         if (connected)
             Column(side) {
                 RelocateFolder(

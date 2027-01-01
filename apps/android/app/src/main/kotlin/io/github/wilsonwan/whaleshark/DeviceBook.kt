@@ -190,7 +190,9 @@ internal class DeviceBook(val machine: MachineSessions) {
         val current = ready(connection)
         val ready = current.filter { it.kind != DeviceKind.DESKTOP }
         val canMake = isLive(connection) && (list?.emulators ?: list?.setup) != null
-        if (ready.isEmpty() && !canMake && !takesPhones(connection) && !desktops) return null
+        val off = isLive(connection) && list?.androidOff == true
+        if (ready.isEmpty() && !canMake && !takesPhones(connection) && !desktops && !off)
+            return null
         val used = ready.find { it.use?.session == session }
         val only = used ?: ready.singleOrNull { it.kind == DeviceKind.EMULATOR }
         fun open(id: String?) {

@@ -21,6 +21,7 @@ export interface Selection {
   agent: Agent;
   action: Action;
   run?: Run;
+  acpMethod?: { id: string; kind: string };
 }
 
 interface Props {
@@ -43,11 +44,13 @@ const results = {
 };
 
 function Progress({
+  acpMethod,
   run,
   agent,
   machine,
   setups,
 }: {
+  acpMethod?: Selection["acpMethod"];
   run: Run;
   agent: Agent;
   machine: string;
@@ -82,8 +85,17 @@ function Progress({
               </span>
             </a>
           )}
-          {running && owned && (
-            <RunInput run={run} setups={setups} name={agent.name} machine={machine} />
+          {running && owned && acpMethod?.kind !== "agent" && (
+            <RunInput
+              run={run}
+              setups={setups}
+              name={agent.name}
+              machine={machine}
+              raw={!!acpMethod}
+            />
+          )}
+          {running && owned && acpMethod?.kind === "agent" && (
+            <p role="status">Waiting for {agent.name} to sign in…</p>
           )}
           {summary.state !== "running" && (
             <div role="status" className="flex flex-col gap-1">
@@ -120,7 +132,7 @@ function Progress({
 export function SetupDialog(props: Props) {
   const { selection, setups, select, machine, list, reload } = props;
   useEditingComputer(setups.source);
-  const { agent, action, run } = selection;
+  const { agent, action, run, acpMethod } = selection;
   const connection = useConnection();
   const methods = action === "signIn" ? agent.setup?.signIn?.providerMethods : undefined;
   const guided = action === "signIn" && agent.setup?.signIn?.steps === true;
@@ -183,7 +195,11 @@ export function SetupDialog(props: Props) {
     } else select(null);
   }
   async function start(chosen?: { provider: string; key: boolean }) {
-    const params = chosen ? preview(agent, action, chosen.provider)?.params : before?.params;
+    const params = acpMethod
+      ? { agent: agent.id, action: "signIn" as const, acpMethod: acpMethod.id }
+      : chosen
+        ? preview(agent, action, chosen.provider)?.params
+        : before?.params;
     if (!params || !current || starting || expired || reason) return;
     setStarting(true);
     setError(undefined);
@@ -194,7 +210,7 @@ export function SetupDialog(props: Props) {
     if (!result) return select(null);
     setStarting(false);
     if (!methods || result.ok) setProvider("");
-    if (result.ok) select({ agent: current, action, run: result.value });
+    if (result.ok) select({ agent: current, action, run: result.value, acpMethod });
     else setError(result.failure.message);
   }
   const begun = useRef(false);
@@ -257,6 +273,11 @@ export function SetupDialog(props: Props) {
               {props.onComputer}
             </Button>
           )}
+          {acpMethod && run?.owned && !controls && run.summary.state !== "succeeded" && (
+            <Button disabled={starting || expired || !!reason} onClick={() => void start()}>
+              Try again
+            </Button>
+          )}
           {(canLogin || again) && (
             <Button
               variant="primary"
@@ -271,7 +292,16 @@ export function SetupDialog(props: Props) {
       }
     >
       {run ? (
-        <Progress run={run} setups={setups} agent={agent} machine={machine} />
+        <>
+          <Progress
+            run={run}
+            setups={setups}
+            agent={agent}
+            machine={machine}
+            acpMethod={acpMethod}
+          />
+          {error && <p role="alert">{error}</p>}
+        </>
       ) : before ? (
         <>
           {!guided && !(before.required && methods) && (

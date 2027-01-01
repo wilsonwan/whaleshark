@@ -403,19 +403,48 @@ function secondWindow() {
   return { page, own, close, open, inside: within(page.body) };
 }
 
-async function movedOut() {
+async function movedOut(features: string[] = []) {
   const second = secondWindow();
-  const at = await startApp(["devices", "device-input"]);
+  const at = await startApp(["devices", "device-input", ...features]);
   await openDeviceTab(at.user);
   await at.list({ tools: "ready", devices: [pixel] });
   const { transfer } = await at.attached();
   await at.user.click(screen.getByRole("button", { name: "Open in a window of its own" }));
   expect(at.requests("devices.detach").map(({ params }) => params)).toEqual([{ transfer }]);
-  await at.list({ tools: "ready", devices: [pixel] });
-  second.inside.getByRole("img", { name: "Screen of Pixel 9" });
+  if (!features.includes("agent-desktops")) await at.list({ tools: "ready", devices: [pixel] });
+  await second.inside.findByRole("img", { name: "Screen of Pixel 9" });
   expect(screen.queryByRole("img", { name: "Screen of Pixel 9" })).toBeNull();
   return { ...at, ...second };
 }
+
+test.each([
+  tablet,
+  {
+    kind: "desktop",
+    name: "Work",
+    id: "desktop/1",
+    session: "s1",
+    platform: "linux",
+    state: "ready",
+  },
+] satisfies Device[])("the existing window can switch to $name", async (next) => {
+  const at = await movedOut(["agent-desktops"]);
+  await at.attached();
+  await openDeviceTab(at.user);
+  await at.changed({ tools: "ready", devices: [pixel, next] });
+  await at.user.click(
+    next.kind === "desktop"
+      ? screen.getByRole("button", { name: "Linux desktop", description: "Watch this session" })
+      : screen.getByRole("button", { name: next.name }),
+  );
+  expect((await at.attached()).device).toBe(next.id);
+  await at.user.click(screen.getByRole("button", { name: "Open in a window of its own" }));
+  await at.inside.findByRole("img", { name: "Screen of " + next.name });
+  expect(at.inside.queryByRole("img", { name: "Screen of Pixel 9" })).toBeNull();
+  expect((await at.attached()).device).toBe(next.id);
+  expect(at.open).toHaveBeenCalledOnce();
+  expect(at.requests("devices.stop")).toHaveLength(0);
+});
 
 test("the device moves into a window of its own and back beside the conversation", async () => {
   const at = await movedOut();
@@ -1055,4 +1084,119 @@ test("the tools menu opens the session desktop in one press and its own window s
   await at.user.click(screen.getByRole("button", { name: /^Linux desktop/ }));
   expect(second.close).toHaveBeenCalledOnce();
   await screen.findByRole("img", { name: "Screen of Work" });
+});
+
+test("the conversation and floating Android screen route keys through independent live transfers", async () => {
+  vi.stubGlobal("VideoDecoder", QuickDecoder);
+  vi.stubGlobal("EncodedVideoChunk", class {});
+  const at = await movedOut();
+  const first = await at.attached();
+  await at.frames(first.transfer, encodeDeviceSize(576, 1280), ...videoFrames);
+  await openDeviceTab(at.user);
+  await at.changed({
+    tools: "ready",
+    devices: [pixel, tablet],
+    emulators: { atOnce: 2, memory: 32 * 1024 ** 3 },
+  });
+  screen.getByRole("button", { name: "Show it here" });
+  screen.getByRole("button", { name: "Stop Pixel 9" });
+  await at.user.click(screen.getByRole("button", { name: "Pixel Tablet" }));
+  const second = await at.attached();
+  expect(second.device).toBe(tablet.id);
+  expect(first.transfer).not.toBe(second.transfer);
+  await at.frames(second.transfer, encodeDeviceSize(576, 1280), ...videoFrames);
+  await at.user.click(at.inside.getByRole("button", { name: "Recents" }));
+  await at.user.click(screen.getByRole("button", { name: "Home" }));
+  const here = screen.getByRole("textbox", { name: "Type on Pixel Tablet" });
+  const there = at.inside.getByRole("textbox", { name: "Type on Pixel 9" });
+  there.focus();
+  fireEvent.input(there, { target: { value: "a" } });
+  here.focus();
+  fireEvent.input(here, { target: { value: "b" } });
+  const inputs = () =>
+    at.fake.sendData.mock.calls.flatMap(([transfer, data]) =>
+      decodeDeviceInput(data) ? [[transfer, decodeDeviceInput(data)]] : [],
+    );
+  expect(inputs()).toEqual([
+    [first.transfer, { type: "key", key: "recents" }],
+    [second.transfer, { type: "key", key: "home" }],
+    [first.transfer, { type: "text", text: "a" }],
+    [second.transfer, { type: "text", text: "b" }],
+  ]);
+  await act(async () => at.own.dispatchEvent(new Event("pagehide")));
+  await at.user.click(screen.getByRole("button", { name: "Recents" }));
+  expect(inputs().at(-1)).toEqual([second.transfer, { type: "key", key: "recents" }]);
+  expect(at.requests("devices.stop")).toHaveLength(0);
+  expect(screen.queryByRole("button", { name: "Test conditions" })).toBeNull();
+});
+test("returning the marked device from the list selects it and leaves its emulator running", async () => {
+  const at = await movedOut();
+  await openDeviceTab(at.user);
+  await at.user.click(screen.getByRole("button", { name: "Show it here" }));
+  expect(at.close).toHaveBeenCalledOnce();
+  screen.getByRole("img", { name: "Screen of Pixel 9" });
+  expect(at.requests("devices.stop")).toHaveLength(0);
+});
+test("test conditions keep the confirmed custom reading through a refusal and discard unfinished edits", async () => {
+  vi.stubGlobal("VideoDecoder", QuickDecoder);
+  vi.stubGlobal("EncodedVideoChunk", class {});
+  const at = await startApp(["devices", "device-input", "device-test-controls"]);
+  await openDeviceTab(at.user);
+  await at.list({ tools: "ready", devices: [pixel] });
+  const { transfer } = await at.attached();
+  await at.frames(transfer, encodeDeviceSize(576, 1280), ...videoFrames);
+  await at.user.click(screen.getByRole("button", { name: "Test conditions" }));
+  expect(at.requests("devices.conditions")[0]?.params).toEqual({ transfer });
+  const values = { available: ["fontScale", "location"], fontScale: 1.23, app: "org.example.demo" };
+  await act(async () => at.fake.replyTo("devices.conditions", result(values)));
+  await screen.findByText(/org.example.demo/);
+  expect(screen.queryByRole("button", { name: "Fold" })).toBeNull();
+  await at.user.click(screen.getByRole("button", { name: "150%" }));
+  expect(at.requests("devices.setCondition")[0]?.params).toEqual({
+    transfer,
+    change: { kind: "fontScale", value: 1.5 },
+  });
+  await act(async () =>
+    at.fake.replyTo("devices.setCondition", {
+      outcome: "error",
+      connection: 1,
+      code: "failed",
+      message: "Scale refused",
+    } as never),
+  );
+  await screen.findByText("Scale refused");
+  screen.getByText("Text size · 123%");
+  await at.user.click(screen.getByRole("button", { name: "150%" }));
+  await act(async () =>
+    at.fake.replyTo("devices.setCondition", result({ ...values, fontScale: 1.5 })),
+  );
+  await screen.findByText("Text size · 150%");
+  await at.user.type(screen.getByRole("textbox", { name: "Latitude" }), "20");
+  await at.user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Test conditions" })).toBeNull());
+  expect(at.requests("devices.setCondition")).toHaveLength(0);
+});
+
+test("a paused screen ignores a late change and reads its settings again when it resumes", async () => {
+  vi.stubGlobal("VideoDecoder", QuickDecoder);
+  vi.stubGlobal("EncodedVideoChunk", class {});
+  const at = await startApp(["devices", "device-input", "device-test-controls"]);
+  await openDeviceTab(at.user);
+  await at.list({ tools: "ready", devices: [pixel] });
+  const { transfer } = await at.attached();
+  const draw = () => at.frames(transfer, encodeDeviceSize(576, 1280), ...videoFrames);
+  await draw();
+  await at.user.click(screen.getByRole("button", { name: "Test conditions" }));
+  const reading = (fontScale: number) => result({ available: ["fontScale"], fontScale });
+  await act(async () => at.fake.replyTo("devices.conditions", reading(1)));
+  const large = screen.getByRole<HTMLButtonElement>("button", { name: "150%" });
+  await at.user.click(large);
+  await at.frames(transfer, encodeDevicePause());
+  await act(async () => at.fake.replyTo("devices.setCondition", reading(1.5)));
+  screen.getByText("Text size · 100%");
+  expect(large.disabled).toBe(true);
+  await draw();
+  await act(async () => at.fake.replyTo("devices.conditions", reading(1.3)));
+  screen.getByText("Text size · 130%");
+  expect(large.disabled).toBe(false);
 });

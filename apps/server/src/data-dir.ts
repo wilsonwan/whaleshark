@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { folderMode, tightenFolder, owned } from "./private-files.ts";
+import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
 import { ExitError, exitCode, isSystemError, unusable } from "./exit.ts";
@@ -40,7 +41,7 @@ export async function prepareDataDir(path: string, system = nativeSystem): Promi
     if (!stats.isDirectory()) {
       throw new ExitError(exitCode.unusable, `The data folder ${real} is not a folder`);
     }
-    if (stats.uid !== uid) {
+    if (!owned(stats, uid)) {
       throw new ExitError(
         exitCode.unusable,
         `The data folder ${real} belongs to user id ${stats.uid}, not to this user (${uid})`,
@@ -48,7 +49,7 @@ export async function prepareDataDir(path: string, system = nativeSystem): Promi
     }
     const mode = stats.mode & 0o777;
     if ((mode & 0o077) !== 0) {
-      chmodSync(real, 0o700);
+      tightenFolder(real);
       log(`Changed the data folder ${real} from mode ${octal(mode)} to 0700`);
     }
     return { path: real, identity: { kind: "posix", uid } };
@@ -60,7 +61,7 @@ export async function prepareDataDir(path: string, system = nativeSystem): Promi
 
 function createFolder(path: string, makeParents = true): void {
   try {
-    mkdirSync(path, { mode: 0o700 });
+    mkdirSync(path, { mode: folderMode(path) });
   } catch (error) {
     if (!isSystemError(error)) throw error;
     if (error.code === "EEXIST") {
@@ -73,7 +74,7 @@ function createFolder(path: string, makeParents = true): void {
     return createFolder(path, false);
   }
   // The umask can remove even the owner's search permission, needed to create the next folder.
-  chmodSync(path, 0o700);
+  tightenFolder(path);
 }
 
 function octal(mode: number): string {

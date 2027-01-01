@@ -1,5 +1,6 @@
 {
   "asOf": "2026-12-12",
+  "fastMultipliers": { "claude-opus-5-5": 2, "claude-opus-5.5": 2 },
   "rows": [
     {
       "agent": null,

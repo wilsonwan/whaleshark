@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.protocol.AUTOMATIC_ARCHIVE
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 internal val branchNames =
@@ -349,6 +350,9 @@ internal fun NewSessionsPage(
         val all = targets.all
         val writer = sessions.serverSettings
         Group("New sessions")
+        for (target in targets.targets) key(target.machine.entry.id) {
+            FolderApprovalEntry(target.sessions, targets.targets.size > 1)
+        }
         if (settings.knowsNewSessionAgent)
             NavRow(
                 "Agent and model",
@@ -421,9 +425,14 @@ internal fun NewSessionsPage(
             }
             ReturnKey(phone)
         }
+        if (
+            !all &&
+                (settings.archiveAfterMerge != null ||
+                    targets.supporting(AUTOMATIC_ARCHIVE) != null)
+        )
+            Group("Archive")
         if (!all)
             settings.archiveAfterMerge?.let { choice ->
-                Group("Archive")
                 PickRow(
                     "Archive a session after its pull request was merged",
                     "archive-after-merge",
@@ -434,10 +443,12 @@ internal fun NewSessionsPage(
                         PickEntry("week", "After a week"),
                     ),
                     choice,
+                    detail = "Wait for all linked pull requests to merge and for work to stop.",
                 ) {
                     if (enabled) targets.save(SettingsChange(archiveAfterMerge = it))
                 }
             }
+        if (!all) AutomaticArchive(targets)
         if (settings.continueAfterLimit != null || settings.snoozeUntilLimit != null) {
             Group("When a limit stops an agent")
             settings.continueAfterLimit?.let {
@@ -487,7 +498,12 @@ internal fun NewSessionsPage(
             if (titles != null)
                 TitleInstructionsSetting(titles, targets.targets - titles.targets.toSet())
         }
-        if (!all)
+        if (!all && WINDOWS_SHELL in sessions.connection?.features.orEmpty())
+            key(sessions) { WindowsShellSetting(targets) }
+        if (all) {
+            Group("Power")
+            ComparePower(machines, targets)
+        } else
             settings.keepAwake?.let {
                 Group("Power")
                 SwitchRow(
@@ -505,7 +521,19 @@ internal fun NewSessionsPage(
                 settings.discoverSessionPorts?.takeIf {
                     sessions.connection?.features?.contains(SESSION_SERVERS) == true
                 }
-            if (discovery != null || settings.allowPortForwardStreams != null) Group("Browser")
+            val access = AGENT_BROWSER_ACCESS in sessions.connection?.features.orEmpty()
+            if (access || discovery != null || settings.allowPortForwardStreams != null)
+                Group("Browser")
+            if (access)
+                SwitchRow(
+                    "Agent browser access",
+                    "agent-browser-access",
+                    settings.agentBrowserAccess ?: true,
+                    "Let agents use Browser on this computer unless a folder chooses otherwise. Changes apply when the agent next starts.",
+                    enabled = enabled,
+                ) { on ->
+                    targets.save(SettingsChange(agentBrowserAccess = on))
+                }
             discovery?.let {
                 SwitchRow(
                     "Find local servers",
@@ -540,7 +568,7 @@ internal fun NewSessionsPage(
         }
         if (all)
             OfEachComputer(
-                "Every computer has its own writer of titles, permissions, folder trust, port forwarding and power setting"
+                "Every computer has its own writer of titles, permissions, folder trust, agent browser access and port forwarding"
             )
         if (writer.presetSheet.open)
             PresetSheet(
@@ -622,13 +650,18 @@ internal fun PresetSheet(
     titleWriter: TitleWriter? = null,
     api: TitleApi? = null,
     automatic: String = "The agent used last, or the first ready one",
+    folder: EntityData.Project? = null,
     save: (SettingsChange) -> Unit = sessions.serverSettings::save,
 ) {
     val titles = titleWriter != null
     val writer = sessions.serverSettings
     val connection = sessions.connection
     LaunchedEffect(connection) { connection?.let { sessions.agents.refresh(it) } }
-    val agents = sessions.agents.cached.filter { !titles || it.canWriteTitles }
+    val preferences = sessions.folderPreferences(folder)
+    val agents =
+        sessions.agents.cached.filter {
+            (!titles || it.canWriteTitles) && (folder == null || !preferences.off(it.id))
+        }
     val agent =
         agents.find {
             it.id == preset?.agent && (!titles || it.state == AgentState.READY)
@@ -682,10 +715,7 @@ internal fun PresetSheet(
             ultracode = false,
             chosen = mine != null,
             preferences =
-                sessions.agentPreferences.current?.let { preferences ->
-                    if (titles) preferences.mapValues { it.value.copy(off = false) }
-                    else preferences
-                },
+                if (titles) preferences?.mapValues { it.value.copy(off = false) } else preferences,
         )
     AgentSheet(
         choices,
@@ -778,6 +808,17 @@ internal fun WorktreesPage(
             "Start from the newest version of the branch",
         ) {
             phone.fetchBeforeWorktree(it)
+        }
+        targets.supporting(WORKTREE_PREPARATION)?.let { supported ->
+            SwitchRow(
+                "Prepare worktrees while typing",
+                "prepare-worktrees",
+                supported.settings.prepareWorktrees == true,
+                "Uses disk space before Send. Unused copies are cleared after five minutes.",
+                enabled = supported.enabled,
+            ) {
+                supported.save(SettingsChange(prepareWorktrees = it))
+            }
         }
         if (settings.worktreeIdleDays != null || settings.worktreeSweep != null) Group("Clean up")
         settings.worktreeIdleDays?.let { days ->

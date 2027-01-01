@@ -637,3 +637,77 @@ test("GitHub creation checks the checkout before sending to an older server", as
     params: { target, ...fields },
   });
 });
+
+test("a queued review cannot send new fields to an earlier server", async () => {
+  const fake = fakeServer(connectedState(1, "1", ["git-commits"]));
+  const source = createGitServerSource(fake.server);
+  await flush();
+  expect((await source.commits("s1", 0, "auto")).ok).toBe(false);
+  expect(
+    (
+      await source.diff("s1", {
+        side: "commit",
+        commit: "a".repeat(40),
+        path: "b",
+        more: [{ path: "c", oldPath: "d" }],
+      })
+    ).ok,
+  ).toBe(false);
+  expect(fake.requests).toHaveLength(0);
+  source.close();
+});
+
+test("review reads carry the same exact comparison and commit details are opt-in", async () => {
+  const fake = fakeServer(connectedState(1, "1", ["git-branch-review", "git-commits"]));
+  const source = createGitServerSource(fake.server);
+  await flush();
+  const comparison = { name: "stable", remote: "team" };
+  const commit = "b".repeat(40);
+  void source.branches("s1", true);
+  void source.commits("s1", 50, comparison);
+  void source.baseFiles("s1", undefined, comparison);
+  void source.diff("s1", { side: "base", comparison, path: "b", oldPath: "a" });
+  void source.whitespaceOnly("s1", { side: "base", comparison });
+  void source.baseFiles("s1", commit, undefined, true);
+  expect(fake.requests.map(({ method, params }) => ({ method, params }))).toEqual([
+    { method: "git.branches", params: { target, forComparison: true } },
+    { method: "git.commits", params: { target, offset: 50, comparison } },
+    { method: "git.baseFiles", params: { target, comparison } },
+    { method: "git.diff", params: { target, side: "base", comparison, path: "b", oldPath: "a" } },
+    { method: "git.whitespaceOnly", params: { target, side: "base", comparison } },
+    { method: "git.baseFiles", params: { target, commit, details: true } },
+  ]);
+});
+
+test("only servers with both commit features receive lookup", async () => {
+  for (const features of [
+    [],
+    ["git-commits"],
+    ["git-commit-lookup"],
+    ["git-commits", "git-commit-lookup"],
+  ]) {
+    const fake = fakeServer(connectedState(1, "1", features));
+    const source = createGitServerSource(fake.server);
+    await flush();
+    const lookup = "abc0000";
+    const read = source.commits("s1", 0, undefined, lookup);
+    if (features.length === 2) {
+      expect(fake.requests).toMatchObject([
+        { method: "git.commits", params: { target, offset: 0, lookup } },
+      ]);
+      fake.replyTo(
+        "git.commits",
+        result<"git.commits">({
+          base: null,
+          commits: [{ id: lookup.padEnd(40, "0"), subject: "Change", at: 1 }],
+          more: false,
+        }),
+      );
+      expect((await read).ok).toBe(true);
+    } else {
+      expect((await read).ok).toBe(false);
+      expect(fake.requests).toHaveLength(0);
+    }
+    source.close();
+  }
+});

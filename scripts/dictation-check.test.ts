@@ -219,7 +219,7 @@ describe("the vocabulary mode", () => {
       expect(() => parse(expected, json)).toThrow();
   });
 
-  test("reports three measurements", async () => {
+  test("reports three measurements for plain and language-tagged transcripts", async () => {
     const lines: string[] = [];
     const sent: (readonly string[])[] = [];
     const hold = {
@@ -228,7 +228,9 @@ describe("the vocabulary mode", () => {
       detectVoice: async (pcm: Int16Array) => new Float32Array(pcm.length / 512).fill(1),
       transcribe: async (_pcm: Int16Array, options: { wordList: readonly string[] }) => {
         sent.push(options.wordList);
-        return options.wordList.length ? "Try well shark today." : "Try well shark tonight.";
+        return options.wordList.length
+          ? { text: "Try well shark today.", language: "en" }
+          : "Try well shark tonight.";
       },
     };
     const inputs = { expected, entries: [entry], pcm: speech(1500) };

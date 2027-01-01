@@ -1,9 +1,11 @@
+import { AnswerLinks } from "./AnswerLinks";
 import { sight, useVisibleSession } from "../notifications";
 import { ProjectLinkContext } from "../markdown";
 import { ProjectLink, UsageRing, useThreadsToName } from "../missions";
 import { QuickReplies } from "../sessions";
 import { MoveStatus } from "../session-move";
-import { FolderDialog } from "../projects";
+import { folderAgentsFeature } from "@whaleshark/protocol";
+import { FolderDialog, showProject } from "../projects";
 import { ConversationSchedules } from "../schedules";
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { WorktreeNotice } from "../worktrees/SessionWorktree";
@@ -20,13 +22,17 @@ import { arrivalWords, NextPill, useBoxAnswer } from "../requests";
 import {
   ConversationProject,
   ConversationSession,
+  hasFeature,
+  useConnection,
+  useFromSource,
   noteConversationUsed,
   type Session,
   useDrawnConversation,
   useIsTaken,
   useSource,
 } from "../sessions";
-import { Timeline, type TimelineHandle } from "../timeline/Timeline";
+import { showTask } from "../subagents";
+import { SubagentOpenContext, Timeline, type TimelineHandle } from "../timeline/Timeline";
 import { SummaryPage } from "../session-summary";
 import { useAnswerLock } from "../ui/AnswerLock";
 import { ConversationDrop, DropRefusal } from "./ConversationDrop";
@@ -160,22 +166,36 @@ function Conversation({
   const threads = useThreadsToName(session);
   const answer = useBoxAnswer(session);
   const folder = useProjectFolder(session);
+  const supportsFolderAgents = hasFeature(useConnection(), folderAgentsFeature);
+  const agentOff = useFromSource((state) => {
+    const project = state?.projects.find((row) => row.id === session.project);
+    return (
+      supportsFolderAgents &&
+      project &&
+      !project.withoutFolder &&
+      project.agentOverrides?.[session.agent] === false
+    );
+  });
   const isChat = as === "chat";
   const Page = isChat ? ChatPage : SummaryPage;
   return (
     <Page session={session}>
       <>
-        <Timeline
-          key={session.id}
-          session={session}
-          handle={timeline}
-          onStoppedChange={setStoppedEnd}
-          foldsEarlier={isChat}
-          keepsPlace={as !== "page"}
-          visible={visible}
-          {...(as === "thread" &&
-            session.state === "working" && { emptyText: "Getting the thread ready…" })}
-        />
+        <AnswerLinks key={session.id} session={session} visible={visible}>
+          <SubagentOpenContext.Provider value={showTask}>
+            <Timeline
+              key={session.id}
+              session={session}
+              handle={timeline}
+              onStoppedChange={setStoppedEnd}
+              foldsEarlier={isChat}
+              keepsPlace={as !== "page"}
+              visible={visible}
+              {...(as === "thread" &&
+                session.state === "working" && { emptyText: "Getting the thread ready…" })}
+            />
+          </SubagentOpenContext.Provider>
+        </AnswerLinks>
         <div
           data-message-box=""
           className="flex max-h-(--composer-height) [--composer-height:45cqh] has-[[data-folder-card]]:max-h-[80cqh] shrink-0 flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges]"
@@ -202,6 +222,9 @@ function Conversation({
                       timeline={timeline}
                       stoppedEnd={stoppedEnd}
                       FolderDialog={FolderDialog}
+                      chooseFolderAgents={
+                        agentOff ? () => showProject(session.project, session.agent) : undefined
+                      }
                       addsAlso={folder.item}
                       onSent={() => {
                         dismiss();

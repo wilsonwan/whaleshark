@@ -11,6 +11,7 @@ import {
 import { AgentMark } from "../agent-line";
 import { Input } from "../ui/Input";
 import { cx } from "../ui/classes";
+import { ModelDetail } from "./ModelDetail";
 import { Bar } from "./Bar";
 import type { BreakdownRow } from "./breakdown";
 import type { Figures } from "./report";
@@ -59,6 +60,9 @@ const FigureRow = memo(function FigureRow({
         <span className="min-w-0 flex-1 truncate" title={item.name}>
           {item.name}
         </span>
+        {"model" in item.row && item.row.customPrice && (
+          <span className="text-small text-muted">Personal price</span>
+        )}
         <span className="font-medium">{amount}</span>
       </div>
       <Bar share={share} agent={item.agent ?? agent} />
@@ -82,6 +86,8 @@ export function BreakdownRows({ rows, showTokens, waiting, value, agent, nameOf 
   const [searching, setSearching] = useState(false);
   const [start, scroll] = useState(0);
   const [reserved, reserve] = useState(0);
+  const [opened, open] = useState<string>();
+  const detail = opened ? rows.find((item) => item.key === opened)?.row : undefined;
   const [cursor, move] = useState<string>();
   const anchor = useRef<{ key: string; offset: number } | undefined>(undefined);
   const term = search.trim().toLocaleLowerCase();
@@ -146,6 +152,12 @@ export function BreakdownRows({ rows, showTokens, waiting, value, agent, nameOf 
   }
 
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const current = found[active];
+    if (event.key === "Enter" && current && "model" in current.row) {
+      event.preventDefault();
+      open(current.key);
+      return;
+    }
     const next = destination(event.key, active, found.length);
     if (next === undefined || !found.length) return;
     event.preventDefault();
@@ -160,6 +172,14 @@ export function BreakdownRows({ rows, showTokens, waiting, value, agent, nameOf 
 
   return (
     <>
+      {detail && "model" in detail && (
+        <ModelDetail
+          row={detail}
+          agent={nameOf(detail.agent)}
+          grid={grid}
+          close={() => open(undefined)}
+        />
+      )}
       {(rows.length > fullList || long || search || searching) && (
         <div className="mt-2 flex items-center gap-2">
           <Input
@@ -212,9 +232,23 @@ export function BreakdownRows({ rows, showTokens, waiting, value, agent, nameOf 
                 <div
                   role="gridcell"
                   id={id + index}
-                  aria-label={prefix + item.name + " " + amount + (showTokens ? " tokens" : "")}
-                  onClick={() => choose(item.key)}
-                  className={cx("rounded-row", index === active && "group-focus-visible:bg-hover")}
+                  aria-label={
+                    prefix +
+                    item.name +
+                    " " +
+                    amount +
+                    (showTokens ? " tokens" : "") +
+                    ("model" in item.row && item.row.customPrice ? " Personal price" : "")
+                  }
+                  onClick={() => {
+                    choose(item.key);
+                    if ("model" in item.row) open(item.key);
+                  }}
+                  className={cx(
+                    "rounded-row",
+                    "model" in item.row && "cursor-pointer hover:bg-hover",
+                    index === active && "group-focus-visible:bg-hover",
+                  )}
                 >
                   <FigureRow item={item} amount={amount} share={item[metric] / max} agent={agent} />
                 </div>

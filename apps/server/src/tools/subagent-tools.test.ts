@@ -106,6 +106,23 @@ test("only reading is pre-allowed and all four strict bounded tools load on dema
   }
 });
 
+test("a pending session wait marks only the child runs it names and clears on timeout", async () => {
+  const h = scene();
+  const first = await h.child();
+  await h.child();
+  const states = () =>
+    h
+      .items()
+      .filter((item) => item.kind === "subagent")
+      .map((item) => item.awaited);
+  const waiting = h.result("session_wait", { sessions: [first], timeoutMs: 1000 });
+  await tick();
+  expect(states()).toEqual([true, undefined]);
+  h.clock.advance(1000);
+  await waiting;
+  expect(states()).toEqual([undefined, undefined]);
+});
+
 test("the time of a subagent leaves out what it waited for an answer", async () => {
   const h = scene();
   const child = await h.child();
@@ -230,6 +247,28 @@ test("each turn uses its own range, cuts by code point and honours a hold withou
   expect(h.opened(h.caller).turns).toHaveLength(2);
   expect(h.items()[2]).toMatchObject({ kind: "subagent", status: "done", result: null });
 });
+
+test.each([true, false])(
+  "a folder block holds the full subagent report (busy parent %s)",
+  async (busy) => {
+    const h = scene();
+    if (busy) h.sessions.send({ session: h.caller, ...input });
+    const session = await h.child();
+    const report = "Detailed findings. ".repeat(160);
+    h.say(session, report);
+    h.peer.request(1, "projects.setChoices", {
+      project: h.data(h.caller).project,
+      agentOverride: { agent: "test", enabled: false },
+    });
+    await vi.waitFor(() => expect(h.peer.sent.at(-1)).toMatchObject({ result: {} }));
+    h.finish(session);
+    if (busy) h.finish(h.caller);
+    await tick();
+    expect(h.queue()).toMatchObject([
+      { held: true, from: { session }, text: expect.stringContaining(report.trim()) },
+    ]);
+  },
+);
 
 test.each(["done", "failed", "stopped"] as const)(
   "a queued push drains only after success, parent outcome %s",

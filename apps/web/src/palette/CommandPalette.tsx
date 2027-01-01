@@ -2,15 +2,12 @@ import {
   useDeliveryChoice,
   useMergeArchive,
   useServerDiscovery,
+  useAutoPullAvailable,
   useTitleInstructionsAvailable,
+  useWindowsShellTarget,
 } from "../settings";
-import {
-  useFolderCommands,
-  startTerminal,
-  canCreate,
-  useCanCreate,
-  terminalFocus,
-} from "../terminals";
+import { useFolderCommands } from "../commands";
+import { startTerminal, canCreate, useCanCreate, terminalFocus } from "../terminals";
 import { useOrderedFolders } from "../folder-pins";
 import { useSavedSetting } from "../saved-settings";
 import { downloadAction } from "../update/current";
@@ -412,11 +409,13 @@ export function CommandPalette() {
   const source = useSource();
   const state = useOrderedFolders();
   const machines = useMachinesStore();
-  const { platform } = useDesktop();
+  const { platform, browser } = useDesktop();
   const deliveryChoice = useDeliveryChoice();
   const mergeArchive = useMergeArchive();
   const serverDiscovery = useServerDiscovery();
   const titleInstructions = useTitleInstructionsAvailable();
+  const windowsShell = useWindowsShellTarget();
+  const autoPull = useAutoPullAvailable();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [step, setStep] = useState<Step | null>(null);
@@ -512,14 +511,17 @@ export function CommandPalette() {
     (command) => palette && !command.unlisted && (command.available() || command.refusal?.()),
   );
   const folderCommands = useFolderCommands();
-  const saved: Command[] = (useCanCreate() ? folderCommands : []).map(({ id, command }) => ({
-    id,
-    title: command.name,
-    words: ["Terminal", command.line],
-    available: canCreate,
-    run: () => startTerminal(command),
-    focusAfter: terminalFocus,
-  }));
+  const saved: Command[] = (useCanCreate() ? folderCommands : []).map(
+    ({ id, command, shortcut }) => ({
+      id,
+      shortcut,
+      title: command.name,
+      words: ["Terminal", command.line],
+      available: canCreate,
+      run: () => startTerminal(command),
+      focusAfter: terminalFocus,
+    }),
+  );
   const every = [...saved, ...known, ...steps, ...filters];
   const several = useSeveralMachines();
   const view = currentView(useHistory());
@@ -682,7 +684,11 @@ export function CommandPalette() {
         mergeArchive,
         serverDiscovery,
         titleInstructions,
-      ).map(settingChoice);
+        !!windowsShell,
+        autoPull,
+      )
+        .filter((item) => item.page !== "browser" || typeof browser?.pane?.website === "function")
+        .map(settingChoice);
       if (settings.length) found.push({ value: "Settings", items: choiceItems(settings) });
     }
     const allShown = commandsOnly && !text ? new Set(["Commands"]) : expandedGroups;

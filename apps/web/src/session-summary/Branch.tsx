@@ -1,20 +1,31 @@
 import { Copy, Files, Folder, GitBranch } from "lucide-react";
 import { useRef, useState } from "react";
-import { PathText, plainText, useSessionFolderStatus } from "../git";
+import { PathText, plainText } from "../git";
 import { showToolsTab, useToolsPaneBeside } from "../shell";
 import { type Session, useShowBeside } from "../sessions";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { WorktreeItems } from "../worktrees";
 import { LineButton } from "./Line";
 
-/** The branch a session works on. Press it for its folder and what can be done with it. */
-export function Branch({ session }: { session: Session }) {
+export function Branch({
+  session,
+  folder,
+  branch,
+  worktree,
+  project,
+}: {
+  session: Session;
+  folder: string | null;
+  branch?: string | null;
+  worktree: boolean;
+  project?: string;
+}) {
   const trigger = useRef<HTMLButtonElement>(null);
-  const { folder, branch, worktree } = useSessionFolderStatus(session);
   const [copied, setCopied] = useState(false);
   const isPage = useToolsPaneBeside();
   const showBeside = useShowBeside(session);
-  if (!branch && !folder) return null;
+  const detail = branch ?? folder;
+  if (!detail && !project) return null;
   return (
     <Menu
       align="end"
@@ -22,12 +33,23 @@ export function Branch({ session }: { session: Session }) {
       trigger={
         <LineButton
           ref={trigger}
+          data-summary-copy={!branch ? (folder ?? undefined) : undefined}
+          data-copy-label="Copy path"
           icon={branch ? <GitBranch /> : <Folder />}
           end={worktree ? "worktree" : undefined}
           aria-label={branch ? "Branch " + plainText(branch) : "Folder"}
-          title={plainText(branch ?? folder ?? "")}
+          title={plainText(detail ?? project ?? "")}
         >
-          <PathText text={branch ?? folder ?? ""} />
+          {project && (
+            <span className="block truncate">
+              <PathText text={project} />
+            </span>
+          )}
+          {detail && (
+            <span className={project ? "block truncate text-meta text-muted" : undefined}>
+              <PathText text={detail} />
+            </span>
+          )}
         </LineButton>
       }
     >

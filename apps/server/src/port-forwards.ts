@@ -1,3 +1,4 @@
+import type { BuiltInSsh } from "./phones/built-in-ssh.ts";
 import type { LookupFunction } from "node:net";
 import {
   maxForwardStreams,
@@ -12,6 +13,7 @@ import type { SessionClock } from "./timeline.ts";
 import { MethodError } from "./method-error.ts";
 
 interface Options {
+  builtInSsh?: Pick<BuiltInSsh, "endpoint"> | undefined;
   sessions: Pick<Sessions, "check" | "isArchived">;
   allowed(): boolean;
   clock: SessionClock;
@@ -72,8 +74,13 @@ export class PortForwards {
   open(open: StreamOpen, request: ForwardRequest): void {
     if (open.type !== "open" && open.type !== "open-phones")
       return request.refuse("invalid_params");
+    const builtIn = open.type === "open-phones" ? this.#options.builtInSsh : undefined;
+    const endpoint = builtIn?.endpoint;
+    if (builtIn && !endpoint) return request.refuse("connect_failed");
     const { session, port, family } =
-      open.type === "open" ? open : { session: undefined, port: phoneSshPort, family: 4 };
+      open.type === "open"
+        ? open
+        : { session: undefined, port: endpoint?.port ?? phoneSshPort, family: 4 };
     const { clock } = this.#options;
     const deadline = clock.now() + connectMs;
     const refusal = this.#refusal(session);
@@ -95,7 +102,7 @@ export class PortForwards {
       deadline,
       readSize: reservedStreamBytes,
       socket: this.#options.socket,
-      refusal: () => this.#refusal(session),
+      refusal: () => (builtIn?.endpoint !== endpoint ? "connect_failed" : this.#refusal(session)),
       released: () => this.#slots.delete(slot),
     });
   }

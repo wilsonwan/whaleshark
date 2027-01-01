@@ -85,7 +85,7 @@ internal fun recentSessions(
                             it.title,
                             it.project,
                             it.session.project.takeIf { data != null },
-                            data?.iconChoice ?: FolderIconChoice(),
+                            data?.effectiveIcon ?: FolderIconChoice(),
                         )
                 }
         }

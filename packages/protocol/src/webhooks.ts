@@ -66,19 +66,55 @@ export function matchesWebhook(
   name: string | null,
   body: unknown,
 ): boolean {
-  if (!filter) return true;
-  if (filter.events.length && (name === null || !filter.events.includes(name))) return false;
-  return filter.conditions.every(({ path, op, text }) => {
-    const value = webhookValue(body, path);
-    if (op === "exists") return value !== undefined;
-    const scalar = isRawJSON?.(value) ? JSON.stringify(value) : value;
-    if (typeof scalar !== "string" && typeof scalar !== "number" && typeof scalar !== "boolean")
-      return false;
-    const actual = String(scalar);
-    if (op === "contains") return actual.includes(text);
-    return op === "is" ? actual === text : actual !== text;
-  });
+  return webhookMismatch(filter, name, body) === null;
 }
+
+export function webhookMismatch(
+  filter: WebhookFilter | null,
+  name: string | null,
+  body: unknown,
+): string | null {
+  if (!filter) return null;
+  if (filter.events.length && (name === null || !filter.events.includes(name)))
+    return "Event did not match any of: " + filter.events.join(", ");
+  for (const { path, op, text } of filter.conditions) {
+    const value = webhookValue(body, path);
+    if (op === "exists" && value !== undefined) continue;
+    const scalar = isRawJSON?.(value) ? JSON.stringify(value) : value;
+    if (typeof scalar === "string" || typeof scalar === "number" || typeof scalar === "boolean") {
+      const actual = String(scalar);
+      if (
+        op === "contains" ? actual.includes(text) : op === "is" ? actual === text : actual !== text
+      )
+        continue;
+    }
+    return (
+      "Condition did not match: " +
+      path +
+      " " +
+      op.replace("-", " ") +
+      (op === "exists" ? "" : " " + text)
+    );
+  }
+  return null;
+}
+
+export const webhookDeliveriesFeature = "webhook-deliveries";
+const coalesce = z.strictObject({ path: condition.shape.path, seconds: z.int().min(10).max(3600) });
+const reason = boundedText(3000);
+const prompt = boundedText(maxWebhookPrompt + maxWebhookPromptBytes + 256).nullable();
+const bytesWithin = (limit: number) =>
+  z
+    .string()
+    .max(limit)
+    .refine((text) => new TextEncoder().encode(text).length <= limit);
+export const webhookHeaderNames = [
+  "x-github-event",
+  "x-github-delivery",
+  "x-webhook-event",
+  "x-webhook-id",
+  "x-webhook-timestamp",
+] as const;
 
 const status = z.object({
   on: z.boolean(),
@@ -100,6 +136,7 @@ const definition = z.strictObject({
   mode: permissionModeSchema.extract(["ask", "accept-edits", "auto"]),
   sender: z.enum(["github", "other"]),
   filter: webhookFilterSchema.nullable(),
+  coalesce: coalesce.nullable().optional(),
   perHour: z.int().min(1).max(maxWebhookRuns),
 });
 function validModel({
@@ -147,8 +184,11 @@ export const deliverySchema = z
   .discriminatedUnion("outcome", [
     delivery.extend({ outcome: z.literal("started"), session: entityIdSchema }),
     delivery.extend({ outcome: z.literal("failed"), reason: boundedText(500) }),
+    delivery.extend({ outcome: z.literal("waiting"), dueAt: safeCount() }),
+    delivery.extend({ outcome: z.literal("superseded"), replacedBy: webhookIdSchema }),
+    delivery.extend({ outcome: z.literal("filtered"), reason: reason.optional() }),
     delivery.extend({
-      outcome: z.enum(["filtered", "too-old", "seen", "over-limit", "too-large", "off"]),
+      outcome: z.enum(["too-old", "seen", "over-limit", "too-large", "off"]),
     }),
   ])
   .refine((d) => !d.kept || (d.bytes <= maxWebhookKeptBytes && d.outcome !== "too-large"));
@@ -183,6 +223,26 @@ export const webhookMethods = {
   "webhooks.deliveries": {
     params: id,
     result: z.object({ deliveries: z.array(deliverySchema).max(maxWebhookDeliveries) }),
+  },
+  "webhooks.delivery": {
+    params: id.extend({ delivery: webhookIdSchema }),
+    result: z.strictObject({
+      delivery: deliverySchema,
+      headers: z
+        .partialRecord(z.enum(webhookHeaderNames), z.string().max(maxWebhookHeaderBytes))
+        .nullable(),
+      body: bytesWithin(maxWebhookKeptBytes).nullable(),
+      prompt,
+    }),
+  },
+  "webhooks.preview": {
+    params: id.extend({ event: event.nullable(), body: bytesWithin(maxWebhookBodyBytes) }),
+    result: z.strictObject({
+      matches: z.boolean(),
+      reason: reason.nullable(),
+      group: z.string().max(maxWebhookBodyBytes).nullable(),
+      prompt,
+    }),
   },
   "webhooks.again": {
     params: id.extend({ delivery: webhookIdSchema }),

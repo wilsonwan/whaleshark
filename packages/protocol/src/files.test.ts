@@ -5,6 +5,7 @@ import {
   filesListParamsSchema,
   filesListResultSchema,
   filesReadParamsSchema,
+  filesReadLinkedParamsSchema,
   filesReadResultSchema,
   filesSearchParamsSchema,
   filesSearchResultSchema,
@@ -15,6 +16,7 @@ import {
 } from "./files.ts";
 import { maxFrameLength } from "./frame.ts";
 import { describeIssue, encodeMessage } from "./messages.ts";
+import { methods } from "./methods.ts";
 import { maxPathLength } from "./paths.ts";
 
 const project = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
@@ -204,12 +206,48 @@ describe("files.find", () => {
     const largest = Array.from({ length: maxFindPaths }, (_, index) =>
       `${index}/`.padEnd(maxPathLength, "\u0001"),
     );
-    expect(found({ paths: largest, complete: false })).toBe(true);
+    expect(found({ paths: largest, folders: largest, complete: false })).toBe(true);
     const reply = encodeMessage({
       type: "reply",
       id: 1,
-      result: { paths: largest, complete: false },
+      result: { paths: largest, folders: largest, complete: false },
     });
     expect(reply.length).toBeLessThanOrEqual(maxFrameLength + 4);
   });
+});
+
+test("a linked read names a session item and one local absolute path with ordinary page bounds", () => {
+  const request = {
+    session: "s",
+    item: "i",
+    path: "/" + "a".repeat(maxPathLength - 1),
+    offset: 0,
+    known: "v",
+  };
+  expect(filesReadLinkedParamsSchema.parse(request)).toEqual(request);
+  for (const change of [
+    { item: "" },
+    { session: "" },
+    { offset: -1 },
+    { known: "v".repeat(201) },
+    ...["file", "//host/name", "/a/../b", "/a/.Git/config", "/a\0", request.path + "a"].map(
+      (path) => ({ path }),
+    ),
+  ])
+    expect(filesReadLinkedParamsSchema.safeParse({ ...request, ...change }).success).toBe(false);
+  const linked = methods["files.readLinked"];
+  expect(linked.params).toBe(filesReadLinkedParamsSchema);
+  expect(linked.result).toBe(filesReadResultSchema);
+  const result = {
+    version: "v",
+    start: 0,
+    next: null,
+    size: 3,
+    content: { kind: "text", text: "abc" },
+  };
+  expect(linked.result.parse(result)).toEqual(result);
+  expect(
+    linked.result.safeParse({ ...result, content: { kind: "text", text: "x".repeat(1048577) } })
+      .success,
+  ).toBe(false);
 });

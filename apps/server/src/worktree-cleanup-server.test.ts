@@ -16,9 +16,12 @@ import {
   entityData,
   folder,
   home,
+  refusal,
   root,
   start,
   stop,
+  turn,
+  known,
   timeline,
   useSessionServers,
 } from "./test-session-server.ts";
@@ -70,6 +73,32 @@ async function scene() {
   await advance(15 * 86_400_000);
   return { project, client, peer, server, merged, idle, dirty, advance, env, make };
 }
+
+test("moving leaves staged, unstaged and new files in a discoverable detached worktree", async () => {
+  const { client, peer, project, dirty, env } = await scene();
+  write(dirty.folder, "first", "staged");
+  git(env, dirty.folder, "add", "first");
+  write(dirty.folder, "first", "edited");
+  const path = join(root, "next");
+  mkdirSync(path);
+  const { project: destination } = await client.call("projects.add", { path });
+  await client.call("projects.setTrust", { project: destination.id, trust: "trusted" });
+  await client.call("sessions.moveToFolder", {
+    session: dirty.session,
+    project: project.id,
+    destination: destination.id,
+  });
+  expect(git(env, dirty.folder, "branch", "--show-current").trim()).toBe("dirty");
+  expect(git(env, dirty.folder, "status", "--porcelain")).toContain("MM first\n?? loose");
+  const plan = await client.call("worktrees.cleanupPlan", {});
+  expect(plan.skipped).toContainEqual(
+    expect.objectContaining({ branch: "dirty", reason: "changes" }),
+  );
+  expect(await turn(peer, dirty.session, "folder")).toBe("done");
+  expect(known(await timeline(peer, dirty.session))).toContainEqual(
+    expect.objectContaining({ kind: "agent", text: "Working in " + path }),
+  );
+});
 
 test("detached worktrees still undergo cleanup and project removal checks", async () => {
   const { client, project, merged, idle, dirty, advance, server } = await scene();
@@ -326,4 +355,147 @@ test("cleanup leaves a worktree alone while a program from its finished setup ru
   await end();
   expect(await cleanUp(await propose())).toMatchObject([{ session, outcome: "removed" }]);
   expect(existsSync(tree)).toBe(false);
+});
+
+test("a failed archive command leaves one notice, a private change notification and a worktree ready for cleaning", async () => {
+  const {
+    client,
+    peer,
+    project,
+    advance,
+    merged: { session },
+  } = await scene();
+  await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
+  await client.call("projects.setChoices", {
+    project: project.id,
+    commands: [
+      { name: "Stop services", line: "echo bright-lighthouse >&2; exit 4", cleanup: true },
+    ],
+  });
+  await client.call("sessions.rename", { session, title: "Receipt layout" });
+  await client.call("notifications.subscribe", {});
+  await client.call("sessions.archive", { session, archived: true });
+  const changes = await vi.waitFor(async () => {
+    await advance(50);
+    const sent = peer.events.flatMap((event) =>
+      event.name === "notifications.sent" && event.data.notification.change
+        ? [event.data.notification]
+        : [],
+    );
+    expect(sent).toHaveLength(1);
+    return sent;
+  }, wait);
+  expect(changes).toMatchObject([
+    {
+      change: expect.any(String),
+      cause: "worktree-cleanup-failed",
+      request: null,
+      title: "Worktree cleanup failed",
+      text: "Open “Receipt layout” in Archived.",
+    },
+  ]);
+  expect(JSON.stringify(changes)).not.toContain("bright-lighthouse");
+  expect(await timeline(peer, session)).toMatchObject([
+    {
+      kind: "notice",
+      text: expect.stringMatching(/Stop services.*code 4[\s\S]*bright-lighthouse/),
+    },
+  ]);
+  expect((await client.call("terminals.list", { target: { session } })).terminals).toEqual([]);
+  expect(
+    (await client.call("worktrees.cleanupPlan", {})).proposed.map((entry) => entry.session),
+  ).toContain(session);
+});
+
+function packages(tree: string) {
+  write(tree, ".gitignore", "node_modules/\n");
+  write(tree, "node_modules/package", Buffer.alloc(51000000, 42));
+}
+
+test.each(["agent", "terminal", "command"])(
+  "a late %s protects packages during review and cleanup",
+  async (activity) => {
+    const { client, dirty, project, advance } = await scene();
+    const { session } = dirty;
+    const command = { name: "Wait", line: "read answer" };
+    await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
+    await client.call("projects.setChoices", { project: project.id, commands: [command] });
+    packages(dirty.folder);
+    const plan = () => client.call("worktrees.cleanupPlan", {});
+    const review = await plan();
+    expect(review.skipped.find((item) => item.session === session)?.caches).toBeDefined();
+    if (activity === "agent") await client.call("sessions.send", { session, text: "slow" });
+    else {
+      let opened = false;
+      const creating = client
+        .call("terminals.create", {
+          target: { session },
+          cols: 80,
+          rows: 24,
+          ...(activity === "command" && { command }),
+        })
+        .then(({ terminal }) => {
+          opened = true;
+          expect(terminal.state).toBe("running");
+        });
+      await Promise.all([
+        creating,
+        vi.waitFor(async () => {
+          await advance(50);
+          expect(opened).toBe(true);
+        }, wait),
+      ]);
+    }
+    const cleaned = await client.call("worktrees.cleanCaches", {
+      plan: review.plan,
+      sessions: [session],
+    });
+    expect(cleaned.results[0]?.outcome).not.toBe("cleaned");
+    expect((await plan()).skipped.find((item) => item.session === session)?.caches).toBeUndefined();
+    expect(existsSync(join(dirty.folder, "node_modules/package"))).toBe(true);
+  },
+);
+
+test("an archived cleanup keeps its notice and only a new approved setup can consume it", async () => {
+  const { client, project, make, advance, peer } = await scene();
+  const command = { name: "Install", line: "pwd", setup: true };
+  await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
+  const approve = (enabled: boolean) =>
+    client.call("projects.setChoices", { project: project.id, commands: enabled ? [command] : [] });
+  await approve(true);
+  const { session, folder: tree } = await make("packages");
+  const read = () => client.call("sessions.worktreeSetup", { session });
+  await vi.waitFor(async () => {
+    await advance(50);
+    expect((await read()).setup?.state).toBe("succeeded");
+  }, wait);
+  packages(tree);
+  await client.call("sessions.archive", { session, archived: true });
+  await advance(15 * 86400000);
+  const { plan } = await client.call("worktrees.cleanupPlan", {});
+  const clean = () => client.call("worktrees.cleanCaches", { plan, sessions: [session] });
+  expect((await clean()).results[0]?.outcome).toBe("cleaned");
+  await refusal(clean());
+  const { pendingCleanup } = await read();
+  expect(pendingCleanup).toBeTruthy();
+  expect(await timeline(peer, session)).toMatchObject([
+    { kind: "notice", cacheCleanup: pendingCleanup, text: expect.stringContaining("node_modules") },
+  ]);
+  await client.call("sessions.archive", { session, archived: false });
+  const run = () =>
+    client.call("sessions.setupAfterCleanup", { session, cacheCleanup: pendingCleanup! });
+  await approve(false);
+  expect(await refusal(run())).toMatchObject({ code: "not_allowed" });
+  await approve(true);
+  const first = await run();
+  expect(first.setup?.cacheCleanup).toBe(pendingCleanup);
+  expect(first.setup?.steps.find((step) => step.kind === "agent")?.state).toBe("skipped");
+  await refusal(run());
+  await vi.waitFor(async () => {
+    await advance(50);
+    expect((await read()).setup?.state).toBe("succeeded");
+  }, wait);
+  expect((await read()).pendingCleanup).toBeUndefined();
+  await refusal(run());
+  expect(await timeline(peer, session)).toHaveLength(1);
 });

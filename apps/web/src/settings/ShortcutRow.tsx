@@ -1,10 +1,12 @@
 import { Ellipsis, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { ShortcutWhen } from "./ShortcutWhen";
+import { readBindings, type Bindings } from "../saved-settings";
+import { whenAssigned, type Shared, type Taken } from "./key-questions";
 import type { Shortcut } from "../commands";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { KeyCaps } from "../ui/KeyHint";
 import { Menu, MenuItem } from "../ui/Menu";
-import { sharedKeys, type Taken } from "./key-questions";
 import { SettingsRow } from "./SettingsGroup";
 
 /** The button that records, which the keys go to. */
@@ -16,6 +18,8 @@ export const recordingButton = () => document.querySelector<HTMLElement>(`[${rec
 export interface RowActs {
   /** Records keys in place of the one at the index, or one more after the last. */
   record: (index: number) => void;
+  rule: (keys: string | undefined, value: string) => void;
+  revise: (value: string) => void;
   stop: () => void;
   /** Stops recording because the focus went elsewhere, where it stays. */
   leave: () => void;
@@ -28,7 +32,9 @@ export interface RowActs {
 export function ShortcutRow({
   shortcut: { name, command },
   nameOf,
+  shared,
   recording,
+  pendingRule,
   question,
   failure,
   canAdd,
@@ -36,10 +42,12 @@ export function ShortcutRow({
   acts,
 }: {
   shortcut: Shortcut;
+  shared: Shared[];
   nameOf: (id: string) => string;
   /** The place among the keys that is recorded now. */
   recording: number | undefined;
-  question: (Taken & { keys: string }) | undefined;
+  pendingRule?: string;
+  question: (Taken & { keys: string; next: Bindings }) | undefined;
   failure: string | undefined;
   canAdd: boolean;
   canReset: boolean;
@@ -49,12 +57,8 @@ export function ShortcutRow({
   const isNew = recording !== undefined && recording >= shortcuts.length;
   const places: (string | undefined)[] =
     isNew || !shortcuts.length ? [...shortcuts, undefined] : [...shortcuts];
-  const shared = sharedKeys(command);
-  const takenFrom = question && [
-    ...question.holders.map((holder) => nameOf(holder.id)),
-    ...(question.control ? [question.control] : []),
-  ];
 
+  const choices = readBindings();
   function keyButton(keys: string | undefined, index: number) {
     const active = recording === index;
     const label =
@@ -73,8 +77,8 @@ export function ShortcutRow({
         aria-label={label}
         aria-description={active ? `Press keys. Escape to cancel.${toRemove}` : (keys ?? "None")}
         {...{ [keyButtonMark]: id, [recordingMark]: active ? "" : undefined }}
-        onBlur={() => {
-          if (active) acts.leave();
+        onBlur={(event) => {
+          if (active && !event.relatedTarget?.closest("[data-shortcut-when]")) acts.leave();
         }}
         onClick={() => (active ? acts.stop() : acts.record(index))}
       >
@@ -107,11 +111,33 @@ export function ShortcutRow({
             ? "Esc to cancel"
             : "Esc to cancel · Backspace to remove"
       }
+      note={
+        <div className="flex min-w-0 flex-col items-start">
+          {places.map(
+            (keys, index) =>
+              (keys || recording === index) && (
+                <ShortcutWhen
+                  key={keys ?? "adding"}
+                  label={index ? `When for shortcut ${index + 1} for ${name}` : `When for ${name}`}
+                  value={
+                    (index === recording ? pendingRule : undefined) ??
+                    (keys ? whenAssigned(command, keys, choices) : undefined) ??
+                    ""
+                  }
+                  recording={
+                    index === recording ? { button: recordingButton, leave: acts.leave } : undefined
+                  }
+                  save={(value) => acts.rule(keys, value)}
+                />
+              ),
+          )}
+        </div>
+      }
       failure={failure}
       control={() => (
         <div className="flex min-w-0 items-center">
           <div className="flex min-w-0 flex-wrap items-center justify-end">
-            {places.map(keyButton)}
+            <div className="flex flex-col items-end">{places.map(keyButton)}</div>
             {canReset && (
               <Button
                 size="small"
@@ -152,25 +178,21 @@ export function ShortcutRow({
               <div className="flex flex-col gap-1.5 text-small">
                 {lines}
                 {question && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-appr-badge-fg">
-                      {takenFrom?.length
-                        ? `Move ${question.keys} from ${takenFrom.join(" and ")} to ${name}?`
-                        : `Use ${question.keys}?`}
-                    </span>
-                    <div className="ml-auto flex flex-wrap justify-end gap-2">
-                      <Button size="small" variant="quiet" onClick={acts.stop}>
-                        Cancel
-                      </Button>
-                      {question.canShare && (
-                        <Button size="small" onClick={() => acts.use("share")}>
-                          Use for both
-                        </Button>
-                      )}
-                      <Button size="small" onClick={() => acts.use("move")}>
-                        Use {question.keys}
-                      </Button>
+                  <div className="flex flex-col gap-1.5">
+                    <div>
+                      <ShortcutWhen
+                        label={`When for proposed ${question.keys} for ${name}`}
+                        value={whenAssigned(command, question.keys, question.next) ?? ""}
+                        save={acts.revise}
+                      />
                     </div>
+                    <KeyQuestion
+                      question={question}
+                      name={name}
+                      nameOf={nameOf}
+                      stop={acts.stop}
+                      use={acts.use}
+                    />
                   </div>
                 )}
               </div>
@@ -178,5 +200,47 @@ export function ShortcutRow({
           : undefined
       }
     />
+  );
+}
+
+export function KeyQuestion({
+  question,
+  name,
+  nameOf,
+  stop,
+  use,
+}: {
+  question: Taken & { keys: string };
+  name: string;
+  nameOf: (id: string) => string;
+  stop: RowActs["stop"];
+  use: RowActs["use"];
+}) {
+  const takenFrom = [
+    ...question.holders.map((holder) => nameOf(holder.id)),
+    ...(question.control ? [question.control] : []),
+  ];
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="text-appr-badge-fg">
+        {takenFrom.length
+          ? `Move ${question.keys} from ${takenFrom.join(" and ")} to ${name}?`
+          : `Use ${question.keys}?`}
+      </span>
+      <div className="ml-auto flex flex-wrap justify-end gap-2">
+        <Button type="button" size="small" variant="quiet" onClick={stop}>
+          Cancel
+        </Button>
+        {question.canShare && (
+          <Button type="button" size="small" onClick={() => use("share")}>
+            Use for both
+          </Button>
+        )}
+        <Button type="button" size="small" onClick={() => use("move")}>
+          Use {question.keys}
+        </Button>
+      </div>
+    </div>
   );
 }

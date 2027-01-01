@@ -1,6 +1,8 @@
 import { expect, test } from "vite-plus/test";
 import { agentItem, toolItem, turnEndItem, userItem } from "../test/timeline";
 import { conversationRows, type ConversationParts, withTurnWork } from "./conversation-rows";
+import { emptyTimeline, mergeTimeline } from "./merge";
+import { reportFolds, withReports } from "./report-folds";
 import type { ThreadsItem, TimelineItem } from "./model";
 import type { Mode } from "./reader";
 import type { TimelineRow } from "./work";
@@ -456,5 +458,156 @@ test("the numbers of the rows rise, also when lines moved", () => {
     );
     expect(seqs).toEqual(seqs.toSorted((a, b) => a - b));
     expect(new Set(seqs).size).toBe(seqs.length);
+  }
+});
+
+const watch: Make = (seq) =>
+  userItem(seq, "Checks passed", { turn, automatic: "watch", automaticId: "23" });
+const report: Make = (seq) =>
+  userItem(seq, 'Subagent "Build" (child) ended its turn: ready', {
+    turn,
+    from: { session: "000000000001/child" },
+  });
+
+test("short reports fold together across sources, keeping the last answer and every original row", () => {
+  const items = itemsOf([
+    report,
+    works,
+    says("First"),
+    watch,
+    says("Second"),
+    report,
+    says("Last"),
+  ]);
+  const folds = reportFolds(items, false);
+  expect(folds).toEqual([
+    { first: items[0], before: items[5]!.seq, ids: [items[0]!.id, items[3]!.id] },
+  ]);
+  for (const mode of ["Minimal", "Balanced"] as const) {
+    const read = conversationRows({ items, mode, active: false });
+    const rows = mode === "Minimal" ? withTurnWork(read, items) : read;
+    const closed = withReports(rows, folds, new Set());
+    expect(closed).toEqual([
+      expect.objectContaining({ kind: "reports", count: 2, open: false }),
+      ...rows.slice(-2),
+    ]);
+    expect(withReports(rows, folds, new Set([items[0]!.id])).slice(1)).toEqual(rows);
+  }
+});
+
+test("a long replacement stays visible and adjacent fragments share the 200 point allowance", () => {
+  const items = itemsOf([
+    watch,
+    says("  " + "🐟".repeat(199)),
+    says("a "),
+    watch,
+    says("🐟".repeat(200)),
+    says("b"),
+    report,
+    says("Ready"),
+  ]);
+  expect(reportFolds(items, false)).toEqual([
+    { first: items[0], before: items[3]!.seq, ids: [items[0]!.id] },
+  ]);
+});
+
+test("personal replies, corrections, requests, failed work and uncertain origins separate runs", () => {
+  const from = { session: "child" };
+  const other =
+    (text: string, extra = {}) =>
+    (seq: number) =>
+      userItem(seq, text, { turn, from, ...extra });
+  for (const middle of [
+    [asks, says("Starting"), steers, says("My answer")],
+    [report, says("Starting"), steers, says("After correction")],
+    [other('Subagent "Build" (child) is waiting for an answer to question q'), says("Question")],
+    [other('Session "Build" (child) ended its turn: ready'), says("Independent")],
+    [other('Subagent "Build" (child) ended its turn: ready', { forwarded: {} }), says("Forwarded")],
+    [
+      (seq: number) => userItem(seq, "From watch", { automatic: "watch", automaticId: "01", turn }),
+      says("Bad number"),
+    ],
+    [
+      (seq: number) => userItem(seq, "From watch", { automatic: "watch", automaticId: "23" }),
+      says("No turn"),
+    ],
+    [watch, says("Stopped"), ends()],
+    [watch, says("Failure"), ends("failed")],
+    [watch, says("Interrupted"), (seq: number) => turnEndItem(seq, "interrupted")],
+    [
+      watch,
+      (seq: number) =>
+        toolItem(seq, { kind: "command", command: "check", output: null, exitCode: 1 }),
+      says("Failed"),
+    ],
+    [report, says("In progress", true)],
+    [watch, says(" ")],
+    [watch, works],
+  ]) {
+    const items = itemsOf([report, says("One"), ...middle, watch, says("Three")]);
+    expect(reportFolds(items, false)).toEqual([]);
+  }
+});
+
+test("a gap or an unfinished last turn cannot supply a replacement", () => {
+  const items = itemsOf([watch, says("First"), watch, says("Working")]);
+  expect(reportFolds(items, true)).toEqual([]);
+  expect(reportFolds(items, false, items[3]!.seq)).toEqual([]);
+  expect(reportFolds(items, false)).toHaveLength(1);
+});
+
+test("another computer's subagent must match its sender and report format", () => {
+  const from = { session: "local/away-for:12345678-1234-1234-1234-123456789012:child" };
+  const fromAway = (text: string) =>
+    reportFolds([userItem(1, text, { turn, from }), agentItem(2), watch(3), agentItem(4)], false);
+  expect(fromAway('Subagent "Run" (child) on Desk ended its turn: done.')).toHaveLength(1);
+  expect(
+    fromAway('Subagent "Run" (child) on Desk is waiting for an answer to question q.'),
+  ).toEqual([]);
+  expect(fromAway('Subagent "Run" (other) on Desk ended its turn: done.')).toEqual([]);
+});
+
+test("reports are reconsidered when the page between a search result and the live tail arrives", () => {
+  const items = [watch(1), agentItem(2), watch(3), agentItem(4), report(8), agentItem(9)];
+  const page = { hasOlder: false };
+  const held = mergeTimeline(emptyTimeline, items, page, { before: 5, tail: 8 });
+  expect(reportFolds(held.items, !!held.gap)).toEqual([]);
+  const filled = mergeTimeline(held, [agentItem(5)], page, null);
+  expect(reportFolds(filled.items, !!filled.gap)).toEqual([
+    { first: items[0], before: 8, ids: [items[0]!.id, items[2]!.id] },
+  ]);
+});
+
+test("a notice, agent switch or session move separates reports", () => {
+  const fields = { id: "boundary", seq: 3, rev: 3, time: 0 };
+  const boundaries: TimelineItem[] = [
+    {
+      ...fields,
+      kind: "notice",
+      startsTurn: true,
+      text: 'Subagent "Build" (child) ended its turn: ready',
+    },
+    {
+      ...fields,
+      kind: "agent-switch",
+      from: { id: "one", name: "One" },
+      to: { id: "two", name: "Two" },
+      handover: "Continue",
+      leftOut: 0,
+    },
+    {
+      ...fields,
+      kind: "session-move",
+      direction: "to",
+      computer: "12345678-1234-1234-1234-123456789012",
+      name: "Desk",
+      session: "another",
+      code: false,
+    },
+  ];
+  for (const boundary of boundaries) {
+    expect(reportFolds([watch(1), agentItem(2), boundary, report(4), agentItem(5)], false)).toEqual(
+      [],
+    );
   }
 });

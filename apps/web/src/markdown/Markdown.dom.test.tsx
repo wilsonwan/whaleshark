@@ -1,5 +1,7 @@
+import { answerNamesFile } from "@whaleshark/protocol/answer-markdown";
 import { clipboardItems } from "../test/clipboard";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { TooltipProvider } from "../ui/Tooltip";
 import { copiedFor } from "../ui/CopyButton";
@@ -81,6 +83,7 @@ describe("Markdown", () => {
   });
 
   test("copies just the table as source and spreadsheet cells", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { items, write } = clipboardItems();
     const source = "| Name | Total |\n| --- | ---: |\n| **A & B** | 3 |";
     markdown("Intro\n\n" + source + "\n\nEnd");
@@ -90,7 +93,12 @@ describe("Markdown", () => {
     const html = await (await items[0]!["text/html"]!).text();
     expect(html).toContain("<th>Name</th><th>Total</th>");
     expect(html).toContain("<td>A &amp; B</td><td>3</td>");
-    expect(screen.getByRole("status").textContent).toBe("Copied table");
+    const status = screen.getByRole("status");
+    expect(status.textContent).toBe("Copied table");
+    await act(() => vi.advanceTimersByTimeAsync(1999));
+    expect(status.textContent).toBe("Copied table");
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(status.textContent).toBe("");
   });
 
   test("a text-only clipboard still gets Markdown", async () => {
@@ -205,7 +213,7 @@ describe("code blocks", () => {
     expect(pre.textContent).toBe('const greeting = "hi"; // say it');
     expect(pre.querySelector(".text-syn-kw")?.textContent).toBe("const");
     expect(pre.querySelector(".text-syn-str")?.textContent).toContain("hi");
-    expect(pre.querySelector(".text-muted")?.textContent).toContain("say it");
+    expect(pre.querySelector(".text-syn-comment")?.textContent).toContain("say it");
     expect(container.querySelector("[style]")).toBeNull();
   });
 
@@ -289,4 +297,189 @@ test("only the words that arrive while a text is written appear softly", () => {
   expect(container.querySelector("p")!.textContent).toBe(`${long} And more`);
   rerender(<Markdown text={`${long} And more\n\nNew`} />);
   expect(soft()).toEqual([]);
+});
+
+test("Escape returns from the keyboard menu to the table control", async () => {
+  const user = userEvent.setup();
+  markdown("A | B\n--- | ---\n1 | 2");
+  const trigger = screen.getByRole("button", { name: "Copy table as" });
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  await screen.findByRole("menuitem", { name: "Markdown" });
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+});
+
+async function choose(name: string) {
+  fireEvent.click(screen.getByRole("button", { name: "Copy table as" }));
+  const option = await screen.findByRole("menuitem", { name });
+  await act(async () => fireEvent.click(option));
+}
+
+test("table choices use parsed cells, keeping TeX, empty cells, line breaks and escaped text", async () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const source = 'A | B | C\n--- | --- | ---\n**a,"b"** | | $x^2$\n&lt;&amp; | hi&#10;bye | end';
+  draw(<Markdown formulas text={"Before\n\n" + source + "\n\nAfter"} />);
+  await choose("Markdown");
+  expect(writeText).toHaveBeenLastCalledWith(source);
+  await choose("CSV");
+  expect(writeText).toHaveBeenLastCalledWith('A,B,C\n"a,""b""",,$x^2$\n<&,"hi\nbye",end');
+  await choose("HTML");
+  expect(writeText.mock.calls.at(-1)![0]).toContain(
+    '<td>a,"b"</td><td></td><td>$x^2$</td></tr><tr><td>&lt;&amp;</td><td>hi\nbye</td>',
+  );
+  await choose("Plain columns");
+  expect(writeText).toHaveBeenLastCalledWith(
+    'A      B    C\na,"b"       $x^2$\n<&     hi   end\n       bye',
+  );
+  await choose("Picture");
+  expect(screen.getByRole("status").textContent).toMatch(/unavailable/);
+  writeText.mockRejectedValueOnce(new Error("Denied"));
+  await choose("Markdown");
+  expect(screen.getByRole("status").textContent).toMatch(/Could not copy/);
+  await choose("CSV");
+  expect(screen.getByRole("status").textContent).toBe("Copied table");
+});
+
+test("a PNG draws the entire table independent of the visible width", async () => {
+  const { items } = clipboardItems();
+  const fillText = vi.fn<(text: string, x: number, y: number) => void>();
+  const context = {
+    fillStyle: "",
+    strokeStyle: "",
+    fillText,
+    fillRect: vi.fn((): string => context.fillStyle),
+    strokeRect: vi.fn(),
+    measureText: () => ({ width: 800 }),
+  };
+  const canvas = HTMLCanvasElement.prototype;
+  const get = vi
+    .spyOn(canvas, "getContext")
+    .mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  const blob = vi
+    .spyOn(canvas, "toBlob")
+    .mockImplementation((callback, type) => callback(new Blob(["image"], { type })));
+  const computed = window.getComputedStyle;
+  const colours = vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+    if (!(element instanceof HTMLCanvasElement)) return computed(element, pseudo);
+    expect(element.isConnected).toBe(true);
+    expect(element.style.colorScheme).toBe("light");
+    const style = document.createElement("span").style;
+    style.backgroundColor = "ivory";
+    style.borderTopColor = "silver";
+    style.color = "navy";
+    return style;
+  });
+  try {
+    markdown("First | Last\n--- | ---\nLeft | Right");
+    await choose("Picture");
+    expect((await items[0]!["image/png"]!).type).toBe("image/png");
+    expect(context.fillRect).toHaveReturnedWith("ivory");
+    expect(context.strokeStyle).toBe("silver");
+    expect(context.fillStyle).toBe("navy");
+    expect(document.querySelector("canvas")).toBeNull();
+    expect(fillText.mock.calls.map((call) => call[0])).toEqual(["First", "Last", "Left", "Right"]);
+    expect(fillText.mock.calls[3]![1]).toBeGreaterThan(800);
+    blob.mockImplementationOnce((callback) => callback(null));
+    await choose("Picture");
+    expect(screen.getByRole("status").textContent).toBe("Could not copy table");
+  } finally {
+    colours.mockRestore();
+    get.mockRestore();
+    blob.mockRestore();
+  }
+});
+
+test("a sent lock leaves the rest of the message formatted", () => {
+  const { container } = render(<Markdown secretMarks text="**Use** 🔒TOKEN and 🔒$SECOND" />);
+  expect(container.querySelector("strong")?.textContent).toBe("Use");
+  expect(container.querySelectorAll("svg.text-green-600")).toHaveLength(2);
+  expect(screen.getByText("🔒TOKEN").tagName).toBe("SPAN");
+  expect(screen.getByText("🔒$SECOND").tagName).toBe("SPAN");
+});
+
+test.each([
+  ["/home/me/app/[id]/page.tsx", "/home/me/app/[id]/page.tsx"],
+  ["See /tmp/q&a.md", "/tmp/q&a.md"],
+  ["/srv/notes/2026,report.md", "/srv/notes/2026,report.md"],
+  ["/tmp/release+notes.md", "/tmp/release+notes.md"],
+  ["/tmp/foo=bar.sh", "/tmp/foo=bar.sh"],
+  ["/tmp/a%20b.md", "/tmp/a%20b.md"],
+  ["/tmp/foo+bar.txt", "/tmp/foo+bar.txt"],
+  ["See /tmp/q&a.md#L12.", "/tmp/q&a.md"],
+  ["[/tmp/a.md]", "/tmp/a.md"],
+  ["_/tmp/a.md_", "/tmp/a.md"],
+  ["__/tmp/a.md__", "/tmp/a.md"],
+  ["~~/tmp/a.md~~", "/tmp/a.md"],
+  ["/tmp/my\\_report.md", "/tmp/my_report.md"],
+  ["[r](/tmp/my\\_report.md#L12)", "/tmp/my_report.md"],
+  ["[r](/tmp/a&amp;b.md)", "/tmp/a&b.md"],
+  ["<file:///tmp/a.md>", "/tmp/a.md"],
+  ["![r](/tmp/a.mp4)", "/tmp/a.mp4"],
+  ["One ` then /tmp/a.md", "/tmp/a.md"],
+])("the server accepts exactly the file rendered for %s", (text, path) => {
+  const { container } = draw(
+    <Markdown
+      formulas
+      text={text}
+      FileLink={({ file, preview }) => (preview ? null : <button>{file.name}</button>)}
+    />,
+  );
+  const links = within(container)
+    .getAllByRole("button")
+    .map((link) => link.textContent);
+  expect(links).toEqual([path]);
+  expect(answerNamesFile(text, path)).toBe(true);
+  expect(answerNamesFile(text, path + ".bak")).toBe(false);
+});
+
+test("the server ignores partial paths and link captions that look like files", () => {
+  expect(answerNamesFile("See /tmp/q&a.md", "/tmp/q&")).toBe(false);
+  expect(answerNamesFile("[/tmp/q&a.md](https://example.org)", "/tmp/q&a.md")).toBe(false);
+});
+
+test("only a recording inside the session folder gets a link and preview in a web caption", () => {
+  const text = "[![one](/code/p1/take.wav) ![two](/code/p10/take.wav)](https://example.org/a)";
+  const { container } = draw(
+    <Markdown
+      text={text}
+      sessionFolder="/code/p1"
+      FileLink={({ file, preview }) => (
+        <button>{`${preview ? "Play" : "Open"} ${file.name}`}</button>
+      )}
+    />,
+  );
+  const buttons = within(container).getAllByRole("button");
+  expect(within(container).getByRole("link").textContent).toBe("one two");
+  expect(buttons.map((button) => button.textContent)).toEqual([
+    "Open /code/p1/take.wav",
+    "Play /code/p1/take.wav",
+  ]);
+  expect(answerNamesFile(text, "/code/p10/take.wav")).toBe(false);
+});
+
+test.each([
+  "[/tmp/a.md](vscode://file/tmp/a.md)",
+  "[`/tmp/a.md`](vscode://file/tmp/a.md:3)",
+  "[/tmp/a.md](sandbox:/tmp/a.md)",
+  "[/tmp/a.md](#x)",
+  "[/tmp/a.md]()",
+  "[/tmp/a.md](file://host/tmp/a.md)",
+  "[**/tmp/a.md**][ref]\n\n[ref]: #x",
+  "![/tmp/a.md](#x)",
+  "[![/tmp/a.md](/tmp/clip.mp4)](#x)",
+])("only the path outside the caption counts for %s", (caption) => {
+  const text = `See /tmp/b.md and ${caption}`;
+  const { container } = draw(
+    <Markdown formulas text={text} FileLink={({ file }) => <button>{file.name}</button>} />,
+  );
+  expect(answerNamesFile(text, "/tmp/a.md")).toBe(false);
+  expect(answerNamesFile(text, "/tmp/clip.mp4")).toBe(false);
+  expect(answerNamesFile(text, "/tmp/b.md")).toBe(true);
+  expect(container.textContent).toBe("See /tmp/b.md and /tmp/a.md");
+  expect(within(container).getByRole("button").textContent).toBe("/tmp/b.md");
+  expect(within(container).queryByRole("link")).toBeNull();
+  if (caption.includes("`")) expect(container.querySelector("code")?.textContent).toBe("/tmp/a.md");
 });

@@ -1,3 +1,4 @@
+import { folderAgentEnabled } from "../agents";
 import { giveFile } from "../ui/give-file";
 import { newKey } from "./message-key";
 import { mockMoves } from "./mock-moves";
@@ -24,6 +25,8 @@ import { mockWorktrees } from "./mock-worktrees";
 import { machineSettingsError } from "./worktree-actions";
 import { mockSetup, sampleSetup } from "../agents/mock";
 import {
+  countOccurrences,
+  timelineWords,
   describeIssue,
   errorCode,
   isFollowedSetting,
@@ -43,6 +46,7 @@ import {
   sessionsStopSubagentParamsSchema,
   turnedOffText,
   withAddedModels,
+  type AgentLaunch,
   type AgentVariable,
   type Attachment,
   type KeptWorktrees,
@@ -327,9 +331,11 @@ export const sampleSettings: MachineSettings = {
   subagentFailures: 3,
   subagentsRunning: 4,
   subagentDepth: 4,
+  agentBrowserAccess: true,
   allowPortForwardStreams: true,
   discoverSessionPorts: true,
   updateAgents: false,
+  checkAgentUpdates: true,
   defaultPermissionMode: "full-access",
   projectsFolder: null,
   defaultProjectTrust: "ask",
@@ -345,6 +351,7 @@ export const sampleSettings: MachineSettings = {
   gitTextRules: "",
   pullRequestTemplate: true,
   dropAgentCredit: false,
+  gitAutoPull: false,
   worktreeIdleDays: 14,
   worktreeSweep: false,
   continueAfterLimit: false,
@@ -353,9 +360,14 @@ export const sampleSettings: MachineSettings = {
   onlyModels: {},
   agentDetails: {},
   quickReplies: {},
+  modelAliases: [],
   usageSources: Object.fromEntries(sampleUsageSources.map(({ agent }) => [agent, true])),
   promptSuggestions: true,
   archiveAfterMerge: "off",
+  archiveInactive: false,
+  archiveIdleDays: 7,
+  archiveKeepPullRequests: false,
+  archiveOnClose: false,
   keepAwake: true,
   keepRecord: true,
   onlyHere: [],
@@ -1519,8 +1531,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ];
   }
 
-  function turnedOff(agent: string) {
-    return state.settings?.agentPreferences?.[agent]?.off === true;
+  function turnedOff(agent: string, project: string) {
+    return !folderAgentEnabled(
+      state.settings,
+      state.projects.find((row) => row.id === project),
+      agent,
+    );
   }
 
   function switchAgent(
@@ -1536,7 +1552,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (!startAnew && entry.agent === agent) return done;
     const block = switchBlock(entry, startAnew);
     if (block) return refusal(block.message, block.code);
-    if (turnedOff(agent)) return refusal(turnedOffText, errorCode.agentUnavailable);
+    if (turnedOff(agent, entry.project)) return refusal(turnedOffText, errorCode.agentUnavailable);
     const chosen = agents.find((candidate) => candidate.id === agent);
     if (!chosen || !canRun(chosen))
       return refusal(chosen?.message || "Agent unavailable", errorCode.agentUnavailable);
@@ -1593,6 +1609,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     level: string | null,
     ultracode?: boolean,
     fast?: boolean,
+    contextTier?: string | null,
   ): Promise<Outcome<void>> {
     const entry = find(session);
     if (!entry) return noSuchSession(session);
@@ -1604,6 +1621,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           ...entry,
           model,
           thinkingLevel: level,
+          contextTier:
+            contextTier === undefined && model === entry.model ? entry.contextTier : contextTier,
           ultracode: ultracode ?? entry.ultracode,
           fast: fast ?? (entry.model === model && entry.fast),
         },
@@ -1705,6 +1724,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     model,
     thinkingLevel,
     ultracode,
+    contextTier,
+    copilotAgent,
     fast,
     worktree,
   }: StartRequest): Promise<StartOutcome> {
@@ -1713,7 +1734,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (project !== "no-folder" && !state.projects.some((candidate) => candidate.id === project)) {
       return notStarted(`No folder has the id ${JSON.stringify(project)}`, errorCode.notFound);
     }
-    if (turnedOff(agentId)) return notStarted(turnedOffText, errorCode.agentUnavailable);
+    if (turnedOff(agentId, project)) return notStarted(turnedOffText, errorCode.agentUnavailable);
     const chosen = agents.find((candidate) => candidate.id === agentId);
     if (chosen?.state !== "ready") {
       return notStarted(
@@ -1761,8 +1782,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           queue: { count: 0, version: 0 },
           model,
           thinkingLevel,
+          ...(contextTier && { contextTier }),
+          ...(copilotAgent && { copilotAgent }),
           ...(ultracode && { ultracode }),
-          ...(fast && agentId === "claudecode" && { fast }),
+          ...(fast && (agentId === "claudecode" || agentId === "pi") && { fast }),
           context: null,
           hold: null,
           worktree: created?.value ?? null,
@@ -1964,6 +1987,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }
 
   let titleKeySet = false;
+  let limits: Result<"usage.limitSource"> = {
+    address: null,
+    name: null,
+    enabled: false,
+    keySet: false,
+  };
   let recordReceiver: Result<"record.receiver"> = { address: null, keySet: false };
 
   const sharedSettings: Partial<MachineSettings> = {};
@@ -2001,8 +2030,16 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       (!change.titleApi ||
         change.titleApi.kind !== state.settings.titleApi?.kind ||
         change.titleApi.address !== state.settings.titleApi.address)
-    )
+    ) {
       titleKeySet = false;
+      if (state.settings.titleApi) {
+        if (state.settings.titleWriter === "api") Object.assign(change, { titleWriter: null });
+        for (const field of ["dictationWriter", "gitTextWriter"] as const) {
+          const writer = state.settings[field];
+          if (writer && "api" in writer) Object.assign(change, { [field]: null });
+        }
+      }
+    }
     const before = state.settings.onlyHere;
     const names = Object.keys(change).filter(isFollowedSetting);
     const own = before?.filter((name) => scope !== "everywhere" || !names.some((n) => n === name));
@@ -2020,6 +2057,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return done;
   }
 
+  const launches = new Map<string, AgentLaunch>();
   function setAgentSecret(
     agent: string,
     name: string,
@@ -2173,6 +2211,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         change(entry, { kept: kept || undefined }),
       ),
     pin: (id, restore) => pin(id, true, restore),
+    setAutoArchive: (id, neverAutoArchive) =>
+      gated("change automatic archive for", id, (entry) => change(entry, { neverAutoArchive })),
+    previewArchive: () => Promise.resolve(ok(0)),
     unpin: (id) => pin(id, false),
     canWriteTitles: (id) =>
       agents.some((agent) => agent.id === id && agent.state === "ready" && agent.canWriteTitles),
@@ -2216,6 +2257,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return () => {};
     },
     listCommands,
+    listCopilotAgents: async () => ok({ agents: [] }),
     listSkills,
     readSkill,
     findFiles,
@@ -2307,6 +2349,17 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     },
     timelinePosition: (session, boundary) =>
       boundary === "visible" ? timeline(session).items.at(-1)?.seq : timeline(session).last,
+    async findTimeline(session, query, before) {
+      const { items, hasOlder } = page(session, before);
+      const matches = items.flatMap((item) => {
+        const count =
+          item.kind === "page"
+            ? Number(!item.removed && !!countOccurrences(item.title, query))
+            : timelineWords(item).reduce((n, part) => n + countOccurrences(part, query), 0);
+        return count ? [{ item: item.id, seq: item.seq, rev: item.rev, count }] : [];
+      });
+      return ok({ matches, ...(hasOlder && { before: items[0]!.seq }) });
+    },
     fetchTimeline(session, before) {
       const result = page(session, before);
       if (before === undefined) return Promise.resolve(result);
@@ -2343,6 +2396,26 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         folders.places(Date.now(), state.settings?.projectsFolder ?? newProjectsFolder),
       ),
     projectMissing: async () => ok(false),
+    async moveToFolder(id, project, destination) {
+      const row = find(id);
+      if (
+        !row ||
+        row.project !== project ||
+        row.archivedAt !== null ||
+        row.state === "working" ||
+        row.state === "needs-you"
+      )
+        return failed("This session cannot move right now.");
+      const target = state.projects.find((item) => item.id === destination);
+      if (
+        destination !== "no-folder" &&
+        (!target || target.archived || target.withoutFolder || target.folderMissing)
+      )
+        return failed("This folder is unavailable.");
+      const next = destination === "no-folder" ? makePrivateFolder(newKey()) : destination;
+      publish({ sessions: [{ ...row, project: next, worktree: null }] });
+      return ok(next);
+    },
     continueWithoutFolder: async () => failed("This folder is still here."),
     relocateProject: async () => failed("This folder is still here."),
     async holdsSomethingToTrust(id) {
@@ -2440,7 +2513,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     projectIcon: (id) => {
       const project = state.projects.find((project) => project.id === id);
       if (project?.folderMark) return project.folderMark;
-      const chosen = project?.icon;
+      const chosen = project?.icon ?? project?.repositoryDefaults?.icon;
       if (chosen === letterIcon) return null;
       const pictures = options.iconChoices?.[id];
       return chosen === undefined
@@ -2457,9 +2530,33 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       };
     },
     listProjectIcons: (id) => Promise.resolve(ok(options.iconChoices?.[id] ?? [])),
+    reviewRepositoryCommand(id, command, allow) {
+      const project = state.projects.find((row) => row.id === id);
+      const repository = project?.repositoryDefaults;
+      if (!project || !repository)
+        return Promise.resolve(failed("Commands changed.", errorCode.conflict));
+      const commands = repository.commands.map((row) =>
+        row.command === command
+          ? { command, state: allow ? ("approved" as const) : ("pending" as const) }
+          : row,
+      );
+      publish({ projects: [{ ...project, repositoryDefaults: { ...repository, commands } }] });
+      return done;
+    },
     setProjectChoices(
       id,
-      { startAgent, startMode, icon, folderMark, commands, gitText, titleInstructions },
+      {
+        agentOverride,
+        startAgent,
+        startMode,
+        icon,
+        folderMark,
+        commands,
+        gitText,
+        gitAutoPull,
+        titleInstructions,
+        agentBrowserAccess,
+      },
     ) {
       const project = state.projects.find((candidate) => candidate.id === id);
       if (!project)
@@ -2468,19 +2565,31 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         );
       const next = { ...project };
       if (commands)
-        next.commands = commands.map(({ name, line, page, setup, waitForSetup }) => ({
+        next.commands = commands.map(({ name, line, page, setup, waitForSetup, cleanup }) => ({
+          ...(cleanup && { cleanup }),
           name,
           line,
           ...(setup && { setup }),
           ...(setup && waitForSetup && { waitForSetup }),
           ...(page && { page }),
         }));
+      if (gitAutoPull === null) delete next.gitAutoPull;
+      else if (gitAutoPull !== undefined) next.gitAutoPull = gitAutoPull;
       if (gitText) next.gitText = gitText;
+      if (agentBrowserAccess === null) delete next.agentBrowserAccess;
+      else if (agentBrowserAccess !== undefined) next.agentBrowserAccess = agentBrowserAccess;
       if (titleInstructions !== undefined) {
         const error = machineSettingsError({ titleInstructions });
         if (error) return Promise.resolve(failed(error, "invalid_params"));
         if (titleInstructions.trim()) next.titleInstructions = titleInstructions;
         else delete next.titleInstructions;
+      }
+      if (agentOverride) {
+        const { agent, enabled } = agentOverride;
+        next.agentOverrides = { ...project.agentOverrides };
+        if (enabled === null) delete next.agentOverrides[agent];
+        else next.agentOverrides[agent] = enabled;
+        if (!Object.keys(next.agentOverrides).length) delete next.agentOverrides;
       }
       if (startAgent) next.startAgent = startAgent;
       else if (startAgent === null) delete next.startAgent;
@@ -2517,6 +2626,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return Promise.resolve(ok(undefined));
     },
     setProjectTrust,
+    listFolderApprovals: () => Promise.resolve(ok([])),
+    revokeFolderApprovals: () => Promise.resolve(ok(undefined)),
     setProjectVariables: (id: string, env: AgentVariable[]) =>
       changeProjectVariables(id, () => env),
     setProjectSecret,
@@ -2524,6 +2635,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     removeProject,
     ...trees.actions,
     updateSettings,
+    checkWindowsShells: () => done,
     followSharedSettings,
     titleApiState: async () => ({
       ok: true,
@@ -2533,7 +2645,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           !!state.settings?.titleApi && (state.settings.titleApi.kind === "openai" || titleKeySet),
       },
     }),
-    checkTitleApi: async ({ endpoint, key }) => {
+    checkTitleApi: async ({ endpoint, key, model }) => {
       const saved = state.settings?.titleApi;
       const api = endpoint ?? saved;
       if (!api) return failed("Set a model API connection first.");
@@ -2543,7 +2655,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         api.address === saved.address &&
         titleKeySet;
       if (api.kind === "anthropic" && !key && !stored) return failed("Anthropic needs a key.");
-      return ok({ models: ["sample-small", "sample-large"] });
+      return ok(
+        model
+          ? { models: [], respondingModel: model }
+          : { models: ["sample-small", "sample-large"] },
+      );
     },
     setTitleKey: ({ kind, address }) => {
       const saved = state.settings?.titleApi;
@@ -2556,17 +2672,43 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       titleKeySet = false;
       return done;
     },
+    getLaunch: (agent) => Promise.resolve(ok(launches.get(agent) ?? { command: null, args: [] })),
+    setLaunch: ({ agent, command, args }) => {
+      launches.set(agent, { command, args });
+      return Promise.resolve(ok({ command, args }));
+    },
     setAgentSecret,
     ...mockUsage(agents, {
       sources: options.usageSources,
       answers: () => state.settings?.usageSources,
       ownName: (agent) => details?.[agent]?.name,
     }),
+    computerProcesses: async () => ok({ sampledAt: Date.now(), processes: [] }),
+    stopProcess: async () => failed("There is no server running here."),
     computerUse: () =>
       Promise.resolve(ok({ lowDisk: false, lowMemory: false, sessions: [], other: {} })),
     diagnostics: ({ range }) =>
       Promise.resolve(ok(sampleDiagnostics(range, sample.sessions, Date.now()))),
     exportRecord: (hours) => Promise.resolve(ok({ text: '{"whaleshark":"record"}\n', hours })),
+    limitSource: async () => ok(limits),
+    setLimitSource: async ({ address, key, name }) => {
+      limits = {
+        address,
+        name: name ?? new URL(address).host,
+        enabled: true,
+        keySet: !!key || (key === undefined && address === limits.address && limits.keySet),
+      };
+      return ok(undefined);
+    },
+    enableLimitSource: async (enabled) => {
+      limits = { ...limits, enabled };
+      return ok(undefined);
+    },
+    disconnectLimitSource: async () => {
+      limits = { ...limits, enabled: false, keySet: false };
+      return ok(undefined);
+    },
+    customLimits: async () => ok({ source: null }),
     recordReceiver: () => Promise.resolve(ok(recordReceiver)),
     setRecordReceiver: ({ address, key }) => {
       const keySet = key ? true : key === undefined && recordReceiver.keySet;
@@ -2578,11 +2720,26 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return done;
     },
     testRecordReceiver: () => done,
-    usageReport: sampleReport(sample, () => state.settings?.priceOverrides ?? []),
+    usageReport: sampleReport(
+      sample,
+      () => state.settings?.priceOverrides ?? [],
+      () => state.settings?.modelAliases ?? [],
+    ),
     ...mockSetup(agents),
     forgeSignIn: () => options.forgeSignIn ?? null,
+    acpOffers: async () => failed("Connect to a computer to inspect options."),
     changeAcp: async () => failed("Connect to a computer to add an agent."),
-    listAgents: () => Promise.resolve(ok(listedAgents())),
+    listAgents: () =>
+      Promise.resolve(
+        ok(
+          listedAgents().map((agent) =>
+            state.settings?.checkAgentUpdates === false && agent.release
+              ? { ...agent, release: undefined }
+              : agent,
+          ),
+        ),
+      ),
+    startComparison: async () => failed("Connect to a computer to compare models."),
     startSession,
     watch({ session, number, on, repository }) {
       const row = find(session);

@@ -40,7 +40,9 @@ function setup({
   clock = new TestClock(),
   dataDir,
   log,
+  multiple = false,
 }: {
+  multiple?: boolean;
   db?: ReturnType<typeof memoryDatabase>;
   agent?: ReturnType<typeof testAdapter>;
   adapter?: Partial<AgentAdapter>;
@@ -87,22 +89,26 @@ function setup({
     },
     onStop: (stop) => stops.push(stop),
   });
-  const events: { name: string; data: unknown }[] = [];
-  const subscriptions = new Map<string, () => void>();
-  const call = {
-    features: ["quick-replies"],
-    sendEvent: (name: string, data: unknown) => events.push({ name, data }),
-    subscriptions: () => [...subscriptions.keys()],
-    subscribe: (name: string, end: () => void) => subscriptions.set(name, end),
-    unsubscribe: (name: string) => {
-      subscriptions.get(name)?.();
-      subscriptions.delete(name);
-    },
-  } as unknown as Parameters<Handlers["timeline.subscribe"]>[1];
-  const ask = async <N extends MethodName>(name: N, params: object) => {
-    const handler = handlers[name] as (params: object, from: typeof call) => unknown;
-    return (await handler(params, call)) as Result<N>;
-  };
+  function device(capable: boolean) {
+    const events: { name: string; data: unknown }[] = [];
+    const subscriptions = new Map<string, () => void>();
+    const call = {
+      features: ["quick-replies", ...(capable ? ["side-chat-list"] : [])],
+      sendEvent: (name: string, data: unknown) => events.push({ name, data }),
+      subscriptions: () => [...subscriptions.keys()],
+      subscribe: (name: string, end: () => void) => subscriptions.set(name, end),
+      unsubscribe: (name: string) => {
+        subscriptions.get(name)?.();
+        subscriptions.delete(name);
+      },
+    } as unknown as Parameters<Handlers["timeline.subscribe"]>[1];
+    const ask = async <N extends MethodName>(name: N, params: object) => {
+      const handler = handlers[name] as (params: object, from: typeof call) => unknown;
+      return (await handler(params, call)) as Result<N>;
+    };
+    return { ask, call, events };
+  }
+  const { ask, call, events } = device(multiple);
   const open = async (session: string, replace?: string) => {
     const { chat } = await ask("sideChats.open", {
       session,
@@ -133,6 +139,7 @@ function setup({
   return {
     events,
     call,
+    device,
     db,
     clock,
     agent,
@@ -550,7 +557,7 @@ test("deleting can be undone, and a new chat takes the place of the old one", as
   const third = await open(id);
   await send(third.id);
   await ask("sideChats.delete", { chat: third.id });
-  await expect(items(first.id)).rejects.toMatchObject({ code: "not_found" });
+  expect(await items(first.id)).toMatchObject([{ kind: "user", text: "Why?" }]);
 });
 
 test("a stale replacement leaves another device's question running", async () => {
@@ -1282,4 +1289,142 @@ test("checking a receipt leaves a deleted chat closed", async () => {
   await tick();
   expect(agent.opened).toHaveLength(before);
   expect(db.prepare("SELECT id FROM side_chats WHERE deleted_at IS NULL").get()).toBeUndefined();
+});
+
+test("independent questions survive a restart and a legacy replacement", async () => {
+  const { session, ask, send, clock, agent, events, db } = setup({ multiple: true });
+  const id = await session();
+  await ask("timeline.subscribe", { session: id });
+  await ask("sessions.send", { session: id, text: "Continue" });
+  await tick();
+  const main = agent.last();
+  const create = async () => {
+    clock.advance(1);
+    const { chat } = await ask("sideChats.open", { session: id, create: true });
+    await tick();
+    return chat.id;
+  };
+  const first = await create();
+  const second = await create();
+  const third = await create();
+  expect(await ask("sideChats.list", { session: id })).toEqual({ chats: [] });
+  const key = crypto.randomUUID();
+  await ask("sideChats.send", { chat: first, key, text: "First  \n " + "🐋".repeat(90) });
+  await tick();
+  const one = agent.opened[1]!;
+  one.options.report({ type: "reference", reference: "first-copy" });
+  await send(second, "Second");
+  await send(third, "Third");
+  await ask("sideChats.stop", { chat: second });
+  agent.opened[2]!.options.report(done);
+  expect(main.interrupts).toBe(0);
+  expect(one.interrupts).toBe(0);
+  one.options.report(says("Only here"));
+  one.options.report(done);
+  main.options.report(done);
+  expect(events.filter((event) => event.name === "sideChats.listChanged")).toHaveLength(5);
+  const legacy = await ask("sideChats.open", { session: id });
+  await expect(
+    ask("sideChats.open", { session: id, fresh: true, replace: first }),
+  ).rejects.toMatchObject({ code: "conflict" });
+  await ask("sideChats.open", { session: id, fresh: true, replace: legacy.chat.id });
+  await ask("sideChats.delete", { chat: second });
+  await shutdown();
+  clock.advance(restoreMs * 10);
+  expect(db.prepare("SELECT id FROM side_chats WHERE deleted_at < ?").all(clock.now())).toEqual([]);
+  const again = setup({ db, clock, multiple: true });
+  const list = async (archived = false) =>
+    (await again.ask("sideChats.list", { session: id, ...(archived && { archived }) })).chats;
+  expect(await list()).toMatchObject([
+    { id: third, title: "Third", state: "interrupted" },
+    { id: first, title: "First " + "🐋".repeat(74), state: "done" },
+  ]);
+  expect(await list(true)).toMatchObject([{ id: second, state: "stopped" }]);
+  expect(again.agent.opened).toHaveLength(0);
+  expect(await again.ask("sideChats.open", { session: id, chat: second })).toMatchObject({
+    chat: { id: second, deleted: true, working: false, empty: false },
+  });
+  await tick();
+  expect(again.agent.opened).toHaveLength(0);
+  expect(await list(true)).toMatchObject([{ id: second }]);
+  await expect(again.send(second, "Still archived")).rejects.toMatchObject({ code: "not_found" });
+  await again.ask("sideChats.restore", { chat: second });
+  expect((await list()).map((chat) => chat.id)).toEqual([third, second, first]);
+  expect(await again.ask("sideChats.open", { session: id, chat: first, check: key })).toMatchObject(
+    { chat: { id: first, accepted: true } },
+  );
+  await again.send(first, "Follow up");
+  expect(again.agent.last().options.reference).toBe("first-copy");
+  expect(await again.items(first)).toMatchObject([
+    { kind: "user" },
+    { text: "Only here" },
+    { text: "Follow up" },
+  ]);
+  expect((await again.items(id)).map((item) => item.kind)).toEqual(["user", "user"]);
+});
+
+test("an exact open cannot cross sessions or combine with replacement", async () => {
+  const { ask, session, open } = setup();
+  const id = await session();
+  const { id: chat } = await open(id);
+  await expect(ask("sideChats.open", { session: await session(), chat })).rejects.toMatchObject({
+    code: "not_found",
+  });
+  for (const other of [{ create: true }, { fresh: true }, { replace: chat }])
+    await expect(ask("sideChats.open", { session: id, chat, ...other })).rejects.toMatchObject({
+      code: "invalid_params",
+    });
+});
+
+test("two subscribers create chats concurrently while the single-chat app sees only its own", async () => {
+  const { session, device, ask, events, agent } = setup();
+  const id = await session();
+  const phone = device(true);
+  const desktop = device(true);
+  for (const subscribe of [phone.ask, desktop.ask, ask])
+    await subscribe("timeline.subscribe", { session: id });
+  const [{ chat: first }, { chat: second }] = await Promise.all([
+    phone.ask("sideChats.open", { session: id, create: true }),
+    desktop.ask("sideChats.open", { session: id, create: true }),
+  ]);
+  await tick();
+  await phone.ask("sideChats.send", { chat: first.id, text: "Phone" });
+  await desktop.ask("sideChats.send", { chat: second.id, text: "Desktop" });
+  await tick();
+  const copies = agent.opened.slice(1);
+  copies[0]!.options.report({ type: "turn-ended", outcome: "failed", error: "Try again" });
+  const changed = (messages: typeof events) =>
+    messages.filter((e) => e.name === "sideChats.listChanged");
+  expect(changed(phone.events)).toEqual(changed(desktop.events));
+  expect(changed(phone.events)).toHaveLength(3);
+  expect(changed(events)).toEqual([]);
+  const rows = (await phone.ask("sideChats.list", { session: id })).chats;
+  expect(rows.map((row) => row.id)).toEqual([first.id, second.id].sort());
+  expect(rows.find((row) => row.id === first.id)?.state).toBe("failed");
+  const { chat: legacy } = await ask("sideChats.open", { session: id });
+  await ask("sideChats.open", { session: id, replace: legacy.id, fresh: true });
+  expect((await desktop.ask("sideChats.list", { session: id })).chats).toEqual(rows);
+  await ask("sessions.archive", { session: id, archived: true });
+  expect(copies.every((copy) => copy.closes === 1)).toBe(true);
+  await ask("sessions.archive", { session: id, archived: false });
+  expect(
+    (await desktop.ask("sideChats.list", { session: id })).chats.find((row) => row.id === second.id)
+      ?.state,
+  ).toBe("stopped");
+});
+
+test("finds the first question without opening a chat or including empty or deleted chats", async () => {
+  const { session, ask, open, send, agent, grants } = setup();
+  const parent = await session();
+  const find = () => ask("sideChats.find", { query: "WHY" });
+  expect(await find()).toEqual({ chats: [] });
+  const { id } = await open(parent);
+  expect(await find()).toEqual({ chats: [] });
+  await send(id, "Why\n  now?");
+  agent.report(done);
+  const count = grants.length;
+  expect(await find()).toEqual({ chats: [{ id, session: parent, title: "Why now?" }] });
+  expect(grants).toHaveLength(count);
+  await ask("sideChats.delete", { chat: id });
+  expect(await find()).toEqual({ chats: [] });
 });

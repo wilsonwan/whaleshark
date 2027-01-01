@@ -42,6 +42,42 @@ class ServerSettingsTest {
     }
 
     @Test
+    fun aStaleArchiveEditorCannotWriteToAnOlderConnection() = runTest {
+        val (fake, machine) = connected()
+        val settings = machine.serverSettings
+        settings.save(SettingsChange(archiveOnClose = true))
+        settings.save(SettingsChange(archiveInactive = true, archiveIdleDays = 14))
+        testScheduler.runCurrent()
+        assertEquals("Update the server to change automatic archive.", settings.failure)
+        assertTrue(fake.params("settings.update").isEmpty())
+        settings.save(SettingsChange(archiveAfterMerge = "day"))
+        testScheduler.runCurrent()
+        assertEquals(setOf("archiveAfterMerge"), fake.params("settings.update").single().keys)
+    }
+
+    @Test
+    fun anOlderConnectionGetsNeitherAutomaticUpdateChoice() = runTest {
+        val (fake, machine) = connected()
+        var refused: String? = null
+        machine.serverSettings.save(SettingsChange(gitAutoPull = true))
+        machine.projects.setAutoPull("p", null) { refused = it }
+        testScheduler.runCurrent()
+        assertEquals("Update the server to keep the default branch up to date.", refused)
+        assertEquals(refused, machine.serverSettings.failure)
+        assertTrue(fake.params("settings.update").isEmpty())
+        assertTrue(fake.params("projects.setChoices").isEmpty())
+    }
+
+    @Test
+    fun anOlderConnectionCannotReceiveAWorktreePreparationSetting() = runTest {
+        val (fake, machine) = connected()
+        machine.serverSettings.save(SettingsChange(prepareWorktrees = true))
+        testScheduler.runCurrent()
+        assertNotNull(machine.serverSettings.failure)
+        assertTrue(fake.params("settings.update").isEmpty())
+    }
+
+    @Test
     fun overlappingSavesStayBusyUntilTheLastEnds() = runTest {
         val (fake, machine) = connected()
         val first = fake.hold("settings.update")

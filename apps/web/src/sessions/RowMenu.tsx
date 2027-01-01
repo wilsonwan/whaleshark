@@ -1,11 +1,17 @@
 import { MoveItem } from "../session-move";
 import { IntoProjectItem } from "../missions";
-import { deleteSessionFeature, keepRunsFeature, noFolderFeature } from "@whaleshark/protocol";
+import {
+  automaticArchiveFeature,
+  deleteSessionFeature,
+  keepRunsFeature,
+  noFolderFeature,
+} from "@whaleshark/protocol";
 import {
   Archive,
   ArchiveRestore,
   Clock,
   Copy,
+  FolderInput,
   FolderPlus,
   Info,
   Link,
@@ -28,7 +34,7 @@ import { showToolsTab, toolTabIcons, type ToolTab } from "../shell";
 import { openTerminals } from "../terminals";
 import { cx } from "../ui/classes";
 import { WorktreeItems } from "../worktrees/SessionWorktree";
-import { MenuItem, MenuSeparator, MenuSubmenu } from "../ui/Menu";
+import { MenuChoice, MenuItem, MenuSeparator, MenuSubmenu } from "../ui/Menu";
 import { readMark } from "./opening";
 import { isWithoutFolder, useSourceState, type RowAction, type SessionSource } from "./data";
 import { showDetails } from "./details";
@@ -37,7 +43,8 @@ import type { Outcome } from "./project-actions";
 import { useNameWriter } from "./name-writer";
 import { actAsRow } from "./open-actions";
 import { hasFeature } from "./ready";
-import { copySessionId } from "./SessionFeedback";
+import { copySessionId, canMoveFolder, waitForAgent } from "./SessionFeedback";
+import { pickFolder } from "./FolderPicker";
 import { ownerOf } from "./owner";
 import { families } from "./subagents";
 import { SnoozeItems } from "./SnoozeItems";
@@ -60,6 +67,7 @@ export function RowMenuItems({
   places,
   invoker,
   renameKey,
+  pinMoves,
   children,
 }: {
   session: Session;
@@ -77,6 +85,7 @@ export function RowMenuItems({
   places?: ReactNode;
   invoker: () => HTMLElement | null;
   renameKey?: string;
+  pinMoves?: ReactNode;
   /** The items of the page of the session. */
   children?: ReactNode;
 }) {
@@ -147,6 +156,24 @@ export function RowMenuItems({
           </MenuItem>
         )
       ) : null}
+      {pinMoves}
+      {hasFeature(source.getConnection(), automaticArchiveFeature) && (
+        <MenuSubmenu label="Automatic archive" icon={<Archive />} disabled={busy}>
+          <MenuChoice
+            label="Automatic archive"
+            value={session.neverAutoArchive ? "never" : "computer"}
+            options={[
+              { value: "computer", label: "Use computer settings" },
+              { value: "never", label: "Never archive automatically" },
+            ]}
+            onChange={(value) =>
+              run("change automatic archive for", () =>
+                source.setAutoArchive(id, value === "never"),
+              )
+            }
+          />
+        </MenuSubmenu>
+      )}
       <MenuItem icon={<Pencil />} hint={renameKey} disabled={busy} onClick={onRename}>
         Rename
       </MenuItem>
@@ -198,6 +225,18 @@ export function RowMenuItems({
       </MenuItem>
       {children}
       <ShareItem session={session} invoker={invoker} />
+      {own && canMoveFolder(session, source) && (
+        <MenuItem
+          icon={<FolderInput />}
+          disabled={busy}
+          refusal={
+            waitForAgent(session) ? "Wait for the agent to finish or stop it first." : undefined
+          }
+          onClick={() => pickFolder({ session, source, focus: invoker })}
+        >
+          Move to folder…
+        </MenuItem>
+      )}
       {withoutFolder ? (
         own &&
         section !== "archived" &&

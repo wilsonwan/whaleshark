@@ -131,12 +131,8 @@ private val byPlace = compareBy<HomeRow>({ it.row.id }, { it.connection })
 
 private val newest = compareByDescending<HomeRow> { it.row.session.movedAt }.then(byPlace)
 
-private val firstPinnedThenNewest =
-    compareByDescending<HomeRow> { it.row.session.pinnedAt ?: Long.MIN_VALUE }.then(newest)
-
-private val firstPinnedThenBack =
-    compareByDescending<HomeRow> { it.row.session.pinnedAt ?: Long.MIN_VALUE }
-        .thenByDescending { row -> row.row.session.run { if (back) wokeAt else null } ?: 0L }
+private val backThenNewest =
+    compareByDescending<HomeRow> { row -> row.row.session.run { if (back) wokeAt else null } ?: 0L }
         .then(newest)
 
 /**
@@ -153,7 +149,10 @@ internal fun homeList(
     search: String = "",
     across: SessionsAcross = SessionsAcross(),
     extended: Set<String> = emptySet(),
+    pins: SessionPinOrder = SessionPinOrder(),
 ): HomeList {
+    val firstPinnedThenNewest = pins.comparator.then(newest)
+    val firstPinnedThenBack = pins.comparator.then(backThenNewest)
     val words = search.trim()
     val listed =
         if (words.isEmpty()) all.filter { it.asks || across.ownerOf(it.at) == null }.nested()
@@ -234,3 +233,6 @@ internal fun HomeList.byFolder(folders: List<JoinedProject>): FolderSections {
         copy(recent = recentGroups[null].orEmpty(), earlier = earlierGroups[null].orEmpty()),
     )
 }
+
+internal val SessionRow.comparisonLabel: String?
+    get() = session.comparison?.let { "Compare ${it.id.take(8)} · ${it.agent} / ${it.model}" }

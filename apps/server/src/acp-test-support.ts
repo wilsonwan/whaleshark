@@ -7,6 +7,7 @@ import type { AgentAdapter, AdapterEvent, AdapterSession, AdapterTools } from ".
 import { acpAdapter, type AcpProgram } from "./acp.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { formatVersion, type Version } from "./agent-versions.ts";
+import type { Programs } from "./program.ts";
 import { TestClock } from "./test-sessions.ts";
 import { acpStandIn, acpVersions } from "./test-setups.ts";
 
@@ -63,9 +64,11 @@ export interface Opened {
 }
 
 export interface OpenOptions {
+  system?: Programs;
   modelDefaultsFile?: string;
   mode?: "auto" | "accept-edits";
   model?: string;
+  contextTier?: string;
   thinkingLevel?: string;
   tools?: AdapterTools;
   reference?: string;
@@ -84,7 +87,12 @@ export async function openWith(
 ): Promise<Opened & { adapter: AgentAdapter }> {
   const clock = options.clock ?? new TestClock();
   const program = "program" in options ? options.program : acpStandIn();
-  const adapter = acpAdapter(hooks, { locate: () => program, clock, versions: acpVersions });
+  const adapter = acpAdapter(hooks, {
+    locate: () => program,
+    clock,
+    versions: acpVersions,
+    system: options.system,
+  });
   const folder = options.folder ?? join(project, `s${sessions.length}`);
   mkdirSync(folder, { recursive: true });
   if (options.startScript !== undefined) {
@@ -100,6 +108,7 @@ export async function openWith(
     folder,
     mode: options.mode ?? (hooks.opening ? "auto" : hooks.permissionOption ? "ask" : "full-access"),
     model: options.model ?? null,
+    contextTier: options.contextTier,
     thinkingLevel: options.thinkingLevel ?? null,
     trusted: options.trusted ?? true,
     tools: options.tools,
@@ -112,7 +121,9 @@ export async function openWith(
       logs.push(line);
       options.onLog?.(line);
     },
-    env: { PATH: process.env.PATH ?? "", HOME: home },
+    env: options.system?.windows
+      ? { SystemRoot: "C:\\Windows" }
+      : { PATH: process.env.PATH ?? "", HOME: home },
     processes: { add: () => {}, remove: () => {} },
   });
   sessions.push(session);

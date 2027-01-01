@@ -34,7 +34,9 @@ internal fun shortList(
 
 /** The model that runs, or null while the sheet stands for no choice, such as "Automatic". */
 internal fun AgentChoices.current(running: Running): ModelRef? =
-    agentId?.takeIf { chosen }?.let { ModelRef(it, running.model?.id ?: running.wanted) }
+    agentId
+        ?.takeIf { chosen && !blockedAgent }
+        ?.let { ModelRef(it, running.model?.id ?: running.wanted) }
 
 internal fun AgentChoices.shortListBasis(current: ModelRef?, recent: List<UsedModel>) =
     ShortListBasis(
@@ -100,6 +102,7 @@ internal const val ULTRACODE_LINE = "For big tasks: more agents at once"
 internal fun fastModeLine(agent: String?) =
     when (agent) {
         "claudecode" -> "Quicker answers, paid from usage credits"
+        "pi" -> "Faster answers may cost more"
         "codex" -> "Quicker answers, uses more of your limit"
         else -> "Quicker answers, costs more"
     }

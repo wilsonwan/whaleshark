@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   encodeMessage,
   maxFrameLength,
@@ -322,6 +325,37 @@ describe("folder icon choices", () => {
     expect(load(db).projects.get(project)?.choices).toEqual({});
     expect(directory.get("project", project)?.data).not.toHaveProperty("icon");
     expect(directory.get("project", project)?.data).not.toHaveProperty("folderMark");
+  });
+
+  test("a folder can keep either browser choice across restarts and go back to inheritance", () => {
+    const { db, projects } = setup();
+    const { id: project } = projects.add("/code/shop");
+    for (const agentBrowserAccess of [false, true, null]) {
+      projects.setChoices({ project, agentBrowserAccess });
+      projects.setChoices({ project, startMode: "ask" });
+      const again = load(db);
+      const entry = again.directory.get("project", project)?.data;
+      expect(entry).toMatchObject({ startMode: "ask" });
+      if (agentBrowserAccess === null) expect(entry).not.toHaveProperty("agentBrowserAccess");
+      else expect(entry).toMatchObject({ agentBrowserAccess });
+    }
+  });
+
+  test("folder agent changes merge, survive reload and reset independently", () => {
+    const { db, projects } = setup();
+    const { id: project } = projects.add("/code/api");
+    projects.setChoices({ project, agentOverride: { agent: "one", enabled: false } });
+    projects.setChoices({ project, agentOverride: { agent: "two", enabled: true } });
+    projects.setChoices({ project, startMode: "ask" });
+    const next = load(db);
+    expect(next.directory.get("project", project)?.data).toMatchObject({
+      agentOverrides: { one: false, two: true },
+      startMode: "ask",
+    });
+    next.projects.setChoices({ project, agentOverride: { agent: "one", enabled: null } });
+    expect(load(db).projects.get(project)?.choices?.agentOverrides).toEqual({ two: true });
+    next.projects.setChoices({ project, agentOverride: { agent: "two", enabled: null } });
+    expect(load(db).projects.get(project)?.choices).toEqual({ startMode: "ask" });
   });
 
   test("a restart keeps each choice and a legacy icon write clears only the mark", () => {
@@ -721,4 +755,183 @@ test("setup keeps its exact approval across an old editor and a reload", () => {
   expect(loaded.get(project)?.choices?.commands).toEqual(saved());
   loaded.setChoices({ project, commands: [install, { ...other, setup: false }] });
   expect(loaded.get(project)?.choices?.commands).toEqual([{ ...install, page }, other]);
+});
+
+test("repository defaults follow replacement, personal false, removal and restart", async ({
+  onTestFinished,
+}) => {
+  const path = mkdtempSync(join(tmpdir(), "repository-"));
+  const file = join(path, "whaleshark.json");
+  const { projects, db, directory } = setup();
+  onTestFinished(() => {
+    projects.stop();
+    db.close();
+    rmSync(path, { recursive: true, force: true });
+  });
+  const command = { name: "Dev", line: " run ", setup: true };
+  const value = { worktreeByDefault: true, icon: "", commands: [command] };
+  writeFileSync(file, JSON.stringify(value));
+  const project = projects.add(path).id;
+  projects.watchRepositories();
+  const read = () => directory.get("project", project)?.data.repositoryDefaults;
+  expect(read()).toMatchObject({ icon: "", commands: [{ command, state: "pending" }] });
+  expect(projects.worktreeSettings(project)).toMatchObject({
+    worktreeByDefault: true,
+    worktreeByDefaultSource: "repository",
+  });
+  projects.setWorktreeSettings({ project, worktreeByDefault: false });
+  projects.review({ project, command, allow: true });
+  expect(projects.commands(project)).toEqual([command]);
+  const other = setup(1000, db).projects;
+  other.load();
+  expect(other.worktreeSettings(project)).toMatchObject({
+    worktreeByDefault: false,
+    worktreeByDefaultSource: "personal",
+  });
+  expect(other.commands(project)).toEqual([command]);
+  projects.setWorktreeSettings({ project, worktreeByDefault: null });
+  expect(projects.worktreeSettings(project).worktreeByDefault).toBe(true);
+  writeFileSync(file + ".new", '{\n "icon": 42,\n "commands": ]}');
+  renameSync(file + ".new", file);
+  await vi.waitFor(
+    () =>
+      expect(read()?.error).toMatchObject({
+        line: 3,
+        message: expect.stringContaining("whaleshark.json"),
+      }),
+    { timeout: 4000 },
+  );
+  expect(projects.commands(project)).toEqual([]);
+  expect(projects.worktreeSettings(project).worktreeByDefaultSource).toBe("default");
+  writeFileSync(
+    file,
+    JSON.stringify({ ...value, commands: [{ ...command, extra: 1, waitForSetup: false }] }),
+  );
+  await vi.waitFor(() => expect(read()?.commands[0]?.state).toBe("approved"), { timeout: 4000 });
+  const changed = { ...command, line: "run" };
+  writeFileSync(file, JSON.stringify({ commands: [changed] }));
+  expect(refusal(() => projects.review({ project, command, allow: true })).code).toBe("conflict");
+  expect(read()?.commands).toEqual([{ command: changed, state: "changed", previous: command }]);
+  projects.setChoices({ project, commands: [command] });
+  expect(read()?.commands[0]?.state).toBe("blocked");
+  expect(projects.commands(project)).toEqual([command]);
+  renameSync(file, file + ".old");
+  await vi.waitFor(() => expect(read()).toBeUndefined(), { timeout: 4000 });
+  writeFileSync(file, '{\n "icon": invalid,\n "commands": []\n}');
+  expect(projects.refreshRepository(project)?.repositoryDefaults?.error?.line).toBe(2);
+  for (const invalid of [
+    Buffer.from([255]),
+    " ".repeat(128 * 1024 + 1),
+    '{"icon":"../logo.png"}',
+  ]) {
+    writeFileSync(file, invalid);
+    expect(projects.refreshRepository(project)?.repositoryDefaults?.error).toBeTruthy();
+  }
+  renameSync(file, file + ".bad");
+  symlinkSync(file + ".old", file);
+  expect(projects.refreshRepository(project)?.repositoryDefaults?.error).toBeTruthy();
+});
+
+test.for([
+  {
+    line: 4,
+    text: '{\n "commands": [\n  {"name":"Dev","line":"run"},\n ],\n "icon": ""\n}\n',
+  },
+  { line: 2, text: '{\n "icon": ,\n "commands": []\n}\n' },
+  { line: 3, text: '{\r\n "extra": [[], {"key": ",]"}],\r\n "commands": [}\r\n}\r\n' },
+])(
+  "repository JSON reports the unexpected token on line $line",
+  ({ text, line }, { onTestFinished }) => {
+    const path = mkdtempSync(join(tmpdir(), "repository-"));
+    const { projects, db } = setup();
+    onTestFinished(() => {
+      db.close();
+      rmSync(path, { recursive: true, force: true });
+    });
+    writeFileSync(join(path, "whaleshark.json"), text);
+    expect(projects.add(path).repositoryDefaults).toEqual({
+      commands: [],
+      error: { message: "whaleshark.json — Invalid JSON.", line },
+    });
+  },
+);
+
+test("personal commands take names, the setup role and room before offers in any file order", ({
+  onTestFinished,
+}) => {
+  const path = mkdtempSync(join(tmpdir(), "offers-"));
+  const file = join(path, "whaleshark.json");
+  const { projects, db } = setup();
+  onTestFinished(() => {
+    db.close();
+    rmSync(path, { recursive: true, force: true });
+  });
+  const project = projects.add(path).id;
+  const personal = Array.from({ length: 19 }, (_, i) => ({
+    name: "C" + i,
+    line: "run",
+    setup: i === 0,
+  }));
+  const command = { name: "First", line: "first" };
+  const other = { name: "Next", line: "next" };
+  const setupCommand = { name: "Setup", line: "setup", setup: true };
+  writeFileSync(file, JSON.stringify({ commands: [command, other, setupCommand] }));
+  projects.review({ project, command, allow: true });
+  projects.review({ project, command: other, allow: true });
+  projects.review({ project, command: setupCommand, allow: true });
+  projects.setChoices({ project, commands: personal });
+  writeFileSync(file, JSON.stringify({ commands: [other, setupCommand, command] }));
+  expect(projects.commands(project).map((c) => c.name)).toEqual([
+    ...personal.map((c) => c.name),
+    "First",
+  ]);
+  expect(projects.get(project)?.repositoryDefaults?.commands).toMatchObject([
+    { state: "blocked", reason: expect.stringContaining("20") },
+    { state: "blocked", reason: expect.stringContaining("setup") },
+    { state: "approved" },
+  ]);
+  projects.setChoices({ project, commands: [] });
+  expect(projects.commands(project)).toEqual([other, setupCommand, command]);
+});
+
+test("an older folder editor keeps cleanup only by exact name and line, with setup still independent", () => {
+  const { projects, db } = setup();
+  const { id: project } = projects.add("/demo/cleanup");
+  const dev = {
+    name: "Dev",
+    line: "make dev",
+    page: "http://localhost:3000/",
+    setup: true,
+    waitForSetup: true,
+  };
+  const end = { name: "End", line: "make end" };
+  const both = { ...dev, cleanup: true };
+  const cleanup = { ...end, cleanup: true };
+  projects.setChoices({ project, commands: [both, end] });
+  const loaded = setup(maxProjects, db).projects;
+  loaded.load();
+  const saved = () => loaded.get(project)?.choices?.commands;
+  expect(saved()).toEqual([both, end]);
+  loaded.setChoices({ project, commands: [end, dev], expectedCommands: [dev, end] });
+  expect(saved()).toEqual([end, both]);
+  expect(
+    refusal(() =>
+      loaded.setChoices({
+        project,
+        commands: [],
+        expectedCommands: [end, { ...dev, cleanup: false }],
+      }),
+    ),
+  ).toMatchObject({ code: "conflict" });
+  loaded.setChoices({ project, commands: [cleanup, dev] });
+  expect(saved()).toEqual([cleanup, dev]);
+  for (const changed of [
+    { ...end, name: "Stop" },
+    { ...end, line: "make stop" },
+    { ...end, cleanup: false },
+  ]) {
+    loaded.setChoices({ project, commands: [cleanup, dev] });
+    loaded.setChoices({ project, commands: [changed, dev] });
+    expect(saved()).toEqual([{ name: changed.name, line: changed.line }, dev]);
+  }
 });

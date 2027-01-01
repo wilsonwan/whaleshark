@@ -24,7 +24,12 @@ internal class ForgeNavigation(private val machine: MachineSessions) {
         return LazyListState().also { positions[tab] = revision to it }
     }
 
-    fun open(project: String, tab: ForgeTab = ForgeTab.PULLS, item: String? = null) {
+    fun open(
+        project: String,
+        tab: ForgeTab = ForgeTab.PULLS,
+        item: String? = null,
+        answer: ConversationPull? = null,
+    ) {
         close()
         if (
             EntityKey("project", project) !in machine.link.directory.snapshot.value.entities ||
@@ -41,6 +46,7 @@ internal class ForgeNavigation(private val machine: MachineSessions) {
                 tab,
                 item,
                 machine.drafts.forge,
+                answer = answer,
             )
     }
 
@@ -111,14 +117,12 @@ internal class IssueProposal(
                     connection !== machine.connection
             )
                 return false
+            val reason = blocked(machine)
             warning =
                 when {
                     machine.link.directory.snapshot.value.project(store.project)?.archived ==
                         true -> ARCHIVED_DRAFT
-                    form.pending != null || drafts.protected(key) ->
-                        "Finish starting the pending session first."
-                    drafts[key].chips.isNotEmpty() ->
-                        "Finish or remove attachments in Start a session first."
+                    reason != null -> reason
                     original !== drafts[key] || edit != drafts.editVersion(key) ->
                         "The message in Start a session changed. Try again."
                     else -> null

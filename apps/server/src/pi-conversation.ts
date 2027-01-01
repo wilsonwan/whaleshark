@@ -1,4 +1,5 @@
-import { piExtension } from "./pi-grant.ts";
+import { stripVTControlCharacters } from "node:util";
+import { piExtension, type SetSpeed } from "./pi-grant.ts";
 import type { PiOutput } from "./pi-output.ts";
 import type { Writable } from "node:stream";
 import type {
@@ -35,7 +36,7 @@ type Output = Pick<
   | "imported"
   | "onModelFallback"
 > &
-  Partial<Pick<AdapterOpenOptions, "model" | "thinkingLevel">>;
+  Partial<Pick<AdapterOpenOptions, "model" | "thinkingLevel" | "fast">> & { speed?: SetSpeed };
 interface Active {
   turn: PiTurn;
   manual: boolean;
@@ -68,6 +69,7 @@ export class PiConversation {
   #output: Output;
   #rpc: PiRpc;
   #dialogs: PiDialogs;
+  #status = new Map<string, string>();
   #clock: SessionClock;
   #shutdown: () => void;
   #active?: Active;
@@ -111,7 +113,12 @@ export class PiConversation {
     );
     this.#clock = clock;
     this.#dialogs = new PiDialogs(this.#rpc, clock, output);
-    this.#selection = new PiSelection(this.#rpc, output.clean, (error) => this.#fail(error));
+    this.#selection = new PiSelection(
+      this.#rpc,
+      output.clean,
+      (error) => this.#fail(error),
+      output.speed,
+    );
     this.#defaults = defaults;
     this.#privacy = tools?.output;
     this.#release = tools?.release;
@@ -133,12 +140,14 @@ export class PiConversation {
     }
   }
 
-  async setModel(model: string | null, level: string | null): Promise<ModelSwitch> {
+  async setModel(model: string | null, level: string | null, fast = false): Promise<ModelSwitch> {
     try {
       if ((!this.#ready && !(await this.#opening)) || this.#closed)
         return { outcome: "failed", text: unanswered };
       const pair =
-        model !== null && level !== null ? { id: model, level } : this.#defaults?.(model);
+        model !== null && level !== null
+          ? { id: model, level, fast }
+          : this.#defaults?.(model).then((pair) => ({ ...pair, fast }));
       if (!pair) return { outcome: "failed", text: unanswered };
       return await this.#selection.switch(pair);
     } catch {
@@ -278,7 +287,7 @@ export class PiConversation {
         if (this.#handover) void this.#handover.then(activate);
         else activate();
       };
-      const ready = () => {
+      const afterSpeed = () => {
         if (reference !== undefined ? !this.#output.imported || this.#output.usageSoFar : !copyOf)
           return handOver();
         this.#rpc.send("get_session_stats", (stats) => {
@@ -288,6 +297,17 @@ export class PiConversation {
           )
             return handOver();
           this.#fail("Pi did not say what this conversation had used.");
+        });
+      };
+      const ready = () => {
+        if (!this.#output.fast) return afterSpeed();
+        void this.#selection.speed(true).then((reason) => {
+          if (this.#closed || this.#active !== active) return;
+          if (reason) {
+            this.#output.report({ type: "pi-fast-refused" });
+            return this.#fail(reason);
+          }
+          afterSpeed();
         });
       };
       const { model, thinkingLevel } = this.#output;
@@ -314,7 +334,7 @@ export class PiConversation {
           if (this.#closed || this.#active !== active || active.stopped) return;
           if (!this.#output.onModelFallback) return this.#fail(text);
           this.#output.onModelFallback();
-          ready();
+          afterSpeed();
         };
         void desired.then(
           async (pair) => {
@@ -625,7 +645,7 @@ export class PiConversation {
           command: record.command,
           success: record.success,
         });
-      if (fields(record) && dialog(record))
+      if (fields(record) && (dialog(record) || record.method === "setStatus"))
         line = JSON.stringify({ type: record.type, method: record.method });
       this.#output.rawLog(line);
       if (fields(record) && this.#handle(record, arrived)) return;
@@ -676,6 +696,27 @@ export class PiConversation {
       if (this.#selection.current) this.#selection.current.level = level;
       return true;
     }
+    if (record.type === "extension_ui_request" && record.method === "setStatus") {
+      const { statusKey: key, statusText: text } = record;
+      if (
+        typeof key !== "string" ||
+        !key ||
+        key.length > 1024 ||
+        (text !== undefined && typeof text !== "string")
+      )
+        return false;
+      const visible = stripVTControlCharacters(text ?? "");
+      if (!visible) {
+        if (!this.#status.delete(key)) return true;
+      } else {
+        if (this.#status.size >= 8 && !this.#status.has(key)) return true;
+        const line = this.#output.clean.line(visible, 160);
+        if (this.#status.get(key) === line) return true;
+        this.#status.set(key, line);
+      }
+      this.#output.report({ type: "pi-status", entries: [...this.#status.values()] });
+      return true;
+    }
     if (dialog(record)) {
       const allowed =
         !!active &&
@@ -688,6 +729,10 @@ export class PiConversation {
         this.#fail("Whaleshark could not cancel a Pi extension question.");
         return true;
       }
+      if (result === "too-long" && !this.#closed)
+        active?.turn.notice(
+          "The Pi editor text was too long to show in full. The question was cancelled.",
+        );
       if (result === "cancelled" && !this.#closed)
         active?.turn.notice("Whaleshark could not show a Pi extension question and cancelled it.");
       return true;
@@ -796,6 +841,10 @@ export class PiConversation {
 
   close(mode: "drain" | "discard" = "drain") {
     this.#closed = true;
+    if (this.#status.size) {
+      this.#status.clear();
+      this.#output.report({ type: "pi-status", entries: [] });
+    }
     this.#dialogs.clear(true);
     this.#opened(false);
     this.#active = undefined;

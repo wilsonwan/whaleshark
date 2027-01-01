@@ -1,8 +1,9 @@
+import { folderMode } from "./private-files.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { errorCode, type ParsedParams } from "@whaleshark/protocol";
+import { errorCode, noFolderFeature, type ParsedParams } from "@whaleshark/protocol";
 import { bestEffort } from "./best-effort.ts";
 import type { Folders } from "./folders.ts";
 import { folderBytes, removeFolderTree } from "./folder-removal.ts";
@@ -18,8 +19,8 @@ function withPrivateFolder<T>(dataDir: string, use: (path: string, id: string) =
   const id = randomUUID();
   const root = privateRoot(dataDir);
   const path = join(root, id);
-  mkdirSync(root, { recursive: true, mode: 0o700 });
-  mkdirSync(path, { mode: 0o700 });
+  mkdirSync(root, { recursive: true, mode: folderMode(root) });
+  mkdirSync(path, { mode: folderMode(path) });
   try {
     return use(path, id);
   } catch (error) {
@@ -43,6 +44,47 @@ export function startWithoutFolder(
       bestEffort(() => projects.takeBack(id));
       throw error;
     }
+  });
+}
+
+export function moveToFolder(
+  dataDir: string,
+  projects: Projects,
+  sessions: Sessions,
+  params: ParsedParams<"sessions.moveToFolder">,
+) {
+  const { project, destination } = params;
+  const original = projects.get(project);
+  const target = projects.get(destination);
+  const check = () => {
+    if (!original || projects.get(project)?.path !== original.path)
+      throw new MethodError(errorCode.notAllowed, "The session’s folder changed. Choose again.");
+    if (destination === noFolderFeature) {
+      if (original.withoutFolder)
+        throw new MethodError(errorCode.notAllowed, "This session already has no folder.");
+      return;
+    }
+    const current = projects.get(destination);
+    if (
+      !current ||
+      current.path !== target?.path ||
+      current.archived ||
+      current.withoutFolder ||
+      destination === project ||
+      folderMissing(projects, destination)
+    )
+      throw new MethodError(
+        errorCode.notAllowed,
+        "Choose another available folder on this computer.",
+      );
+  };
+  return sessions.recoverFolder(params, check, (worktree) => {
+    const binding = { session: params.session, project, worktree };
+    if (destination !== noFolderFeature) {
+      projects.bindSession(destination, binding);
+      return destination;
+    }
+    return withPrivateFolder(dataDir, (path, id) => projects.add(path, "ask", id, binding).id);
   });
 }
 
@@ -119,7 +161,8 @@ export async function movePrivateFolder(
 }
 
 export function restorePrivateFolder(project: StoredProject | undefined) {
-  if (project?.withoutFolder) mkdirSync(project.path, { recursive: true, mode: 0o700 });
+  if (project?.withoutFolder)
+    mkdirSync(project.path, { recursive: true, mode: folderMode(project.path) });
 }
 
 export type ProjectFolder = Pick<StoredProject, "id" | "path" | "withoutFolder">;

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { mebibyte } from "./attachment-limits.ts";
 import { attachmentIdSchema, imageMediaTypes } from "./attachments.ts";
 import { fileVersionSchema } from "./files.ts";
-import { gitCommitIdSchema, gitDiffSides, gitPathSchema } from "./git.ts";
+import { gitCommitIdSchema, gitComparisonSchema, gitDiffSides, gitPathSchema } from "./git.ts";
 import { entityIdSchema } from "./directory.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
@@ -57,9 +57,11 @@ export const imageSourceSchema = z.discriminatedUnion("kind", [
       session: entityIdSchema,
       path: gitPathSchema,
       side: z.enum(gitDiffSides),
+      comparison: gitComparisonSchema.optional(),
       commit: gitCommitIdSchema.optional(),
       end: z.enum(["before", "after"]),
     })
+    .refine((p) => p.comparison === undefined || p.side === "base")
     .refine((p) => (p.side === "commit") === (p.commit !== undefined)),
   /** A picture of the item `item` of the kind `proof`. */
   z.object({

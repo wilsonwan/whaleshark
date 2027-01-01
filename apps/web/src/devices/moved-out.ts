@@ -2,7 +2,12 @@ import { useSyncExternalStore } from "react";
 import type { Session } from "../sessions";
 import { chooseDevice, sessionDesktop } from "./chosen";
 
-let current: string | null = null;
+interface Floating {
+  id: string;
+  machine: string;
+  device?: string;
+}
+let current: Floating | null = null;
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void) {
@@ -12,17 +17,16 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** Shows the devices of a session in a window of their own, or closes that window with null. */
-export function moveDevicesOut(session: string | null): void {
+/** Opens the selected device or session desktop. Pass null to close its window. */
+export function moveDevicesOut(session: Floating | null): void {
   if (session === current) return;
   current = session;
   for (const listener of listeners) listener();
 }
 
-/** The session whose devices have a window of their own. */
 export const useMovedOut = () => useSyncExternalStore(subscribe, () => current);
 
 export function chooseDesktopHere(session: Session) {
-  if (current === session.id) moveDevicesOut(null);
+  if (current?.id === session.id && !current.device) moveDevicesOut(null);
   chooseDevice(session, sessionDesktop);
 }

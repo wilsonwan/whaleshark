@@ -38,8 +38,11 @@ data class Request(
 ) : Message {
     internal val secret: Boolean
         get() =
-            method == "agents.acp" &&
-                ((params as? JsonObject)?.get("env") as? JsonObject)?.isNotEmpty() == true ||
+            method == "sessions.sendWithSecrets" ||
+                method == "projects.setSecret" ||
+                method == "agents.setSecret" ||
+                method == "agents.acp" &&
+                    ((params as? JsonObject)?.get("env") as? JsonObject)?.isNotEmpty() == true ||
                 method == "sessions.answer" &&
                     ((params as? JsonObject)?.get("answer") as? JsonObject)?.get("kind") ==
                         JsonPrimitive("secret")

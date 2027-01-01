@@ -13,6 +13,7 @@ const wordsOfTools = new Map([
   ["read_page", "Looking at its visual"],
   ["show_proof", "Showing finished work"],
   ["browser_open", "Opening a page in the browser"],
+  ["browser_screenshot", "Taking a picture of the browser page"],
 
   ["device_install_tools", "Installing the Android tools"],
   ["device_offer_build", "Offering you a build"],
@@ -46,6 +47,7 @@ const wordsOfTools = new Map([
   ["session_stop", "Stopping a session"],
   ["session_update", "Organising a session"],
   ["session_set_model", "Changing the model of a session"],
+  ["session_propose_move", "Suggesting another computer"],
   ["session_move_to_worktree", "Moving its work to a worktree"],
   ["subagent_start", "Starting a subagent"],
   ["subagent_stop", "Stopping a subagent"],
@@ -53,6 +55,7 @@ const wordsOfTools = new Map([
   ["schedule_run_now", "Running an automation"],
   ["settings_read", "Reading the settings"],
   ["settings_update", "Changing the settings"],
+  ["mcp_add_server", "Adding a local MCP server"],
 
   ["pull_request_list", "Reading the pull requests"],
   ["pull_request_read", "Reading a pull request"],

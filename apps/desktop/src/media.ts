@@ -5,11 +5,18 @@ import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { mediaResponse, mediaStreamSchema, mediaTypeFor, methods } from "@whaleshark/protocol";
 import { net, dialog, type BrowserWindow, type IpcMain } from "electron";
+import { installFileTransfers } from "./file-transfers";
+import type { LinuxHere } from "./wsl/local";
 import { serverChannels } from "./server-channels";
 import type { MachineServers } from "./ssh/machines";
 import { fromOwnPage } from "./window-controls";
 
-export function installMedia(ipc: IpcMain, window: BrowserWindow, server: MachineServers) {
+export function installMedia(
+  ipc: IpcMain,
+  window: BrowserWindow,
+  server: MachineServers,
+  linux?: LinuxHere,
+) {
   const prefix = "file:///whaleshark-media/";
   const streams = new Map<string, { name: string; serve: (range: string | null) => Response }>();
   const page = window.webContents;
@@ -63,4 +70,5 @@ export function installMedia(ipc: IpcMain, window: BrowserWindow, server: Machin
     streams.set(url, { name: info.name, serve: (range) => mediaResponse(range, info, read) });
     return url;
   });
+  installFileTransfers(ipc, window, server, linux);
 }

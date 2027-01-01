@@ -152,6 +152,17 @@ internal class FileBook(
         return (first until known).map { pieces.text(pieces.start(it), pieces.end(it)) }
     }
 
+    fun passage(first: Long, last: Long): LinePlace? {
+        val start = minOf(first, last)
+        val end = maxOf(first, last)
+        if (!whole || changed || clipped || start < 1 || end > lines) return null
+        val code =
+            (start.toInt() - 1 until end.toInt()).joinToString("\n") {
+                pieces.text(pieces.start(it), pieces.end(it))
+            }
+        return LinePlace(false, end, code, end.toString(), start.takeIf { it < end }, "file")
+    }
+
     fun line(index: Int): String {
         val from = pieces.start(index)
         val to = pieces.end(index)

@@ -1,5 +1,6 @@
 import { mediaTypeFor } from "@whaleshark/protocol";
-import { MediaFile } from "../sessions";
+import { isPdf, PdfAttachment } from "../files";
+import { MediaFile, SentAttachment } from "../sessions";
 import { Button as BaseButton } from "@base-ui/react/button";
 import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
@@ -11,6 +12,7 @@ import { Revealed } from "../ui/Revealed";
 import { Tooltip } from "../ui/Tooltip";
 import { sizeText } from "./attachments";
 import type { Chip } from "./drafts";
+import { PagePicture } from "./PagePicture";
 import { chipLength, Levels, PlayButton } from "./RecordingParts";
 
 const iconLabels: Partial<Record<Chip["state"], string>> = {
@@ -19,12 +21,14 @@ const iconLabels: Partial<Record<Chip["state"], string>> = {
 };
 
 function AttachmentChip({
+  sent,
   chip,
   remove,
   retry,
   putIn,
   disabled,
 }: {
+  sent: boolean;
   chip: Chip;
   putIn?: (chip: Chip) => void;
   remove?: (chip: Chip) => void;
@@ -88,6 +92,19 @@ function AttachmentChip({
             </pre>
           </Dialog>
         </>
+      ) : file.note && file.kind === "image" ? (
+        <>
+          <BaseButton
+            className="flex min-w-0 cursor-pointer items-center gap-1"
+            onClick={() => setOpen(true)}
+          >
+            <Image aria-hidden className="size-3.5 shrink-0" />
+            <span className="truncate">
+              <Revealed text={name} />
+            </span>
+          </BaseButton>
+          {open && <PagePicture chip={chip} close={() => setOpen(false)} />}
+        </>
       ) : recording ? (
         <>
           <PlayButton chip={chip} onFailure={setPlayFailure} />
@@ -145,10 +162,31 @@ function AttachmentChip({
       )}
     </span>
   );
-  if (chip.state !== "ready" || file.kind !== "file" || paste || !mediaTypeFor(name))
-    return regular;
+  if (chip.state !== "ready") return regular;
+  const pdf = !remove && file.kind === "file" && !paste && isPdf(file.name);
+  if (pdf || file.kind !== "file" || paste || !mediaTypeFor(name)) {
+    const content = pdf ? (
+      <PdfAttachment key={chip.file.id} id={chip.file.id} name={file.name} size={file.size}>
+        {regular}
+      </PdfAttachment>
+    ) : (
+      regular
+    );
+    return sent ? (
+      <SentAttachment id={chip.file.id} name={file.name}>
+        {content}
+      </SentAttachment>
+    ) : (
+      content
+    );
+  }
   return (
-    <MediaFile name={name} attachment={chip.file.id} otherwise={regular}>
+    <MediaFile
+      draft={!sent}
+      name={sent ? file.name : name}
+      attachment={chip.file.id}
+      otherwise={regular}
+    >
       <span className="flex min-w-0 items-center gap-1">
         <span className="min-w-0 flex-1 truncate">
           <Revealed text={name} />
@@ -168,12 +206,14 @@ function AttachmentChip({
 }
 
 export function AttachmentChips({
+  sent = false,
   chips,
   remove,
   retry,
   putIn,
   disabled,
 }: {
+  sent?: boolean;
   chips: readonly Chip[];
   putIn?: (chip: Chip) => void;
   remove?: (chip: Chip) => void;
@@ -190,6 +230,7 @@ export function AttachmentChips({
     >
       {chips.map((chip, index) => (
         <AttachmentChip
+          sent={sent}
           key={
             chip.clip?.id ??
             (chip.file.kind === "audio" && "id" in chip.file

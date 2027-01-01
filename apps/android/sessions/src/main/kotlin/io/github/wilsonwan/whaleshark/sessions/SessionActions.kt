@@ -2,23 +2,31 @@ package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.connection.Upload
+import io.github.wilsonwan.whaleshark.protocol.ACP_OFFERS
+import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATE_CHECKS
 import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
 import io.github.wilsonwan.whaleshark.protocol.Answer
 import io.github.wilsonwan.whaleshark.protocol.AppOperation
 import io.github.wilsonwan.whaleshark.protocol.ArchivePlace
 import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.Base
+import io.github.wilsonwan.whaleshark.protocol.COPILOT_OPTIONS
 import io.github.wilsonwan.whaleshark.protocol.Delivery
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_APPROVALS
 import io.github.wilsonwan.whaleshark.protocol.FavoriteModel
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.ForgeChange
 import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.ForgeWrites
+import io.github.wilsonwan.whaleshark.protocol.GitComparison
 import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.protocol.ImageSource
+import io.github.wilsonwan.whaleshark.protocol.LINKED_FILE_READ
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
+import io.github.wilsonwan.whaleshark.protocol.MESSAGE_SECRETS
 import io.github.wilsonwan.whaleshark.protocol.McpMethods
 import io.github.wilsonwan.whaleshark.protocol.MediaSource
+import io.github.wilsonwan.whaleshark.protocol.MessageSecret
 import io.github.wilsonwan.whaleshark.protocol.ModelsRefresh
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_REMOVAL_COUNT
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
@@ -40,21 +48,27 @@ import io.github.wilsonwan.whaleshark.protocol.StartedFrom
 import io.github.wilsonwan.whaleshark.protocol.StatusCursor
 import io.github.wilsonwan.whaleshark.protocol.TitleEndpoint
 import io.github.wilsonwan.whaleshark.protocol.UsageGroup
+import io.github.wilsonwan.whaleshark.protocol.WORKTREE_PREPARATION
+import io.github.wilsonwan.whaleshark.protocol.WorkChoice
 import io.github.wilsonwan.whaleshark.protocol.addFavorite as favoriteAdd
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
 import io.github.wilsonwan.whaleshark.protocol.answerSecret
 import io.github.wilsonwan.whaleshark.protocol.archiveSession
 import io.github.wilsonwan.whaleshark.protocol.archivedSessions
+import io.github.wilsonwan.whaleshark.protocol.attachmentLimits
 import io.github.wilsonwan.whaleshark.protocol.cancelWorktreeSetup as cancelSetupCall
 import io.github.wilsonwan.whaleshark.protocol.changeSettings as settingsCall
 import io.github.wilsonwan.whaleshark.protocol.checkTitleApi
 import io.github.wilsonwan.whaleshark.protocol.compactSession
+import io.github.wilsonwan.whaleshark.protocol.computerProcesses
 import io.github.wilsonwan.whaleshark.protocol.computerUse
+import io.github.wilsonwan.whaleshark.protocol.customLimits as customLimitsCall
 import io.github.wilsonwan.whaleshark.protocol.diagnosticsReport
 import io.github.wilsonwan.whaleshark.protocol.editQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.exportRecord as exportCall
 import io.github.wilsonwan.whaleshark.protocol.fetchTimeline
 import io.github.wilsonwan.whaleshark.protocol.findFiles
+import io.github.wilsonwan.whaleshark.protocol.findTimeline
 import io.github.wilsonwan.whaleshark.protocol.getPullRequest
 import io.github.wilsonwan.whaleshark.protocol.getSessions
 import io.github.wilsonwan.whaleshark.protocol.gitBranchChanges
@@ -68,6 +82,7 @@ import io.github.wilsonwan.whaleshark.protocol.keepSession
 import io.github.wilsonwan.whaleshark.protocol.listAgents
 import io.github.wilsonwan.whaleshark.protocol.listBases
 import io.github.wilsonwan.whaleshark.protocol.listCommands
+import io.github.wilsonwan.whaleshark.protocol.listCopilotAgents
 import io.github.wilsonwan.whaleshark.protocol.listFiles
 import io.github.wilsonwan.whaleshark.protocol.listFolders
 import io.github.wilsonwan.whaleshark.protocol.listModels
@@ -80,14 +95,17 @@ import io.github.wilsonwan.whaleshark.protocol.markUnread as unreadMark
 import io.github.wilsonwan.whaleshark.protocol.matches
 import io.github.wilsonwan.whaleshark.protocol.moveQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.pinSession
+import io.github.wilsonwan.whaleshark.protocol.prepareWorktree
 import io.github.wilsonwan.whaleshark.protocol.projectIcon as projectIconCall
 import io.github.wilsonwan.whaleshark.protocol.projectRemoval as removalCall
 import io.github.wilsonwan.whaleshark.protocol.readFile
 import io.github.wilsonwan.whaleshark.protocol.readImage
+import io.github.wilsonwan.whaleshark.protocol.readLinkedFile
 import io.github.wilsonwan.whaleshark.protocol.readMedia
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.readQueue
 import io.github.wilsonwan.whaleshark.protocol.readSkill
+import io.github.wilsonwan.whaleshark.protocol.releaseWorktree
 import io.github.wilsonwan.whaleshark.protocol.removeFavorite as favoriteRemove
 import io.github.wilsonwan.whaleshark.protocol.removeProject as projectRemove
 import io.github.wilsonwan.whaleshark.protocol.removeTitleKey
@@ -100,17 +118,20 @@ import io.github.wilsonwan.whaleshark.protocol.searchConversations as searchCall
 import io.github.wilsonwan.whaleshark.protocol.searchFiles
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
 import io.github.wilsonwan.whaleshark.protocol.sendQueuedMessage
+import io.github.wilsonwan.whaleshark.protocol.sendWithSecrets
 import io.github.wilsonwan.whaleshark.protocol.setMode as modeChange
 import io.github.wilsonwan.whaleshark.protocol.setModel as modelChange
 import io.github.wilsonwan.whaleshark.protocol.setProjectApart
 import io.github.wilsonwan.whaleshark.protocol.setProjectSecret
 import io.github.wilsonwan.whaleshark.protocol.setProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.setTitleKey
+import io.github.wilsonwan.whaleshark.protocol.setupAfterCleanup as setupAfterCleanupCall
 import io.github.wilsonwan.whaleshark.protocol.snoozeSession
 import io.github.wilsonwan.whaleshark.protocol.spendReset as resetCall
 import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopBackground as backgroundStop
 import io.github.wilsonwan.whaleshark.protocol.stopPort as portStop
+import io.github.wilsonwan.whaleshark.protocol.stopProcess as processStop
 import io.github.wilsonwan.whaleshark.protocol.stopSession
 import io.github.wilsonwan.whaleshark.protocol.stopSubagent as subagentStop
 import io.github.wilsonwan.whaleshark.protocol.suggestName
@@ -276,6 +297,9 @@ class SessionActions(
         withContext(dispatcher) {
             if (client.online !== connection) return@withContext client.disconnected()
             try {
+                val limits = attachmentLimits(if (asFile) emptyList() else connection.features)
+                if (size !in 0L..limits.file.toLong())
+                    return@withContext Failure("$name exceeds ${limits.file / 1048576} MiB.")
                 client.upload(connection, Upload(name, size, open, asFile, progress))
             } catch (e: UploadRefused) {
                 e.failure
@@ -297,6 +321,11 @@ class SessionActions(
      * The page of the conversation right before [before], or the last one, apart from what an open
      * store holds.
      */
+    suspend fun timelineFind(connection: Connected, session: String, query: String, before: Long?) =
+        withContext(dispatcher) {
+            client.call(findTimeline(session, query, before), waitForSlotOn = connection)
+        }
+
     suspend fun timelinePage(connection: Connected, session: String, before: Long?) =
         withContext(dispatcher) {
             client.call(fetchTimeline(session, before), waitForSlotOn = connection)
@@ -363,8 +392,12 @@ class SessionActions(
     suspend fun titleApi(connection: Connected) =
         withContext(dispatcher) { client.call(titleApiState(), writeOn = connection) }
 
-    suspend fun agents(connection: Connected? = null) =
-        withContext(dispatcher) { client.call(listAgents(), writeOn = connection) }
+    suspend fun agents(connection: Connected? = null, checkUpdates: Boolean = false) =
+        withContext(dispatcher) {
+            val check =
+                checkUpdates && connection != null && AGENT_UPDATE_CHECKS in connection.features
+            client.call(listAgents(check), writeOn = connection)
+        }
 
     suspend fun queue(connection: Connected, session: String) =
         withContext(dispatcher) { client.call(readQueue(session), writeOn = connection) }
@@ -404,12 +437,16 @@ class SessionActions(
         path: String,
         offset: Long?,
         known: String?,
+        linkedItem: String? = null,
         beforeCall: () -> Boolean = { true },
     ) =
         withContext(dispatcher) {
             if (!beforeCall()) return@withContext null
+            if (linkedItem != null && LINKED_FILE_READ !in connection.features)
+                return@withContext Failure("This server cannot open this file.", "unsupported")
             client.call(
-                readFile(FileTarget.Session(session), path, offset, known),
+                if (linkedItem != null) readLinkedFile(session, linkedItem, path, offset, known)
+                else readFile(FileTarget.Session(session), path, offset, known),
                 writeOn = connection,
             )
         }
@@ -434,10 +471,12 @@ class SessionActions(
         target: FileTarget,
         query: String,
         refresh: Boolean = false,
+        folders: Boolean = false,
         beforeCall: () -> Boolean = { true },
     ) =
         withContext(dispatcher) {
-            if (beforeCall()) client.call(findFiles(target, query, refresh), writeOn = connection)
+            if (beforeCall())
+                client.call(findFiles(target, query, refresh, folders), writeOn = connection)
             else null
         }
 
@@ -463,6 +502,9 @@ class SessionActions(
             )
         }
 
+    suspend fun customLimits(connection: Connected, refresh: Boolean) =
+        withContext(dispatcher) { client.call(customLimitsCall(refresh), writeOn = connection) }
+
     suspend fun usageLimits(connection: Connected, refresh: Boolean) =
         withContext(dispatcher) {
             client.call(limitsCall(refresh, scoped = true), writeOn = connection)
@@ -484,6 +526,14 @@ class SessionActions(
             } ?: Failure("The reset answer was lost.", replyLost = true)
         }
 
+    suspend fun readProcesses(connection: Connected) =
+        withContext(dispatcher) { client.call(computerProcesses(), writeOn = connection) }
+
+    suspend fun stopProcess(connection: Connected, session: String, token: String, action: String) =
+        withContext(dispatcher) {
+            client.call(processStop(session, token, action), writeOn = connection)
+        }
+
     suspend fun readComputerUse(connection: Connected) =
         withContext(dispatcher) { client.call(computerUse(), writeOn = connection) }
 
@@ -503,14 +553,28 @@ class SessionActions(
             client.call(statusCall(FileTarget.Session(session), after), writeOn = connection)
         }
 
-    suspend fun commits(connection: Connected, session: String, offset: Int) =
+    suspend fun commits(
+        connection: Connected,
+        session: String,
+        offset: Int,
+        comparison: GitComparison? = null,
+    ) =
         withContext(dispatcher) {
-            client.call(gitCommits(session, offset), writeOn = connection)
+            client.call(gitCommits(session, offset, comparison), writeOn = connection)
         }
 
-    suspend fun branchChanges(connection: Connected, session: String, commit: String? = null) =
+    suspend fun branchChanges(
+        connection: Connected,
+        session: String,
+        commit: String? = null,
+        comparison: GitComparison? = null,
+        details: Boolean = false,
+    ) =
         withContext(dispatcher) {
-            client.call(gitBranchChanges(session, commit), writeOn = connection)
+            client.call(
+                gitBranchChanges(session, commit, comparison, details),
+                writeOn = connection,
+            )
         }
 
     suspend fun gitDiff(
@@ -520,12 +584,19 @@ class SessionActions(
         side: GitSide,
         oldPath: String?,
         commit: String? = null,
+        comparison: GitComparison? = null,
     ) =
         withContext(dispatcher) {
             client.call(
-                diffCall(FileTarget.Session(session), path, side, oldPath, commit),
+                diffCall(FileTarget.Session(session), path, side, oldPath, commit, comparison),
                 writeOn = connection,
             )
+        }
+
+    suspend fun copilotAgents(connection: Connected, target: FileTarget) =
+        withContext(dispatcher) {
+            require(COPILOT_OPTIONS in connection.features)
+            client.call(listCopilotAgents(target), writeOn = connection)
         }
 
     suspend fun models(connection: Connected, agent: String, refresh: ModelsRefresh? = null) =
@@ -583,6 +654,18 @@ class SessionActions(
             }
         }
 
+    suspend fun prepare(connection: Connected, project: String, base: Base, id: String) {
+        if (WORKTREE_PREPARATION in connection.features)
+            withContext(dispatcher) {
+                client.call(prepareWorktree(project, base, id), writeOn = connection)
+            }
+    }
+
+    suspend fun releasePreparation(connection: Connected, id: String) {
+        if (WORKTREE_PREPARATION in connection.features)
+            withContext(dispatcher) { client.call(releaseWorktree(id), writeOn = connection) }
+    }
+
     suspend fun bases(connection: Connected, project: String) =
         withContext(dispatcher) { client.call(listBases(project), writeOn = connection) }
 
@@ -594,6 +677,11 @@ class SessionActions(
     suspend fun cancelWorktreeSetup(connection: Connected, session: String, attempt: String) =
         withContext(dispatcher) {
             client.call(cancelSetupCall(session, attempt), writeOn = connection)
+        }
+
+    suspend fun setupAfterCleanup(connection: Connected, session: String, cleanup: String) =
+        withContext(dispatcher) {
+            client.call(setupAfterCleanupCall(session, cleanup), writeOn = connection)
         }
 
     suspend fun retryWorktreeSetup(connection: Connected, session: String, attempt: String) =
@@ -644,6 +732,9 @@ class SessionActions(
             else null
         }
 
+    suspend fun chooseComputer(connection: Connected, call: SessionCall<WorkChoice>) =
+        withContext(dispatcher) { client.call(call, writeOn = connection) }
+
     suspend fun start(
         project: String,
         agent: String,
@@ -655,9 +746,14 @@ class SessionActions(
         fast: Boolean = false,
         worktree: Base? = null,
         ultracode: Boolean = false,
+        contextTier: String? = null,
+        copilotAgent: String? = null,
         attachments: List<Attachment> = emptyList(),
         from: StartedFrom? = null,
         key: String? = null,
+        secrets: List<MessageSecret> = emptyList(),
+        acpOptions: Map<String, String> = emptyMap(),
+        preparation: String? = null,
         onCreated: (String) -> Unit = {},
         projectCurrent: (String) -> Boolean = { true },
         eligible: () -> Boolean = { true },
@@ -665,14 +761,14 @@ class SessionActions(
         withContext(dispatcher) {
             if (!validMessage(text, attachments.isNotEmpty()))
                 return@withContext StartResult.Refused(invalidText)
-            if (!validAttachments(attachments))
+            if (!validAttachments(attachments, attachmentLimits(connection?.features.orEmpty())))
                 return@withContext StartResult.Refused(Failure("Check the message attachments."))
             if (!starting.compareAndSet(false, true))
                 return@withContext StartResult.Refused(Failure("A session is already starting."))
             try {
                 if (connection == null || connection !== client.online)
                     return@withContext StartResult.Refused(client.disconnected())
-                if (!eligible())
+                if (!eligible() || (acpOptions.isNotEmpty() && ACP_OFFERS !in connection.features))
                     return@withContext StartResult.Refused(
                         Failure("Check the session choices and try again.")
                     )
@@ -689,6 +785,10 @@ class SessionActions(
                                 worktree,
                                 ultracode,
                                 from,
+                                contextTier.takeIf { COPILOT_OPTIONS in connection.features },
+                                copilotAgent.takeIf { COPILOT_OPTIONS in connection.features },
+                                acpOptions,
+                                preparation.takeIf { WORKTREE_PREPARATION in connection.features },
                             ),
                             writeOn = connection,
                         )
@@ -716,8 +816,12 @@ class SessionActions(
                                             id,
                                             text,
                                             attachments = attachments,
+                                            secrets = secrets,
                                             key =
-                                                key.takeIf { MESSAGE_KEYS in connection.features },
+                                                key.takeIf {
+                                                    secrets.isNotEmpty() ||
+                                                        MESSAGE_KEYS in connection.features
+                                                },
                                         )
                             }
                         StartResult.Started(id, sent as? Failure)
@@ -784,7 +888,9 @@ class SessionActions(
         }
 
         suspend fun <T : ForgeChange> forgeWrite(call: SessionCall<T>): SessionResult<T> =
-            kotlinx.coroutines.withTimeoutOrNull(45_000L) {
+            kotlinx.coroutines.withTimeoutOrNull(
+                if (call.method.name == "forge.mergeStack") 600_000L else 45_000L
+            ) {
                 client.call(call, writeOn = connection)
             } ?: Failure("The forge request timed out.", replyLost = true)
 
@@ -801,10 +907,30 @@ class SessionActions(
             replaces: String? = null,
             replaceThrough: Long? = null,
             quotes: List<QuoteLink> = emptyList(),
+            secrets: List<MessageSecret> = emptyList(),
         ): SessionResult<Unit> {
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
-            if (!validAttachments(attachments)) return Failure("Check the message attachments.")
+            if (!validAttachments(attachments, attachmentLimits(connection.features)))
+                return Failure("Check the message attachments.")
             val ids = attachments.takeIf { it.isNotEmpty() }?.map { it.id }
+            if (secrets.isNotEmpty()) {
+                if (
+                    key == null ||
+                        MESSAGE_SECRETS !in connection.features ||
+                        delivery != null ||
+                        again ||
+                        replaces != null
+                )
+                    return Failure("Temporary secrets require an idle connected session.")
+                val reply =
+                    client.call(
+                        sendWithSecrets(session, text, key, ids, places(quotes), secrets),
+                        writeOn = connection,
+                    )
+                return if (reply is Failure)
+                    Failure("Could not send the protected message. Check the session and retry.")
+                else reply
+            }
             val sending = client.measure(AppOperation.SEND, session)
             return client
                 .call(
@@ -836,7 +962,8 @@ class SessionActions(
             revision: Long? = null,
         ): SessionResult<Unit> {
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
-            if (!validAttachments(attachments)) return Failure("Check the message attachments.")
+            if (!validAttachments(attachments, attachmentLimits(connection.features)))
+                return Failure("Check the message attachments.")
             return client.call(
                 editQueuedMessage(
                     session,
@@ -937,9 +1064,19 @@ class SessionActions(
             thinkingLevel: String?,
             fast: Boolean? = null,
             ultracode: Boolean? = null,
+            contextTier: String? = null,
+            acpOptions: Map<String, String>? = null,
         ) =
             client.call(
-                modelChange(session, model, thinkingLevel, fast, ultracode),
+                modelChange(
+                    session,
+                    model,
+                    thinkingLevel,
+                    fast,
+                    ultracode,
+                    contextTier.takeIf { COPILOT_OPTIONS in connection.features },
+                    acpOptions = acpOptions,
+                ),
                 writeOn = connection,
             )
 
@@ -977,8 +1114,12 @@ class SessionActions(
                 writeOn = connection,
             )
 
-        suspend fun saveSecret(project: String, name: String, value: String) =
-            client.call(setProjectSecret(project, name, value), writeOn = connection)
+        suspend fun saveSecret(
+            project: String,
+            name: String,
+            value: String,
+            onlyIfAbsent: Boolean = false,
+        ) = client.call(setProjectSecret(project, name, value, onlyIfAbsent), writeOn = connection)
 
         suspend fun secret(
             session: String,
@@ -1012,6 +1153,12 @@ class SessionActions(
                     ANSWER_ATTACHMENTS !in connection.features
             )
                 return Failure("This computer cannot take files with an answer.")
+            if (
+                answer is Answer.Approval &&
+                    answer.choice == "allow-folder" &&
+                    FOLDER_APPROVALS !in connection.features
+            )
+                return Failure("This computer cannot remember approvals for a folder.")
             if (!answer.matches(details)) return Failure("Choose a valid answer for this request.")
             return client.call(
                 answerRequest(session, request.id, details, answer),

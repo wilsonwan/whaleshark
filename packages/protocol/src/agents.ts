@@ -1,9 +1,10 @@
 import { envNameSchema } from "./mcp.ts";
-import { acpAuthentication, acpCommand } from "./custom-acp.ts";
-import { agentText } from "./agent-identity.ts";
+import { acpAuthentication, acpCommand, acpRegistryInfo } from "./custom-acp.ts";
+import { agentText, maxAgents } from "./agent-identity.ts";
 import { z } from "zod";
 import {
   agentIdSchema,
+  copilotAgentIdSchema,
   maxModelNameLength,
   modelIdSchema,
   thinkingLevelIdSchema,
@@ -12,13 +13,10 @@ import {
 import { boundedText } from "./messages.ts";
 import { offeredModesSchema } from "./permissions.ts";
 
-export { maxAgentTextLength } from "./agent-identity.ts";
+export { maxAgentTextLength, maxAgents } from "./agent-identity.ts";
 
 export const agentStates = ["ready", "missing", "outdated", "signed-out", "unknown"] as const;
 export type AgentState = (typeof agentStates)[number];
-
-/** The most agents `agents.list` returns. */
-export const maxAgents = 64;
 
 /**
  * An agent's state as a client reads it. A state this version does not know is read as `unknown`,
@@ -106,6 +104,7 @@ export const agentSetupSchema = z.object({
 export const agentSchema = z.object({
   acp: z
     .object({
+      registry: acpRegistryInfo.optional(),
       auth: z.array(acpAuthentication).max(16),
       program: acpCommand
         .omit({ name: true })
@@ -125,6 +124,13 @@ export const agentSchema = z.object({
    */
   signInUnknown: z.literal(true).optional(),
   version: agentText.nullable(),
+  release: z
+    .object({
+      latestVersion: agentText.nullable(),
+      checkedAt: z.int().nonnegative(),
+      newer: z.boolean(),
+    })
+    .optional(),
   /**
    * For any state but `ready`, what is wrong and what the user can do. With `ready`, what the user
    * should know of its sign-in, or `null`.
@@ -143,7 +149,7 @@ export const agentSchema = z.object({
 
 export type Agent = z.output<typeof agentSchema>;
 
-export const agentsListParamsSchema = z.object({});
+export const agentsListParamsSchema = z.object({ checkUpdates: z.literal(true).optional() });
 
 export const agentsListResultSchema = z.object({
   /** One entry per agent the server offers, in the server's order. */
@@ -174,6 +180,30 @@ export const thinkingLevelSchema = z.object({
 
 export type ThinkingLevel = z.output<typeof thinkingLevelSchema>;
 
+export const contextTierSchema = z.object({
+  id: thinkingLevelIdSchema,
+  tokens: z.int().positive(),
+  extraCost: z.boolean().nullable(),
+  priceNote: boundedText(256).optional(),
+});
+export type ContextTier = z.output<typeof contextTierSchema>;
+
+export const copilotAgentsResultSchema = z.object({
+  agents: z
+    .array(
+      z.object({
+        id: copilotAgentIdSchema,
+        name: boundedText(128),
+        source: z.enum(["user", "project"]),
+        description: boundedText(512).nullable(),
+        unavailableReason: boundedText(256).optional(),
+      }),
+    )
+    .max(200),
+  message: boundedText(256).optional(),
+});
+export type CopilotAgents = z.output<typeof copilotAgentsResultSchema>;
+
 /** Its thinking levels go from the least thinking to the most. */
 export const agentModelSchema = z
   .object({
@@ -191,8 +221,25 @@ export const agentModelSchema = z
     added: z.boolean().optional(),
     thinkingLevels: z.array(thinkingLevelSchema).max(maxThinkingLevels),
     defaultThinkingLevel: thinkingLevelIdSchema.nullable(),
+    contextTiers: z.array(contextTierSchema).max(32).optional(),
+    defaultContextTier: thinkingLevelIdSchema.optional(),
+    retirementDate: z.iso.date().optional(),
+    retentionNote: boundedText(512).optional(),
   })
   .superRefine((model, context) => {
+    const tiers = model.contextTiers?.map((t) => t.id) ?? [];
+    if (new Set(tiers).size !== tiers.length)
+      context.addIssue({
+        code: "custom",
+        path: ["contextTiers"],
+        message: "expected unique tier ids",
+      });
+    if (model.defaultContextTier !== undefined && !tiers.includes(model.defaultContextTier))
+      context.addIssue({
+        code: "custom",
+        path: ["defaultContextTier"],
+        message: "expected a listed tier",
+      });
     const ids = model.thinkingLevels.map((level) => level.id);
     if (new Set(ids).size !== ids.length) {
       context.addIssue({
@@ -211,6 +258,15 @@ export const agentModelSchema = z
   });
 
 export type AgentModel = z.output<typeof agentModelSchema>;
+
+export function preferredContextTier(
+  model: Pick<AgentModel, "contextTiers" | "defaultContextTier">,
+) {
+  const tiers = model.contextTiers ?? [];
+  const standard = tiers.filter((t) => t.extraCost === false).sort((a, b) => b.tokens - a.tokens);
+  const unknown = tiers.filter((t) => t.extraCost === null).sort((a, b) => a.tokens - b.tokens);
+  return standard[0] ?? unknown.find((t) => t.id === model.defaultContextTier) ?? unknown[0];
+}
 
 export const agentModelsSchema = z
   .array(agentModelSchema)

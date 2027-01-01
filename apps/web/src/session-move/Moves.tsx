@@ -1,4 +1,4 @@
-import { sessionMoveFeature } from "@whaleshark/protocol";
+import { moveProposalsFeature, sessionMoveFeature } from "@whaleshark/protocol";
 import { IconButton } from "../ui/IconButton";
 import { MonitorUp, X } from "lucide-react";
 import {
@@ -10,16 +10,11 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import {
-  draftFor,
-  moveDraft,
-  newSessionKey,
-  messageReturnListeners,
-  savedPlaces,
-} from "../composer";
+import { draftFor, newSessionKey, messageReturnListeners, savedPlaces } from "../composer";
 import {
   useSource,
   useSourceState,
+  useFromSource,
   type SessionSource,
   moving,
   type Session,
@@ -31,15 +26,20 @@ import {
 import { Button } from "../ui/Button";
 import { MenuItem } from "../ui/Menu";
 import { MoveDialog, moveSize, type MoveChoices } from "./MoveDialog";
-import { moveTarget, otherMachines } from "./move";
+import { followDraft, hasNotes } from "./draft";
+import { prepareMove, type Preparation } from "./prepare";
+import { moveTarget } from "./move";
 
 interface Target {
+  proposal?: string;
   initial?: MoveChoices;
   id: string;
   focus: () => HTMLElement | null;
 }
 const Moves = createContext<{
   open: (target: Target) => void;
+  preparing: ReadonlyMap<string, string>;
+  cancel: (id: string) => void;
   attempts: ReadonlyMap<string, string>;
   choices: ReadonlyMap<string, MoveChoices>;
   hidden: ReadonlyMap<string, Session["move"]>;
@@ -80,7 +80,16 @@ function followMoves(source: SessionSource, starting: ReadonlySet<string>) {
       if (waiting) waiting.row = row;
       else {
         const { text, excerpts, chips, returnedOnArchive } = draftFor(row.id, row.machine).read();
-        if (text || excerpts.length || returnedOnArchive || chips.some((chip) => chip.paste))
+        if (
+          text ||
+          excerpts.length ||
+          returnedOnArchive ||
+          chips.some((chip) => chip.paste) ||
+          (chips.length &&
+            source.forMachine &&
+            hasFeature(source.forMachine(row.machine).getConnection(), moveProposalsFeature)) ||
+          hasNotes(row.id)
+        )
           pending.set(row.id, { row, follow: false });
       }
     }
@@ -98,7 +107,7 @@ function followMoves(source: SessionSource, starting: ReadonlySet<string>) {
       }
       if (!next || (next.archivedAt !== null && next.move?.step === "done")) continue;
       pending.delete(row.id);
-      moveDraft(draftFor(row.id, row.machine), draftFor(next.id, next.machine), next.project);
+      followDraft(source, row, next);
       if (!follow) continue;
       const shown = shownAs(source, row.id);
       if (shown === "page" || shown === "thread") openSession(source, next);
@@ -135,6 +144,15 @@ export function MoveDialogs({ children, source }: { children: ReactNode; source:
   const [attempts, setAttempts] = useState(new Map<string, string>());
   const [choices, setChoices] = useState(new Map<string, MoveChoices>());
   const [hidden, setHidden] = useState(new Map<string, Session["move"]>());
+  const [preparing, setPreparing] = useState(new Map<string, string>());
+  const jobs = useRef(new Map<string, AbortController>());
+  useEffect(() => {
+    const active = jobs.current;
+    return () => {
+      for (const job of active.values()) job.abort();
+      active.clear();
+    };
+  }, [source]);
   const moves = useMemo(() => {
     function dismiss({ id, move }: Session) {
       setAttempts((old) => {
@@ -144,12 +162,59 @@ export function MoveDialogs({ children, source }: { children: ReactNode; source:
       });
       if (move?.step === "failed") setHidden((old) => new Map(old).set(id, move));
     }
-    return { open, attempts, choices, hidden, dismiss };
-  }, [attempts, choices, hidden]);
+    return {
+      open,
+      attempts,
+      choices,
+      hidden,
+      dismiss,
+      preparing,
+      cancel: (id: string) => jobs.current.get(id)?.abort(),
+    };
+  }, [attempts, choices, hidden, preparing]);
   const starting = useRef(new Set<string>());
   useEffect(() => followMoves(source, starting.current), [source]);
   const row = target && state?.sessions.find((s) => s.id === target.id);
   const close = () => open(undefined);
+  function prepare(selection: MoveChoices, plan: Preparation) {
+    const { id } = plan.session;
+    if (jobs.current.has(id)) return;
+    const job = new AbortController();
+    jobs.current.set(id, job);
+    setChoices((old) => new Map(old).set(id, selection));
+    moves.dismiss(plan.session);
+    close();
+    const status = (text: string) => setPreparing((old) => new Map(old).set(id, text));
+    status("Checking the move…");
+    const stop = source.subscribe(() => {
+      const proposal = plan.session.moveProposal;
+      const current = source.getState()?.sessions.find((s) => s.id === id);
+      if (current && proposal && current.moveProposal?.id !== proposal.id) job.abort();
+    });
+    function finish() {
+      stop();
+      jobs.current.delete(id);
+      setPreparing((old) => {
+        const next = new Map(old);
+        next.delete(id);
+        return next;
+      });
+    }
+    job.signal.addEventListener("abort", finish, { once: true });
+    void prepareMove(source, plan, job.signal, status)
+      .then((run) => {
+        if (job.signal.aborted) return;
+        finish();
+        submit(id, selection, run);
+      })
+      .catch((error: unknown) => {
+        if (job.signal.aborted) return;
+        finish();
+        setAttempts((old) =>
+          new Map(old).set(id, error instanceof Error ? error.message : "Review the move again."),
+        );
+      });
+  }
   function submit(id: string, selection: MoveChoices, run: () => Promise<string | undefined>) {
     setChoices((old) => new Map(old).set(id, selection));
     setHidden((old) => {
@@ -173,7 +238,7 @@ export function MoveDialogs({ children, source }: { children: ReactNode; source:
   return (
     <Moves.Provider value={moves}>
       {children}
-      {target && row && state && !moving(row) && (
+      {target && row && target.proposal === row.moveProposal?.id && state && !moving(row) && (
         <MoveDialog
           key={row.id}
           session={row}
@@ -181,6 +246,7 @@ export function MoveDialogs({ children, source }: { children: ReactNode; source:
           focus={target.focus}
           close={close}
           initial={target.initial}
+          prepare={prepare}
           submit={(selection, run) => submit(row.id, selection, run)}
         />
       )}
@@ -208,23 +274,20 @@ export function MoveItem({
   const moves = useContext(Moves);
   const state = useSourceState();
   const here = state?.machines.find((m) => m.id === session.machine);
-  if (
-    !moves ||
-    !state ||
-    !here ||
-    !hasFeature(here.connection, sessionMoveFeature) ||
-    !otherMachines(state, session).length
-  )
-    return null;
+  if (!moves || !state || !here || !hasFeature(here.connection, sessionMoveFeature)) return null;
   return (
     <MenuItem
       icon={<MonitorUp />}
       disabled={
-        busy || moving(session) || !ready(here.connection) || moves.attempts.get(session.id) === ""
+        busy ||
+        moves.preparing.has(session.id) ||
+        moving(session) ||
+        !ready(here.connection) ||
+        moves.attempts.get(session.id) === ""
       }
       onClick={() => {
         enter();
-        moves.open({ id: session.id, focus: invoker });
+        moves.open({ id: session.id, proposal: session.moveProposal?.id, focus: invoker });
       }}
     >
       Move to another computer…
@@ -242,6 +305,18 @@ export function MoveStatus({
   const { id, move } = session;
   const source = useSource();
   const moves = useContext(Moves);
+  const computer = session.moveProposal?.computer;
+  const names = useFromSource(
+    (state) => {
+      const here = state?.machines.find((m) => m.id === session.machine);
+      return {
+        here: here?.name,
+        proposes: !!here && hasFeature(here.connection, moveProposalsFeature),
+        destination: state?.machines.find((m) => m.serverId === computer)?.name,
+      };
+    },
+    (a, b) => a.here === b.here && a.proposes === b.proposes && a.destination === b.destination,
+  );
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   if (move?.step === "done" && session.archivedAt !== null) return null;
@@ -261,6 +336,22 @@ export function MoveStatus({
     const result = await (move?.step === "unknown" ? source.reclaimMove(id) : source.stopMove(id));
     setError(result.ok ? undefined : result.failure.message);
     setBusy(false);
+  }
+  const proposal = names.proposes ? session.moveProposal : undefined;
+  const waiting = moves?.preparing.get(id);
+  const accepted = proposal?.state === "accepted";
+  async function cancel() {
+    moves?.cancel(id);
+    if (!proposal) return;
+    setBusy(true);
+    const result = await source.decideMove({
+      session: id,
+      id: proposal.id,
+      decision: accepted ? "cancel" : "decline",
+    });
+    setError(result.ok ? undefined : result.failure.message);
+    setBusy(false);
+    if (result.ok) dismiss();
   }
   const unknown = move?.step === "unknown";
   const status =
@@ -291,6 +382,49 @@ export function MoveStatus({
     );
   return (
     <>
+      {(proposal || waiting) && moves && (
+        <div className="mb-2 space-y-2 rounded-card bg-fill-strong p-3 text-ui">
+          {proposal && (
+            <>
+              <strong>
+                Move from {names.here} to{" "}
+                {proposal.computer ? (names.destination ?? proposal.computer) : "another computer"}
+              </strong>
+              <p className="wrap-anywhere">{proposal.reason}</p>
+            </>
+          )}
+          {waiting ? (
+            <p role="status">{waiting}</p>
+          ) : (
+            accepted && (
+              <p>
+                {session.state === "working"
+                  ? "Approved · Waiting for the answer to finish…"
+                  : "Move approved"}
+              </p>
+            )
+          )}
+          {!waiting && !failure && (
+            <Button
+              onClick={(event) => {
+                const button = event.currentTarget;
+                moves.open({
+                  id,
+                  proposal: proposal?.id,
+                  focus: () => button,
+                  initial: accepted ? moves.choices.get(id) : undefined,
+                });
+              }}
+            >
+              {accepted ? "Resume" : "Review"}
+            </Button>
+          )}
+          <Button disabled={busy} onClick={() => void cancel()}>
+            {accepted || waiting ? "Cancel" : "Decline"}
+          </Button>
+          {error && <p role="alert">{error}</p>}
+        </div>
+      )}
       {failure && (
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-card bg-fill-strong p-3 text-ui">
           <p role="alert" className="min-w-0 flex-1 basis-52 wrap-anywhere">
@@ -306,6 +440,7 @@ export function MoveStatus({
                 (move?.step === "failed" ? { computer: move.computer, code: true } : undefined);
               moves?.open({
                 id,
+                proposal: proposal?.id,
                 focus: () => button,
                 initial: mismatch && initial ? { ...initial, code: false } : initial,
               });

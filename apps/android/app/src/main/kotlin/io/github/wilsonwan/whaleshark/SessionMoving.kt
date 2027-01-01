@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.hub.LinkedPicture
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 internal val SessionMove?.blocksWriting
@@ -24,6 +25,35 @@ internal class SessionMoving(private val machine: MachineSessions) {
 
     private val selections = mutableMapOf<String, MoveSelection>()
     private val dismissed = mutableStateMapOf<String, SessionMove.Failed>()
+
+    val preparing = mutableStateMapOf<String, String>()
+    private val jobs = mutableMapOf<String, Job>()
+    private val proposed = mutableMapOf<String, String>()
+
+    fun prepare(plan: MovePreparation) {
+        val id = plan.target.row.id
+        if (busy(id) || id in preparing) return
+        failures.remove(id)
+        selections[id] = plan.selection
+        plan.target.row.session.moveProposal?.let { proposed[id] = it.id }
+        preparing[id] = "Checking the move…"
+        jobs[id] =
+            machine.scope.launch {
+                try {
+                    val error = plan.run { preparing[id] = it }
+                    if (error != null) failures[id] = error
+                } finally {
+                    preparing.remove(id)
+                    jobs.remove(id)
+                    proposed.remove(id)
+                }
+            }
+    }
+
+    fun cancel(id: String) {
+        jobs[id]?.cancel()
+        failures.remove(id)
+    }
 
     fun previous(id: String) = selections[id]
 
@@ -65,6 +95,7 @@ internal class SessionMoving(private val machine: MachineSessions) {
         selection: MoveSelection,
         ticket: MoveTicket,
         compareHistory: Boolean = false,
+        proposal: String? = null,
     ) {
         selections[id] = selection
         dismissed.remove(id)
@@ -77,6 +108,7 @@ internal class SessionMoving(private val machine: MachineSessions) {
                 ticket.ticket,
                 selection.code,
                 compareHistory,
+                proposal,
             ),
         )
     }
@@ -134,17 +166,26 @@ internal class SessionMoving(private val machine: MachineSessions) {
     }
 
     fun observe(snapshot: DirectorySnapshot) {
+        for ((id, proposal) in proposed.toMap()) {
+            val session = snapshot.session(id)?.data as? EntityData.Session
+            if (session != null && session.moveProposal?.id != proposal) cancel(id)
+        }
         dismissed.keys.toList().forEach { id ->
             val session = snapshot.session(id)?.data as? EntityData.Session
             if (session != null && session.move != dismissed[id]) dismissed.remove(id)
         }
         selections.keys.removeAll { id ->
             val session = snapshot.session(id)?.data as? EntityData.Session
-            session?.move is SessionMove.Done || session?.running == true
+            session?.move is SessionMove.Done ||
+                (session?.running == true && session.moveProposal == null)
         }
         failures.keys.toList().forEach { id ->
             val session = snapshot.session(id)?.data as? EntityData.Session
-            if (session == null || session.move is SessionMove.Done || session.running)
+            if (
+                session == null ||
+                    session.move is SessionMove.Done ||
+                    (session.running && session.moveProposal == null)
+            )
                 failures.remove(id)
         }
     }
@@ -226,7 +267,7 @@ internal fun MovePreview.summary(code: Boolean): String {
     return details.joinToString("\n")
 }
 
-internal fun MovePreview.leftBehind(): String {
+internal fun MovePreview.leftBehind(resume: Boolean = false): String {
     val items = buildList {
         repository?.let {
             when (it.ignored) {
@@ -239,6 +280,13 @@ internal fun MovePreview.leftBehind(): String {
         fun count(n: Long, label: String) {
             if (n > 0) add("$n $label${if (n == 1L) "" else "s"}")
         }
+        val branches = stays.branches ?: 0L
+        if (branches > 0)
+            add(
+                branches.toString() +
+                    if (branches == 1L) " independent child branch"
+                    else " independent child branches"
+            )
         count(stays.terminals, "terminal")
         count(stays.previews, "preview")
         count(stays.background, "background task")
@@ -248,7 +296,10 @@ internal fun MovePreview.leftBehind(): String {
     }
     return listOfNotNull(
             items.takeIf { it.isNotEmpty() }?.joinToString("\n"),
-            "The agent’s memory\n\nThe agent gets a summary with your next message. Go back stops at the move.",
+            if (resume)
+                "The original will be archived. The agent will continue there with a summary and the completed answer."
+            else
+                "The original will be archived. The agent’s memory\n\nThe agent gets a summary with your next message. Go back stops at the move.",
         )
         .joinToString("\n")
 }

@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { callable } from "./callable";
 
-/** Staying open while the window is closed, and starting when the person signs in to Windows. */
+/** Staying open while the window is closed. */
 export interface BackgroundState {
   on: boolean;
+  trayAvailable?: boolean;
   /** The person turned the start at sign-in off in Windows. */
   notAtSignIn?: true;
 }
@@ -24,8 +25,12 @@ const record = (value: unknown) =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 
 function readState(value: unknown): BackgroundState {
-  const { on, notAtSignIn } = record(value);
-  return { on: on === true, ...(notAtSignIn === true && { notAtSignIn }) };
+  const { on, notAtSignIn, trayAvailable } = record(value);
+  return {
+    on: on === true,
+    ...(typeof trayAvailable === "boolean" && { trayAvailable }),
+    ...(notAtSignIn === true && { notAtSignIn }),
+  };
 }
 
 export function readBackground(value: unknown): DesktopBackground | undefined {

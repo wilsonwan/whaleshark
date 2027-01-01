@@ -26,6 +26,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
+import io.github.wilsonwan.whaleshark.protocol.WINDOWS_SHELL
 import io.github.wilsonwan.whaleshark.setup.UpdateStage
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
@@ -132,7 +133,7 @@ internal val settingsEntries =
             "Sessions",
             "Agents",
             LineIcons.squarePen,
-            "new sessions agent model thinking level title writer written by titles model api key default permission mode permissions trust folder limit resets continue snooze until composer suggest next messages prompt prediction show skills in slash suggestions power keep awake open at my last message answer return key enter physical keyboard send message insert new line",
+            "new sessions agent browser access screenshot model thinking level title writer written by titles model api key default permission mode permissions trust folder approvals revoke limit resets continue snooze until composer suggest next messages prompt prediction show skills in slash suggestions power keep awake open at my last message answer return key enter physical keyboard send message insert new line",
         ),
         SettingsEntry(
             "worktrees",
@@ -146,7 +147,7 @@ internal val settingsEntries =
             "Commits and PRs",
             "Agents",
             LineIcons.gitPullRequest,
-            "commit message pull request text title description style like this repository conventional commits your own rules ticket use the repository's template leave out agent credit co-author co-authored-by attribution merge squash",
+            "commit message pull request text title description style like this repository conventional commits your own rules ticket use the repository's template leave out agent credit co-author co-authored-by attribution merge squash keep default branch up to date auto pull",
         ),
         SettingsEntry(
             "hub",
@@ -233,6 +234,8 @@ internal fun settingsMatches(
     query: String,
     sharesSettings: Boolean = false,
     titleInstructions: Boolean = true,
+    windowsShell: Boolean = false,
+    aliases: Map<String, String> = emptyMap(),
 ): List<SettingsEntry> {
     val terms = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
     if (terms.isEmpty()) return settingsEntries.filter { !it.place && it.parent == null }
@@ -240,12 +243,37 @@ internal fun settingsMatches(
         if (sharesSettings)
             append(" messages while the agent works send wait for the end tell it at once")
         if (titleInstructions) append(" title instructions language")
+        if (windowsShell) append(" shell terminals powershell git bash commands worktree setup")
     }
     return settingsEntries.filter { entry ->
         val extra = if (entry.id == "new-sessions") sessionWords else ""
-        val text = "${entry.group} ${entry.title} ${entry.words}$extra".lowercase()
+        val text =
+            "${entry.group} ${entry.title} ${entry.words}$extra ${aliases[entry.id].orEmpty()}"
+                .lowercase()
         terms.all { it in text }
     }
+}
+
+internal data class SettingsKeywords(
+    val sharesSettings: Boolean = false,
+    val titleInstructions: Boolean = false,
+    val windowsShell: Boolean = false,
+) {
+    fun matches(query: String, aliases: Map<String, String> = emptyMap()) =
+        settingsMatches(query, sharesSettings, titleInstructions, windowsShell, aliases)
+}
+
+@Composable
+internal fun settingsKeywords(machine: Machine?, machines: List<Machine>): SettingsKeywords {
+    val connected = connectedTargets(machines)
+    val targets =
+        if (machines.size > 1 && connected.offersAll()) connected
+        else listOfNotNull(machine?.settingsTarget())
+    return SettingsKeywords(
+        targets.any { it.sharesSettings },
+        targets.any { SESSION_TITLE_INSTRUCTIONS in it.sessions.connection?.features.orEmpty() },
+        targets.any { WINDOWS_SHELL in it.sessions.connection?.features.orEmpty() },
+    )
 }
 
 @Composable
@@ -276,19 +304,7 @@ internal fun SettingsScreen(
                 }
             },
     ) {
-        val connected = connectedTargets(machines)
-        val targets =
-            if (machines.size > 1 && connected.offersAll()) connected
-            else listOfNotNull(machine?.settingsTarget())
-        val shown =
-            settingsMatches(
-                query.orEmpty(),
-                sharesSettings = targets.any { it.sharesSettings },
-                titleInstructions =
-                    targets.any {
-                        SESSION_TITLE_INSTRUCTIONS in it.sessions.connection?.features.orEmpty()
-                    },
-            )
+        val shown = settingsKeywords(machine, machines).matches(query.orEmpty())
         LazyColumn(
             Modifier.weight(1f).testTag("settings-list"),
             contentPadding = PaddingValues(vertical = 12.dp),

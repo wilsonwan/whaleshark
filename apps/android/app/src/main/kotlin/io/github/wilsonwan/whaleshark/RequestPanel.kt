@@ -73,7 +73,8 @@ internal fun requestHeading(kind: String?) =
 internal fun RequestDetails.title(agent: String) =
     when (this) {
         is RequestDetails.Approval -> asks ?: title
-        is RequestDetails.Secret -> "$agent needs a secret"
+        is RequestDetails.Secret ->
+            mcp?.let { "Save ${it.variable} for ${it.name}?" } ?: "$agent needs a secret"
         is RequestDetails.Trust -> "Trust this folder?"
         is RequestDetails.Questions ->
             if (questions.size == 1) "$agent has a question"
@@ -494,12 +495,26 @@ internal fun RequestBody(
         is RequestDetails.Secret -> {
             ProvideTextStyle(requestTitle) { Revealed(details.label) }
             details.reason?.let { Explained(it) }
-            Explained("The agent gets the value. This app does not keep it.")
+            Explained(
+                if (details.mcp != null)
+                    "This computer saves the key privately. The agent never receives it."
+                else "The agent gets the value. This app does not keep it."
+            )
         }
         is RequestDetails.Approval if details.installsTools -> ToolsAsked(details, request)
         is RequestDetails.Approval if details.message != null -> MessageAsked(details)
         is RequestDetails.Approval -> {
             details.agentWords()?.let { Explained(it) }
+            val folder = details.folderChoice
+            if (
+                folder != null &&
+                    FOLDER_APPROVALS in live?.features.orEmpty() &&
+                    request.reach == folder.choice.id
+            ) {
+                Explained("For this agent in this folder, including future sessions")
+                Wrapped(folder.path)
+                Explained(checkNotNull(folder.choice.words))
+            }
             Subject(details)
             (details.subject as? ApprovalSubject.ToolCall)?.let {
                 RunsOnHub(it.name, request.connection)
@@ -577,7 +592,12 @@ internal fun RequestButtons(
                 AnswerButton("Decline", "decline-secret", enabled) {
                     request.secret(connection, details, dispatch, null)
                 }
-                AnswerButton("Give the secret", "give-secret", enabled, main = true) {
+                AnswerButton(
+                    if (details.mcp != null) "Enter key" else "Give the secret",
+                    "give-secret",
+                    enabled,
+                    main = true,
+                ) {
                     request.show(connection, details)
                 }
             }
@@ -706,7 +726,21 @@ internal fun ApprovalAnswer(
     val instead =
         request.instead.takeIf { SAY_INSTEAD in connection.features && !details.installsTools }
     val writing = instead?.writing == true
-    val reaches = remember(details) { details.choices.reaches(details.reason) }
+    val folder = details.folderChoice?.takeIf { FOLDER_APPROVALS in connection.features }
+    val offered = details.choices + listOfNotNull(folder?.choice)
+    val reaches =
+        remember(details, folder) {
+            val ordinary = details.choices.reaches(details.reason)
+            if (folder == null || ordinary == null) ordinary
+            else
+                ordinary +
+                    Reach(
+                        folder.choice,
+                        ChoiceReach.ALWAYS,
+                        "In this folder, including future sessions",
+                        "Allow in this folder",
+                    )
+        }
     val reach = reaches?.let { all ->
         all.find { it.choice.id == request.reach } ?: all.first()
     }
@@ -730,7 +764,12 @@ internal fun ApprovalAnswer(
                     }
                 }
             } else
-                ApprovalButtons(details.choices, reach, enabled, request.unsent) {
+                ApprovalButtons(
+                    if (reaches == null) details.choices else offered,
+                    reach,
+                    enabled,
+                    request.unsent,
+                ) {
                     request.answer(connection, Answer.Approval(it.id))
                 }
         }
@@ -827,7 +866,7 @@ private fun QuestionBox(
     modifier: Modifier = Modifier,
     answers: @Composable () -> Unit,
 ) {
-    val title = remember(question) { revealHidden(question.text) }
+    val title = remember(question) { revealHidden(question.title) }
     Column(
         Modifier.fillMaxWidth()
             .testTag("question-$index")
@@ -844,6 +883,8 @@ private fun QuestionBox(
             inlineContent = marks,
             style = requestTitle,
         )
+        if (question.piDialog?.method == "confirm" && question.body.isNotEmpty())
+            Revealed(question.body)
         answers()
     }
 }
@@ -954,9 +995,11 @@ internal fun WrittenPart(
     if (box.dictating) Box(Modifier.fillMaxWidth(), Alignment.Center) { RecordingLevel(box) }
     WrittenAnswer(
         input.value,
-        if (question.options.isEmpty()) "Your answer" else "Something else",
+        question.piDialog?.placeholder
+            ?: if (question.options.isEmpty() || question.piDialog != null) "Your answer"
+            else "Something else",
         "written-$index",
-        remember(question) { revealHidden(question.text) }.text,
+        remember(question) { revealHidden(question.title) }.text,
         enabled,
         modifier.dictationKeys(box).focusRequester(focus).onFocusChanged {
             input.focus(it.isFocused)

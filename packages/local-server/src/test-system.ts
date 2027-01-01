@@ -35,6 +35,7 @@ export function standIn(platform: NodeJS.Platform = "win32") {
       const server = createServer();
       server.close = (done) => {
         if (listeners.get(path) === accept) listeners.delete(path);
+        server.emit("close");
         done?.();
         return server;
       };

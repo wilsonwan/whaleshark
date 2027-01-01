@@ -88,16 +88,6 @@ export interface Bridge {
   onProgress(listen: (value: unknown) => void): () => void;
 }
 
-export function readSignIn(value: unknown) {
-  const api = value as Partial<Bridge> | undefined;
-  if (
-    typeof api?.start === "function" &&
-    typeof api.cancel === "function" &&
-    typeof api.onProgress === "function"
-  )
-    return api as Bridge;
-}
-
 export async function signIn(api: Bridge, machine: string, action: SignIn): Promise<Outcome<void>> {
   const { server, signal, progress } = action;
   if (

@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -14,6 +15,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
@@ -60,26 +62,60 @@ internal fun SubagentsLine(items: List<TimelineItem>, links: SubagentLinks) {
             else -> null
         }
     val name = if (only == null) title else "Subagent: $title"
-    QuietLine(
-        title,
-        "subagents",
-        listOfNotNull(name, end).joinToString(", "),
-        LineIcons.bot,
-        end = {
-            if (end != null)
-                Text(
-                    end,
-                    color =
-                        if (running == 0 && failed > 0) MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    style = quietText,
-                )
-        },
-    ) {
-        links.open(items)
+    val current = all.firstOrNull { it.status == SubagentStatus.RUNNING } ?: all.lastOrNull()
+    val preview = current?.preview()
+    val timing = only?.let { Subagent.Task(items.single(), it).timed() }
+    Column {
+        QuietLine(
+            title,
+            "subagents",
+            listOfNotNull(name, end).joinToString(", "),
+            LineIcons.bot,
+            end = {
+                val status = timing?.replaceFirst(" ", " · ") ?: end
+                if (status != null)
+                    Text(
+                        status,
+                        color =
+                            if (running == 0 && failed > 0) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        style = quietText,
+                    )
+            },
+        ) {
+            links.open(items)
+        }
+        val detail =
+            if (only == null)
+                listOfNotNull(
+                        all.filter { it.status == SubagentStatus.RUNNING }
+                            .joinToString(", ") { it.name ?: it.title(links.agents) }
+                            .ifEmpty { null },
+                        preview,
+                    )
+                    .joinToString(" · ")
+            else preview
+        if (!detail.isNullOrEmpty())
+            Text(
+                revealHidden("· $detail"),
+                Modifier.fillMaxWidth().padding(start = 26.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                inlineContent = marks,
+                style = quietText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
     }
 }
+
+private fun ItemContent.Subagent.preview(): String? =
+    (result?.takeIf { it.isNotBlank() }
+            ?: steps?.lastOrNull()?.label
+            ?: progress?.summary
+            ?: progress?.lastTool
+            ?: error)
+        ?.runTitle()
 
 /** One on another computer. It opens the session there, where all that it did can be read. */
 @Composable
@@ -167,9 +203,16 @@ internal class SubagentsShown(
     val timeline: TimelineSnapshot,
     val connection: Connected?,
     val stopsTasks: Boolean,
+    val preferences: HiddenSubagents,
     val computers: Map<SubagentPlace, KnownComputer> = emptyMap(),
 ) {
-    val list = subagentList(book.session, children, runs)
+    private val all = subagentList(book.session, children, runs)
+    val list
+        get() = all.filterNot(preferences::hidden)
+
+    val hidden
+        get() = all.filter(preferences::hidden)
+
     val background = list.filterNot {
         it is Subagent.Task &&
             it.content.matchingChildren(book.session, children, forBackground = true).any()
@@ -177,7 +220,7 @@ internal class SubagentsShown(
 
     /** Whether there is one, or may be one further back. */
     val found
-        get() = timeline.detached || list.isNotEmpty() || book.hasOlder(timeline)
+        get() = timeline.detached || all.isNotEmpty() || book.hasOlder(timeline)
 
     fun childOf(run: Subagent.Task) =
         run.content.matchingChildren(book.session, children).singleOrNull()
@@ -208,7 +251,9 @@ internal class SubagentsShown(
             is Subagent.Child -> stops.stop(key) { stop(key) }
             is Subagent.Task -> {
                 val on = subagent.content.on
-                if (on == null) stops.stop(key) { stopSubagent(book.session, key) }
+                val child = childOf(subagent)
+                if (child != null) stops.stop(key) { stop(child.id) }
+                else if (on == null) stops.stop(key) { stopSubagent(book.session, key) }
                 else
                     computerOf(subagent)?.sessions?.let { stops.stop(key, it) { stop(on.session) } }
             }
@@ -253,6 +298,7 @@ internal fun SubagentsSheet(
     close: () -> Unit,
 ) {
     var stopping by remember { mutableStateOf<Subagent?>(null) }
+    var hiding by remember { mutableStateOf<Subagent?>(null) }
     val task = view.chosen?.let { key -> shown.runs.find { it.key == key } }
     Sheet("Subagents", close, heading = false) {
         val back = {
@@ -265,11 +311,34 @@ internal fun SubagentsSheet(
             SubagentDetail(task, shown, openSession, openAway) { stopping = task }
         } else {
             SheetHeader("Subagents", LineIcons.x, "Close", "close-subagents", close)
-            SubagentRows(view, shown, openSession) { stopping = it }
+            SubagentRows(view, shown, openSession, { hiding = it }) { stopping = it }
         }
     }
+    hiding?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { hiding = null },
+            title = { Text("Hide from list?") },
+            text = {
+                Revealed(
+                    "Hide ${shown.title(entry)} on this phone? Its work remains in the conversation."
+                )
+            },
+            confirmButton = {
+                Action("Hide from list", "confirm-hide") {
+                    shown.list.find { it.identity == entry.identity }?.let(shown.preferences::hide)
+                    hiding = null
+                }
+            },
+            dismissButton = { Action("Cancel", "cancel-hide") { hiding = null } },
+        )
+    }
     stopping?.let { subagent ->
-        StopSubagent(shown.title(subagent), { stopping = null }) { shown.stop(subagent) }
+        StopSubagent(shown.title(subagent), { stopping = null }) {
+            val current =
+                shown.list.find { it.identity == subagent.identity }
+                    ?: shown.runs.find { it.key == subagent.key }
+            if (current != null && shown.canStop(current)) shown.stop(current)
+        }
     }
 }
 
@@ -278,12 +347,29 @@ private fun ColumnScope.SubagentRows(
     view: SubagentsView,
     shown: SubagentsShown,
     openSession: (String) -> Unit,
+    hide: (Subagent) -> Unit,
     stop: (Subagent) -> Unit,
 ) {
+    var expanded by remember { mutableStateOf(true) }
+    var showHidden by remember { mutableStateOf(false) }
+    val keys = view.among
     val rows =
-        remember(shown, view) {
-            view.among?.let { keys -> shown.runs.filter { it.key in keys } } ?: shown.list
+        shown.list.filter { entry ->
+            keys == null ||
+                entry.key in keys ||
+                shown.runs.any { run ->
+                    run.key in keys &&
+                        (run.identity == entry.identity || shown.childOf(run)?.id == entry.key)
+                }
         }
+    val active =
+        rows
+            .filterNot { it.finished }
+            .sortedByDescending {
+                it.state == SubagentState.ASKS || shown.computerOf(it)?.needsYou == true
+            }
+    val finished = rows.filter { it.finished }
+    val hidden = shown.hidden
     LaunchedEffect(shown.book, shown.connection, view.among) {
         if (view.among == null) shown.connection?.let { shown.book.lookFromLatest(it, shown) }
     }
@@ -294,7 +380,7 @@ private fun ColumnScope.SubagentRows(
         PaddingValues(start = sheetMargin, top = 12.dp, end = sheetMargin, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        if (rows.isEmpty())
+        if (rows.isEmpty() && hidden.isEmpty())
             item {
                 Quiet(
                     LineIcons.bot,
@@ -302,11 +388,48 @@ private fun ColumnScope.SubagentRows(
                     else "This session has no subagents",
                 )
             }
-        items(rows, { it.key }) { subagent ->
-            SubagentRow(subagent, shown, { stop(subagent) }) {
-                if (subagent is Subagent.Child) openSession(subagent.key)
-                else view.chosen = subagent.key
+        fun androidx.compose.foundation.lazy.LazyListScope.entries(entries: List<Subagent>) {
+            items(entries, { it.identity }) { subagent ->
+                SubagentRow(subagent, shown, { hide(subagent) }, { stop(subagent) }) {
+                    if (subagent is Subagent.Child) openSession(subagent.key)
+                    else view.chosen = subagent.key
+                }
             }
+        }
+        entries(active)
+        if (finished.isNotEmpty()) {
+            item {
+                QuietLine("Finished (${finished.size})", "finished-subagents", opened = expanded) {
+                    expanded = !expanded
+                }
+            }
+            if (expanded) entries(finished)
+        }
+        if (hidden.isNotEmpty()) {
+            item {
+                QuietLine(
+                    "Show hidden (${hidden.size})",
+                    "show-hidden",
+                    opened = showHidden,
+                ) {
+                    showHidden = !showHidden
+                }
+            }
+            if (showHidden)
+                items(hidden, { it.identity }) { entry ->
+                    SheetGroup {
+                        SheetRow(
+                            shown.title(entry),
+                            "hidden-${entry.key}",
+                            opens { shown.preferences.restore(entry) },
+                            trailing = {
+                                Chip("Restore", "restore-${entry.key}") {
+                                    shown.preferences.restore(entry)
+                                }
+                            },
+                        )
+                    }
+                }
         }
         if (older || view.among == null && shown.book.problem != null)
             item {
@@ -338,6 +461,7 @@ private fun ColumnScope.SubagentRows(
 private fun SubagentRow(
     subagent: Subagent,
     shown: SubagentsShown,
+    hide: () -> Unit,
     stop: () -> Unit,
     open: () -> Unit,
 ) {
@@ -346,22 +470,27 @@ private fun SubagentRow(
         when (subagent) {
             is Subagent.Child -> {
                 val row = subagent.row
+                val last = shown.runs.lastOrNull { it.content.child == row.id }?.content
+                val now = LocalServerNow.current
                 listOfNotNull(
                     row.agentName(shown.agents),
+                    row.session.model,
                     subagent.state.words,
                     "Archived".takeIf { row.session.archivedAt != null },
-                    row.sentence.takeIf { subagent.state <= SubagentState.RUNNING },
+                    row.session.workingSince?.let { elapsed(now() - it) }
+                        ?: last?.duration?.takeIf { subagent.finished }?.let(::elapsed),
+                    row.session.line?.text?.runTitle() ?: last?.preview() ?: row.sentence,
                 )
             }
             is Subagent.Task ->
                 listOfNotNull(
                     subagent.content.name?.oneLine()?.takeIf { it != title },
+                    subagent.content.model?.oneLine()?.takeIf { it != title },
                     *shown.placeWords(subagent).toTypedArray(),
-                    subagent.timed(),
+                    if (shown.computerOf(subagent)?.needsYou == true) SubagentState.ASKS.words
+                    else subagent.timed(),
                     subagent.content.progress?.toolUses?.let(::tools),
-                    subagent.content.progress?.lastTool?.oneLine()?.takeIf {
-                        it.isNotEmpty() && subagent.state == SubagentState.RUNNING
-                    },
+                    subagent.content.preview(),
                 )
         }
     val problem = shown.book.problem(subagent)
@@ -370,12 +499,39 @@ private fun SubagentRow(
             SheetRow(
                 title,
                 "subagent-${subagent.key}",
-                opens(open = open),
+                if (!subagent.finished) opens(open = open)
+                else
+                    RowTouch(true) { source ->
+                        combinedClickable(
+                            interactionSource = source,
+                            indication = null,
+                            role = Role.Button,
+                            onLongClickLabel = "Hide from list",
+                            onLongClick = hide,
+                            onClick = open,
+                        )
+                    },
                 detail = words.joinToString(" · "),
                 detailLines = 3,
                 icon = { StateIcon(subagent.state) },
                 trailing = {
-                    if (shown.book.stopping(subagent))
+                    if (subagent.finished) {
+                        var menu by remember { mutableStateOf(false) }
+                        Box {
+                            Chip("More", "more-${subagent.key}", label = "More for $title") {
+                                menu = true
+                            }
+                            DropdownMenu(menu, { menu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Hide from list") },
+                                    onClick = {
+                                        menu = false
+                                        hide()
+                                    },
+                                )
+                            }
+                        }
+                    } else if (shown.book.stopping(subagent))
                         Text(
                             "Stopping…",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -442,9 +598,12 @@ private fun ColumnScope.SubagentDetail(
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val cache = remember { MarkdownCache() }
     val progress = content.progress
+    var assignment by remember(task.key) { mutableStateOf(false) }
+    var expanded by remember(task.key) { mutableStateOf(false) }
     val figures =
         listOfNotNull(
                 content.name?.oneLine()?.takeIf { it != title },
+                content.model?.oneLine()?.takeIf { it != title },
                 *shown.placeWords(task).toTypedArray(),
                 progress?.toolUses?.let(::tools),
                 progress?.tokens?.takeIf { it > 0 }?.let { "${it.grouped()} tokens" },
@@ -455,7 +614,7 @@ private fun ColumnScope.SubagentDetail(
         Modifier.weight(1f, fill = false)
             .testTag("subagent-detail")
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 48.dp),
         Arrangement.spacedBy(12.dp),
     ) {
         ProvideTextStyle(MaterialTheme.typography.titleMedium) {
@@ -510,6 +669,37 @@ private fun ColumnScope.SubagentDetail(
             Action("Open its session", "open-subagent", icon = LineIcons.messagesSquare) {
                 openAway(computer, on.session)
             }
+        if (content.on == null && content.child == null && shown.childOf(task) == null)
+            Text("Read-only subagent", color = muted, style = quietText)
+        QuietLine("Assignment", "subagent-assignment", opened = assignment) {
+            assignment = !assignment
+        }
+        if (assignment) Revealed(content.task ?: content.description)
+        val steps = content.steps.orEmpty()
+        if (steps.isEmpty()) Text("No individual steps reported", color = muted, style = quietText)
+        else {
+            QuietLine("Steps (${steps.size})", "subagent-steps", opened = expanded) {
+                expanded = !expanded
+            }
+            if (expanded)
+                for (step in steps) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(Modifier.weight(1f)) { Revealed(step.label) }
+                        Text(
+                            step.status.name.lowercase().replaceFirstChar(Char::uppercase),
+                            color =
+                                if (step.status == SubagentStatus.FAILED)
+                                    MaterialTheme.colorScheme.error
+                                else muted,
+                            style = quietText,
+                        )
+                    }
+                }
+        }
+        if (content.stepsCut) Text("Earlier steps omitted", color = muted, style = quietText)
         content.result
             ?.takeIf { it.isNotEmpty() }
             ?.let { result ->

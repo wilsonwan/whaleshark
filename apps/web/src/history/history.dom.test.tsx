@@ -253,11 +253,11 @@ describe("back and forward", () => {
     await user.click(row("Alpha"));
     expect(retain).toHaveBeenLastCalledWith(["x", "a"]);
     await user.click(back());
-    expect(shown()).toBe("Shelved");
+    expect(shown()).toBe("Archived · Shelved");
     await user.click(back());
     expect(shown()).toBeNull();
     await user.click(forward());
-    expect(shown()).toBe("Shelved");
+    expect(shown()).toBe("Archived · Shelved");
     act(() => source.remove({ sessions: ["x"] }));
     expect(shown()).toBeNull();
     expect(retain).toHaveBeenLastCalledWith(["a"]);

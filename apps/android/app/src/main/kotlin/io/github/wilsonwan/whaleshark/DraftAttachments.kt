@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -9,11 +10,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private fun description(kind: AttachmentKind, name: String, size: Long) =
     "${if (kind == AttachmentKind.IMAGE) "Image" else "File"} · $name · $size bytes"
@@ -42,12 +47,32 @@ internal fun DraftAttachments(input: MessageInput, draft: Draft, busy: Boolean) 
         for ((index, chip) in draft.chips.withIndex()) key(chip) {
             val target = input.attachmentTarget()
             Column(Modifier.width(attachmentWidth)) {
+                val token = chip.saved?.local
+                if (token != null && chip.kind == AttachmentKind.IMAGE) {
+                    val preview by
+                        produceState<ImageBitmap?>(null, token) {
+                            value =
+                                withContext(Dispatchers.IO) {
+                                    try {
+                                        input.machine.drafts.copies?.file(token)?.let {
+                                            phonePicture(it, 160).asImageBitmap()
+                                        }
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                }
+                        }
+                    preview?.let { Image(it, null, Modifier.height(64.dp)) }
+                }
                 DraftAttachment(
                     chip,
                     index,
                     busy,
                     { input.putIn(chip) },
-                    target?.let { { input.retry(it, chip) } },
+                    target
+                        ?.takeIf { it.connection != null || chip.saved?.local == null }
+                        ?.let { { input.retry(it, chip) } },
+                    input.machine,
                     { input.remove(draft, chip) },
                 )
                 val ready = chip.state as? ChipState.Ready
@@ -67,13 +92,16 @@ internal fun DraftAttachment(
     busy: Boolean,
     putIn: () -> Unit,
     retry: (() -> Unit)?,
+    machine: MachineSessions? = null,
     remove: () -> Unit,
 ) {
     val state = chip.state
     val pasted = chip.pasted
-    val name = if (pasted == null) chip.name else "Pasted text"
+    val note = chip.pageNote
+    val name = if (pasted != null) "Pasted text" else note?.substringBefore('\n') ?: chip.name
     val size = fileSize(chip.size)
     var open by remember { mutableStateOf(false) }
+    if (open && note != null) PagePicture(machine, chip, note) { open = false }
     if (open && pasted != null) {
         AlertDialog(
             onDismissRequest = { open = false },
@@ -106,9 +134,11 @@ internal fun DraftAttachment(
     }
     val status =
         when (state) {
-            ChipState.Waiting -> "Waiting"
+            ChipState.Preparing -> "$size · Preparing"
+            ChipState.Local -> "$size · Saved on this phone"
+            ChipState.Waiting -> "$size · Waiting"
             is ChipState.Uploading -> "Uploading ${fileSize(state.bytes)} of $size"
-            is ChipState.Failed -> revealHidden(state.message).text
+            is ChipState.Failed -> "$size · ${revealHidden(state.message).text}"
             is ChipState.Ready ->
                 if (pasted == null) "$size · Attachment ready"
                 else
@@ -133,7 +163,10 @@ internal fun DraftAttachment(
             )
             Column(
                 Modifier.weight(1f)
-                    .then(if (pasted == null) Modifier else Modifier.clickable { open = true })
+                    .then(
+                        if (pasted == null && note == null) Modifier
+                        else Modifier.heightIn(min = 48.dp).clickable { open = true }
+                    )
                     .padding(horizontal = 10.dp, vertical = 8.dp)
                     .semantics(mergeDescendants = true) {
                         if (state !is ChipState.Waiting) liveRegion = LiveRegionMode.Polite
@@ -155,7 +188,10 @@ internal fun DraftAttachment(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            if (state is ChipState.Failed && chip.canRetry) {
+            if (
+                (state is ChipState.Failed || state == ChipState.Local && retry != null) &&
+                    chip.canRetry
+            ) {
                 IconAction(
                     LineIcons.refreshCw,
                     "Try again",

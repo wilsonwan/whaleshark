@@ -1,3 +1,5 @@
+import { useSavedSetting } from "../saved-settings";
+import { pinSetting, sessionPins } from "./session-pins";
 import { useState } from "react";
 import { SettingsGroup } from "../settings";
 import { Button } from "../ui/Button";
@@ -23,6 +25,14 @@ export function ProjectSessions({ entry }: { entry: JoinedProject }) {
   const isListed = ({ project, parent, archivedAt }: Session) =>
     own.has(project) && !parent && archivedAt === null;
   const arranged = arrange(ownSessions(state?.sessions).filter(isListed), now);
+  const [saved] = useSavedSetting(pinSetting);
+  const pins = sessionPins(state, saved);
+  const compare = pins.compare("active");
+  arranged.sessions.sort(compare);
+  if (pins.ordered)
+    arranged["needs-you"].sort((a, b) =>
+      a.pinnedAt === null && b.pinnedAt === null ? 0 : compare(a, b),
+    );
   const rows = sections.flatMap((section) =>
     arranged[section].map((session) => ({ session, section })),
   );

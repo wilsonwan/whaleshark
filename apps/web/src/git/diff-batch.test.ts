@@ -76,3 +76,22 @@ test("a server that answers no more files gets one file per request from then on
     paths.slice(0, 6),
   );
 });
+
+test("base requests batch by comparison and retain each rename", async () => {
+  const { source, asked } = sourceWith((request) => ({
+    ...answer(request.path),
+    more: request.more?.map((file) => answer(file.path)),
+  }));
+  const batch = createDiffBatcher(source, createQueue(4), 4);
+  const signal = new AbortController().signal;
+  const comparison = { name: "main", remote: null };
+  await Promise.all([
+    batch.read("s", { side: "base", comparison, path: "a" }, signal),
+    batch.read("s", { side: "base", comparison: "auto", path: "b" }, signal),
+    batch.read("s", { side: "base", comparison, path: "c", oldPath: "old" }, signal),
+  ]);
+  expect(asked).toEqual([
+    { side: "base", comparison, path: "a", more: [{ path: "c", oldPath: "old" }] },
+    { side: "base", comparison: "auto", path: "b" },
+  ]);
+});

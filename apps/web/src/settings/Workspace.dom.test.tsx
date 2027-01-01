@@ -1,8 +1,9 @@
-import type { AgentVariable, SavedCommand } from "@whaleshark/protocol";
+import type { AgentVariable, FolderApproval, SavedCommand } from "@whaleshark/protocol";
 import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
 import { createMockSource, type MockSource } from "../sessions/mock";
+import { folderCommandId } from "../commands";
 import { failed } from "../sessions";
 import { openSettings } from "../shell/overlays";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
@@ -14,6 +15,62 @@ import { sampleBases } from "../sessions/mock-worktrees";
 import { connectedState, liveSource, onLocal, result } from "../test/server";
 
 beforeEach(useFastClock);
+
+test("review folder approvals, retry a refusal and revoke only the shown IDs", async () => {
+  const source = createMockSource({
+    projects: [project("a", "Alpha"), project("b", "Beta")],
+    sessions: [],
+  });
+  let rows: FolderApproval[] = [
+    {
+      id: "one",
+      project: "a",
+      agent: "opencode",
+      path: "/a/site",
+      createdAt: 123456,
+      rule: { kind: "command", command: "npm test", ordinaryArguments: false },
+    },
+    {
+      id: "two",
+      project: "b",
+      agent: "codex",
+      path: "/b/site",
+      createdAt: 123455,
+      rule: { kind: "tool", tool: "read", server: "issues", input: '{"id":3}' },
+    },
+  ];
+  vi.spyOn(source, "listFolderApprovals").mockImplementation(async () => ({
+    ok: true,
+    value: rows,
+  }));
+  const revoke = vi
+    .spyOn(source, "revokeFolderApprovals")
+    .mockResolvedValueOnce(failed("Try later"))
+    .mockImplementation(async (ids) => {
+      rows = rows.filter((row) => !ids.includes(row.id));
+      return { ok: true, value: undefined };
+    });
+  const { user } = renderApp({ source });
+  const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+  act(() => openSettings("sessions"));
+  await click("Review approvals");
+  expect(await screen.findByText("npm test")).toBeTruthy();
+  expect(screen.getByText(/read from issues/).textContent).toContain('{"id":3}');
+  await user.click(screen.getAllByRole("button", { name: "Revoke" })[1]!);
+  expect(await screen.findByText("Try later")).toBeTruthy();
+  expect(screen.getByText(/read from issues/)).toBeTruthy();
+  await click("Retry");
+  await waitFor(() => expect(screen.queryByText(/read from issues/)).toBeNull());
+  act(() => openSettings("projects"));
+  await click("Actions for Alpha");
+  await user.click(await screen.findByRole("menuitemcheckbox", { name: "Folder approvals" }));
+  await click("Revoke all shown");
+  expect(await screen.findByText(/Revoke 1 approval in Alpha/)).toBeTruthy();
+  expect(revoke).toHaveBeenCalledTimes(2);
+  await click("Confirm revocation");
+  expect(revoke).toHaveBeenLastCalledWith(["one"]);
+  expect(await screen.findByText(/You can take them back/)).toBeTruthy();
+});
 
 describe("Projects page", () => {
   type User = ReturnType<typeof renderApp>["user"];
@@ -233,6 +290,21 @@ describe("Projects page", () => {
       return { user, source, dialog, open };
     }
 
+    test("a folder can override browser access then follow the computer again", async () => {
+      const { user, source, dialog } = await openAlpha();
+      const row = within(rowOf(dialog, "Alpha"));
+      const save = vi.spyOn(source, "setProjectChoices");
+      await user.click(row.getByRole("button", { name: "Alpha" }));
+      const toggle = row.getByRole("switch", { name: "Agent browser access" });
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+      await user.click(toggle);
+      expect(save).toHaveBeenLastCalledWith("a", { agentBrowserAccess: false });
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      await user.click(row.getByRole("button", { name: "Use computer setting" }));
+      expect(save).toHaveBeenLastCalledWith("a", { agentBrowserAccess: null });
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+    });
+
     test("choosing a folder reveals its title instructions in Settings", async () => {
       const { user, source, dialog } = await openAlpha();
       const row = within(rowOf(dialog, "Alpha"));
@@ -302,6 +374,63 @@ describe("Projects page", () => {
       return { source, user, panel, press, save };
     }
 
+    test("review shows whole definitions and only changes this computer’s approvals", async () => {
+      const { source, user, panel, press, save } = await openCommands();
+      const review = vi.spyOn(source, "reviewRepositoryCommand");
+      const command = {
+        name: "Prepare",
+        line: "make " + "x".repeat(1000) + "\u200b",
+        setup: true,
+        waitForSetup: true,
+        page: "http://localhost:3000/",
+      };
+      const folder = {
+        ...project("a", "Alpha"),
+        repositoryDefaults: {
+          commands: [
+            { command, state: "changed" as const, previous: { name: "Prepare", line: "make old" } },
+            {
+              command: { name: "Dev", line: "make dev" },
+              state: "blocked" as const,
+              reason: "A personal command has this name.",
+            },
+          ],
+        },
+      };
+      act(() => source.put({ projects: [folder] }));
+      await press("Review repository commands (1)");
+      const popup = within(
+        await screen.findByRole("dialog", { name: "Review repository commands" }),
+      );
+      expect(popup.getByText("Previously approved")).toBeTruthy();
+      expect(popup.getByText("make old")).toBeTruthy();
+      expect(popup.getByText("Proposed")).toBeTruthy();
+      expect(popup.getByText("Setup · agent waits")).toBeTruthy();
+      expect(popup.getByText(command.page)).toBeTruthy();
+      expect(popup.getByText("A personal command has this name.")).toBeTruthy();
+      expect(
+        document.querySelector('[data-hidden-character="U+200B"]')?.closest("code")?.textContent,
+      ).toBe(command.line);
+      await user.click(popup.getByText("Not now"));
+      expect(review).not.toHaveBeenCalled();
+      await press("Review repository commands (1)");
+      await user.click(await screen.findByRole("button", { name: "Allow" }));
+      expect(review).toHaveBeenCalledWith("a", command, true);
+      await user.click(await screen.findByRole("button", { name: "Revoke" }));
+      expect(review).toHaveBeenCalledWith("a", command, false);
+      expect(save).not.toHaveBeenCalled();
+      await user.keyboard("{Escape}");
+      vi.spyOn(source, "getConnection").mockReturnValue({
+        source: "server",
+        state: connectedState(1, "1", ["folder-commands"]),
+        machine: "Computer",
+        live: true,
+        tooOld: false,
+      });
+      act(() => source.put({ projects: [{ ...folder, icon: "" }] }));
+      expect(panel.queryByText(/Review repository commands/)).toBeNull();
+    });
+
     test("command and variable drafts follow a folder into Archived and back", async () => {
       const { user, source, dialog, open } = await openAlpha();
       const page = within(dialog);
@@ -313,6 +442,7 @@ describe("Projects page", () => {
       await open();
       await user.click(await screen.findByRole("menuitemcheckbox", { name: "Variables" }));
       await user.click(page.getByRole("button", { name: "Add variable" }));
+      await user.click(page.getByRole("switch", { name: "Secret" }));
       await user.type(page.getByLabelText("Value"), "preview");
 
       const drafts = (name: string) => {
@@ -332,6 +462,126 @@ describe("Projects page", () => {
       drafts("Folders");
     });
 
+    test("a folder shortcut records when clicking the button leaves focus in the command", async () => {
+      const { user, panel, press } = await openCommands();
+      await press("Add command");
+      await user.type(panel.getByLabelText("Command"), "make");
+      fireEvent.click(panel.getByLabelText("Shortcut"));
+      await user.keyboard("{Alt>}j{/Alt}");
+      expect(panel.getByLabelText("Shortcut").textContent).toBe("AltJ");
+    });
+
+    test("folder shortcuts follow successful saves, renames and undo, keeping the other keys", async () => {
+      const { user, panel, press, save } = await openCommands();
+      const build = folderCommandId("local", "Build");
+      const check = folderCommandId("local", "Check");
+      const choices = () => readSavedSetting("keyboard.shortcuts");
+      await press("Add command");
+      await user.type(panel.getByLabelText("Name"), " Build ");
+      await user.type(panel.getByLabelText("Command"), "make");
+      await press("Shortcut");
+      await user.keyboard("{Escape}");
+      expect(panel.getByLabelText("Shortcut").textContent).toBe("None");
+      await press("Shortcut");
+      await user.click(panel.getByLabelText("Command"));
+      expect(panel.getByLabelText("Shortcut").textContent).toBe("None");
+      await press("Shortcut");
+      await user.keyboard("u");
+      expect(panel.getByRole("alert").textContent).toContain("writing");
+      await user.keyboard("{Control>}{Shift>}u{/Shift}{/Control}");
+      expect(choices()).toEqual({});
+      save.mockResolvedValueOnce(failed("Commands changed."));
+      await press("Save");
+      expect(choices()).toEqual({});
+      await press("Save");
+      expect(choices()).toEqual({ [build]: "Ctrl+Shift+U" });
+      expect(panel.getByText("U")).toBeTruthy();
+      act(() => writeSavedSetting("keyboard.shortcuts", { ...choices(), [build + "/2"]: "Alt+J" }));
+      await press("Edit Build");
+      await press("Shortcut");
+      await user.keyboard("{Backspace}");
+      await press("Cancel");
+      expect(choices()[build]).toBe("Ctrl+Shift+U");
+      await press("Edit Build");
+      await user.clear(panel.getByLabelText("Name"));
+      await user.type(panel.getByLabelText("Name"), "Check");
+      await press("Save");
+      expect(choices()).toEqual({ [check]: "Ctrl+Shift+U", [check + "/2"]: "Alt+J" });
+      await press("Edit Check");
+      await press("Shortcut");
+      await user.keyboard("{Backspace}");
+      await press("Save");
+      expect(choices()).toEqual({ [check + "/2"]: "Alt+J" });
+      await press("Remove Check");
+      expect(choices()).toEqual({});
+      await press("Undo");
+      expect(choices()).toEqual({ [check + "/2"]: "Alt+J" });
+      await press("Edit Check");
+      expect(panel.getByLabelText("Shortcut").textContent).toBe("AltJ");
+    });
+
+    test("a folder shortcut move waits for Save and cannot run the old command while recording", async () => {
+      const { user, panel, press, save } = await openCommands();
+      await press("Add command");
+      await user.type(panel.getByLabelText("Name"), "Build");
+      await user.type(panel.getByLabelText("Command"), "make");
+      await press("Shortcut");
+      await user.keyboard("{Control>}k{/Control}");
+      expect(
+        panel.getByText("Move Ctrl+K from Search sessions and commands to Build?"),
+      ).toBeTruthy();
+      expect(panel.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+      await press("Use Ctrl+K");
+      save.mockResolvedValueOnce(failed("Try again"));
+      await press("Save");
+      expect(readSavedSetting("keyboard.shortcuts")).toEqual({});
+      await press("Save");
+      expect(readSavedSetting("keyboard.shortcuts")).toEqual({
+        "palette.open": null,
+        [folderCommandId("local", "Build")]: "Ctrl+K",
+      });
+    });
+
+    test("renaming into a bound name previews its keys and leaves other folders alone", async () => {
+      const { source, user, panel, press } = await openCommands();
+      const build = { name: "Build", line: "make" };
+      const keys = {
+        [folderCommandId("local", "Build")]: "Alt+J",
+        [folderCommandId("local", "Check")]: "Alt+K",
+      };
+      act(() => {
+        writeSavedSetting("keyboard.shortcuts", keys);
+        source.put({
+          projects: [
+            { ...project("a", "Alpha"), commands: [build] },
+            { ...project("b"), commands: [build, { name: "Check", line: "check" }] },
+          ],
+        });
+      });
+      await press("Edit Build");
+      await user.clear(panel.getByLabelText("Name"));
+      await user.type(panel.getByLabelText("Name"), "Check");
+      expect(panel.getByText(/Check already uses Alt\+K/)).toBeTruthy();
+      await press("Save");
+      await press("Remove Check");
+      expect(readSavedSetting("keyboard.shortcuts")).toEqual(keys);
+    });
+
+    test("a full setting explains why a new shortcut cannot be saved", async () => {
+      const { user, panel, press } = await openCommands();
+      act(() =>
+        writeSavedSetting(
+          "keyboard.shortcuts",
+          Object.fromEntries(Array.from({ length: 64 }, (_, i) => ["saved." + i, "Alt+J"])),
+        ),
+      );
+      await press("Add command");
+      await press("Shortcut");
+      await user.keyboard("{Control>}{Shift>}u{/Shift}{/Control}");
+      expect(panel.getByRole("alert").textContent).toContain("Reset one");
+      expect(panel.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+    });
+
     test("a refused command save keeps the draft for retry with the updated list", async () => {
       const { source, user, panel, press, save } = await openCommands();
       await press("Add command");
@@ -344,10 +594,19 @@ describe("Projects page", () => {
       act(() => source.put({ projects: [{ ...project("a", "Alpha"), commands: [test] }] }));
       await press("Save");
       expect(save).toHaveBeenLastCalledWith("a", {
-        expectedCommands: [{ ...test, setup: false, waitForSetup: false, page: null }],
+        expectedCommands: [
+          { ...test, setup: false, waitForSetup: false, cleanup: false, page: null },
+        ],
         commands: [
-          { ...test, setup: false, waitForSetup: false, page: null },
-          { name: "Build", line: "make", setup: false, waitForSetup: false, page: null },
+          { ...test, setup: false, waitForSetup: false, cleanup: false, page: null },
+          {
+            name: "Build",
+            line: "make",
+            setup: false,
+            waitForSetup: false,
+            cleanup: false,
+            page: null,
+          },
         ],
       });
     });
@@ -372,7 +631,16 @@ describe("Projects page", () => {
       await press("Save");
       expect(save).toHaveBeenCalledWith("a", {
         expectedCommands: [],
-        commands: [{ name: "Build", line: "make", setup: false, waitForSetup: false, page: null }],
+        commands: [
+          {
+            name: "Build",
+            line: "make",
+            setup: false,
+            waitForSetup: false,
+            cleanup: false,
+            page: null,
+          },
+        ],
       });
     });
 
@@ -384,11 +652,16 @@ describe("Projects page", () => {
         );
       change("Build", "make");
       await press("Edit Build");
+      const keys = { [folderCommandId("local", "Build")]: "Alt+J" };
+      act(() => writeSavedSetting("keyboard.shortcuts", keys));
+      await press("Shortcut");
+      await user.keyboard("{Backspace}");
       await user.type(panel.getByLabelText("Command"), " all");
       act(() => source.put({ projects: [project("a", "Alpha")] }));
       await press("Save");
       expect(save).not.toHaveBeenCalled();
       expect(panel.getByRole("alert").textContent).toBe("This command changed or was removed.");
+      expect(readSavedSetting("keyboard.shortcuts")).toEqual(keys);
       await user.type(panel.getByLabelText("Name"), " all");
       change("Build", "other build");
       await press("Save");
@@ -406,7 +679,16 @@ describe("Projects page", () => {
       await press("Save");
       expect(save).toHaveBeenCalledWith("a", {
         expectedCommands: [],
-        commands: [{ name: "Build", line: "make", setup: false, waitForSetup: false, page: null }],
+        commands: [
+          {
+            name: "Build",
+            line: "make",
+            setup: false,
+            waitForSetup: false,
+            cleanup: false,
+            page: null,
+          },
+        ],
       });
       await press("Edit Build");
       await user.type(panel.getByLabelText("Command"), " all");
@@ -415,7 +697,14 @@ describe("Projects page", () => {
       await press("Remove Build");
       expect(save).toHaveBeenLastCalledWith("a", {
         expectedCommands: [
-          { name: "Build", line: "make all", setup: false, waitForSetup: false, page: null },
+          {
+            name: "Build",
+            line: "make all",
+            setup: false,
+            waitForSetup: false,
+            cleanup: false,
+            page: null,
+          },
         ],
         commands: [],
       });
@@ -433,6 +722,7 @@ describe("Projects page", () => {
         line: "make dev",
         setup: false,
         waitForSetup: false,
+        cleanup: false,
         page: "http://localhost:5173/",
       };
       expect(save).toHaveBeenLastCalledWith("a", { expectedCommands: [], commands: [dev] });
@@ -463,6 +753,7 @@ describe("Projects page", () => {
         line: "make dev",
         setup: false,
         waitForSetup: false,
+        cleanup: false,
         page: "http://localhost:5173/",
       };
       const put = (...commands: SavedCommand[]) =>
@@ -480,17 +771,35 @@ describe("Projects page", () => {
       await press("Cancel");
       await press("Edit Dev");
       const docs = { name: "Docs", line: "make docs" };
-      put(newer, { ...docs, setup: false, waitForSetup: false, page: "http://localhost:4000/" });
+      put(newer, {
+        ...docs,
+        setup: false,
+        waitForSetup: false,
+        cleanup: false,
+        page: "http://localhost:4000/",
+      });
       await user.type(panel.getByLabelText("Command"), " all");
       await press("Save");
       expect(save).toHaveBeenLastCalledWith("a", {
         expectedCommands: [
           newer,
-          { ...docs, setup: false, waitForSetup: false, page: "http://localhost:4000/" },
+          {
+            ...docs,
+            setup: false,
+            waitForSetup: false,
+            cleanup: false,
+            page: "http://localhost:4000/",
+          },
         ],
         commands: [
           { ...newer, line: "make dev all" },
-          { ...docs, setup: false, waitForSetup: false, page: "http://localhost:4000/" },
+          {
+            ...docs,
+            setup: false,
+            waitForSetup: false,
+            cleanup: false,
+            page: "http://localhost:4000/",
+          },
         ],
       });
     });
@@ -515,6 +824,59 @@ describe("Projects page", () => {
       expect(panel.queryByRole("alert")).toBeNull();
     });
 
+    test("cleanup transfers only on Save and a changed line needs approval", async () => {
+      const { source, user, panel, press, save } = await openCommands();
+      const dev = {
+        name: "Dev",
+        line: "make dev",
+        page: "http://localhost:5173/",
+        setup: true,
+        waitForSetup: true,
+        cleanup: true,
+      };
+      const stop = {
+        name: "Stop",
+        line: "make stop",
+        page: null,
+        setup: false,
+        waitForSetup: false,
+        cleanup: false,
+      };
+      act(() =>
+        source.put({
+          projects: [
+            { ...project("a", "Alpha"), commands: [dev, { name: stop.name, line: stop.line }] },
+          ],
+        }),
+      );
+      expect(panel.getByText("Cleanup")).toBeTruthy();
+      const toggle = () =>
+        panel.getByRole("switch", { name: "Run in the worktree when archiving" });
+      await press("Edit Stop");
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      await user.click(toggle());
+      expect(panel.getByText(/replaces Dev/)).toBeTruthy();
+      await press("Cancel");
+      expect(save).not.toHaveBeenCalled();
+      await press("Edit Stop");
+      await user.click(toggle());
+      await press("Save");
+      expect(save).toHaveBeenCalledWith("a", {
+        expectedCommands: [dev, stop],
+        commands: [
+          { ...dev, cleanup: false },
+          { ...stop, cleanup: true },
+        ],
+      });
+      await press("Edit Stop");
+      expect(toggle().getAttribute("aria-checked")).toBe("true");
+      await user.type(panel.getByLabelText("Command"), " all");
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      expect(panel.getByText(/cleanup again to approve/)).toBeTruthy();
+      await press("Save");
+      await waitFor(() => expect(panel.queryByText("Cleanup")).toBeNull());
+    });
+
     test("review the whole line, transfer setup on Save and approve edits separately", async () => {
       const { source, user, panel, press, save } = await openCommands();
       const dev = {
@@ -523,6 +885,7 @@ describe("Projects page", () => {
         page: "http://localhost:5173/",
         setup: true,
         waitForSetup: true,
+        cleanup: false,
       };
       act(() => source.put({ projects: [{ ...project("a", "Alpha"), commands: [dev] }] }));
       expect(panel.getByText("Setup")).toBeTruthy();
@@ -545,7 +908,14 @@ describe("Projects page", () => {
       expect(save).not.toHaveBeenCalled();
       await press("Save");
       const manual = { ...dev, setup: false, waitForSetup: false };
-      const install = { name: "Install", line, page: null, setup: true, waitForSetup: true };
+      const install = {
+        name: "Install",
+        line,
+        page: null,
+        setup: true,
+        waitForSetup: true,
+        cleanup: false,
+      };
       expect(save).toHaveBeenLastCalledWith("a", {
         expectedCommands: [dev],
         commands: [manual, install],
@@ -587,6 +957,7 @@ describe("Projects page", () => {
       act(() => source.put({ projects: [{ ...project("a", "Alpha"), commands: [command] }] }));
       await press("Edit Dev");
       expect(panel.queryByRole("switch", { name: /Wait for setup/ })).toBeNull();
+      expect(panel.queryByRole("switch", { name: /when archiving/ })).toBeNull();
       await press("Save");
       expect(save).toHaveBeenCalledWith("a", { commands: [command], expectedCommands: [command] });
     });
@@ -628,6 +999,7 @@ describe("Projects page", () => {
       const form = within(panel).getByRole("form", { name: "New variable" });
       await user.click(within(form).getByLabelText("Name"));
       await user.paste("API_BASE");
+      await user.click(within(form).getByRole("switch", { name: "Secret" }));
       await user.click(within(form).getByLabelText("Value"));
       await user.paste("https://example.test");
       await user.click(within(form).getByRole("button", { name: "Save" }));
@@ -987,6 +1359,31 @@ describe("Worktrees", () => {
       expect(screen.queryByText("Start Git here")).toBeNull();
     });
 
+    test("the sources distinguish a personal folder from a repository worktree", async () => {
+      const bases = sampleBases();
+      bases.defaults.worktreeByDefaultSource = "personal";
+      const source = createMockSource({
+        projects: [
+          {
+            ...project("p1"),
+            repositoryDefaults: { icon: "", worktreeByDefault: true, commands: [] },
+          },
+        ],
+        sessions: [],
+        bases: { p1: bases },
+      });
+      const save = vi.spyOn(source, "setWorktreeSettings");
+      const { user } = renderApp({ source });
+      await open("projects");
+      await toggleWorktrees(user);
+      expect(await screen.findByText("Icon · whaleshark.json")).toBeTruthy();
+      await user.click(await screen.findByText("Work in · Personal"));
+      expect(await screen.findByText("✓ Personal · The folder")).toBeTruthy();
+      await user.click(screen.getByText("Follow whaleshark.json"));
+      expect(save).toHaveBeenCalledWith("p1", { worktreeByDefault: null });
+      expect(await screen.findByText("Work in · whaleshark.json")).toBeTruthy();
+    });
+
     test("a folder in a repository keeps its worktree settings without offering Git", async () => {
       const source = createMockSource({
         projects: [project("p1")],
@@ -1100,6 +1497,31 @@ describe("Worktrees", () => {
   });
 
   describe("the Worktrees page", () => {
+    test.each([false, true])(
+      "preparation requires support from the selected computer (%s)",
+      async (supported) => {
+        const source = createMockSource({ projects: [], sessions: [] });
+        vi.spyOn(source, "getConnection").mockReturnValue({
+          source: "server",
+          state: connectedState(1, "1", supported ? ["worktree-preparation"] : []),
+          live: true,
+          tooOld: false,
+          machine: "Computer",
+        });
+        const save = vi.spyOn(source, "updateSettings");
+        const { user } = renderApp({ source });
+        await open("worktrees");
+        const toggle = screen.queryByRole("switch", { name: "Prepare worktrees while typing" });
+        if (!supported) {
+          expect(toggle).toBeNull();
+          return;
+        }
+        expect(toggle?.getAttribute("aria-checked")).toBe("false");
+        await user.click(toggle!);
+        expect(save).toHaveBeenCalledWith({ prepareWorktrees: true });
+      },
+    );
+
     const days = () =>
       screen.getByRole<HTMLInputElement>("textbox", { name: "Suggest worktrees not used for" });
     const sweep = () => screen.getByRole("switch", { name: "Remove merged ones by itself" });

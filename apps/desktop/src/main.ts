@@ -63,6 +63,7 @@ import {
   installLinuxPhonesBridge,
   installServerBridge,
 } from "./server-bridge";
+import { linuxTrayProbe } from "./linux-tray";
 import { Background, backgroundSwitch } from "./background";
 import { checkWhenBack, networkOf } from "./back";
 import { ServerConnection, connectionNumbers, type OpenBrowser } from "./server-connection";
@@ -232,7 +233,10 @@ const sandboxOff = startInstance(
   app,
   instance,
   (args) => {
-    if (!successor.sees(args)) startedAgain(appWindow, args);
+    if (!successor.sees(args)) {
+      if (process.platform === "linux") showMainWindow();
+      else startedAgain(appWindow, args);
+    }
   },
   (code) => process.exit(code),
   platform,
@@ -276,30 +280,51 @@ const linuxPhones =
     folder: app.getPath("userData"),
     log,
   });
-const showMainWindow = () => {
-  if (appWindow) showWindow(appWindow);
-};
+function showMainWindow() {
+  if (!appWindow) return;
+  background?.opened();
+  showWindow(appWindow);
+}
+const nativeLinux = process.platform === "linux" && !smoke;
 const background =
-  linux &&
-  new Background({
-    app,
-    folder: app.getPath("userData"),
-    program: app.isPackaged && instance.kind === "default" ? process.execPath : undefined,
-    entry: windows?.install.entry,
-    showIcon: () =>
-      showTray(
-        { Tray, Menu },
-        trayImage(nativeImage, app.getAppPath(), screen.getPrimaryDisplay().scaleFactor),
-        { open: showMainWindow, quit: () => void background?.quit() },
-      ),
-    tellWhere: () => tellWhere((options) => new Notification(options), showMainWindow),
-    askToQuit: () => askToQuit(dialog),
-    env: process.env,
-    platform,
-    spawn,
-    log,
-  });
-const startsHidden = !!background?.state.on && app.commandLine.hasSwitch(backgroundSwitch);
+  linux || nativeLinux
+    ? new Background({
+        app,
+        folder: app.getPath("userData"),
+        program:
+          linux && app.isPackaged && instance.kind === "default" ? process.execPath : undefined,
+        tray: nativeLinux
+          ? {
+              check: linuxTrayProbe(),
+              restore: showMainWindow,
+              close: () => appWindow?.close(),
+            }
+          : undefined,
+        entry: windows?.install.entry,
+        showIcon: () => {
+          const image = trayImage(
+            nativeImage,
+            app.getAppPath(),
+            screen.getPrimaryDisplay().scaleFactor,
+            linuxIcon,
+          );
+          if (nativeLinux && image.isEmpty()) throw new Error("The tray icon could not be loaded.");
+          return showTray({ Tray, Menu }, image, {
+            open: showMainWindow,
+            quit: () => void background?.quit(),
+          });
+        },
+        tellWhere: () =>
+          tellWhere((options) => new Notification(options), showMainWindow, nativeLinux),
+        askToQuit: () => askToQuit(dialog, nativeLinux),
+        env: process.env,
+        platform,
+        spawn,
+        log,
+      })
+    : undefined;
+const startsHidden =
+  !!linux && !!background?.state.on && app.commandLine.hasSwitch(backgroundSwitch);
 const localServer = platform.localServer || !!linux;
 const store = new UpdateStore(app.getPath("userData"));
 const updater =
@@ -436,6 +461,7 @@ const prepared = prompts.listen(links.folder, process.execPath, helper, platform
 registry.start();
 void linux?.setup?.resume();
 app.on("will-quit", () => {
+  background?.stop();
   panes?.close();
   updater?.stop();
   forwards.close();
@@ -571,7 +597,7 @@ async function openWindow() {
     app.isPackaged || smoke ? 0 : Number(app.commandLine.getSwitchValue("web-dev-port")),
   );
   browserChanged = installBrowserBridge(ipcMain, window, panes.request);
-  installMedia(ipcMain, window, registry.server);
+  installMedia(ipcMain, window, registry.server, linux);
   installServerBridge(ipcMain, window, registry.server, install && (() => setup.localInstall()));
   installReleaseNotesBridge(ipcMain, window, releaseNotes(app.getVersion(), app.isPackaged));
   if (platform.localServer)
@@ -599,10 +625,16 @@ async function openWindow() {
       },
     );
     if (linuxPhones) installLinuxPhonesBridge(ipcMain, window, linuxPhones);
-    if (background) {
-      installBackgroundBridge(ipcMain, window, background);
-      void background.start();
+  }
+  if (background) {
+    installBackgroundBridge(ipcMain, window, background);
+    if (nativeLinux) {
+      window.on("show", () => background.opened());
+      const shutdown = () => background.shutDown();
+      powerMonitor.on("shutdown", shutdown);
+      window.once("closed", () => powerMonitor.off("shutdown", shutdown));
     }
+    void background.start();
   }
   installMcpSignInBridge(ipcMain, window, registry.machines, registry.server, {
     open: (address) => shell.openExternal(address),

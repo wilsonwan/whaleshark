@@ -1,8 +1,9 @@
 import { usePaste } from "./paste";
 import { submitOnReturn, useReturnStartsLine } from "./return-key";
 import { Button as BaseButton } from "@base-ui/react/button";
-import { matchKey, maxMessageLength, skillsFeature, type GitTarget } from "@whaleshark/protocol";
+import { maxMessageLength, skillsFeature, type GitTarget } from "@whaleshark/protocol";
 import {
+  LockKeyhole,
   Archive,
   Clock,
   AtSign,
@@ -34,7 +35,8 @@ import { IconButton } from "../ui/IconButton";
 import { KeyHint } from "../ui/KeyHint";
 import { Revealed } from "../ui/Revealed";
 import { AttachmentChips } from "./AttachmentChips";
-import { KeyDialog, type PastedKey } from "./KeyDialog";
+import { useSecretReview } from "./KeyDialog";
+import { needsLockSpace } from "./message-secrets";
 import { retryRecording } from "./recording";
 import { addFiles } from "./attachments";
 import { busyReason } from "./busy";
@@ -66,11 +68,15 @@ function fitMessage(element: HTMLTextAreaElement) {
 
 export function MessageField({
   agent,
+  offerName,
+  offerModel,
+  withoutFolder,
   focusKey,
   draft,
   capabilities,
   target,
   value,
+  secretWarning,
   onChange,
   onSend,
   onAltArrowUp,
@@ -87,11 +93,15 @@ export function MessageField({
   addsAlso,
 }: {
   agent?: string;
+  offerName?: string;
+  offerModel?: string | null;
+  withoutFolder?: boolean;
   focusKey: string;
   draft: Draft;
   capabilities: AgentCapabilities;
   target: GitTarget | null;
   value: string;
+  secretWarning?: string;
   onChange: (next: string, chips?: readonly Chip[], start?: number, command?: string) => void;
   /** Called for the send shortcut, or for Alt+Enter with `alt`. Not called for a key held down. */
   onSend: (alt: boolean) => void;
@@ -121,9 +131,11 @@ export function MessageField({
   const source = useSource();
   const state = draft.read();
   const { chips, taking, failure, note, insertion, excerpts, dictation, kept, replaces } = state;
-  const warning = state.uncertainRemoval
-    ? [failure, "Check the queue before resending."].filter(Boolean).join(" ")
-    : failure;
+  const warning =
+    secretWarning ??
+    (state.uncertainRemoval
+      ? [failure, "Check the queue before resending."].filter(Boolean).join(" ")
+      : failure);
   const paste = usePaste(
     field,
     draft,
@@ -141,7 +153,25 @@ export function MessageField({
   const connection = useConnection();
   const lists = hasFeature(connection, skillsFeature);
   const startsLine = useReturnStartsLine();
-  const skilled = !!agent && (lists || (!!target?.session && capabilities.commands));
+  const skilled =
+    !!agent &&
+    (lists ||
+      ((!!target?.session || hasFeature(connection, "acp-offers")) && capabilities.commands));
+  const defaults =
+    !!withoutFolder && !!agent?.startsWith("acp") && hasFeature(connection, "acp-offers");
+  const project = useFromSource((state) => {
+    const id =
+      target?.project ?? state?.sessions.find((session) => session.id === target?.session)?.project;
+    return state?.projects.find((row) => row.id === id)?.withoutFolder ? undefined : id;
+  });
+  const caret = useRef<number | undefined>(undefined);
+  const review = useSecretReview(draft, value, project, (start, end, text) => {
+    const inserted = (needsLockSpace(value, start, text) ? " " : "") + text;
+    caret.current = start + inserted.length;
+    const after = value.slice(end);
+    const gap = needsLockSpace(inserted, inserted.length, after) ? " " : "";
+    onChange(value.slice(0, start) + inserted + gap + after, undefined, start);
+  });
   const suggestions = useSuggestions(
     field,
     draft,
@@ -150,13 +180,29 @@ export function MessageField({
     readOnly || offline ? null : target,
     agent,
     capabilities.commands,
+    capabilities.files,
     skilled,
     threads,
+    readOnly
+      ? undefined
+      : (start, end) => {
+          onChange(value.slice(0, start) + value.slice(end), undefined, start);
+          review.open(start, start);
+        },
+    offerName,
+    offerModel,
+    defaults && !readOnly && !offline,
   );
   const predicted = prediction && value === "" && !readOnly ? prediction : undefined;
   const canAttach = capabilities.images || capabilities.files;
   const [keptOpen, setKeptOpen] = useState(false);
-  const offersLater = target?.session && !taking && !replaces && !micBusy(dictation);
+  const offersLater =
+    !draft.secrets.busy &&
+    !draft.secrets.values.length &&
+    target?.session &&
+    !taking &&
+    !replaces &&
+    !micBusy(dictation);
   const [prompts, setPrompts] = useState(false);
   /** Whether the menu closes to go on writing in the box. */
   const writes = useRef(false);
@@ -164,14 +210,6 @@ export function MessageField({
     writes.current = true;
     suggestions.start(sign);
   };
-  const project = useFromSource(
-    (state) =>
-      target?.project ?? state?.sessions.find((session) => session.id === target?.session)?.project,
-  );
-  const [pastedKey, setPastedKey] = useState<
-    (PastedKey & { text: string; start: number; end: number }) | null
-  >(null);
-  const caret = useRef<number | undefined>(undefined);
   const folders = useNamedFolder(field, {
     draft,
     value,
@@ -182,13 +220,6 @@ export function MessageField({
     offline,
     closeList: suggestions.close,
   });
-  const insertPasted = (text: string) => {
-    if (!pastedKey) return;
-    const { start, end } = pastedKey;
-    setPastedKey(null);
-    caret.current = start + text.length;
-    onChange(value.slice(0, start) + text + value.slice(end), undefined, start);
-  };
   const putIn = (text: string) => {
     const element = field.current!;
     const before = value.slice(0, element.selectionStart);
@@ -358,6 +389,7 @@ export function MessageField({
           add(event.dataTransfer.files);
         }}
       >
+        {review.chips}
         {suggestions.list}
         {dragging && <span className="px-2 text-small text-accent">Drop to attach</span>}
         <ExcerptChips
@@ -391,7 +423,7 @@ export function MessageField({
         />
         <DictationLevel bar={dictation} sendShowsWork />
         <div className="relative flex min-h-9 min-w-0 flex-col px-2 pt-1">
-          {suggestions.threads.length > 0 && (
+          {(suggestions.threads.length > 0 || value.includes("🔒")) && (
             <NamedWords
               field={field}
               text={value}
@@ -408,28 +440,20 @@ export function MessageField({
             }
             rows={1}
             value={value}
-            readOnly={readOnly}
+            readOnly={readOnly || draft.secrets.busy}
             maxLength={maxMessageLength * 2}
             {...suggestions.props}
             onPaste={(event) => {
-              if (paste.paste(event)) return;
+              if (draft.secrets.busy) {
+                event.preventDefault();
+                return;
+              }
+              if (paste.paste(event, review.open)) return;
               if (event.clipboardData.files.length) {
                 event.preventDefault();
                 add(event.clipboardData.files, "Paste");
                 return;
               }
-              const text = event.clipboardData.getData("text/plain");
-              const match = matchKey(text);
-              if (!match || project === undefined || readOnly) return;
-              event.preventDefault();
-              const element = event.currentTarget;
-              setPastedKey({
-                match,
-                project,
-                text,
-                start: element.selectionStart,
-                end: element.selectionEnd,
-              });
             }}
             onKeyDownCapture={paste.keyDown}
             onKeyUp={paste.keyUp}
@@ -496,6 +520,16 @@ export function MessageField({
                 Attach files or images
               </MenuItem>
             )}
+            <MenuItem
+              icon={<LockKeyhole />}
+              disabled={draft.secrets.busy || !!taking}
+              onClick={() => {
+                const box = field.current;
+                if (box) review.open(box.selectionStart, box.selectionEnd);
+              }}
+            >
+              Add secret
+            </MenuItem>
             {target && (
               <MenuItem icon={<AtSign />} disabled={!!offline} onClick={() => write("@")}>
                 {threads ? "A thread or a file" : "A file from the folder"}
@@ -503,7 +537,7 @@ export function MessageField({
             )}
             {folders.item}
             {addsAlso}
-            {target && skilled && (
+            {(target || defaults) && skilled && (
               <MenuItem icon={<WandSparkles />} disabled={!!offline} onClick={() => write("/")}>
                 Skills
               </MenuItem>
@@ -543,12 +577,7 @@ export function MessageField({
             onPick={putIn}
             box={field}
           />
-          <KeyDialog
-            pasted={pastedKey}
-            pasteAsIs={() => insertPasted(pastedKey?.text ?? "")}
-            stored={(name) => insertPasted("$" + name)}
-            cancel={() => setPastedKey(null)}
-          />
+          {review.dialog}
           {unheard && (
             <span
               aria-hidden

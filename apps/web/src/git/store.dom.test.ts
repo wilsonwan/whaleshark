@@ -17,6 +17,13 @@ afterEach(() => {
   restoreRealTimers();
 });
 
+test("moving between folders replaces Git state even without a change of session or branch", () => {
+  const source = createMockGitSource({ repositories: { s1: repository() } });
+  const first = gitStoreFor(source, "s1", "p1");
+  expect(gitStoreFor(source, "s1", "p1")).toBe(first);
+  expect(gitStoreFor(source, "s1", "p2")).not.toBe(first);
+});
+
 const head = "1".repeat(40);
 
 async function flush() {
@@ -315,7 +322,9 @@ describe("the order of answers", () => {
     source.setHold(["status"]);
     store.refresh();
     const [read] = source.pending();
+    expect(store.getSnapshot().status).toMatchObject({ kind: "shown", refreshing: true });
     await store.stage(rowOf(store, "changes", "a.txt"));
+    expect(store.getSnapshot().status).not.toHaveProperty("refreshing");
     expect(listed(store, "changes")).toEqual(["b.txt"]);
     source.edit("s1", (repo) => {
       repo.files.find((file) => file.path === "a.txt")!.index = "1\n2\n3\n";

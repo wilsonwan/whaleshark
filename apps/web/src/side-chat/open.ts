@@ -1,3 +1,4 @@
+import type { ChatTab } from "./list";
 import type { AgentCapabilities, Session } from "../sessions";
 import { showToolsTab } from "../shell";
 
@@ -12,10 +13,14 @@ export const sideChatField = () =>
 
 /** Shows the side chat of the open session, ready to write in. */
 export function openSideChat() {
-  showToolsTab("side-chat");
+  showChatTab("side-chat:resume");
+}
+
+export function showChatTab(tab: ChatTab) {
+  showToolsTab(tab);
+  focusWanted = true;
   const field = sideChatField();
   if (field) field.focus();
-  else focusWanted = true;
 }
 
 /** Whether the side chat was opened to write in. Says so once. */

@@ -226,3 +226,67 @@ test("the progress stands in the conversation while the agent waits for the tool
   await at.changed({ ...missing, setup: emulators });
   expect(within(conversation).queryByText("Installing the Android tools")).toBeNull();
 });
+
+test("helper status checks again and cancelling an installation from Off never enables support", async () => {
+  const at = await start(["devices", "device-helper-settings", "device-tools"]);
+  await at.list({ tools: "failed", devices: [] });
+  const status = {
+    enabled: false,
+    tools: [
+      { name: "adb", running: true, state: "unknown" },
+      { name: "emulator", running: false, state: "missing", required: "30.0.0" },
+      { name: "video", running: false, state: "incompatible", installed: "1", required: "2" },
+    ],
+  };
+  await at.reply("devices.helperStatus", result(status));
+  await at.user.click(screen.getByRole("button", { name: "Android tools · Off" }));
+  screen.getByText("Android bridge · unknown");
+  screen.getByText("Emulator · missing");
+  screen.getByText("Video helper · incompatible");
+  screen.getByText(/Installed 1 · Required 2/);
+  await at.user.click(screen.getByRole("button", { name: "Check again" }));
+  await at.reply("devices.helperStatus", refusal("Cannot check"));
+  screen.getByText("Cannot check");
+  await at.user.click(screen.getByRole("button", { name: "Check again" }));
+  await at.reply("devices.helperStatus", result(status));
+  await at.user.click(screen.getByRole("button", { name: "Set up Android tools" }));
+  await at.reply("devices.toolsOffer", result(offer));
+  await at.user.click(screen.getByRole("button", { name: "Accept and install" }));
+  await at.reply("devices.installTools", result({}));
+  await at.changed({
+    tools: "failed",
+    devices: [],
+    setup: { for: "emulators", progress: { received: 0, total: 100 } },
+  });
+  await at.user.click(screen.getByRole("button", { name: "Cancel" }));
+  await at.reply("devices.cancelTools", result({}));
+  await at.changed({ tools: "failed", devices: [] });
+  await at.reply("devices.helperStatus", result(status));
+  screen.getByRole("button", { name: "Set up Android tools" });
+  expect(at.requests("devices.toolsOffer")).toHaveLength(0);
+  expect(at.requests("devices.setHelpers")).toHaveLength(0);
+  expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
+});
+
+test("the switch follows confirmed support even when cleanup fails after turning it off", async () => {
+  const at = await start(["devices", "device-helper-settings"]);
+  await at.list({ tools: "ready", devices: [] });
+  await at.reply("devices.helperStatus", result({ enabled: true, tools: [] }));
+  await at.user.click(screen.getByRole("button", { name: "Android tools" }));
+  const toggle = () => screen.getByRole("switch", { name: "Android device support" });
+  await at.user.click(toggle());
+  await at.changed({ tools: "failed", devices: [] });
+  expect(at.requests("devices.setHelpers").map(({ params }) => params)).toEqual([
+    { enabled: false },
+  ]);
+  await at.reply("devices.setHelpers", refusal("Could not restore a phone"));
+  await at.reply("devices.helperStatus", result({ enabled: false, tools: [] }));
+  screen.getByText("Could not restore a phone");
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  await at.user.click(toggle());
+  expect(at.requests("devices.setHelpers").map(({ params }) => params)).toEqual([
+    { enabled: true },
+  ]);
+  await at.reply("devices.setHelpers", result({ enabled: true, tools: [] }));
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
+});

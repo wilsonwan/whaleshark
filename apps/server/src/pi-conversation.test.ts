@@ -858,6 +858,131 @@ test("a clamped thinking level fails before sending the prompt", () => {
   expect(closed()).toBe(1);
 });
 
+test("themed Pi status spends its character limit on visible text", () => {
+  const f = fixture();
+  const update = (statusText: string) =>
+    f.send({ type: "extension_ui_request", method: "setStatus", statusKey: "turn", statusText });
+  update("\x1b[38;5;5m●\x1b[39m\x1b[2m Turn 1\x1b[22;39m" + "a".repeat(152));
+  update("\x1b[0m");
+  expect(f.events).toEqual([
+    { type: "pi-status", entries: ["● Turn 1" + "a".repeat(152)] },
+    { type: "pi-status", entries: [] },
+  ]);
+  expect(f.commands).toHaveLength(0);
+});
+
+test("extension status updates independent keys without dialog responses or activity", () => {
+  const f = fixture();
+  const update = (statusKey: unknown, statusText?: unknown) =>
+    f.send({ type: "extension_ui_request", method: "setStatus", statusKey, statusText });
+  update("one", "Ready");
+  f.running();
+  update("two", "Second\nline");
+  update("one", "First");
+  update("one", null);
+  update("one", 3);
+  update(false, "Wrong");
+  update("", "Missing");
+  update("one", "");
+  update("two");
+  expect(f.events.filter((e) => e.type === "pi-status").map((e) => e.entries)).toEqual([
+    ["Ready"],
+    ["Ready", "Second line"],
+    ["First", "Second line"],
+    ["Second line"],
+    [],
+  ]);
+  expect(f.drops).toHaveLength(4);
+  expect(f.commands).toHaveLength(3);
+  expect(f.events.every((e) => e.type === "pi-status" || e.type === "reference")).toBe(true);
+  expect(f.raw.join("")).not.toContain("statusKey");
+  for (let i = 0; i < 10; i++) update(String(i), "🦈".repeat(161));
+  expect(f.events.at(-1)).toEqual({
+    type: "pi-status",
+    entries: Array(8).fill("🦈".repeat(159) + "…"),
+  });
+  f.pi.exited({ code: 0, signal: null });
+  expect(f.events.slice(-2)).toEqual([
+    { type: "pi-status", entries: [] },
+    { type: "exited", code: 0, signal: null },
+  ]);
+});
+
+test.each([undefined, "ref"])(
+  "Pi accepts Fast before prompting with reference %s",
+  async (reference) => {
+    const speed = vi.fn(async (_fast: boolean) => true);
+    const f = fixture(reference, false, {
+      fast: true,
+      speed,
+      model: "openai/one",
+      thinkingLevel: "medium",
+    });
+    f.pi.start("Hello");
+    f.reply(0, {
+      ...initialState,
+      model: { ...firstModel, provider: "openai", api: "openai-responses" },
+    });
+    expect(f.commands).toHaveLength(1);
+    expect(speed).toHaveBeenCalledWith(true);
+    await vi.waitFor(() => expect(f.commands[1]?.type).toBe("prompt"));
+  },
+);
+
+test("Pi refuses an unsupported tier before a prompt and clears the choice", async () => {
+  const f = fixture(undefined, false, { fast: true });
+  f.pi.start("Hello");
+  f.reply(0, initialState);
+  await Promise.resolve();
+  expect(f.commands).toHaveLength(1);
+  expect(f.events).toMatchObject([
+    { type: "pi-fast-refused" },
+    { outcome: "failed", error: "Fast mode is unavailable for this Pi model." },
+  ]);
+});
+
+test("an unknown model cannot replace the current model on a Fast request", async () => {
+  const f = fixture();
+  f.pi.start("Hello");
+  f.reply(0, initialState);
+  f.reply(1, { disposition: "started" });
+  f.reply(2, initialState);
+  const change = f.pi.setModel("openai/missing", "low", true);
+  f.reply(3, {}, { success: false, error: "Model not found: openai/missing" });
+  expect(await change).toEqual({ outcome: "refused", text: "Model not found: openai/missing" });
+  expect(f.closed()).toBe(0);
+});
+
+test("a refused speed change restores the last working model and speed", async () => {
+  const speed = vi.fn(async (fast: boolean) => fast);
+  const model = { ...firstModel, provider: "openai", api: "openai-responses" };
+  const current = { ...initialState, model };
+  const f = fixture(undefined, false, { fast: true, speed });
+  f.pi.start("Hello");
+  f.reply(0, current);
+  await vi.waitFor(() => expect(f.commands[1]?.type).toBe("prompt"));
+  f.reply(1, { disposition: "started" });
+  f.reply(2, current);
+  const change = f.pi.setModel("openai/one", "low", false);
+  for (const [index, level] of [
+    [3, "low"],
+    [6, "medium"],
+  ] as const) {
+    await vi.waitFor(() => expect(f.commands[index]?.type).toBe("set_model"));
+    f.reply(index, model);
+    await Promise.resolve();
+    f.reply(index + 1);
+    await Promise.resolve();
+    f.reply(index + 2, { ...current, thinkingLevel: level });
+  }
+  expect(await change).toEqual({
+    outcome: "refused",
+    text: "Pi did not accept the requested service tier.",
+  });
+  expect(speed.mock.calls).toEqual([[true], [false], [true]]);
+  expect(f.closed()).toBe(0);
+});
+
 const dialog = { type: "extension_ui_request", id: "q", title: "Choose", method: "select" };
 
 test.each([undefined, "", 1, "🐋".repeat(512) + "x"])(

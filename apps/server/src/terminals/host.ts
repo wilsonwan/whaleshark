@@ -1,6 +1,13 @@
+import { tightenFile, withPrivateFiles } from "../private-files.ts";
+import { prepareDataDir } from "../data-dir.ts";
+import {
+  localSystem,
+  type LocalSystem,
+} from "../../../../packages/local-server/src/local-server.ts";
+import { listenHostPipe, windowsHostFolder } from "./host-endpoint.ts";
 import { bestEffort } from "../best-effort.ts";
 import { randomBytes } from "node:crypto";
-import { chmodSync, lstatSync, unlinkSync } from "node:fs";
+import { lstatSync, unlinkSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -39,6 +46,7 @@ export const idleExitMs = 60_000;
 
 export interface HostOptions {
   system?: Programs;
+  local?: LocalSystem;
   dataDir: string;
   log: (line: string) => void;
   exit: (code: number) => void;
@@ -55,7 +63,7 @@ interface Peer {
 
 /**
  * The terminal host: it owns every terminal of one data folder and serves them to one server at a
- * time on `terminals.sock`. It exits 60 seconds after its last running terminal ends and all jobs close.
+ * time over a local socket or pipe. It exits 60 seconds after its last running terminal ends and all jobs close.
  */
 export class TerminalHost {
   #options: HostOptions;
@@ -72,6 +80,7 @@ export class TerminalHost {
   #flushing = false;
   #ending = false;
   #socketInode: number | undefined;
+  #closePipe?: () => void;
 
   constructor(options: HostOptions) {
     this.#options = options;
@@ -84,8 +93,18 @@ export class TerminalHost {
     return [...this.#terminals.values()];
   }
 
-  /** Listens on the socket, replacing a socket file no host answers on. */
   async listen(): Promise<void> {
+    const local = this.#options.local ?? localSystem(process.platform);
+    if (local.platform === "win32") {
+      this.#closePipe = await listenHostPipe(this.#options.dataDir, local, (socket) =>
+        this.#accept(socket),
+      );
+    } else await this.#listenSocket();
+    this.#options.log(`Started the terminal host, pid ${process.pid}`);
+    this.#checkIdle();
+  }
+
+  async #listenSocket(): Promise<void> {
     try {
       this.#server = await this.#bind();
     } catch (error) {
@@ -94,10 +113,8 @@ export class TerminalHost {
       unlinkSync(this.#socketPath);
       this.#server = await this.#bind();
     }
-    chmodSync(this.#socketPath, 0o600);
+    tightenFile(this.#socketPath);
     this.#socketInode = lstatSync(this.#socketPath).ino;
-    this.#options.log(`Started the terminal host, pid ${process.pid}`);
-    this.#checkIdle();
   }
 
   /** Ends the host: its socket is removed, and its shells get a hang-up as the process ends. */
@@ -107,7 +124,8 @@ export class TerminalHost {
     this.#clock.clearTimeout(this.#idleTimer);
     this.#options.log(`Ending the terminal host ${reason}, with ${this.#terminals.size} terminals`);
     for (const terminal of this.#terminals.values()) terminal.stopTimers();
-    if (this.#ownsSocket()) {
+    if (this.#closePipe) this.#closePipe();
+    else if (this.#ownsSocket()) {
       this.#server?.close();
       bestEffort(() => {
         unlinkSync(this.#socketPath);
@@ -157,6 +175,7 @@ export class TerminalHost {
         type: "hello",
         jobs: true,
         commands: true,
+        windowsShell: true,
         hostProtocol: this.#version,
         pid: process.pid,
         terminals: [...this.#terminals.values()].map(({ record }) => record),
@@ -321,6 +340,8 @@ export class TerminalHost {
         {
           record,
           shell: request.shell,
+          windowsShell: request.windowsShell,
+          warning: request.warning,
           env: system.environment(request.env, {
             TERM: "xterm-256color",
             COLORTERM: "truecolor",
@@ -461,7 +482,19 @@ export async function runHost(
     process.exitCode = 2;
     return;
   }
-  const log = hostLogger(join(dataDir, terminalsLogName));
+  if (process.platform === "win32") {
+    const folder = await prepareDataDir(windowsHostFolder(dataDir));
+    return withPrivateFiles(folder, () => startHost(dataDir, folder.path, options));
+  }
+  return startHost(dataDir, dataDir, options);
+}
+
+async function startHost(
+  dataDir: string,
+  logDir: string,
+  options: Pick<HostOptions, "hostProtocol">,
+) {
+  const log = hostLogger(join(logDir, terminalsLogName));
   const failed = (error: unknown) => {
     const code = isSystemError(error) ? ` (${error.code})` : "";
     log(`Unexpected error: ${error instanceof Error ? error.name : "not an error"}${code}`);
@@ -473,7 +506,9 @@ export async function runHost(
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     process.on(signal, () => host.end(`after ${signal}`));
   }
-  process.on("SIGHUP", () => {});
-  process.on("SIGUSR1", () => {});
+  if (process.platform !== "win32") {
+    process.on("SIGHUP", () => {});
+    process.on("SIGUSR1", () => {});
+  }
   await host.listen();
 }

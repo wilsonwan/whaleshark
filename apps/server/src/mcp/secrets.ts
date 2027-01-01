@@ -1,10 +1,18 @@
+import {
+  fileMode,
+  windowsFiles,
+  requireDescriptors,
+  hasDescriptors,
+  privateFile,
+  privateFolder,
+  tightenFile,
+  tightenFolder,
+} from "../private-files.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  chmodSync,
   closeSync,
   constants,
   readSync,
-  fchmodSync,
   fsyncSync,
   fstatSync,
   lstatSync,
@@ -14,7 +22,6 @@ import {
   renameSync,
   rmSync,
   writeFileSync,
-  type Stats,
 } from "node:fs";
 import { join } from "node:path";
 import {
@@ -79,9 +86,7 @@ function unsafe(): never {
   throw new MethodError(errorCode.invalidParams, mcpPlace.refusal);
 }
 
-export function privateFile(stat: Stats, uid: number) {
-  return stat.isFile() && stat.uid === uid && (stat.mode & 0o7777) === 0o600 && stat.nlink === 1;
-}
+export { privateFile };
 
 export function shortCredential(value: string) {
   let count = 0;
@@ -92,6 +97,7 @@ export function shortCredential(value: string) {
 export interface SecretsPlace {
   /** The folders under the data folder that hold one folder per owner. */
   root: readonly string[];
+  retired?: readonly string[];
   /** The error message when a folder or file is not private. It names no value. */
   refusal: string;
 }
@@ -103,13 +109,13 @@ const mcpPlace: SecretsPlace = {
 
 export class Secrets {
   #dataDir: string;
-  #uid: number;
+  #uid: number | undefined;
   #log: (line: string) => void;
   #place: SecretsPlace;
 
   constructor(
     dataDir: string,
-    uid: number,
+    uid: number | undefined,
     log: (line: string) => void = () => {},
     place: SecretsPlace = mcpPlace,
   ) {
@@ -124,6 +130,7 @@ export class Secrets {
   }
 
   #folder(id: string | undefined, create: boolean, root = this.#place.root) {
+    if (this.#uid === undefined || windowsFiles()) this.#unsafe();
     let path = this.#dataDir;
     for (const part of [...root, id]) {
       if (part === undefined) break;
@@ -131,8 +138,7 @@ export class Secrets {
       if (create) makePrivateFolder(path);
       const stat = lstatSync(path, { throwIfNoEntry: false });
       if (!stat) return;
-      if (!stat.isDirectory() || stat.uid !== this.#uid || (stat.mode & 0o7777) !== 0o700)
-        this.#unsafe();
+      if (!privateFolder(stat, this.#uid)) this.#unsafe();
     }
     return path;
   }
@@ -143,15 +149,17 @@ export class Secrets {
   }
 
   #read(id: string, kind: string, name: string) {
+    if (this.#uid === undefined || windowsFiles()) return;
     const opened: number[] = [];
     try {
+      requireDescriptors();
       let folder = this.#dataDir;
       const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
       for (const part of [...this.#place.root, id]) {
         const fd = openSync(join(folder, part), flags | constants.O_DIRECTORY);
         opened.push(fd);
         const stat = fstatSync(fd);
-        if (stat.uid !== this.#uid || (stat.mode & 0o7777) !== 0o700) return;
+        if (!privateFolder(stat, this.#uid)) return;
         folder = "/proc/self/fd/" + fd;
       }
       const path = join(folder, kind + "-" + name);
@@ -215,29 +223,72 @@ export class Secrets {
     return listed;
   }
 
+  retired(id: string) {
+    if (!this.#place.retired) return [];
+    const folder = this.#folder(id, false, this.#place.retired);
+    if (!folder) return [];
+    return readdirSync(folder).flatMap((file) => {
+      const parts = /^([a-f0-9-]{36})-([A-Za-z_][A-Za-z0-9_]{0,127})$/.exec(file);
+      return parts && privateFile(lstatSync(join(folder, file)), this.#uid)
+        ? [{ id: parts[1]!, name: parts[2]! }]
+        : [];
+    });
+  }
+
+  restore(id: string, token: string, name: string) {
+    if (!this.#place.retired) this.#unsafe();
+    const folder = this.#folder(id, false, this.#place.retired);
+    if (!folder) this.#unsafe();
+    const source = join(folder, token + "-" + name);
+    const target = join(this.#folder(id, true)!, "env-" + name);
+    if (!privateFile(lstatSync(source), this.#uid) || lstatSync(target, { throwIfNoEntry: false }))
+      this.#unsafe();
+    renameSync(source, target);
+    return () => renameSync(target, source);
+  }
+
+  #retire(id: string, path: string, file: string) {
+    if (!this.#place.retired || !/^env-[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(file)) return;
+    const old = lstatSync(path, { throwIfNoEntry: false });
+    if (!old) return;
+    if (!privateFile(old, this.#uid)) this.#unsafe();
+    const retired = join(
+      this.#folder(id, true, this.#place.retired)!,
+      randomUUID() + "-" + file.slice(4),
+    );
+    renameSync(path, retired);
+    return () => renameSync(retired, path);
+  }
+
   set(id: string, kind: string, name: string, value: string | null) {
     const folder = this.#folder(id, value !== null);
     if (!folder) return;
     const path = join(folder, kind + "-" + name);
     if (value === null) {
-      rmSync(path, { force: true });
+      if (!this.#retire(id, path, kind + "-" + name)) rmSync(path, { force: true });
       return;
     }
     if (!mcpSecretSchema.safeParse(value).success) this.#unsafe();
     const old = lstatSync(path, { throwIfNoEntry: false });
     if (old && !privateFile(old, this.#uid)) this.#unsafe();
     const temp = join(folder, randomUUID());
-    const fd = openSync(temp, "wx", 0o600);
+    const fd = openSync(temp, "wx", fileMode(temp));
     try {
       try {
-        fchmodSync(fd, 0o600);
+        tightenFile(fd);
         if (!privateFile(fstatSync(fd), this.#uid)) this.#unsafe();
         writeFileSync(fd, value);
         fsyncSync(fd);
       } finally {
         closeSync(fd);
       }
-      renameSync(temp, path);
+      const undo = this.#retire(id, path, kind + "-" + name);
+      try {
+        renameSync(temp, path);
+      } catch (error) {
+        undo?.();
+        throw error;
+      }
     } finally {
       rmSync(temp, { force: true });
     }
@@ -436,6 +487,7 @@ export class Secrets {
   }
 
   prune(servers: ReadonlyMap<string, { transport: Transport }>) {
+    if (windowsFiles()) return;
     try {
       const root = this.#folder(undefined, false);
       if (!root) return;
@@ -453,12 +505,15 @@ export class Secrets {
     transport?: Transport,
     { previous, expired }: { previous?: Transport; expired?: string } = {},
   ) {
+    if (windowsFiles()) return;
     try {
       if (!transport) return this.remove(id);
       const folder = this.#folder(id, false);
       if (!folder) return;
       const kept = filenames(transport);
-      if (oauth(transport) && (!previous || sameClient(previous, transport))) {
+      const sameOAuth = oauth(transport) && (!previous || sameClient(previous, transport));
+      const unreadableOAuth = sameOAuth && !hasDescriptors();
+      if (sameOAuth && !unreadableOAuth) {
         if (this.#hasManual(id, transport)) {
           kept.add("oauth-clientSecret");
           kept.add("oauth-binding");
@@ -473,7 +528,7 @@ export class Secrets {
         }
       }
       for (const file of readdirSync(folder)) {
-        if (kept.has(file)) continue;
+        if (kept.has(file) || (unreadableOAuth && file.startsWith("oauth-"))) continue;
         try {
           rmSync(join(folder, file), { force: true });
         } catch {
@@ -496,10 +551,10 @@ export class Secrets {
     const path = mkdtempSync(join(root, id + "-"));
     const secrets = join(path, "secrets");
     try {
-      chmodSync(path, 0o700);
+      tightenFolder(path);
       const file = join(path, "server.json");
-      writeFileSync(file, settings, { flag: "wx", mode: 0o600, flush: true });
-      chmodSync(file, 0o600);
+      writeFileSync(file, settings, { flag: "wx", mode: fileMode(file), flush: true });
+      tightenFile(file);
       if (folder) renameSync(folder, secrets);
     } catch {
       rmSync(path, { recursive: true });
@@ -513,14 +568,17 @@ export class Secrets {
 
   remove(id: string) {
     const folder = this.#folder(id, false);
+    if (folder && this.#place.retired)
+      for (const file of readdirSync(folder)) this.#retire(id, join(folder, file), file);
     if (folder) rmSync(folder, { recursive: true });
   }
 
   /**
-    Deletes every saved file that `kept` does not name, by owner folder, and the folders of owners
-    it leaves out. Only folders whose names `owner` accepts are touched.
+    Withdraws unlisted values, keeping retired copies where configured. Only folders whose names
+    `owner` accepts are touched.
   */
   retain(kept: ReadonlyMap<string, ReadonlySet<string>>, owner: (name: string) => boolean) {
+    if (windowsFiles()) return;
     try {
       const root = this.#folder(undefined, false);
       if (!root) return;
@@ -534,7 +592,8 @@ export class Secrets {
         const folder = this.#folder(id, false);
         if (!folder) continue;
         for (const file of readdirSync(folder))
-          if (!files.has(file)) rmSync(join(folder, file), { force: true });
+          if (!files.has(file) && !this.#retire(id, join(folder, file), file))
+            rmSync(join(folder, file), { force: true });
       }
     } catch {
       this.#log("Cannot clean up a private credential folder.");

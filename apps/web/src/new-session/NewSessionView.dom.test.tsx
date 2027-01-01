@@ -185,6 +185,88 @@ async function choose(user: Rendered["user"], picker: HTMLElement, name: string 
   await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
 }
 
+async function withTemporarySecret() {
+  const { user, source } = start();
+  vi.spyOn(source, "getConnection").mockReturnValue({
+    source: "server",
+    live: true,
+    machine: "test machine",
+    tooOld: false,
+    state: connectedState(1, undefined, ["message-secrets"]),
+  });
+  const create = vi.spyOn(source, "startSession");
+  await listed();
+  await user.click(screen.getByRole("button", { name: "Add to the message" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Add secret" }));
+  const form = within(await screen.findByRole("dialog", { name: "Add secret" }));
+  await user.type(form.getByLabelText("Secret value"), "admin");
+  await user.type(form.getByLabelText("Variable name"), "PASSWORD");
+  await user.click(form.getByRole("button", { name: "Add secret" }));
+  expect(field().value).toBe("🔒PASSWORD");
+  return { user, create };
+}
+
+test("replacing a new task removes its temporary value from the start request", async () => {
+  const { create } = await withTemporarySecret();
+  fireEvent.change(field(), { target: { value: "nothing secret" } });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(create.mock.calls[0]![0].secrets).toBeUndefined();
+});
+
+test("a conflicting value can be edited before creating a session", async () => {
+  const { user, create } = await withTemporarySecret();
+  fireEvent.change(field(), { target: { value: "Log in as admin with 🔒PASSWORD" } });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  expect(create).not.toHaveBeenCalled();
+  expect(screen.getByText(/Remove the secret value/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "PASSWORD" }));
+  expect(await screen.findByLabelText("Secret value")).toHaveProperty("value", "admin");
+});
+
+test("a folder can use a computer-disabled preference and reset without losing it", async () => {
+  const startAgent = { agent: "b", model: null, thinkingLevel: null, fast: false };
+  const { source } = start({
+    projects: [{ ...project("p1"), startAgent, agentOverrides: { b: true } }],
+    settings: {
+      defaultPermissionMode: "ask",
+      defaultProjectTrust: "ask",
+      agentPreferences: { b: { off: true } },
+    },
+  });
+  await waitFor(() => expect(pickerName()).toContain("Agent b"));
+  await act(async () => {
+    await source.setProjectChoices("p1", { agentOverride: { agent: "b", enabled: null } });
+  });
+  expect(pickerName()).toContain("Agent a");
+  expect(source.getState()?.projects[0]?.startAgent).toEqual(startAgent);
+  await act(() => source.updateSettings({ agentPreferences: {} }));
+  expect(pickerName()).toContain("Agent b");
+});
+
+test("live folder changes fall back, keep an all-off draft and lead to the right switches", async () => {
+  const { source, user } = start();
+  await listed();
+  await user.type(field(), "Keep this");
+  for (const id of ["a", "b"]) {
+    await act(async () => {
+      await source.setProjectChoices("p1", { agentOverride: { agent: id, enabled: false } });
+    });
+    if (id === "a") expect(pickerName()).toContain("Agent b");
+  }
+  expect(field().value).toBe("Keep this");
+  expect(send().getAttribute("aria-disabled")).toBe("true");
+  await user.click(await screen.findByRole("button", { name: "Choose folder agents" }));
+  expect(currentView(getHistory())).toMatchObject({ kind: "project", id: "p1" });
+  const toggle = await screen.findByRole("switch", { name: "Agent a in this folder" });
+  await waitFor(() => expect(document.activeElement).toBe(toggle));
+  await user.click(toggle);
+  await user.click(screen.getByRole("button", { name: "New session here" }));
+  await listed();
+  expect(field().value).toBe("Keep this");
+  expect(send().getAttribute("aria-disabled")).toBeNull();
+});
+
 describe("opening the New session view", () => {
   test("is what the app shows with no session open, with its question, and Send works once the message has text", async () => {
     const { user } = start();
@@ -1235,6 +1317,73 @@ describe("choosing a worktree", () => {
     expect(screen.queryByText("Start without fetching")).toBeNull();
   });
 
+  test("preparation starts once per choice and Send passes the UUID without waiting", async () => {
+    const source = setup(enabled());
+    const prepare = vi
+      .spyOn(source, "prepareWorktree")
+      .mockImplementation(() => new Promise(() => {}));
+    const release = vi.spyOn(source, "releaseWorktree");
+    const start = vi
+      .spyOn(source, "startSession")
+      .mockResolvedValue({ outcome: "not-started", failure: { message: "Keep typing" } });
+    const { user } = renderApp({ source });
+    await screen.findByRole("combobox", { name: "Base" });
+    await user.type(message(), "first");
+    expect(prepare).not.toHaveBeenCalled();
+    act(() => openSettings("worktrees"));
+    const toggle = await screen.findByRole("switch", { name: "Prepare worktrees while typing" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await user.click(toggle);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+    await user.type(message(), " draft");
+    expect(prepare).toHaveBeenCalledOnce();
+    const first = prepare.mock.calls[0]!;
+    expect(first).toEqual(["p1", expect.objectContaining({ kind: "remote" }), expect.any(String)]);
+    await user.click(picker());
+    await user.click(await screen.findByRole("option", { name: "main Current" }));
+    expect(release).toHaveBeenCalledWith("p1", first[2]);
+    expect(prepare).toHaveBeenCalledTimes(2);
+    const second = prepare.mock.calls[1]!;
+    expect(second[2]).not.toBe(first[2]);
+    await user.clear(message());
+    expect(release).toHaveBeenCalledWith("p1", second[2]);
+    await user.type(message(), "   ");
+    expect(prepare).toHaveBeenCalledTimes(2);
+    await user.type(message(), "go{Enter}");
+    expect(prepare).toHaveBeenCalledTimes(3);
+    expect(start.mock.calls[0]?.[0].worktree).toEqual({
+      base: { kind: "local", branch: "main" },
+      preparation: prepare.mock.calls[2]![2],
+    });
+    expect(await screen.findByText("Keep typing")).toBeTruthy();
+    expect((message() as HTMLTextAreaElement).value).toContain("go");
+  });
+  test("an older computer hides preparation and starts normally", async () => {
+    const source = setup(enabled());
+    vi.spyOn(source, "getConnection").mockReturnValue({
+      source: "server",
+      live: true,
+      machine: "test machine",
+      tooOld: false,
+      state: connectedState(1, undefined, []),
+    });
+    const prepare = vi.spyOn(source, "prepareWorktree");
+    const start = vi
+      .spyOn(source, "startSession")
+      .mockResolvedValue({ outcome: "not-started", failure: { message: "Try later" } });
+    const { user } = renderApp({ source });
+    await screen.findByRole("combobox", { name: "Base" });
+    act(() => openSettings("worktrees"));
+    await screen.findByRole("switch", { name: "Fetch first" });
+    expect(screen.queryByRole("switch", { name: "Prepare worktrees while typing" })).toBeNull();
+    await user.keyboard("{Escape}");
+    await user.type(message(), "hello{Enter}");
+    expect(prepare).not.toHaveBeenCalled();
+    expect(start.mock.calls[0]?.[0].worktree).toEqual({
+      base: { kind: "remote", remote: "origin", branch: "main", fetch: true },
+    });
+  });
   test("remote worktree fetch follows the Worktrees settings", async () => {
     const bases = enabled();
     bases.default = { kind: "remote", remote: "origin", branch: "main", fetch: false };
@@ -1694,4 +1843,137 @@ test("retry a failed refresh during trust without losing search or position", as
   expect(current.closest("button")!.parentElement!.scrollTop).toBe(300);
   await user.click(current);
   expect(take).toHaveBeenLastCalledWith("new20", false);
+});
+
+describe("comparing models", () => {
+  function setup(older = false) {
+    const source = createMockSource(
+      { projects: [project("p1")], sessions: [], bases: { p1: sampleBases() } },
+      { ...quiet, agents: [agentWith("sample-ready", allCapabilities)] },
+    );
+    if (older)
+      vi.spyOn(source, "getConnection").mockReturnValue({
+        source: "server",
+        live: true,
+        machine: "test machine",
+        tooOld: false,
+        state: connectedState(1, undefined, []),
+      });
+    return { ...renderApp({ source }), source };
+  }
+  test("checks an uncertain start with the original key and leaves new words untouched", async () => {
+    const { user, source } = setup();
+    const compare = vi
+      .spyOn(source, "startComparison")
+      .mockResolvedValueOnce(failed("Connection lost"))
+      .mockResolvedValueOnce(
+        ok({
+          results: [
+            { state: "started", session: "first" },
+            { state: "not-started", error: { code: "failed", message: "Model gone" } },
+          ],
+        }),
+      );
+    await listed();
+    const popup = await openPicker(user);
+    await user.click(popup.getByText("Compare models"));
+    await user.click(popup.getByText("Sample small"));
+    await user.click(popup.getByText("Done"));
+    const draft = draftFor(newSessionKey, "local");
+    act(() =>
+      draft.update({
+        chips: uploaded([{ id: "file", kind: "file", name: "notes", size: 5, mediaType: null }]),
+      }),
+    );
+    expect(screen.getByText(/Remove attachments to compare/)).toBeTruthy();
+    expect(send().getAttribute("aria-disabled")).toBe("true");
+    await user.click(send());
+    expect(compare).not.toHaveBeenCalled();
+    act(() => draft.update({ chips: [] }));
+    await user.type(field(), "Plan{Enter}");
+    await screen.findByText("Check results");
+    expect(draft.read().kept[0]?.text).toBe("Plan");
+    await user.type(field(), "Other work");
+    await user.click(screen.getByText("Check results"));
+    await screen.findByText("1 of 2 sessions started");
+    expect(screen.getByText("Model gone")).toBeTruthy();
+    expect(compare.mock.calls[1]).toEqual(compare.mock.calls[0]);
+    expect(field().value).toBe("Other work");
+    expect(draft.read().kept[0]?.text).toBe("Plan");
+  });
+  test("counts pairs across agents and search and lets the fourth selection be changed", async () => {
+    const source = createMockSource(
+      { projects: [project("p1")], sessions: [], bases: { p1: sampleBases() } },
+      {
+        ...quiet,
+        agents: [agentWith("left", allCapabilities), agentWith("right", allCapabilities)],
+      },
+    );
+    vi.spyOn(source, "listModels").mockResolvedValue(ok(mockModels["sample-ready"]!));
+    const { user } = renderApp({ source });
+    await listed();
+    const picker = await openPicker(user);
+    await user.click(picker.getByText("Compare models"));
+    await user.click(picker.getByText("Sample small"));
+    await user.click(picker.getByRole("button", { name: "right" }));
+    await user.click(picker.getByText("Sample large"));
+    await user.click(picker.getByText("Sample small"));
+    expect(picker.getByText(/Four is the limit/)).toBeTruthy();
+    await user.type(picker.getByRole("searchbox"), "large");
+    const large = picker.getByText("Sample large");
+    expect(large.closest("button")?.getAttribute("aria-pressed")).toBe("true");
+    await user.click(large);
+    expect(picker.getByText("3 selected")).toBeTruthy();
+    await user.click(picker.getByText("Done"));
+    expect(pickerName()).toContain("left / Sample small");
+    expect(pickerName()).toContain("right / Sample small");
+  });
+  test("the older server retains its ordinary picker", async () => {
+    const { user } = setup(true);
+    await listed();
+    expect((await openPicker(user)).queryByText("Compare models")).toBeNull();
+  });
+  test("checks the current model, toggles with mouse and keyboard and restores the folder", async () => {
+    const { user, source } = setup();
+    const start = vi.spyOn(source, "startComparison").mockResolvedValue(
+      ok({
+        results: [
+          { state: "started", session: "one" },
+          { state: "not-sent", session: "two", error: { code: "failed", message: "Turn refused" } },
+        ],
+      }),
+    );
+    await listed();
+    const popup = await openPicker(user);
+    await user.click(popup.getByText("Compare models"));
+    expect(popup.getByText("1 selected")).toBeTruthy();
+    await user.click(popup.getByText("Sample small"));
+    expect(popup.getByText("2 selected")).toBeTruthy();
+    await user.keyboard(" ");
+    expect(popup.getByText("1 selected")).toBeTruthy();
+    await user.keyboard("{Enter}");
+    await user.click(popup.getByText("Done"));
+    expect(pickerName()).toContain("Sample small");
+    expect(screen.getByText("New worktree for each model")).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Folder or worktree" })).toBeNull();
+    await user.type(field(), "Count");
+    await user.click(screen.getByRole("button", { name: "Send options" }));
+    await user.click(await screen.findByText("Send and start another"));
+    await screen.findByText("2 of 2 sessions started");
+    expect(start.mock.calls[0]?.[0]).toMatchObject({
+      text: "Count",
+      project: "p1",
+      choices: [{ model: "sample-large" }, { model: "sample-small" }],
+    });
+    expect(field().value).toBe("");
+    await user.type(field(), "Next");
+    await user.click(screen.getByText("Use one model"));
+    expect(screen.getByRole("combobox", { name: "Folder or worktree" }).textContent).toContain(
+      "In the folder",
+    );
+    expect(screen.getByText("Turn refused")).toBeTruthy();
+    await user.click(screen.getByText(/Recover message in/));
+    expect(draftFor("two", "local").read().text).toBe("Count");
+    expect(start).toHaveBeenCalledTimes(1);
+  });
 });

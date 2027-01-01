@@ -1,8 +1,10 @@
 import { newKey } from "../sessions";
 import { hideKeys, messageKeySchema } from "@whaleshark/protocol";
 import { useCallback, useSyncExternalStore } from "react";
-import { Draft, withExcerpts } from "../composer";
-import { placed, type Hunk } from "../diff";
+import { Draft } from "../composer";
+import type { Hunk } from "../diff";
+import { placeComments } from "./passages";
+export { placeComments, placeKey } from "./passages";
 
 export type Section = "staged" | "unstaged";
 
@@ -11,7 +13,8 @@ export interface LinePlace {
   side: "old" | "new";
   /** Null when the change does not say where in the file it is. */
   line: number | null;
-  /** The line itself. */
+  startLine?: number;
+  origin?: "file";
   code: string;
   /** The change, hunk and row it was written at, which only tells equal lines apart. */
   at: string;
@@ -27,7 +30,18 @@ export interface OpenComment extends LineComment {
   isNew?: true;
 }
 
-type Sections = Partial<Record<Section, readonly Hunk[]>>;
+type Sections = Partial<Record<Section, { hunks: readonly Hunk[]; current: boolean }>>;
+
+type WorkingTree = ReadonlyMap<string, ReadonlySet<Section>>;
+
+function missingFromTree(comment: LineComment, tree: WorkingTree, loaded?: Sections) {
+  for (const section of tree.get(comment.path) ?? []) {
+    if (comment.startLine && comment.section !== section) continue;
+    const diff = loaded?.[section];
+    if (!diff?.current || placeComments([comment], [diff.hunks]).size) return false;
+  }
+  return true;
+}
 
 export interface FileComments {
   sections?: Sections;
@@ -46,72 +60,44 @@ function newCommentId() {
 }
 
 const byPlace = (a: LineComment, b: LineComment) =>
-  a.path === b.path ? (a.line ?? 0) - (b.line ?? 0) : a.path < b.path ? -1 : 1;
+  a.path === b.path
+    ? (a.startLine ?? a.line ?? 0) - (b.startLine ?? b.line ?? 0)
+    : a.path < b.path
+      ? -1
+      : 1;
 
-const lineName = ({ side, line }: LinePlace) =>
-  `${side === "old" ? "removed " : ""}line${line === null ? "" : ` ${line}`}`;
+export function lineName({ side, line, startLine }: LinePlace) {
+  const numbers = startLine
+    ? `lines ${startLine}–${line}`
+    : line === null
+      ? "line"
+      : `line ${line}`;
+  return side === "old" ? `removed ${numbers}` : numbers;
+}
 
 export const placeName = (comment: LineComment) => `${comment.path}, ${lineName(comment)}`;
 
-/** What the agent gets: each comment with its file, its line and what stands on that line. */
+function quoteLine(code: string) {
+  const line = Array.from(code);
+  return (
+    "> " +
+    (line.length > longestQuotedLine ? line.slice(0, longestQuotedLine).join("") + "…" : code)
+  );
+}
+
 export function commentsMessage(comments: readonly LineComment[]): string {
   return comments
     .toSorted(byPlace)
     .map((comment) => {
-      const code = comment.code.trim();
-      const line = Array.from(code);
-      const cut = line.length > longestQuotedLine;
-      const quote = cut ? line.slice(0, longestQuotedLine).join("") + "…" : code;
-      const source = placeName(comment);
-      const excerpts = quote ? [{ kind: "quote" as const, source, text: quote }] : [];
-      return `${source}\n${withExcerpts(excerpts, comment.text)}`;
+      const code = comment.startLine
+        ? comment.code.split("\n")
+        : comment.code.trim()
+          ? [comment.code.trim()]
+          : [];
+      const quote = code.length ? code.map(quoteLine).join("\n") + "\n\n" : "";
+      return `${placeName(comment)}\n${quote}${comment.text}`;
     })
     .join("\n\n");
-}
-
-const same = (a: LinePlace, b: LinePlace) =>
-  a.side === b.side && a.line === b.line && a.code === b.code;
-
-export const placeKey = (change: number, hunk: number, row: number) => `${change}:${hunk}:${row}`;
-
-function* placesOf(changes: readonly (readonly Hunk[])[]): Generator<LinePlace> {
-  for (const [change, hunks] of changes.entries())
-    for (const [index, hunk] of hunks.entries()) {
-      let old = hunk.oldStart;
-      let next = hunk.newStart;
-      const known = placed(hunk);
-      for (const [row, { kind, text }] of hunk.lines.entries()) {
-        const oldLine = kind === "added" ? 0 : old++;
-        const newLine = kind === "removed" ? 0 : next++;
-        yield {
-          side: kind === "removed" ? "old" : "new",
-          line: known ? (kind === "removed" ? oldLine : newLine) : null,
-          code: text,
-          at: placeKey(change, index, row),
-        };
-      }
-    }
-}
-
-/**
- * Where each comment stands in the changes of its file, by the comment's own `at` when its line is
- * still there, and otherwise at the last line that is the same. One whose line is gone has none.
- */
-export function placeComments<Comment extends LinePlace>(
-  comments: readonly Comment[],
-  changes: readonly (readonly Hunk[])[],
-): Map<string, Comment[]> {
-  const found = new Map<Comment, string>();
-  if (comments.length)
-    for (const place of placesOf(changes))
-      for (const comment of comments)
-        if (same(comment, place) && found.get(comment) !== comment.at) found.set(comment, place.at);
-  const byRow = new Map<string, Comment[]>();
-  for (const comment of comments) {
-    const at = found.get(comment);
-    if (at !== undefined) byRow.set(at, [...(byRow.get(at) ?? []), comment]);
-  }
-  return byRow;
 }
 
 interface StoredComment extends LineComment {
@@ -129,6 +115,12 @@ function isComment(value: unknown): value is LineComment {
     typeof row.id === "number" &&
     (row.side === "old" || row.side === "new") &&
     (row.line === null || typeof row.line === "number") &&
+    (row.origin === undefined || row.origin === "file") &&
+    (row.startLine === undefined ||
+      (Number.isSafeInteger(row.startLine) &&
+        row.startLine > 0 &&
+        row.line !== null &&
+        row.startLine < row.line)) &&
     [row.path, row.code, row.text, row.at].every((text) => typeof text === "string")
   );
 }
@@ -169,6 +161,10 @@ function stored(): Stored {
   }
 }
 
+function sameRange(a: LinePlace, b: LinePlace) {
+  return a.line === b.line && a.startLine === b.startLine && a.side === b.side;
+}
+
 function merge(
   latest: readonly LineComment[],
   before: readonly LineComment[],
@@ -179,7 +175,7 @@ function merge(
   for (const row of before) {
     const current = merged.get(row.id);
     const edited = local.get(row.id);
-    const unchanged = current?.text === hideKeys(row.text);
+    const unchanged = current?.text === hideKeys(row.text) && sameRange(current, row);
     if (current && edited && (edited !== row || unchanged)) merged.set(row.id, edited);
     else if (!edited && unchanged) merged.delete(row.id);
     local.delete(row.id);
@@ -262,6 +258,47 @@ export class SessionComments {
   #storedDraft: DraftSnapshot | null = null;
   #baseline: readonly LineComment[];
   #waiting: readonly LineComment[];
+  #anchor?: LinePlace;
+  #problem: string | null = null;
+  problem = () => this.#problem;
+
+  #mismatches = new Set<readonly LineComment[]>();
+  #workingTree?: WorkingTree;
+  #missing?: Set<LineComment>;
+  missing = () => {
+    if (this.#missing) return this.#missing;
+    const missing = new Set([...this.#mismatches].flat());
+    if (this.#workingTree) {
+      const candidates = this.#open ? [...this.#waiting, this.#open] : this.#waiting;
+      for (const comment of candidates) {
+        if (comment.origin || !comment.section) continue;
+        if (missingFromTree(comment, this.#workingTree, this.file(comment.path).sections))
+          missing.add(comment);
+      }
+    }
+    this.#missing = missing;
+    return missing;
+  };
+
+  showWorkingTree(files: WorkingTree) {
+    const update = (tree?: WorkingTree) => {
+      this.#workingTree = tree;
+      this.#locationsChanged();
+    };
+    update(files);
+    return () => update();
+  }
+
+  reportMissing(missing: readonly LineComment[]) {
+    const update = (present: boolean) => {
+      if (present) this.#mismatches.add(missing);
+      else this.#mismatches.delete(missing);
+      this.#locationsChanged();
+    };
+    update(true);
+    return () => update(false);
+  }
+
   #inline: OpenComment | null = null;
   #open: OpenComment | null = null;
   #fields = new WeakMap<OpenComment, Draft>();
@@ -358,15 +395,15 @@ export class SessionComments {
     return this.saved() && !this.#open && !this.#removed && this.#listeners.size === 0;
   }
 
-  showSection(path: string, section: Section, hunks: readonly Hunk[]) {
+  showSection(path: string, section: Section, hunks: readonly Hunk[], current: boolean) {
     const update = (next: Sections) => {
       if (next.staged || next.unstaged) this.#sections.set(path, next);
       else this.#sections.delete(path);
       if ((this.#files.get(path) ?? none) === none) return;
       this.#files.delete(path);
-      for (const listener of this.#listeners) listener();
+      this.#locationsChanged();
     };
-    update({ ...this.#sections.get(path), [section]: hunks });
+    update({ ...this.#sections.get(path), [section]: { hunks, current } });
     return () => {
       const next = { ...this.#sections.get(path) };
       delete next[section];
@@ -386,14 +423,46 @@ export class SessionComments {
   }
 
   #switchEditor() {
+    this.#anchor = undefined;
+    this.#problem = null;
     if (this.#open && this.#draftSaved && this.#recovery.has(this.#open.id)) {
       this.#open = null;
       this.#storedDraft = null;
     } else this.#keepWritten();
   }
 
+  choose(
+    path: string,
+    place: LinePlace,
+    extend: boolean,
+    range: (anchor: LinePlace) => LinePlace | null,
+  ) {
+    const open = this.#open;
+    if (!extend || !open) return this.open(path, place);
+    const anchor = this.#anchor ?? {
+      ...open,
+      startLine: undefined,
+      code: open.code.slice(open.code.lastIndexOf("\n") + 1),
+    };
+    const next =
+      path === open.path && anchor.section === place.section && anchor.origin === place.origin
+        ? range(anchor)
+        : null;
+    if (!next) {
+      this.#problem = "Choose lines on one side of the same hunk, section and file, without gaps.";
+    } else {
+      this.#problem = null;
+      this.#anchor = anchor;
+      this.#open = { ...next, path, text: open.text, isNew: open.isNew, id: open.id };
+      if (open.text || this.#storedDraft) this.#storeDraft();
+    }
+    this.#announce();
+  }
+
   open(path: string, place: LinePlace) {
     this.#switchEditor();
+    this.#anchor = place;
+    this.#problem = null;
     this.#open = { ...place, path, text: "", id: newCommentId(), isNew: true };
     this.#announce();
   }
@@ -438,6 +507,8 @@ export class SessionComments {
   }
 
   #clearDraft() {
+    this.#anchor = undefined;
+    this.#problem = null;
     if (this.#open) this.#recovery.delete(this.#open.id);
     this.#open = null;
     this.#storeDraft();
@@ -547,8 +618,8 @@ export class SessionComments {
       return;
     }
     if (before) {
-      if (before.text === text) return;
-      const changed = { ...before, text };
+      if (before.text === text && sameRange(before, comment)) return;
+      const changed = { ...comment, text };
       this.#waiting = this.#waiting.map((comment) => (comment === before ? changed : comment));
     } else if (isNew) {
       this.#waiting = [...this.#waiting, { ...comment, text }];
@@ -585,6 +656,11 @@ export class SessionComments {
 
   #announce() {
     this.#files.clear();
+    this.#locationsChanged();
+  }
+
+  #locationsChanged() {
+    this.#missing = undefined;
     for (const listener of this.#listeners) listener();
   }
 }

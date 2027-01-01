@@ -77,6 +77,41 @@ class KeptListTest {
 }
 
 class KeptListsTest {
+    @Test
+    fun guardedListsKeepOnlyTheOriginAndEligibilityAlongsideMaskedRows() {
+        val snapshot =
+            list(
+                    "machine" to
+                        EntityData.Machine(
+                            "Computer",
+                            serverId = "11111111-1111-4111-8111-111111111111",
+                        ),
+                    "root" to session(KEY),
+                    "child" to session("Child").copy(parent = "root"),
+                    "other" to session("Other"),
+                )
+                .copy(cursor = Cursor("epoch", 10))
+        val access =
+            checkNotNull(snapshot.listAccess(listOf(CHECKED_SESSION_LIST_WRITES, MANUAL_WAKE)))
+        assertTrue("root" in access.onlineArchive)
+        assertFalse("other" in access.onlineArchive)
+        val kept = snapshot.forTheList()
+        lists.write("m", kept, access)
+        val saved = checkNotNull(lists.readSaved("m"))
+        assertEquals(access, saved.access)
+        assertNull(saved.snapshot.cursor)
+        assertEquals(7L, saved.snapshot.session("root")?.seq)
+        assertFalse(KEY in lists.file("m").readBytes().decodeToString())
+        lists.write("m", kept)
+        assertNull(lists.readSaved("m")?.access)
+        assertNull(snapshot.listAccess(emptyList()))
+        val broken = snapshot.copy(entities = snapshot.entities - EntityKey("session", "root"))
+        assertTrue(
+            "other" in
+                checkNotNull(broken.listAccess(listOf(CHECKED_SESSION_LIST_WRITES))).onlineArchive
+        )
+    }
+
     @get:Rule val folder = TemporaryFolder()
     private val lists by lazy { KeptLists { folder.root } }
 
@@ -94,6 +129,29 @@ class KeptListsTest {
         lists.write("m", kept)
         assertEquals(kept, lists.read("m"))
         assertNull(lists.read("other"))
+    }
+
+    @Test
+    fun offlineRowsKeepTheComparisonAndDistinguishMatchingModelNames() {
+        val id = "01324567-89ab-4123-9123-456789abcdef"
+        val kept =
+            list(
+                    "a" to
+                        session("Read the file")
+                            .copy(comparison = ModelComparison(id, "fake", "small")),
+                    "plain" to session("Other work"),
+                    "b" to
+                        session("Trace the call")
+                            .copy(comparison = ModelComparison(id, "other", "small")),
+                )
+                .forTheList()
+        lists.write("m", kept)
+        val offline = checkNotNull(KeptLists { folder.root }.read("m"))
+        val rows = offline.sessions().associateBy { it.id }
+        assertEquals("Compare 01324567 · fake / small", rows.getValue("a").comparisonLabel)
+        assertNull(rows.getValue("plain").comparisonLabel)
+        assertEquals("Compare 01324567 · other / small", rows.getValue("b").comparisonLabel)
+        assertEquals(kept, offline)
     }
 
     @Test
@@ -225,10 +283,11 @@ class KeptListsTest {
 
     @Test
     fun onlyWhatARowShowsIsKept() {
+        val comparison = ModelComparison("01324567-89ab-4123-9123-456789abcdef", "fake", KEY)
         lists.write(
             "m",
             list(
-                    "a" to session("Use $KEY"),
+                    "a" to session("Use $KEY").copy(comparison = comparison),
                     "b" to
                         session(
                             "Asks",
@@ -281,6 +340,42 @@ class KeptListsTest {
 }
 
 class KeptListScreenTest : ShellFixture() {
+    @Test
+    fun aColdOfflineListCanReviewAndCancelAnArchiveOfItsLastRow() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        supply(fake)
+        val server = "11111111-1111-4111-8111-111111111111"
+        val kept = list("old" to session("From last time")).forTheList()
+        KeptLists { app.noBackupFilesDir }
+            .write("m", kept, ListAccess(server, "epoch", true, emptySet(), emptySet()))
+        ListChangeFiles { app.noBackupFilesDir }
+            .write(
+                "m",
+                listOf(
+                    WaitingChange(server, Cursor("epoch", 7), "old", RowAction.ARCHIVE, 10, null)
+                ),
+            ) {
+                true
+            }
+        openSavedMachine()
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithTag("waiting-list-m").fetchSemanticsNodes().isNotEmpty()
+        }
+        tag("session-old").assertDoesNotExist()
+        tap("waiting-list-m")
+        tap("cancel-archive-old")
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithTag("session-old").fetchSemanticsNodes().isNotEmpty()
+        }
+        more("old")
+        tag("menu-Unpin").assertIsEnabled()
+        tag("menu-Archive").assertIsEnabled()
+        tag("menu-Rename").assertIsNotEnabled()
+        assertTrue(fake.params("sessions.archive").isEmpty())
+    }
+
     private fun TestScope.openWithList(): FakeMachine {
         val fake =
             FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("new")))

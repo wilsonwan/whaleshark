@@ -12,7 +12,8 @@ export interface Candidate {
   definition: McpDefinition;
   values: Record<string, string>;
 }
-export type OwnMcpServers = { file: string } & ({ servers: Candidate[] } | { reason: string });
+type Configuration = { servers: Candidate[] } | { reason: string };
+export type OwnMcpServers = { file: string } & Configuration;
 
 function candidate(name: string, raw: unknown, platform: NodeJS.Platform): Candidate {
   const entry = jsonObject.parse(raw);
@@ -45,12 +46,21 @@ function candidate(name: string, raw: unknown, platform: NodeJS.Platform): Candi
 export function parseConfiguration(
   text: string,
   platform: NodeJS.Platform = nativePlatform,
-): Candidate[] {
+): Configuration {
   const raw = jsonObject.parse(JSON.parse(text));
-  if (raw.mcpServers === undefined) return [];
-  return Object.entries(jsonObject.parse(raw.mcpServers)).map(([name, entry]) =>
-    candidate(name, entry, platform),
-  );
+  if (raw.mcpServers === undefined) return { servers: [] };
+  const entries = Object.entries(jsonObject.parse(raw.mcpServers));
+  const servers: Candidate[] = [];
+  for (const [name, entry] of entries) {
+    try {
+      servers.push(candidate(name, entry, platform));
+    } catch {
+      continue;
+    }
+  }
+  if (entries.length && !servers.length)
+    return { reason: "No MCP server in this file can be used on this computer." };
+  return { servers };
 }
 
 export function preview({ definition, values }: Candidate) {

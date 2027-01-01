@@ -10,6 +10,7 @@ import {
   type Version,
 } from "./agent-versions.ts";
 import { isSystemError, osReason } from "./exit.ts";
+import { localFolder } from "./host-paths.ts";
 import { programs, type Programs } from "./program.ts";
 import { MethodError } from "./method-error.ts";
 import { known, record, type Span } from "./record/index.ts";
@@ -31,6 +32,10 @@ export const gitOptions: readonly string[] = [
   "-c",
   "color.ui=false",
 ];
+
+function optionsFor(system = programs) {
+  return system.windows ? [...gitOptions, "-c", "core.longpaths=true"] : gitOptions;
+}
 
 export const missingGitMessage =
   "Git is not installed on this connection, or is not on the PATH the server gives agents.";
@@ -164,6 +169,7 @@ export interface GitCommand {
    * process group gets `SIGKILL`.
    */
   signal?: AbortSignal;
+  onStart?: (tree: ProgramTree) => void;
   clone?: { processes: AgentProcessRecorder; onStderr: (text: string) => void };
 }
 
@@ -184,6 +190,48 @@ export interface GitOutput {
  * Git process of the call is left once it settles.
  */
 export type RunGit = (command: GitCommand) => Promise<GitOutput>;
+
+export class GitWrites {
+  #active = new Map<ProgramTree, Promise<void>>();
+  #closing = false;
+
+  track(run: RunGit): RunGit {
+    return (command) => {
+      if (!writesRepository(command.args)) return run(command);
+      return run({
+        ...command,
+        check: () => {
+          if (this.#closing)
+            throw new MethodError(errorCode.gitInterrupted, "The server is stopping.");
+          command.check?.();
+        },
+        onStart: (tree) => {
+          const closed = new Promise<void>((resolve) => {
+            tree.child.once("close", () => {
+              this.#active.delete(tree);
+              resolve();
+            });
+          });
+          this.#active.set(tree, closed);
+          command.onStart?.(tree);
+        },
+      });
+    };
+  }
+
+  async close(clock: SessionClock, allowanceMs: number) {
+    this.#closing = true;
+    if (!this.#active.size) return;
+    const timer = clock.setTimeout(() => {
+      for (const tree of this.#active.keys()) tree.requestStop();
+    }, allowanceMs);
+    try {
+      await Promise.all(this.#active.values());
+    } finally {
+      clock.clearTimeout(timer);
+    }
+  }
+}
 
 export interface GitRunnerOptions {
   system?: Programs;
@@ -233,6 +281,7 @@ class GitRunner {
       span.end({ "whaleshark.outcome": "cancelled" });
       throw command.signal.reason;
     }
+    localFolder(command.cwd, this.#options.system ?? programs);
     const controller = new AbortController();
     const { signal } = controller;
     let outside: { reason: unknown } | undefined;
@@ -337,7 +386,7 @@ class GitRunner {
       const version = await readProgramVersion({
         command: "git",
         system: this.#options.system,
-        args: gitOptions,
+        args: optionsFor(this.#options.system),
         env,
         cwd: "/",
         clock,
@@ -357,13 +406,16 @@ function gitCommandOf(args: readonly string[]): string | undefined {
   return args.find((arg, index) => !arg.startsWith("-") && args[index - 1] !== "-c");
 }
 
-const gitWrites = new Set([
+const writeCommands = new Set([
   "add",
+  "apply",
   "branch",
   "checkout-index",
   "commit",
   "fetch",
+  "hook",
   "init",
+  "merge",
   "mktree",
   "pull",
   "push",
@@ -378,12 +430,20 @@ const gitWrites = new Set([
 function writesRepository(args: readonly string[]): boolean {
   const command = gitCommandOf(args);
   if (!command) return false;
-  const next = args[args.indexOf(command) + 1];
+  const first = args.indexOf(command) + 1;
+  const next = args[first];
   if (command === "remote") return next === "add";
   if (command === "worktree") return next !== "list";
-  if (command === "config") return next === "--remove-section";
+  if (command === "config")
+    return (
+      next === "--remove-section" ||
+      next === "--replace-all" ||
+      next === "--add" ||
+      (next !== undefined && !next.startsWith("-") && args.length > first + 1)
+    );
+  if (command === "symbolic-ref") return next === "HEAD" && args.length > first + 1;
   if (command === "hash-object") return args.includes("-w");
-  return gitWrites.has(command);
+  return writeCommands.has(command);
 }
 
 function unavailable(message: string): MethodError {
@@ -460,7 +520,12 @@ function runGit(
         : env;
     let tree: ProgramTree;
     try {
-      const start = system.start("git", [...gitOptions, ...command.args], environment);
+      const start = system.start(
+        "git",
+        [...optionsFor(system), ...command.args],
+        environment,
+        command.cwd,
+      );
       tree = startTree(
         system,
         start,
@@ -509,6 +574,7 @@ function runGit(
     });
     if (child.pid === undefined) return;
     const pid = child.pid;
+    command.onStart?.(tree);
     signal.addEventListener("abort", onAbort, { once: true });
     child.stdin?.on("error", () => {});
     child.stdin?.end(command.input);

@@ -145,7 +145,8 @@ export class AgentDevices {
     this.#options = options;
   }
 
-  list(): Promise<DeviceList> {
+  async list(): Promise<DeviceList> {
+    this.#options.devices.requireAndroid();
     return this.#options.devices.list();
   }
 
@@ -198,6 +199,7 @@ export class AgentDevices {
 
   /** A JPEG of what a filmed device shows now. */
   async poster(device: string): Promise<Buffer> {
+    this.#options.devices.requireAndroid();
     const photo = await this.#options.devices.platform.photo(device);
     return encodeJpeg(shrink(photo, posterLength), posterQuality);
   }
@@ -261,7 +263,8 @@ export class AgentDevices {
     });
   }
 
-  start(call: ActingCall): Promise<Device> {
+  async start(call: ActingCall): Promise<Device> {
+    this.#options.devices.requireAndroid();
     return startDevice(this.#options.devices, this.#options.clock, call);
   }
 
@@ -354,6 +357,7 @@ export class AgentDevices {
   ): Promise<T> {
     return this.#options.devices.uses.run(device, session, act, signal, async () => {
       try {
+        this.#options.devices.requireAndroid();
         return await work();
       } finally {
         this.#acts.set(device, (this.#acts.get(device) ?? 0) + 1);
@@ -365,9 +369,12 @@ export class AgentDevices {
     { session, device: wanted }: AgentCall,
     work: (device: Device) => Promise<T>,
   ): Promise<T> {
+    this.#options.devices.requireAndroid();
     const { list, stop } = this.#options.devices.follow();
     try {
-      const device = choose(await list, session, wanted);
+      const known = await list;
+      this.#options.devices.requireAndroid();
+      const device = choose(known, session, wanted);
       this.#last.set(session, device);
       return await work(device);
     } catch (error) {

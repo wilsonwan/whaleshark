@@ -5,6 +5,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { itemContentSchema, maxCompactionErrorLength, maxNoticeLength } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test } from "vite-plus/test";
+import type { SDKTaskStartedMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { AdapterEvent } from "./adapter.ts";
 import {
   ClaudeCodeMapping,
@@ -937,6 +938,64 @@ describe("denied tools", () => {
 });
 
 describe("subagents", () => {
+  test.each(["call first", "start first", "completed first", "parent task only"])(
+    "a nested foreground report stays on its own task with %s",
+    (order) => {
+      const run = start();
+      const outer: SDKTaskStartedMessage = {
+        type: "system",
+        subtype: "task_started",
+        task_type: "local_agent",
+        task_id: "outer-task",
+        tool_use_id: "outer-call",
+        spawn_depth: 1,
+        description: "Review",
+        is_backgrounded: false,
+        session_id: "session",
+        uuid: "00000000-0000-4000-8000-000000000001",
+      };
+      const inner: SDKTaskStartedMessage = {
+        ...outer,
+        task_id: "inner-task",
+        tool_use_id: "inner-call",
+        spawn_depth: 2,
+        description: "Inspect",
+        uuid: "00000000-0000-4000-8000-000000000002",
+        ...((order === "call first" || order === "parent task only") && {
+          parent_task_id: outer.task_id,
+        }),
+      };
+      const call = assistant("nested", [toolUse("inner-call", "Agent", {})], "model", "outer-call");
+      run.feed(assistant("main", [toolUse("outer-call", "Agent", {})]), outer);
+      if (order === "start first") run.feed(inner, call);
+      else if (order === "parent task only") run.feed(inner);
+      else run.feed(call, inner);
+      if (order === "completed first")
+        run.feed({
+          type: "system",
+          subtype: "task_updated",
+          task_id: inner.task_id,
+          patch: { status: "completed" },
+        });
+      run.feed(
+        user([toolResult("inner-call", "Unrelated")], undefined, "other-call"),
+        user([toolResult("inner-call", "Inner report")], undefined, "outer-call"),
+        user([toolResult("outer-call", "Outer report")]),
+        success,
+      );
+      const added = run.events.filter((event) => event.type === "item-added");
+      expect(added).toHaveLength(2);
+      const last = (key: string) =>
+        run.events.findLast((event) => event.type === "item-changed" && event.key === key);
+      expect(last(added[1]!.key)).toMatchObject({
+        content: { description: "Inspect", status: "done", result: "Inner report" },
+      });
+      expect(last(added[0]!.key)).toMatchObject({
+        content: { description: "Review", status: "done", result: "Outer report" },
+      });
+    },
+  );
+
   test("a message, partial message or tool result with a parent tool call is dropped silently", () => {
     const run = start();
     run.feed(
@@ -1908,4 +1967,52 @@ test("a bad thinking difference refuses the whole result before any model is rep
     { model: "first", input: 2 },
     { model: "second", output: 2, reasoning: 1 },
   ]);
+});
+
+test("a native assignment and nested calls stay on the run, even across an early start and late report", () => {
+  const run = start();
+  const task = { type: "system", task_id: "native-run", tool_use_id: "delegate" };
+  run.feed(
+    assistant("main", [toolUse("delegate", "Agent", { prompt: "Read the guide" })]),
+    assistant(
+      "first",
+      [thinkingBlock("private reasoning"), toolUse("a-call", "Bash", { command: "ls docs" })],
+      "model",
+      "delegate",
+    ),
+    { ...task, subtype: "task_started", task_type: "local_agent", description: "Guide" },
+    assistant(
+      "second",
+      [toolUse("b-call", "Read", { file_path: "docs/guide.md" })],
+      "model",
+      "delegate",
+    ),
+    user(
+      [toolResult("b-call", "private output"), toolResult("a-call", "private listing")],
+      undefined,
+      "delegate",
+    ),
+    { ...task, subtype: "task_updated", patch: { status: "completed" } },
+    user([
+      toolResult(
+        "delegate",
+        "<task-notification><task-id>native-run</task-id><output-file>/private/report</output-file><result>**Done**\n\n<em>Example</em></result></task-notification>",
+      ),
+    ]),
+  );
+  expect(run.events.filter((event) => event.type === "item-added")).toHaveLength(1);
+  expect(run.events.at(-1)).toMatchObject({
+    type: "item-changed",
+    content: {
+      kind: "subagent",
+      task: "Read the guide",
+      status: "done",
+      steps: [
+        { label: "List folder docs", status: "done" },
+        { label: "Read docs/guide.md", status: "done" },
+      ],
+      result: "**Done**\n\n<em>Example</em>",
+    },
+  });
+  expect(JSON.stringify(run.events)).not.toMatch(/private|native-run|a-call|b-call/);
 });

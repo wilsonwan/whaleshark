@@ -150,6 +150,9 @@ test("undo in a sample session leaves a newer question alone", async () => {
   const second = await source.openSideChat("s1", first.value.id);
   if (!second.ok) throw new Error(second.failure.message);
   await source.askSideChat(second.value.id, "When?");
+  expect(await source.findChats("WH")).toEqual(
+    ok({ chats: [{ id: second.value.id, session: "s1", title: "When?" }] }),
+  );
   expect(await source.openSideChat("s1", first.value.id)).toMatchObject({
     ok: false,
     failure: { code: "conflict" },
@@ -162,4 +165,48 @@ test("undo in a sample session leaves a newer question alone", async () => {
     value: { id: second.value.id, working: true },
   });
   await source.stopSideChat(second.value.id);
+});
+
+test("a list and exact open stay on their computer and older servers get no new calls", async () => {
+  const { source, fake } = connected();
+  expect(await source.listSideChats("s1")).toMatchObject({ ok: false });
+  expect(await source.openSideChat("s1", undefined, undefined, { create: true })).toMatchObject({
+    ok: false,
+  });
+  expect(fake.requests).toHaveLength(0);
+  fake.setState(connectedState(2, "1", ["side-chat-list", "side-chat-keys"]));
+  fake.requests.length = 0;
+  const part = {
+    source,
+    translate: translated(forgeId),
+    name: "Forge",
+    ready: () => true,
+    retired: new AbortController().signal,
+  };
+  const route = routed(
+    source,
+    () => part,
+    () => true,
+    () => {},
+  );
+  const session = forgeId + "/s1";
+  const seen = vi.fn();
+  const leave = route.watchSideChatList(session, seen);
+  fake.emit({
+    kind: "event",
+    connection: 2,
+    name: "sideChats.listChanged",
+    data: { session: "s1" },
+  });
+  leave();
+  expect(seen).toHaveBeenCalledOnce();
+  const list = route.listSideChats(session, true);
+  const row = { id: "c1", session: "s1", title: "Question", state: "done", created: 42 };
+  expect(fake.requests[0]?.params).toEqual({ session: "s1", archived: true });
+  fake.reply(result({ chats: [row] }));
+  const id = forgeId + "/c1";
+  expect(await list).toEqual(ok([{ ...row, session, id }]));
+  const key = crypto.randomUUID();
+  void route.openSideChat(session, undefined, key, { chat: id });
+  expect(fake.requests.at(-1)?.params).toEqual({ session: "s1", chat: "c1", check: key });
 });

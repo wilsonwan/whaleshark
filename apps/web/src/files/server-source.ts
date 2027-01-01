@@ -1,15 +1,36 @@
-import { errorCode, type Params, type Result } from "@whaleshark/protocol";
+import {
+  linkedFileReadFeature,
+  isLinkedFilePath,
+  errorCode,
+  type Params,
+  type Result,
+} from "@whaleshark/protocol";
 import type { DesktopServer } from "../desktop/server";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
 import { validPath, validQuery, type FilesSource } from "./source";
 
 export function createFilesServerSource(server: DesktopServer): FilesSource {
   async function call<
-    M extends "files.list" | "files.read" | "files.find" | "files.search" | "files.locate",
-  >(method: M, params: Params<M>): Promise<Outcome<Result<M>>> {
-    if ("path" in params && params.path !== undefined && !validPath(params.path))
+    M extends
+      | "files.readLinked"
+      | "files.list"
+      | "files.read"
+      | "files.find"
+      | "files.search"
+      | "files.locate",
+  >(method: M, params: Params<M>, connection?: number): Promise<Outcome<Result<M>>> {
+    if (
+      method !== "files.readLinked" &&
+      "path" in params &&
+      params.path !== undefined &&
+      !validPath(params.path)
+    )
       return failed("Choose a path inside the working folder.", errorCode.invalidParams);
-    const reply = await server.request(method, params);
+    const reply = await server.request(
+      method,
+      params,
+      connection === undefined ? undefined : { connection },
+    );
     if (reply.outcome === "result") return ok(reply.result);
     if (reply.outcome === "failure") return failed(appFailures[reply.reason]);
     return failed(
@@ -26,13 +47,25 @@ export function createFilesServerSource(server: DesktopServer): FilesSource {
   });
   return {
     list: (session, path) => call("files.list", folder(session, path)),
-    read: (session, path, offset, known) =>
-      call("files.read", {
+    read: async (session, path, offset, known, linkedItem) => {
+      if (linkedItem) {
+        const now = await server.getState();
+        if (now.state !== "connected") return failed("Not connected.");
+        if (!now.features.includes(linkedFileReadFeature) || !isLinkedFilePath(path))
+          return failed("This file is unavailable.");
+        return call(
+          "files.readLinked",
+          { session, item: linkedItem, path, offset, ...(known === undefined ? {} : { known }) },
+          now.connection,
+        );
+      }
+      return call("files.read", {
         target: { session },
         path,
         offset,
         ...(known === undefined ? {} : { known }),
-      }),
+      });
+    },
     find: (session, query, refresh) =>
       call("files.find", { target: { session }, query, ...(refresh && { refresh }) }),
     locate: async (session, names) => {

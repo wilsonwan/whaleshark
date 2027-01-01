@@ -1,3 +1,4 @@
+import { windowsFiles, owned } from "../private-files.ts";
 import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
@@ -13,7 +14,7 @@ import { AgentRows, RowBlock, type CacheChange, type SavedFile } from "./native-
 
 export interface CacheLocation {
   dataDir: string;
-  uid: number;
+  uid: number | undefined;
 }
 
 export const usageCacheName = "usage-cache.db";
@@ -25,6 +26,7 @@ type Header = Pick<FilePosition, "stamp"> & {
   };
   since: number;
   oldest: number | null;
+  speeds: boolean;
   tail?: [string, NativeUsage | null][];
   parts: number;
   count: number;
@@ -34,6 +36,7 @@ interface Group {
   session: string;
   cwd: string;
   model: string | null;
+  fast?: boolean;
   first: number;
   keys: string[];
   figures: number[];
@@ -42,10 +45,16 @@ interface Group {
 function pack({ keys, rows }: RowBlock) {
   const groups: Group[] = [];
   for (let i = 0; i < keys.length; i++) {
-    const { session, cwd, at, model, input, output, read, write, cost } = rows[i]!;
+    const { session, cwd, at, model, fast, input, output, read, write, cost } = rows[i]!;
     let group = groups.at(-1);
-    if (!group || group.session !== session || group.cwd !== cwd || group.model !== model) {
-      group = { session, cwd, model, first: at, keys: [], figures: [] };
+    if (
+      !group ||
+      group.session !== session ||
+      group.cwd !== cwd ||
+      group.model !== model ||
+      group.fast !== fast
+    ) {
+      group = { session, cwd, model, fast, first: at, keys: [], figures: [] };
       groups.push(group);
     }
     group.keys.push(keys[i]!);
@@ -56,7 +65,7 @@ function pack({ keys, rows }: RowBlock) {
 
 function unpack(agent: string, data: string) {
   const block = new RowBlock();
-  for (const { session, cwd, model, first, keys, figures } of JSON.parse(data) as Group[]) {
+  for (const { session, cwd, model, fast, first, keys, figures } of JSON.parse(data) as Group[]) {
     let index = 0;
     for (const key of keys) {
       const at = first + figures[index++]!,
@@ -75,6 +84,7 @@ function unpack(agent: string, data: string) {
         output,
         read,
         write,
+        ...(fast !== undefined && { fast }),
         cost: cost === -1 ? null : cost,
       });
     }
@@ -88,12 +98,12 @@ function checked(row: Record<string, SQLOutputValue> | undefined) {
   return row.data;
 }
 
-function removeCacheFile(path: string, uid: number) {
+function removeCacheFile(path: string, uid: number | undefined) {
   const info = lstatSync(path, { throwIfNoEntry: false });
-  if (info?.isFile() && info.uid === uid) rmSync(path);
+  if (info?.isFile() && !windowsFiles() && owned(info, uid)) rmSync(path);
 }
 
-function present(path: string, uid: number) {
+function present(path: string, uid: number | undefined) {
   const files = databaseFiles(path);
   if (!lstatSync(path, { throwIfNoEntry: false })) {
     for (const sidecar of [files.wal, files.shm]) removeCacheFile(sidecar, uid);
@@ -143,7 +153,7 @@ function connect(path: string) {
 
 export class NativeCache {
   #path: string;
-  #uid: number;
+  #uid: number | undefined;
   #db?: DatabaseSync;
   #allowed: (agent: string) => boolean;
 
@@ -163,6 +173,7 @@ export class NativeCache {
   }
 
   #open(create: boolean) {
+    if (windowsFiles()) return;
     if (this.#db) return this.#db;
     try {
       if (!present(this.#path, this.#uid)) {
@@ -270,9 +281,10 @@ export class NativeCache {
         .all(agent);
       let start = performance.now();
       for (const item of headers) {
-        const { stamp, cursor, tail, parts, count, since, oldest } = JSON.parse(
+        const { stamp, cursor, tail, parts, count, since, oldest, speeds } = JSON.parse(
           checked(item),
         ) as Header;
+        if (!speeds) continue;
         if (include && !include(String(item.path), oldest ?? Infinity)) continue;
         if (
           !stamp ||
@@ -384,6 +396,7 @@ export class NativeCache {
         for (const row of file.tail?.values() ?? []) if (row) oldest = Math.min(oldest, row.at);
         const cursor = file.cursor?.expired.overflowed ? undefined : file.cursor;
         const header: Header = {
+          speeds: true,
           stamp: file.stamp,
           cursor: cursor && { ...cursor, expired: cursor.expired.save() },
           since: file.since,

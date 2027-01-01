@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -43,6 +44,33 @@ data class LinkedFrom(
     val lastAt: Long?,
 )
 
+enum class ShareTurn(val wire: String) {
+    PREFER("prefer"),
+    NORMAL("normal"),
+    LESS("less"),
+    NEVER("never"),
+}
+
+data class AgentsAtOnce(val bySize: Int, val chosen: Int? = null)
+
+sealed interface WorkSetting {
+    data class Most(val mode: PermissionMode?) : WorkSetting
+
+    data class Shares(val on: Boolean) : WorkSetting
+
+    data class Turn(val turn: ShareTurn) : WorkSetting
+
+    data class AtOnce(val count: Int?) : WorkSetting
+}
+
+sealed interface WorkChoice {
+    data class Chosen(val computer: String) : WorkChoice
+
+    data class Waiting(val place: Int) : WorkChoice
+
+    data class None(val message: String) : WorkChoice
+}
+
 /** What a computer says of its own links. Someone who took it over can make it say anything. */
 data class ComputerLinkState(
     val hub: String?,
@@ -55,7 +83,14 @@ data class ComputerLinkState(
     /** The computers that a person keeps apart from this one until a person allows them again. */
     val out: Set<String>,
     val problem: String?,
+    val shares: Boolean? = null,
+    val turn: ShareTurn? = null,
+    val atOnce: AgentsAtOnce? = null,
+    val most: PermissionMode? = null,
 ) {
+    val offersSharing
+        get() = shares != null && turn != null && atOnce != null
+
     fun has(switch: LinkSwitch) =
         when (switch) {
             LinkSwitch.USES -> uses
@@ -118,6 +153,15 @@ object ComputerLinks {
         }
     }
 
+    val agentRange = 1..100
+    const val MAX_CANDIDATES = MAX_COMPUTERS + 1
+
+    private fun Fields.amount(key: String, range: IntRange = agentRange): Int {
+        val value = count(key)
+        if (value !in range.first.toLong()..range.last.toLong()) invalid(at(key), "outside $range")
+        return value.toInt()
+    }
+
     private fun readState(f: Fields) =
         ComputerLinkState(
             if (f.required("hub") is JsonNull) null else f.matching("hub", serverId),
@@ -128,6 +172,21 @@ object ComputerLinks {
             f.list("from", max = MAX_COMPUTERS, read = ::readFrom),
             f.out(),
             f.message("problem"),
+            if ("shares" in f.json) f.boolean("shares") else null,
+            f.optional("turn") { value, _ ->
+                ShareTurn.entries.find { JsonPrimitive(it.wire) == value } ?: ShareTurn.NORMAL
+            },
+            f.optional("atOnce") { _, _ ->
+                val limits = f.fields("atOnce")
+                AgentsAtOnce(
+                    limits.amount("bySize"),
+                    if ("chosen" in limits.json) limits.amount("chosen") else null,
+                )
+            },
+            f.optional("most") { value, path ->
+                PermissionMode.entries.find { JsonPrimitive(it.wire) == value }
+                    ?: invalid(path, "unexpected permission mode")
+            },
         )
 
     /** Gives the state, and starts [CHANGED] for each later change. */
@@ -151,6 +210,56 @@ object ComputerLinks {
             put("hub", hub)
             put(switch.field, on)
         }
+
+    fun switch(hub: String, setting: WorkSetting) =
+        change("computerLinks.switch") {
+            put("hub", hub)
+            when (setting) {
+                is WorkSetting.Most -> put("most", JsonPrimitive(setting.mode?.wire))
+                is WorkSetting.Shares -> put("shares", setting.on)
+                is WorkSetting.Turn -> put("turn", setting.turn.wire)
+                is WorkSetting.AtOnce -> {
+                    require(setting.count == null || setting.count in agentRange)
+                    put("atOnce", JsonPrimitive(setting.count))
+                }
+            }
+        }
+
+    private val choose =
+        SessionMethod<WorkChoice>("computerLinks.choose") { f ->
+            when (f.string("state")) {
+                "chosen" -> WorkChoice.Chosen(f.computer())
+                "waiting" -> WorkChoice.Waiting(f.amount("place", 1..1000))
+                "none" -> WorkChoice.None(f.text("message", 2000))
+                else -> invalid(f.at("state"), "unexpected state")
+            }
+        }
+
+    fun choose(
+        hub: String,
+        ticket: String,
+        project: String,
+        agent: String,
+        among: List<String>,
+    ): SessionCall<WorkChoice> {
+        require(serverId.matches(hub) && Regex("[A-Za-z0-9-]{8,64}").matches(ticket))
+        require(agentId.matches(agent) && agent.length <= Limits.MAX_AGENT_ID_LENGTH)
+        require(
+            among.size in 1..MAX_CANDIDATES &&
+                among.all(serverId::matches) &&
+                among.distinct() == among
+        )
+        return SessionCall(
+            choose,
+            buildJsonObject {
+                put("hub", hub)
+                put("ticket", ticket)
+                put("project", entityId(project))
+                put("agent", agent)
+                put("among", JsonArray(among.map { JsonPrimitive(it) }))
+            },
+        )
+    }
 
     /** Asks the computer whose agents ask for the public half of its key for [computer]. */
     fun key(hub: String, computer: String) =

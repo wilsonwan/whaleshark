@@ -159,16 +159,24 @@ internal class ComposerState(
             { !reserved && !(dictating && conversation != null) && !savingDraft },
             { session()?.agent },
             { place?.project },
+            offlineTarget = {
+                if (shown || besides)
+                    session()?.let {
+                        SuggestionTarget(FileTarget.Session(id), it.agent, epoch.orEmpty())
+                    }
+                else null
+            },
             mission = { session()?.takeIf { it.ofProject && it.coordinates }?.mission?.id },
             go = { machine.place = SessionPlace(id, it.item, it.seq, mark = true) },
         ) { connection ->
             epoch?.let { epoch ->
                 live(connection)?.let {
-                    SuggestionTarget(FileTarget.Session(id), it.agent, epoch)
+                    SuggestionTarget(FileTarget.Session(id), it.agent, epoch, it.choice.model)
                 }
             }
         }
 
+    var copyPoint by mutableStateOf<String?>(null)
     val modelSheet = AgentSheetState()
     var expansion by mutableStateOf<State<Float>?>(null)
 
@@ -306,6 +314,8 @@ internal class ComposerState(
         accepted: (() -> Unit)? = null,
     ): Boolean {
         val entry = editing
+        if (input.secretProblem(action != SendAction.SEND || replacing != null) != null)
+            return false
         if (sending || (entry != null) != (action == SendAction.SAVE)) return false
         if (machine.missions.pauses.holding(id)?.holds == true) {
             failure = PAUSED_REFUSAL
@@ -314,7 +324,10 @@ internal class ComposerState(
         fun ready(row: EntityData.Session) =
             !row.move.blocksWriting &&
                 (entry != null ||
-                    !row.worktreeBlocked &&
+                    (!row.worktreeBlocked ||
+                        action == SendAction.SEND &&
+                            replacing == null &&
+                            row.restoreHint(connection) != null) &&
                         !folderRecovery.blocked &&
                         folderRecovery.repeat == null) &&
                 !dictating &&
@@ -327,6 +340,7 @@ internal class ComposerState(
             fun eligible(row: EntityData.Session) =
                 editing == entry &&
                     ready(row) &&
+                    sent.chips.all { it.ready != null } &&
                     sent.attachmentProblem(machine.agents.agent(checkNotNull(connection), agent)) ==
                         null
             return connection != null &&
@@ -360,6 +374,7 @@ internal class ComposerState(
         }
         val row = session()?.takeIf(::ready) ?: return false
         if (entry == null && connection != null) {
+            if (machine.blocksMessages(row.project, agent)) return false
             val current = machine.agents.agent(connection, agent)
             val required = if (action == SendAction.INSTEAD) SendAction.STEER else action
             if (nextAction(row, current) != required || sent.attachmentProblem(current) != null)
@@ -367,7 +382,34 @@ internal class ComposerState(
         }
         input.invalidatePicker()
         machine.dictation.closeFirstTalk(this)
-        val content = sent.withChips(sent.chips.filter { it.ready != null }).saved()
+        val secrets = input.temporary
+        if (secrets.isNotEmpty()) {
+            if (connection == null || row.running) return false
+            val messageKey = input.messageKey(sent)
+            return write(
+                connection,
+                Operation.SEND,
+                { ready(it) && !it.running },
+                away = away,
+                onSuccess = {
+                    input.clearSecrets()
+                    if (draft === sent) stopEditing()
+                    machine.unseen.sent(id)
+                    accepted?.invoke()
+                },
+                explain = { "Could not send the protected message. Check the session and retry." },
+            ) {
+                send(
+                    id,
+                    sent.message,
+                    attachments = sent.attachments,
+                    key = messageKey,
+                    quotes = sent.excerpts.quoteLinks(sent.command),
+                    secrets = secrets,
+                )
+            }
+        }
+        val content = sent.saved()
         if (entry != null) {
             val found =
                 machine.unsent.replace(id, entry, content) {
@@ -660,14 +702,16 @@ internal class ComposerState(
         connection: Connected,
         shown: EntityData.Session,
         choice: ModelChoice,
+        acpOptions: Map<String, String>? = null,
         settled: ((SessionResult<Unit>?) -> Unit)? = null,
     ) {
-        if (choice == shown.choice) {
+        if (choice == shown.choice && acpOptions == null) {
             settled?.invoke(SessionResult.Success(Unit))
             return
         }
         fun offered(session: EntityData.Session): Boolean {
             if (session.agent != shown.agent || session.choice != shown.choice) return false
+            if (acpOptions != null) return ACP_OFFERS in connection.features
             val models = machine.models.offered(connection, session.agent) ?: return false
             return choice.offeredBy(models)
         }
@@ -680,6 +724,10 @@ internal class ComposerState(
                     choice.level,
                     choice.fast.takeIf { it != kept },
                     choice.ultracode.takeIf { it != shown.ultracode },
+                    choice.contextTier.takeIf {
+                        it != shown.contextTier || choice.model != shown.model
+                    },
+                    acpOptions = acpOptions,
                 )
             }
         if (!accepted) settled?.invoke(null)
@@ -691,7 +739,10 @@ internal class ComposerState(
      */
     fun switchAgent(connection: Connected, from: String, to: String, model: String? = null) {
         fun allowed(session: EntityData.Session) =
-            session.agent == from && session.agent != to && session.switchBlock() == null
+            session.agent == from &&
+                session.agent != to &&
+                session.switchBlock() == null &&
+                !machine.offInFolder(session.project, to)
         val offered = machine.models.offered(connection, to).orEmpty()
         val other = model?.takeIf { id -> offered.none { it.id == id && it.default } }
         var switched = false

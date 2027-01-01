@@ -12,11 +12,37 @@ function fullWindow() {
 }
 
 describe("the desktop interface", () => {
+  test("requires the whole native Linux background bridge and a boolean tray result", async () => {
+    const background = {
+      state: async () => ({ on: true, trayAvailable: "yes" }),
+      onChange: vi.fn(),
+      onClosed: vi.fn(),
+      set: vi.fn(),
+    };
+    expect(readDesktop({ platform: "windows", background }).background).toBeUndefined();
+    expect(
+      readDesktop({ platform: "linux", background: { ...background, set: null } }).background,
+    ).toBeUndefined();
+    const part = readDesktop({ platform: "linux", background }).background!;
+    expect(await part.state()).toEqual({ on: true });
+    const changed = vi.fn();
+    part.onChange(changed);
+    background.onChange.mock.calls[0]![0]({ on: true, trayAvailable: true });
+    expect(changed).toHaveBeenCalledWith({ on: true, trayAvailable: true });
+  });
+
   test("is missing in a plain browser", () => {
     expect(readDesktop(undefined)).toEqual({});
     expect(readDesktop(null)).toEqual({});
     expect(readDesktop("desktop")).toEqual({});
     expect(readDesktop({})).toEqual({});
+  });
+
+  test("keeps file actions independent of an incomplete sign-in bridge", () => {
+    const fileAction = vi.fn();
+    const mcpSignIn = { start: vi.fn(), cancel: vi.fn(), onProgress: vi.fn() };
+    expect(readDesktop({ fileAction, mcpSignIn })).toEqual({ fileAction, mcpSignIn });
+    expect(readDesktop({ fileAction, mcpSignIn: { start: vi.fn() } })).toEqual({ fileAction });
   });
 
   test.each(["minimise", "toggleMaximise", "close", "isMaximised", "onMaximisedChange"])(

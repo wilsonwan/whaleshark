@@ -15,6 +15,136 @@ import org.junit.Test
 
 class ConversationRulesTest {
     @Test
+    fun formulasKeepTheirDelimitersAndWaitForTheEnd() = runTest {
+        suspend fun words(text: String): AnnotatedString {
+            val source = MarkdownSource("answer", emptyList(), text, streaming = true)
+            return (parseMarkdown(text, answer = source).single() as MarkdownBlock.Prose).text
+        }
+        fun math(text: AnnotatedString) = text.getStringAnnotations(FORMULA, 0, text.length)
+        for (literal in
+            listOf(
+                "From $5 to $10",
+                "\$HOME/bin:\$PATH",
+                "ssh \$USER@\$HOST",
+                "\\\$x$",
+                "$ x$ and \$x $ and \$x$2",
+                "Keep $$" + "x$$ and \\[x\\] inside",
+                "Use `\$x$ \\(a\\)`",
+            )) assertTrue(literal, math(words(literal)).isEmpty())
+        val code = parseMarkdown("```tex\n\$x$\n```").single() as MarkdownBlock.Code
+        assertFalse(code.words.hasStringAnnotations(FORMULA, 0, code.words.length))
+        for ((start, end) in
+            listOf(
+                "\$x *a* + y" to "$",
+                "\\(x_1^2" to "\\)",
+                "$$\n\\frac{1}{2}" to "\n$$",
+                "\\[\\sqrt{x}" to "\\]",
+            )) {
+            val partial = words(start)
+            assertEquals(start, partial.text)
+            assertTrue(math(partial).isEmpty())
+            val complete = words(start + end)
+            assertEquals(start + end, math(complete).single().item)
+            assertEquals(start + end, complete.text)
+            assertNotNull(formulaLayout(complete.text) { _, size -> size })
+        }
+    }
+
+    @Test
+    fun displayMathKeepsItsSourceInsideQuotesAndLists() = runTest {
+        val display = "$$\nx > y\n$$"
+        val power = "\$\$x^2$$"
+        for ((markdown, expected) in
+            listOf(
+                "> $$\n> x > y\n> $$" to display,
+                "- $power" to power,
+                "1. \\[x^2\\]" to "\\[x^2\\]",
+            )) {
+            val block = parseMarkdown(markdown).single() as MarkdownBlock.Indented
+            val words = (block.body.single() as MarkdownBlock.Prose).text
+            assertEquals(expected, words.text)
+            assertEquals(
+                expected,
+                words.getStringAnnotations(FORMULA, 0, words.length).single().item,
+            )
+            assertEquals(
+                expected,
+                selectionText(listOf(words.withFormulaPictures(setOf(expected)))),
+            )
+        }
+    }
+
+    @Test
+    fun commonMathCommandsDrawTheirSymbolsAndKeepTextSpaces() {
+        for ((body, expected) in
+            listOf(
+                "x \\leq 5" to "x≤5",
+                "x \\geq 5" to "x≥5",
+                "\\left(x\\right)" to "(x)",
+                "\\text{a word}" to "a word",
+                "\\Delta x" to "Δx",
+                "a \\to b" to "a→b",
+                "a \\approx b" to "a≈b",
+                "\\partial x" to "∂x",
+            )) {
+            val glyphs = StringBuilder()
+            val box =
+                formulaLayout("$" + body + "$") { text, size ->
+                    glyphs.append(text)
+                    text.length * size
+                }
+            assertNotNull(body, box)
+            assertEquals(body, expected, glyphs.toString())
+        }
+    }
+
+    @Test
+    fun unsupportedOrBrokenMathStaysSource() = runTest {
+        for (body in
+            listOf(
+                "\\input{a}",
+                "\\href{a}{b}",
+                "\\frac{x}",
+                "x^{",
+                "x__2",
+                "\\left(x",
+                "x\\right)",
+                "\\text{a",
+                "\\text{\\input{a}}",
+            )) {
+            val source = "$" + body + "$"
+            val words = (parseMarkdown(source).single() as MarkdownBlock.Prose).text
+            assertEquals(source, words.text)
+            assertNull(formulaLayout(source) { _, size -> size })
+        }
+    }
+
+    @Test
+    fun fencesShareTheFileColoursAndKeepOffsetsAcrossLines() {
+        val code = "/* start\n end */ const n = 12"
+        val spans = fencedColours("js", code)
+        assertEquals(spans, fencedColours("JavaScript", code))
+        assertEquals(
+            listOf("/* start", " end */", "const", "12"),
+            spans.map { code.substring(it.start, it.end) },
+        )
+        for ((name, short) in listOf("python" to "py", "kotlin" to "kt", "typescript" to "ts")) {
+            val coloured = fencedColours(name, "return 5")
+            assertTrue(coloured.isNotEmpty())
+            assertEquals(coloured, fencedColours(short, "return 5"))
+        }
+        assertTrue(fencedColours("unknown", code).isEmpty())
+    }
+
+    @Test
+    fun tabSeparatedCellsPreserveTabsQuotesAndNewlines() {
+        assertEquals(
+            "A\tB\tC\n\t\"a\tb\"\t\"say \"\"hi\"\"\nagain\"",
+            tabSeparated(listOf(listOf("A", "B", "C"), listOf("", "a\tb", "say \"hi\"\nagain"))),
+        )
+    }
+
+    @Test
     fun aGuideJoinsItsWrappedLinesWithOneSpace() = runTest {
         fun texts(blocks: List<MarkdownBlock>): List<String> = blocks.flatMap {
             when (it) {
@@ -434,6 +564,120 @@ class ConversationRulesTest {
                     TimelineItem("i$i", i.toLong(), 10L + i, i * 100L, part, 1)
                 }
         )
+
+    private val watch =
+        user.copy(automatic = "watch", automaticId = "42", turn = TurnModel(null, null))
+    private val report =
+        user.copy(
+            text = "Subagent \"Build\" (child) ended its turn: done.",
+            from = "child",
+            turn = TurnModel(null, null),
+        )
+
+    @Test
+    fun earlierReportsKeepTheirWorkAndTheNewestAnswerStaysOutside() {
+        val source = snapshot(report, command, reply, watch, reply, report, reply)
+        for (mode in ReaderMode.entries) {
+            val page = ConversationPage(source, mode = mode, foldReports = true)
+            val rows = page.shown(connected = true, works = false)
+            val closed = rows.withReports(page.reports, emptySet(), null)
+            if (mode == ReaderMode.FULL) {
+                assertEquals(rows, closed)
+                continue
+            }
+            assertEquals("2 earlier reports", closed.first().words)
+            assertEquals(listOf("reports-i0", "i5", "i6"), closed.map { it.key })
+            val opened = rows.withReports(page.reports, setOf("reports-i0"), null)
+            assertTrue(opened.first().opened)
+            assertEquals(rows, opened.drop(1))
+            assertEquals(opened, rows.withReports(page.reports, emptySet(), 4L))
+        }
+        assertTrue(ConversationPage(source).reports.isEmpty())
+        assertTrue(
+            ConversationPage(source, coordinator = true, foldReports = true).reports.isEmpty()
+        )
+    }
+
+    @Test
+    fun loadingOlderReportsKeepsTheGroupOpenAndTheSameAnswerVisible() {
+        val source = snapshot(watch, reply, report, reply, watch, reply, report, reply)
+        val recent = source.copy(items = source.items.drop(2), pageBoundary = 2)
+        val page = ConversationPage(recent, foldReports = true)
+        val rows = page.shown(connected = true, works = false)
+        val button = rows.withReports(page.reports, emptySet(), null).first()
+        assertEquals("2 earlier reports", button.words)
+        val opened = setOf(button.key)
+        assertEquals(rows, rows.withReports(page.reports, opened, null).drop(1))
+
+        val loaded = ConversationPage(source, page.keys, foldReports = true)
+        val all = loaded.shown(connected = true, works = false)
+        val shown = all.withReports(loaded.reports, opened, null)
+        assertEquals("3 earlier reports", shown.first().words)
+        assertTrue(shown.first().opened)
+        assertEquals(all, shown.drop(1))
+        val closed = all.withReports(loaded.reports, opened - shown.first().key, null)
+        assertEquals(listOf("i6", "i7"), closed.drop(1).map { it.key })
+    }
+
+    @Test
+    fun theLimitCountsCodePointsAcrossPartsAndACompleteLongAnswerCanReplaceAShortOne() {
+        val first = reply.copy(text = "  " + "🐟".repeat(199))
+        val last = reply.copy(text = "a ")
+        val long = reply.copy(text = "🐟".repeat(200))
+        val source = snapshot(watch, first, last, report, long, last, watch, reply)
+        assertEquals(
+            listOf(ReportFold(source.items.first(), 3, listOf("reports-i0"))),
+            source.reportFolds(false),
+        )
+    }
+
+    @Test
+    fun reportsNeverCrossUncertainHistoryOrHidePersonalAnswersAndAction() {
+        val correction = user.copy(startsTurn = false, continuesTurn = true)
+        val question =
+            report.copy(text = "Subagent \"Build\" (child) is waiting for an answer to question q")
+        val independent = report.copy(text = report.text.replace("Subagent", "Session"))
+        for (middle in
+            listOf(
+                listOf(user.copy(turn = TurnModel(null, null)), reply, command, reply),
+                listOf(watch, reply, correction, reply),
+                listOf(question, reply),
+                listOf(independent, reply),
+                listOf(report.copy(from = "wrong"), reply),
+                listOf(watch.copy(automaticId = "01"), reply),
+                listOf(watch.copy(turn = null), reply),
+                listOf(ItemContent.Notice(report.text, startsTurn = true), reply),
+                listOf(watch, reply.copy(streaming = true)),
+                listOf(watch, reply.copy(text = "  ")),
+                listOf(watch, reply, thought),
+                listOf(watch, asks(ApprovalSubject.Command("a")), reply),
+                listOf(watch, run(command.tool, ToolStatus.FAILED), reply),
+                listOf(
+                    ItemContent.AgentSwitch(SwitchedAgent("a", "A"), SwitchedAgent("b", "B"), 0)
+                ),
+                listOf(
+                    ItemContent.SessionMove(
+                        MoveDirection.TO,
+                        NamedComputer("desk", "Desk"),
+                        "b",
+                        false,
+                    )
+                ),
+            ) + TurnOutcome.entries.map { listOf(watch, reply, ItemContent.TurnEnd(it, null)) }) {
+            val source = snapshot(report, reply, *middle.toTypedArray(), watch, reply)
+            assertTrue(middle.toString(), source.reportFolds(false).isEmpty())
+        }
+        val away =
+            report.copy(
+                from = "away-for:12345678-1234-1234-1234-123456789012:child",
+                text = report.text.replace("ended", "on Desk ended"),
+            )
+        val source = snapshot(away, reply, watch, reply)
+        assertTrue(source.copy(pageBoundary = 2).reportFolds(false).isEmpty())
+        assertTrue(source.copy(detached = true).reportFolds(false).isEmpty())
+        assertTrue(source.reportFolds(true).isEmpty())
+        assertEquals(1, source.reportFolds(false).single().count)
+    }
 
     @Test
     fun theThreeModesReadTheSameItemsAndOnlyBalancedGroupsAdjacentCalls() {

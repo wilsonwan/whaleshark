@@ -25,6 +25,7 @@ export type DictationStatus =
       state: MachineDictation;
       /** Whether `dictation.begin` takes an engine and terms, as from a newer server. */
       engines?: boolean;
+      options?: boolean;
     }
   | { status: "unavailable"; reason: UnavailableReason };
 
@@ -35,6 +36,7 @@ export type DictationEvent = Extract<
       | "dictation.notice"
       | "dictation.preview"
       | "dictation.text"
+      | "dictation.cleaning"
       | "dictation.revised"
       | "dictation.ended";
   }
@@ -77,6 +79,7 @@ export interface DictationSource {
     params: Params<"dictation.begin">,
   ) => Promise<Outcome<Result<"dictation.begin">>>;
   audio: (chunk: Params<"dictation.audio">) => Promise<Outcome<void>>;
+  skipCleanUp?: (dictation: string) => Promise<Outcome<void>>;
   finish: (dictation: string) => Promise<Outcome<void>>;
   cancel: (dictation: string) => Promise<Outcome<void>>;
   configure: (change: DictationChange) => Promise<Outcome<void>>;
@@ -86,6 +89,7 @@ export interface DictationSource {
   download: (model: string) => Promise<Outcome<void>>;
   cancelDownload: (model: string) => Promise<Outcome<void>>;
   deleteModel: (model: string) => Promise<Outcome<void>>;
+  unload: () => Promise<Outcome<void>>;
   resetGpu: () => Promise<Outcome<void>>;
   /**
    * The local model to offer a person who speaks `languages`, the most used first, or null when

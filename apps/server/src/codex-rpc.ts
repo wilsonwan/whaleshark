@@ -283,6 +283,7 @@ export class CodexRpc {
       ((method === undefined && id !== undefined) || "result" in message || "error" in message) &&
       (!reply ||
         reply === "config/read" ||
+        reply === "account/rateLimits/read" ||
         reply === "mcpServerStatus/list" ||
         ((reply === "thread/start" || reply === "thread/resume") &&
           "error" in message &&
@@ -303,6 +304,7 @@ export class CodexRpc {
         }),
       );
     } else if (
+      method === "account/updated" ||
       method === "account/rateLimits/updated" ||
       method === "mcpServer/startupStatus/updated" ||
       (this.#options.scrub && typeof method === "string" && /delta$/iu.test(method))

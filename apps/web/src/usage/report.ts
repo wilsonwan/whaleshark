@@ -17,11 +17,13 @@ export function interval(days: number, now = Date.now()) {
 export function readable(report: Report, by: Query["by"]) {
   return (
     report.rows.every((row) => by in row) &&
-    [report.totals, ...report.rows].every((row) =>
-      bounded.every((key) => {
-        const value = row[key];
-        return typeof value !== "string" || value.length <= 64;
-      }),
+    [report.totals, ...report.rows].every(
+      (row) =>
+        Object.values(row.speed ?? {}).every((v) => typeof v !== "string" || v.length <= 64) &&
+        bounded.every((key) => {
+          const value = row[key];
+          return typeof value !== "string" || value.length <= 64;
+        }),
     )
   );
 }
@@ -48,6 +50,12 @@ export function cost(row: Figures) {
   return (row.priced === "reported" ? "Reported " : "Est. ") + total;
 }
 
+const standardOnly = new WeakSet<Figures>();
+
+export function knownSpeeds(report: Report) {
+  for (const row of [report.totals, ...report.rows]) if (!row.speed) standardOnly.add(row);
+}
+
 export function combine(rows: Figures[]) {
   const first = rows[0]!;
   if (rows.length === 1) return first;
@@ -62,6 +70,28 @@ export function combine(rows: Figures[]) {
       .reduce((sum, row) => sum + BigInt(row.cacheSavingsMicros ?? 0), 0n)
       .toString();
   else delete total.cacheSavingsMicros;
+  if (rows.some((row) => row.speed)) {
+    const extra = rows.flatMap((row) =>
+      row.speed?.extraCostMicros == null ? [] : [BigInt(row.speed.extraCostMicros)],
+    );
+    total.speed = {
+      standardCostMicros: rows
+        .reduce(
+          (sum, row) =>
+            sum +
+            (row.speed
+              ? BigInt(row.speed.standardCostMicros)
+              : BigInt(row.reportedCostMicros) + BigInt(row.estimatedCostMicros)),
+          0n,
+        )
+        .toString(),
+      fastCostMicros: rows
+        .reduce((sum, row) => sum + BigInt(row.speed?.fastCostMicros ?? 0), 0n)
+        .toString(),
+      extraCostMicros: extra.length ? extra.reduce((a, b) => a + b).toString() : null,
+      partial: active.some((row) => row.speed?.partial ?? !standardOnly.has(row)),
+    };
+  }
   const read = BigInt(total.cacheRead);
   const denominator = read + BigInt(total.input);
   total.cacheHitRate =

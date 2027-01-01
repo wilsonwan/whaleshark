@@ -1,3 +1,4 @@
+import { fileMode } from "../private-files.ts";
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -103,7 +104,7 @@ export interface TakenRecording extends Video {
 
 export interface RecordingsOptions {
   dataDir: string;
-  uid: number;
+  uid: number | undefined;
   devices: () => Pick<AgentDevices, "film" | "poster">;
   clock: SessionClock;
   log: (line: string) => void;
@@ -513,7 +514,10 @@ export class Recordings {
   }
 
   #create(running: Running, kind: "poster" | "about", bytes: string | Uint8Array): void {
-    writeFileSync(this.#fileOf(running, kind), bytes, { mode: 0o600, flag: "wx" });
+    writeFileSync(this.#fileOf(running, kind), bytes, {
+      mode: fileMode(this.#fileOf(running, kind)),
+      flag: "wx",
+    });
   }
 
   /** The film goes on meanwhile, as a device answers only while it is followed. */

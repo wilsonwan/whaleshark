@@ -21,5 +21,6 @@ export {
   showView,
   useHistory,
   type View,
+  viewVisit,
   workingView,
 } from "./history";

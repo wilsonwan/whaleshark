@@ -1,13 +1,17 @@
 import {
-  chmodSync,
+  openPrivateSync,
+  tightenFile,
+  tightenFolder,
+  folderMode,
+  fileMode,
+} from "./private-files.ts";
+import {
   closeSync,
   constants,
-  fchmodSync,
   fstatSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readdirSync,
   renameSync,
   rmSync,
@@ -15,7 +19,7 @@ import {
   writeSync,
 } from "node:fs";
 import { dirname } from "node:path";
-import { preparePrivateFolder, syncFile } from "./backup.ts";
+import { preparePrivateFolder, syncDirectory } from "./backup.ts";
 import { isSystemError, osReason } from "./exit.ts";
 import type { SessionClock } from "./timeline.ts";
 
@@ -43,7 +47,7 @@ export function pruneHourly(
   };
 }
 
-export function prepareIfPresent(folder: string, uid: number, what: string): boolean {
+export function prepareIfPresent(folder: string, uid: number | undefined, what: string): boolean {
   try {
     lstatSync(folder);
   } catch (error) {
@@ -90,13 +94,9 @@ export function removeStored(path: string, failed: (reason: string) => void): bo
 }
 
 export function createPartial(path: string): number {
-  const fd = openSync(
-    path,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-    0o600,
-  );
+  const fd = openPrivateSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL);
   try {
-    fchmodSync(fd, 0o600);
+    tightenFile(fd);
     return fd;
   } catch (error) {
     closeSync(fd);
@@ -131,13 +131,14 @@ export function finishPartial(
     closeSync(fd);
   }
   if (newFolder !== undefined) {
-    mkdirSync(newFolder, { mode: 0o700 });
-    chmodSync(newFolder, 0o700);
+    mkdirSync(newFolder, { mode: folderMode(newFolder) });
+    tightenFolder(newFolder);
   }
+  fileMode(file);
   renameSync(partial, file);
-  syncFile(dirname(file));
+  syncDirectory(dirname(file));
   if (newFolder !== undefined) {
-    syncFile(dirname(newFolder));
-    syncFile(dirname(dirname(newFolder)));
+    syncDirectory(dirname(newFolder));
+    syncDirectory(dirname(dirname(newFolder)));
   }
 }

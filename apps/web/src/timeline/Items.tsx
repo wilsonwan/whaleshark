@@ -24,10 +24,11 @@ import { memo, useContext, useState, useEffect, type ReactElement, type ReactNod
 import { PlainText } from "../markdown";
 import { SentParts } from "./SentParts";
 import { MessageMenu } from "../going-back";
-import { ReadAloudButton } from "../read-aloud";
+import { ReadAloudButton, registerAnswer } from "../read-aloud";
 import { cx } from "../ui/classes";
 import {
   outcomeLabel,
+  validWatchId,
   type AgentMessage,
   type PageItem,
   type ThreadsItem,
@@ -62,9 +63,7 @@ import { McpApp } from "../pages";
 import { ToolLine, type LineCall } from "./ToolLine";
 
 function watchLabel(id?: string) {
-  return id && /^[1-9][0-9]{0,9}$/.test(id) && Number(id) <= 2 ** 31 - 1
-    ? "From watching #" + id
-    : "From watching a pull request";
+  return validWatchId(id) ? "From watching #" + id : "From watching a pull request";
 }
 
 function SentMessage({ item }: { item: UserMessage }) {
@@ -279,10 +278,13 @@ function AgentMessageView({
       aria-label={agent?.replyName?.(item) ?? item.author}
       data-item={item.id}
       data-answer={item.seq}
+      ref={(node) => {
+        if (node && !item.streaming) return registerAnswer(node, item.text);
+      }}
       className="group/message flex min-w-0 flex-col gap-1"
     >
       <div data-body data-quote-body="" className="conversation-text min-w-0">
-        <ReplyText item={item.id} text={item.text} streaming={item.streaming} />
+        <ReplyText answer item={item.id} text={item.text} streaming={item.streaming} />
       </div>
       {children}
       {closing && <MessageMeta item={item} now={now} />}

@@ -16,6 +16,14 @@ Agents work in a server. This step is not there when the server runs already.
 when you close the app. It usually starts with the computer. If it starts only when you log in,
 the app shows a command an administrator can run to keep it working after you log out.
 
+To keep receiving desktop notifications when you close the window, open **Settings**, then
+**General**. Under **Your devices**, turn on **Keep running in the background**. This applies
+only to this copy of the app. Closing the window now hides it. Choose **Open** from the system
+tray icon to return to the same session, or **Quit** to stop desktop notifications. The Linux
+server keeps running. If the desktop has no usable tray, the switch is unavailable and closing
+the window quits the app. If the tray disappears, Whaleshark shows the window again. When
+the tray returns, background mode resumes automatically if you had it turned on.
+
 If the app does not open and a terminal shows **Cannot mount AppImage**, install the `fuse3` package,
 for example with `sudo apt install fuse3`.
 
@@ -133,9 +141,25 @@ opens when it is added.
 New folders and clones go into `projects` in your home folder. To use another one, go to **Settings**,
 **Folders**, **New folders** and press **Change…**. Each computer has its own.
 
-You can close the window while a repository is cloned: the sidebar shows how far it is, with
-**Cancel**, and says why if it fails, with **Try again**. When it is done, the folder is chosen for
-your next session.
+When you clone a repository for a new session, you can start writing straight away. The line below
+the message shows how far the clone has got. **No progress** means the numbers and phase have
+stayed the same for ten seconds. The clone keeps going. Use **Cancel** to stop it.
+
+Press **Send** to start in the cloned folder once it is ready. **Edit** takes the message back
+without stopping the clone. If you leave the message unsent, it stays a draft. You can work in
+another session and use **Open draft** on the clone notice to return. Keep the app running for
+a waiting message to send. While it waits, **New session here** on the same computer returns
+to that draft. If you start another clone there, it downloads separately and the message stays
+with the first clone. To replace the waiting message with work from an issue or pull request,
+press **Edit** in **New session** first.
+
+To use the draft in another folder on the same computer, choose **Change folder** and select
+the folder. If a message is waiting, press **Edit** first. The text and attachments stay in the
+composer. A running clone continues, but its completion no longer changes the chosen folder.
+
+If cloning stops or fails, the message and attachments stay in the box. Open **Details** for the
+Git error. Choose **Try again** to clone again, then press **Send** again when you are ready.
+If the computer no longer knows the clone, check **Folders** before trying again.
 
 If the folder holds settings or instructions for agents, Whaleshark asks **Trust this folder?**. Press
 **Trust** only if you know where the folder comes from. A folder without them asks nothing.
@@ -195,6 +219,26 @@ writer how to name sessions in this folder. Leave it blank to use each computer�
 Computers share the folder's name, icon, agent, model, worktree choice and title instructions.
 Permissions and the folder's own settings and hooks stay with each computer. **Add** brings the
 folder to a computer that does not have it yet.
+
+### Choose which agents can work here
+
+Open **Agents in this folder** on the folder page. If several computers have the folder,
+find the switches under the computer you want. Each switch follows that computer until
+you change it. **Set here** marks a choice that stays in effect even if the computer’s
+setting changes. Choose **Use computer setting** to follow it again.
+
+You can turn an agent on here while leaving it off elsewhere. It still needs to be installed
+and signed in, and its permissions stay the same. The switches also apply to worktrees,
+automations and work that one agent hands to another.
+
+Turning an agent off in the computer settings keeps it out of new sessions and agent
+switches. You can still write in existing conversations unless you turn it off in the folder.
+
+Turning an agent off in the folder lets its current answer finish. You can still answer open
+questions and read the conversation. Waiting messages stay on hold for you to send, including
+subagent reports and follow-up instructions after you deny a request. Switch agents or choose
+**Choose folder agents** to turn it back on. A new session uses another available
+agent if your preferred one is off. If all are off, your draft waits until you enable one.
 
 ### Choose a folder icon
 

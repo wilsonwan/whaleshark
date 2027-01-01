@@ -31,7 +31,7 @@ export {
   useOverlays,
 } from "./overlays";
 export { reopenedFocus, reopenTab } from "./reopen-tab";
-export { toolTabIcons, type ToolTab } from "./tool-tabs";
+export { arrangementFor, rememberToolChat, toolTabIcons, type ToolTab } from "./tool-tabs";
 export {
   getToolsTab,
   hideToolsPane,

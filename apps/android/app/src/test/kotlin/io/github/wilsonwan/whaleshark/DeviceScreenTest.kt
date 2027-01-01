@@ -86,6 +86,7 @@ class DeviceScreenTest : ShellFixture() {
         vararg names: String,
         control: Boolean = true,
         desktop: Boolean = false,
+        conditions: Boolean = false,
     ) {
         fake =
             FakeMachine(
@@ -94,6 +95,30 @@ class DeviceScreenTest : ShellFixture() {
                 mapOf("s1" to listOf(runningTests)),
             )
         devices.offer(control)
+        if (conditions) {
+            fake.features = fake.features + "device-test-controls"
+            fake.answers("devices.conditions") {
+                buildJsonObject {
+                    put("app", "org.example.demo")
+                    put("fontScale", 1.2345)
+                    put(
+                        "available",
+                        kotlinx.serialization.json.JsonArray(
+                            listOf(JsonPrimitive("fontScale"), JsonPrimitive("location"))
+                        ),
+                    )
+                }
+            }
+            fake.answers("devices.setCondition") {
+                buildJsonObject {
+                    put("fontScale", 1.5)
+                    put(
+                        "available",
+                        kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive("fontScale"))),
+                    )
+                }
+            }
+        }
         if (desktop) fake.features = fake.features + "agent-desktops"
         for ((id, name) in listOf(PIXEL, SMALL).zip(names)) devices.add(id, name)
         openList(fake)
@@ -734,6 +759,54 @@ class DeviceScreenTest : ShellFixture() {
     }
 
     @Test
+    fun conditionsNeedControlAndBackDismissesWithoutApplyingLocation() = runTest {
+        enter("idle", "Pocket", conditions = true)
+        watch()
+        devices.size(transfer, 1080, 2400)
+        settle()
+        tag("device-conditions").assertDoesNotExist()
+        tap("take-control")
+        settle()
+        tap("device-recents")
+        settle()
+        assertEquals(listOf(5, 2), done(transfer).last())
+        tap("device-conditions")
+        settle()
+        assertEquals(
+            transfer.toString(),
+            fake.params("devices.conditions").single().text("transfer"),
+        )
+        compose.onNodeWithText("Text size · 123.45%").assertIsDisplayed()
+        dialogBack()
+        settle()
+        assertTrue(fake.params("devices.setCondition").isEmpty())
+        tag("device-conditions").assertIsDisplayed()
+        tap("device-conditions")
+        settle()
+        tap("condition-150%")
+        settle()
+        val params = fake.params("devices.setCondition").single()
+        assertEquals(transfer.toString(), params.text("transfer"))
+        assertEquals("fontScale", params.getValue("change").jsonObject.text("kind"))
+        compose.onNodeWithText("Text size · 150%").assertIsDisplayed()
+    }
+
+    @Test
+    fun theLandscapeStripOffersConditionsAfterTakingControl() = runTest {
+        enter("idle", "Pocket", conditions = true)
+        watch()
+        control(2400, 1080)
+        tag("device-over-window").assertIsDisplayed()
+        tag("device-recents").assertIsDisplayed()
+        tap("device-conditions")
+        settle()
+        compose.onNodeWithText("Test conditions").assertIsDisplayed()
+        dialogBack()
+        settle()
+        tag("give-back").assertIsDisplayed()
+    }
+
+    @Test
     fun thePersonTakesControlAndGivesTheDeviceBack() = runTest {
         enter("working", "Pixel 9")
         watch()
@@ -751,6 +824,7 @@ class DeviceScreenTest : ShellFixture() {
         settle()
         tag("device-control").assertTextEquals("The agent goes on soon")
         assertControls()
+        tag("device-conditions").assertDoesNotExist()
         tap("device-back")
         tap("device-home")
         tap("device-turn")

@@ -128,9 +128,9 @@ private fun MissionForm(
     val folders = draft.folders.ifEmpty { listOfNotNull(only) }
     val settings =
         directory.entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings
+    val folder = folders.firstOrNull()?.let(directory::project)
     val start =
-        sessions.startingAgent(settings, folders.firstOrNull()?.let(directory::project))?.let {
-            (agent, choice) ->
+        sessions.startingAgent(settings, folder)?.let { (agent, choice) ->
             choice.asMissionAgent(agent.id)
         }
     LaunchedEffect(connection) { connection?.let(sessions.agents::refresh) }
@@ -145,12 +145,11 @@ private fun MissionForm(
         val none = MissionAgent("")
         val whole = draft.plan(start ?: none, start ?: none, folders)
         val plan = if (sessions.missions.looks) whole else whole.copy(color = null)
-        val preferred =
-            folders.firstOrNull()?.let(directory::project)?.startMode
-                ?: settings?.defaultPermissionMode
+        val preferred = folder?.startMode ?: settings?.defaultPermissionMode
+        val preferences = sessions.folderPreferences(folder)
         val found =
             missionProblem(plan, draft.before, preferred, names) { id ->
-                sessions.agents.cached.find { it.id == id }
+                sessions.agents.cached.find { it.id == id && !preferences.off(id) }
             }
         problem = found
         if (found?.field?.folded == true) draft.showsMore = true
@@ -226,7 +225,7 @@ private fun MissionForm(
             ) {
                 draft.showsMore = !draft.showsMore
             }
-            if (draft.showsMore) MissionMore(source, sessions, draft, start, enabled, names)
+            if (draft.showsMore) MissionMore(source, sessions, draft, start, enabled, names, folder)
         }
     }
 }
@@ -275,6 +274,7 @@ private fun MissionMore(
     start: MissionAgent?,
     enabled: Boolean,
     goalIsOptional: Boolean,
+    folder: EntityData.Project?,
 ) {
     val agent = sessions.agents.cached.find { it.id == (draft.coordinator ?: start)?.agent }
     AgentRow(
@@ -284,6 +284,7 @@ private fun MissionMore(
         sessions,
         draft.coordinator ?: start,
         enabled,
+        folder = folder,
         detail =
             if (agent?.tools == true && (agent.id == "grok" || agent.id == "copilot"))
                 "Project tools are available once the agent confirms its permissions."
@@ -298,6 +299,7 @@ private fun MissionMore(
         sessions,
         draft.worker ?: start,
         enabled,
+        folder = folder,
     ) {
         draft.worker = it.takeUnless { it == start }
     }
@@ -402,14 +404,17 @@ internal fun missionChoices(
     sessions: MachineSessions,
     chosen: MissionAgent?,
     enabled: Boolean,
+    folder: EntityData.Project? = null,
     change: (MissionAgent) -> Unit = {},
 ): AgentChoices {
+    val preferences = sessions.folderPreferences(folder)
+    val eligible = offeredAgents(sessions.agents.cached, preferences, null)
     val agentId = chosen?.agent
     val connection = source.connected
     return AgentChoices(
         sessions.models,
         connection.takeIf { sessions.agents.listed(it) != null },
-        sessions.agents.cached.find { it.id == agentId },
+        eligible.find { it.id == agentId },
         agentId,
         ModelChoice(chosen?.model, chosen?.thinkingLevel),
         mode = null,
@@ -418,13 +423,14 @@ internal fun missionChoices(
         failure = null,
         chooseModel = { next -> agentId?.let { change(next.asMissionAgent(it)) } },
         chooseMode = {},
-        agents = sessions.agents.cached,
+        agents = eligible,
         starting = true,
         stars = sessions.stars.on(connection),
         chooseOther = { change(ModelChoice(it.model).asMissionAgent(it.agent)) },
         speed = false,
         ultracode = false,
-        preferences = sessions.agentPreferences.current,
+        preferences = preferences,
+        blockedAgent = agentId != null && preferences.off(agentId),
     )
 }
 
@@ -444,12 +450,13 @@ internal fun AgentRow(
     enabled: Boolean,
     detail: String? = null,
     usesDefault: Boolean = false,
+    folder: EntityData.Project? = null,
     change: (MissionAgent) -> Unit,
 ) {
     val sheet = remember { AgentSheetState() }
     val agentId = chosen?.agent
     HoldModels(sessions, agentId)
-    val choices = missionChoices(source, sessions, chosen, enabled, change)
+    val choices = missionChoices(source, sessions, chosen, enabled, folder, change)
     val running = Running(choices)
     val able = enabled && choices.agents.isNotEmpty()
     val about = if (usesDefault) choices.agentLabel(running) else detail

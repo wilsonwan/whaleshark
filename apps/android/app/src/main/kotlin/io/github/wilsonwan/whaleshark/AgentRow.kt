@@ -50,9 +50,19 @@ internal fun AgentStatus(agent: Agent, setups: AgentSetups) {
                     color = LocalWhalesharkColors.current[status.color],
                 )
                 agent.version?.let { Text(it.oneLine(), color = muted) }
+                if (agent.optionalUpdate) UpdateArrow()
             }
         }
     }
+}
+
+@Composable
+internal fun UpdateArrow() {
+    Text(
+        "↑",
+        Modifier.clearAndSetSemantics { contentDescription = "Update available" },
+        color = MaterialTheme.colorScheme.primary,
+    )
 }
 
 private val Agent.nextAction
@@ -61,7 +71,7 @@ private val Agent.nextAction
             AgentState.MISSING,
             AgentState.OUTDATED -> INSTALL
             AgentState.SIGNED_OUT -> SIGN_IN
-            AgentState.READY -> SIGN_IN.takeIf { signInUnknown }
+            AgentState.READY -> if (signInUnknown) SIGN_IN else INSTALL.takeIf { optionalUpdate }
             AgentState.UNKNOWN -> null
         }?.takeIf(::offers)
 
@@ -84,7 +94,7 @@ internal fun AgentSetups.offersNext(agent: Agent) =
 
 /** Looks at [agent] and its models anew, while what is known of them stays shown. */
 internal fun checkAgain(sessions: MachineSessions, agent: Agent, connection: Connected) {
-    sessions.agents.refresh(connection, fresh = true)
+    sessions.agents.checkUpdates(connection)
     if (agent.models) sessions.models.checkAgain(connection, agent.id)
 }
 
@@ -144,12 +154,8 @@ internal fun OtherAgentActions(
     computer: String? = null,
 ) {
     if (setups.unsupported || setups.words(agent) != agent.status().words) return
-    val others =
-        SetupAction.entries.filter {
-            agent.offers(it) &&
-                it != agent.nextAction &&
-                !(it == INSTALL && setups.installFailure(agent) != null)
-        }
+    val main = if (setups.installFailure(agent) != null) INSTALL else agent.nextAction
+    val others = SetupAction.entries.filter { agent.offers(it) && it != main }
     if (others.isEmpty()) return
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (action in others) SetupButton(
@@ -179,7 +185,7 @@ private fun SetupButton(
             action == SIGN_IN && agent.isReady -> "Sign in again"
             action == SIGN_IN -> "Sign in"
             setups.installFailure(agent) != null -> "Try again"
-            agent.state == AgentState.OUTDATED -> "Update"
+            agent.updating -> "Update"
             else -> "Install"
         }
     Action(
@@ -210,12 +216,18 @@ internal fun AgentNote(
     val prefix = computer?.let { "$it · " }.orEmpty()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val failure = setups.installFailure(agent)
+    val latest = agent.release?.latestVersion
+    if (onPage && agent.version != null && latest != null) {
+        val version = agent.version.orEmpty().oneLine()
+        Caption("Installed $version · Latest ${latest.oneLine()}")
+        if (agent.optionalUpdate && setups.busyWords(agent) == null) Caption("Update available")
+    }
     val run = setups.running(agent.id)?.takeIf { it.action == INSTALL && agent.unattended }
     val message =
         agent.message.takeIf {
             failure == null &&
                 setups.installWords(agent) == null &&
-                agent.state != AgentState.MISSING &&
+                (agent.state != AgentState.MISSING || agent.setup?.install == null) &&
                 agent.state != AgentState.SIGNED_OUT
         }
     if (message != null)
@@ -279,7 +291,7 @@ private fun InstallDetails(agent: Agent, log: String, hasBegun: Boolean, on: Str
     var open by rememberSaveable(agent.id) { mutableStateOf(false) }
     val install = agent.setup?.install
     val command = install?.command
-    val action = if (agent.state == AgentState.OUTDATED) "Update" else "Install"
+    val action = if (agent.updating) "Update" else "Install"
     val label = if (hasBegun) "Details" else "What will run"
     DetailsToggle(
         label,

@@ -19,6 +19,7 @@ import type { AgentSkills } from "./skills/folders.ts";
 import type { OwnMcpServers } from "./mcp/configuration.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { TextCleaner } from "./clean-text.ts";
+import type { OfferFolder } from "./folder-approvals.ts";
 import type { AnswerLimits } from "./requests.ts";
 import type { RequestContext } from "./request-words.ts";
 
@@ -109,7 +110,7 @@ export interface AgentAdapter {
   /** `added` goes to the model after the adapter's own instructions, as instructions too. */
   pullRequestText?: GitTextOperation;
   commitText?: GitTextOperation;
-  cleanUp?: IsolatedTextOperation;
+  cleanUp?: (options: DictationWriterOptions) => Promise<string>;
   /**
    * The models the agent offers now, in its order, each checked by the server against the
    * protocol's schema. It starts no conversation, leaves none in the agent's own history and spends
@@ -164,9 +165,12 @@ export interface AgentAdapter {
   ): Promise<AgentCheck>;
 }
 
-type IsolatedTextOperation = (
-  options: TitleOptions & { sessionId?: never; reference?: never; tools?: never },
-) => Promise<string>;
+export interface DictationWriterOptions extends TitleOptions {
+  cleanUpInstructions?: string;
+  sessionId?: never;
+  reference?: never;
+  tools?: never;
+}
 
 export interface TitleOptions extends CheckOptions {
   model?: string;
@@ -184,7 +188,9 @@ export interface GitTextOptions extends TitleOptions {
 type GitTextOperation = (options: GitTextOptions) => Promise<string>;
 
 export interface CheckOptions {
+  addedModelIds?: readonly string[];
   system?: Programs;
+  refreshCatalogue?: boolean;
   env: AgentEnvironment;
   /** Shortens every text of the agent that the result, an error or a log line holds. */
   clean: TextCleaner;
@@ -243,6 +249,15 @@ export async function prepareCopy(
 }
 
 export interface AdapterOpenOptions {
+  offerFolder?: OfferFolder;
+  acp?: {
+    choices: import("@whaleshark/protocol").AcpSelection;
+    report: (
+      options: import("./acp-offers.ts").Options,
+      choices?: import("@whaleshark/protocol").AcpSelection,
+    ) => void;
+  };
+  refreshCatalogue?: boolean;
   knownSkills?: ReadonlySet<string>;
   openingSignal?: AbortSignal;
   modelDefaultsFile?: string;
@@ -250,6 +265,8 @@ export interface AdapterOpenOptions {
   fast?: boolean;
   /** Whether to ask the agent for the prompt it predicts the user sends next, if it can predict one. */
   promptSuggestions?: boolean;
+  contextTier?: string;
+  copilotAgent?: string;
   ultracode?: boolean;
   imported?: boolean;
   /** Only for an inherited choice. Continue with the current settings if restoration fails. */
@@ -465,6 +482,8 @@ export interface AdapterSession {
     thinkingLevel: string | null,
     ultracode?: boolean,
     fast?: boolean,
+    contextTier?: string,
+    acpOptions?: import("@whaleshark/protocol").AcpSelection,
   ): Promise<ModelSwitch>;
   /**
    * Ends the agent's process and frees what the session holds. It can be called at any time and
@@ -629,6 +648,7 @@ export type AdapterEvent =
       type: "request";
       key: string;
       personOnly?: true;
+      folderEligible?: () => boolean;
       answerLimits?: readonly AnswerLimits[];
       background?: true;
       details: ReportedContent;
@@ -657,6 +677,8 @@ export type AdapterEvent =
    * whose capabilities have `commands` reports it, at any time its agent's process is open, in a
    * turn or not.
    */
+  | { type: "pi-fast-refused" }
+  | { type: "pi-status"; entries: string[] }
   | { type: "commands"; commands: readonly ReportedCommand[] }
   /**
    * The prompt the agent predicts the user sends next: of the running turn, or between turns of

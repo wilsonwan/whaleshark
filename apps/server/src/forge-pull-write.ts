@@ -1,4 +1,6 @@
-import type { ParsedParams } from "@whaleshark/protocol";
+import { errorCode, forgeStackMergeFeature, type ParsedParams } from "@whaleshark/protocol";
+import { MethodError } from "./method-error.ts";
+import type { Call } from "./methods.ts";
 import type { DatabaseSync } from "node:sqlite";
 import type { Forges, UnlinkedPull } from "./forge.ts";
 import type { LinkKey } from "./link-state.ts";
@@ -40,7 +42,37 @@ export function forgePullWrites(
     }
     return { forge, repo, request, summary, sessions };
   }
+  function requireStack(call: Pick<Call, "features">) {
+    if (!call.features?.includes(forgeStackMergeFeature))
+      throw new MethodError(errorCode.unsupported, "Stack merging is unavailable.");
+  }
   return {
+    "forge.previewStackMerge": async (
+      params: ParsedParams<"forge.previewStackMerge">,
+      call: Pick<Call, "features">,
+    ) => {
+      requireStack(call);
+      const { forge, repo, request } = await resolve(params);
+      return forge.previewStackMerge(repo, params.number, request);
+    },
+    "forge.mergeStack": async (
+      { number, method, layers, ...destination }: ParsedParams<"forge.mergeStack">,
+      call: Pick<Call, "features">,
+    ) => {
+      requireStack(call);
+      const { forge, repo, request } = await resolve(destination);
+      try {
+        return await forge.mergeStack(repo, number, { method, layers }, request);
+      } finally {
+        forge.cache.invalidate(repo);
+        for (const row of layers) {
+          const ids = links
+            .all(forge.id, repo.host, repo.owner, repo.name, row.number, -1)
+            .map((link) => String(link.session_id));
+          void refresh(ids, { forge: forge.id, repository: repo, number: row.number });
+        }
+      }
+    },
     "forge.lineComment": async ({
       target,
       repository,

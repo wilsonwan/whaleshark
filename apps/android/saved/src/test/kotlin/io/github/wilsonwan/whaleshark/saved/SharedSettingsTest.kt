@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.saved
 
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_ORDER
 import io.github.wilsonwan.whaleshark.protocol.ForgeFilter
+import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.SettingStamp
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -128,6 +129,32 @@ class SharedSettingsTest {
         quiet()
         assertEquals(issues.write(twenty), kiln.savedSettings[issues.name])
         assertEquals(value, kiln.savedSettings[pulls.name])
+    }
+
+    @Test
+    fun onlyComputersOfferingPinOrderCanChangeOrReceiveIt() = runTest {
+        val storage = MemoryStorage()
+        val phone = phone(storage)
+        val setting = Settings.sessionPinOrder
+        val one = "10000000-0000-4000-8000-000000000001/10/a/b"
+        val two = "20000000-0000-4000-8000-000000000002/20/a/b"
+        val desktop = computer().apply { features = features + SavedSettings.SESSION_PIN_ORDER }
+        desktop.savedSettings.keep(setting.name, texts(one, two), NOW)
+        meet(phone, "desktop", desktop)
+        val old = computer().apply { features = features - SavedSettings.SESSION_PIN_ORDER }
+        old.savedSettings.keep(setting.name, texts(two), NOW + 1000)
+        meet(phone, "old", old)
+        old.emit(old.savedSettings.changed(setting.name))
+        quiet()
+        assertEquals(listOf(one, two), phone[setting])
+        phone[setting] = listOf(two, one)
+        quiet()
+        assertEquals(texts(two, one), desktop.savedSettings[setting.name])
+        assertTrue(old.puts().isEmpty())
+        assertEquals(listOf(two, one), phone(storage)[setting])
+        assertNull(setting.read(texts("local/10/a")))
+        assertEquals(listOf(one, two), setting.read(texts(one, two, one))?.value)
+        assertFalse(Settings.canOrderSessions(List(64) { "$one$it" + "é".repeat(256) }))
     }
 
     @Test
@@ -285,11 +312,16 @@ class SharedSettingsTest {
         val storage = MemoryStorage()
         val phone = phone(storage)
         val (forge, kiln) = computer() to computer()
+        val layout =
+            Json.parseToJsonElement("""[{"id":"usage","rows":[{"id":"context","shown":true}]}]""")
         forge.savedSettings.keep("messageTextSize", JsonPrimitive(20), NOW)
+        forge.savedSettings.keep("session.summaryLayout", layout, NOW)
         forge.savedSettings.keep("dictation.cloud/0123456789ab", JsonPrimitive(true), NOW)
         meet(phone, "forge", forge)
         meet(phone, "kiln", kiln)
+        quiet()
         assertNull(storage.value("messageTextSize"))
+        assertNull(storage.value("session.summaryLayout"))
         assertEquals(emptyList<Any>(), kiln.puts())
     }
 

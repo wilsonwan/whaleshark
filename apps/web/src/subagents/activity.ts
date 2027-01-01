@@ -32,3 +32,6 @@ export function activity(items: readonly TimelineItem[]): string | null {
       return null;
   }
 }
+
+export type { SubagentItem } from "../timeline/model";
+export { formatDuration } from "../timeline/tools";

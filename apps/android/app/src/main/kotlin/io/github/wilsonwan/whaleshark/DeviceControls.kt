@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -39,7 +40,7 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 
 private val gap = 8.dp
-private val buttonsWide = 216.dp
+private val buttonsWide = 328.dp
 private val giveBackWide = 120.dp
 private val rounded = RoundedCornerShape(30.dp)
 
@@ -52,6 +53,7 @@ internal class DeviceHold(
     val take: () -> Unit,
     val giveBack: () -> Unit,
     val typing: DeviceTyping,
+    val conditions: ConditionTarget? = null,
 )
 
 @Composable
@@ -102,10 +104,14 @@ private fun DeviceButtons(hold: DeviceHold, hasKeyboard: Boolean) {
     RoundAction(LineIcons.circle, "Home on the device", "device-home") {
         act(DeviceInputs.key(DeviceKey.HOME))
     }
+    RoundAction(LineIcons.square, "Recents on the device", "device-recents") {
+        act(DeviceInputs.key(DeviceKey.RECENTS))
+    }
     RoundAction(LineIcons.rotateCwSquare, "Turn the device", "device-turn") {
         act(DeviceInputs.rotate())
     }
     if (hasKeyboard) KeyboardButton(hold.typing)
+    hold.conditions?.let { ConditionButton(it) }
 }
 
 /**
@@ -133,9 +139,10 @@ internal fun DeviceBar(
                 else
                     Column(verticalArrangement = Arrangement.spacedBy(gap)) {
                         Pill(tight = true) {
-                            Row(
+                            FlowRow(
                                 Modifier.weight(1f),
-                                Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
                             ) {
                                 DeviceButtons(hold, hasKeyboard = true)
                             }
@@ -200,7 +207,13 @@ internal fun DeviceStrip(
         Alignment.CenterHorizontally,
     ) {
         status()
-        DeviceButtons(hold, hasKeyboard)
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            DeviceButtons(hold, hasKeyboard)
+        }
         GiveBack(hold)
     }
 

@@ -27,7 +27,7 @@ import { useOpenAddress } from "../browser";
 import { useFiles, openFile } from "../files";
 import { openPage } from "../help";
 import { Revealed } from "../ui/Revealed";
-import { hiddenLinks, printedLinks, type LinkActions } from "./links";
+import { hiddenLinks, localPage, printedLinks, type LinkActions } from "./links";
 import { terminalTheme, useAppearance, useShowsDark } from "../theme";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
@@ -76,7 +76,7 @@ function connect(
   list: TerminalList,
   progress: (message: string | null) => void,
   selected: (place: LinesPlace | null) => void,
-  links: LinkActions & { lifetime: AbortController },
+  links: LinkActions & { lifetime: AbortController; request(url: string): void },
 ) {
   let current = record;
   let terminal: Terminal | undefined;
@@ -275,7 +275,24 @@ function connect(
   element.addEventListener("pointerdown", press, true);
   document.addEventListener("pointerup", release);
   document.addEventListener("pointercancel", release);
-  const attachment = port.attach(record.id, (frame) => stream.receive(frame));
+  let attached = false;
+  const attachment = port.attach(
+    record.id,
+    (frame) => stream.receive(frame),
+    (url) => {
+      const shown = list.state.selected;
+      if (
+        !stopped &&
+        attached &&
+        shown &&
+        sameTerminal(shown, record) &&
+        shown.startedBy === "user" &&
+        shown.state === "running" &&
+        list.state.port === port
+      )
+        links.request(url);
+    },
+  );
   void attachment.reply.then((result) => {
     if (stopped) return;
     if (!result.ok) return fail(result.failure);
@@ -283,6 +300,7 @@ function connect(
     if (!sameTerminal(t, record))
       return fail({ message: "The server returned a different terminal." });
     if (current === record) current = t;
+    attached = true;
     stream.begin(result.value);
   });
   function stop() {
@@ -395,11 +413,59 @@ export default function Screen({
   const mac = platform ? platform === "macos" : /Mac/.test(navigator.platform);
   const browse = useOpenAddress(session);
   const status = useConnection();
-  const branch = folderOwner(session, useSourceState()?.sessions).worktree?.branch;
+  const source = useSourceState();
+  const branch = folderOwner(session, source?.sessions).worktree?.branch;
   const { store } = useFiles(session.id, branch);
   const canLocate =
     status.source === "sample" ||
     (status.state.state === "connected" && status.state.features.includes(fileNamesFeature));
+  const [request, setRequest] = useState<{ url: string; reason: string; external?: boolean }>();
+  async function copyRequestedAddress() {
+    if (!request) return;
+    try {
+      await navigator.clipboard.writeText(request.url);
+    } catch {
+      setRequest((current) =>
+        current === request
+          ? { ...request, reason: "Could not copy. Select the address to copy it." }
+          : current,
+      );
+    }
+  }
+  const forward = source?.settings?.allowPortForwardStreams !== false;
+  const requested = useEffectEvent(async (url: string, signal: AbortSignal) => {
+    const address = new URL(url);
+    if (!localPage(address)) {
+      const host = address.hostname.replace(/\.$/, "");
+      if (
+        /^127\.\d+\.\d+\.\d+$/.test(host) ||
+        host.endsWith(".localhost") ||
+        /^\[::ffff:7f[\da-f]{2}:/.test(host)
+      ) {
+        setRequest({ url, reason: "This device cannot open the session’s page." });
+      } else setRequest({ url, reason: "This website opens in your own browser.", external: true });
+      return;
+    }
+    if (!forward || !browse) {
+      setRequest({
+        url,
+        reason: !forward
+          ? "Port forwarding is off."
+          : "This device cannot open the session’s page.",
+      });
+      return;
+    }
+    setRequest(undefined);
+    const opened = await browse(address, signal, true).catch(() => false);
+    if (opened === true || signal.aborted) return;
+    setRequest({
+      url,
+      reason:
+        opened === "limit_reached"
+          ? "Four Browser pages are already open. Close one and try again."
+          : "Could not open a personal page. Check port forwarding and whether your page is shared.",
+    });
+  });
   const openTerminal = useEffectEvent((port: TerminalPort) => {
     const lifetime = new AbortController();
     return connect(element.current!, port, record, list, progress, setSelected, {
@@ -416,6 +482,7 @@ export default function Screen({
         setHint({ x: event.clientX, y: event.clientY, right, address, blocked, mac });
       },
       leave: () => setHint(undefined),
+      request: (url) => void requested(url, lifetime.signal),
       external: openPage,
       local:
         browse &&
@@ -435,6 +502,7 @@ export default function Screen({
     });
   });
   useLayoutEffect(() => {
+    setRequest(undefined);
     if (!port) return;
     connection.current?.dispose();
     progress(null);
@@ -455,6 +523,24 @@ export default function Screen({
   return (
     <>
       {hint && <LinkHint hint={hint} />}
+      {request && (
+        <div
+          role="status"
+          className="flex max-h-32 flex-wrap items-center gap-2 overflow-auto px-2 text-small"
+        >
+          <span>{request.reason}</span>
+          <span className="select-text wrap-anywhere">
+            <Revealed text={request.url} controls />
+          </span>
+          {request.external && (
+            <Button onClick={() => openPage(request.url)}>Open in browser</Button>
+          )}
+          <Button onClick={() => void copyRequestedAddress()}>Copy address</Button>
+          <Button variant="quiet" onClick={() => setRequest(undefined)}>
+            Dismiss
+          </Button>
+        </div>
+      )}
       {port && message === null ? <p role="status">Attaching…</p> : null}
       {port && message ? (
         <p role="alert">

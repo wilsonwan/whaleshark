@@ -66,7 +66,11 @@ class UploadControlsTest : ConversationFixture() {
             .assert(polite)
         gate.complete(Unit)
         settle()
-        text("Too many uploads at once. Try again when one finishes.").assert(polite)
+        compose
+            .onNode(
+                hasText("Too many uploads at once. Try again when one finishes.", substring = true)
+            )
+            .assert(polite)
         text("Remove the attachments that failed").assert(polite)
         send.assertDoesNotExist()
         compose.onNodeWithContentDescription("Try again").performClick()

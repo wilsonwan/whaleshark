@@ -41,8 +41,9 @@ class UploadDraftTest {
     private val sends
         get() = fake.params("sessions.send")
 
-    private suspend fun TestScope.open(files: Boolean = true) {
+    private suspend fun TestScope.open(files: Boolean = true, disk: DraftFiles? = null) {
         fake = FakeMachine(backgroundScope)
+        if (disk != null) fake.features = listOf(LARGE_ATTACHMENTS)
         fake.connect()
         if (files) fake.capabilities("images", "files", "steer") else fake.capabilities()
         machine =
@@ -52,9 +53,94 @@ class UploadDraftTest {
                 backgroundScope,
                 MutableStateFlow(null),
                 StandardTestDispatcher(testScheduler),
+                drafts = Drafts(disk, storage = StandardTestDispatcher(testScheduler)),
             )
         machine.selected.value = "s"
         testScheduler.runCurrent()
+    }
+
+    @Test
+    fun offlinePicturesArePrivateOrderedCopiesAfterRecreation() = runTest {
+        val files = DraftFiles { phone.root }
+        open(disk = files)
+        fake.drop()
+        testScheduler.runCurrent()
+        val sources = List(30) { byteArrayOf(it.toByte()) }
+        input.edit("look")
+        input.add(
+            *sources
+                .mapIndexed { i, bytes ->
+                    PickedFile("$i.jpg", 1, true) { bytes.inputStream() }
+                }
+                .toTypedArray()
+        )
+        assertFalse(input.draft.sendable)
+        testScheduler.runCurrent()
+        assertTrue(input.draft.sendable)
+        assertTrue(uploads.isEmpty())
+        val key = DraftKey("test", "s")
+        assertTrue(machine.drafts.saveCurrent(key))
+        sources.forEach { it.fill(0) }
+        val restored = Drafts(files, storage = StandardTestDispatcher(testScheduler))
+        restored.load()
+        assertEquals("look", restored[key].text)
+        assertEquals(30, restored[key].chips.size)
+        restored[key].chips.forEachIndexed { i, chip ->
+            assertSame(ChipState.Local, chip.state)
+            assertEquals("$i.jpg", chip.name)
+            val saved = checkNotNull(chip.saved)
+            assertEquals(i, files.copies.source(saved).open().use { it.read() })
+        }
+        assertEquals(4L, pictureBudget(listOf(1L, 9L, 10L), 9, 10))
+    }
+
+    @Test
+    fun aFailedCopyKeepsTheWordsAndCanBeRetried() = runTest {
+        open(disk = DraftFiles { phone.root })
+        fake.drop()
+        testScheduler.runCurrent()
+        var full = true
+        input.edit("stay")
+        input.add(
+            PickedFile("notes", 1, false) {
+                if (full) throw java.io.IOException()
+                byteArrayOf(1).inputStream()
+            }
+        )
+        testScheduler.runCurrent()
+        val chip = input.draft.chips.single()
+        assertTrue(chip.state is ChipState.Failed)
+        assertFalse(input.draft.sendable)
+        full = false
+        input.retry(checkNotNull(input.attachmentTarget()), chip)
+        testScheduler.runCurrent()
+        assertTrue(input.draft.sendable)
+        assertEquals("stay", input.draft.text)
+    }
+
+    @Test
+    fun savedPageNoteTravelsOnlyWithItsPicture() = runTest {
+        open()
+        fake.uploadMediaType = "image/png"
+        input.put(Draft("My draft"))
+        val note = "Move this" + PAGE_DATA + fenced("{}")
+        val image =
+            PickedFile("note-1.png", 1L, true, pageNote = note) { byteArrayOf(42).inputStream() }
+        assertTrue(input.add(image))
+        testScheduler.runCurrent()
+        val files = DraftFiles { phone.root }
+        val key = DraftKey("test", "s")
+        val saved = input.draft.saved()
+        files.write(SavedDraft(key, saved.text, files = saved.files))
+        val restored = Drafts(files)
+        restored.load()
+        val draft = restored[key]
+        assertEquals(note, draft.chips.single().pageNote)
+        assertEquals("note-1.png · $note\n\nMy draft", draft.message)
+        assertEquals(draft.message, UnsentMessage("one", 1, draft.saved()).text)
+        assertEquals("My draft", draft.withChips(emptyList()).message)
+        draft.chips.single().lose()
+        assertEquals("My draft", draft.message)
     }
 
     @Test
@@ -248,8 +334,8 @@ class UploadDraftTest {
     @Test
     fun aPasteCountsItsUtf8BytesAlongsideTheOtherFiles() = runTest {
         open()
-        val max = ProtocolLimits.MAX_FILE_BYTES
-        val remaining = ProtocolLimits.MAX_MESSAGE_ATTACHMENT_BYTES - 2 * max
+        val max = legacyAttachments.file
+        val remaining = legacyAttachments.total - 2 * max
         val files =
             listOf(max, max, remaining - 6000).mapIndexed { index, size ->
                 Attachment("file$index", AttachmentKind.FILE, "note.txt", size.toLong(), null)

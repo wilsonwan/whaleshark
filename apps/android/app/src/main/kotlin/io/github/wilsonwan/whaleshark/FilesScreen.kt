@@ -11,13 +11,19 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.retain
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,7 +65,8 @@ internal fun FilesRoute(
     val directory = machine.directory()
     val row = directory.entities[EntityKey("session", id)]?.let(directory::sessionRow)
     val title = row?.title ?: "Session"
-    val shown = remember { mutableStateOf<Pair<SessionFiles, SessionChanges>?>(null) }
+    val folder = row?.session?.project
+    val shown = remember(folder) { mutableStateOf<Pair<SessionFiles, SessionChanges>?>(null) }
     fun left() =
         shown.value?.let { (files, changes) ->
             if (changes.history) return@let null
@@ -69,18 +76,20 @@ internal fun FilesRoute(
                 changes.choosing,
                 changes.left,
                 files.left,
+                folder,
             )
         }
-    val before = (rememberLeftOff { left()?.saved() } as List<*>?)?.let(FilesLeft::of)
+    val saved = (rememberLeftOff { left()?.saved() } as List<*>?)?.let(FilesLeft::of)
+    val before = saved?.takeIf { it.project == null || it.project == folder }
     val files =
-        retain(sessions, id, directory.cursor?.epoch) {
+        retain(sessions, id, directory.cursor?.epoch, folder) {
             val first = sessions.fileToOpen
             sessions.fileToOpen = null
             val from = before?.let { left() ?: it }
             SessionFiles(sessions, id, first, from?.files ?: FolderPlace())
         }
     val changes =
-        retain(sessions, id, directory.cursor?.epoch) {
+        retain(sessions, id, directory.cursor?.epoch, folder) {
             sessions.changes(id).also { it.enter(before?.let { left() ?: it }) }
         }
     SideEffect { shown.value = files to changes }
@@ -103,6 +112,15 @@ internal fun FilesRoute(
     }
     val project = row?.session?.project?.let { projectOf(sessions, it) }
     val running = row?.session?.running == true
+    val advanced = project?.gitAutoPullStatus?.state == "updated"
+    val wasAdvanced = remember(changes) { mutableStateOf(advanced) }
+    LaunchedEffect(changes, advanced) {
+        if (advanced && !wasAdvanced.value) {
+            changes.load()
+            if (!changes.showing) files.refresh()
+        }
+        wasAdvanced.value = advanced
+    }
     val worked = remember(changes) { mutableStateOf(running) }
     LaunchedEffect(changes, running) {
         if (worked.value && !running) {
@@ -141,6 +159,18 @@ internal fun FilesRoute(
     }
 }
 
+@Composable
+internal fun PdfUploadPage(route: String, machine: MachineSessions, back: () -> Unit) {
+    val file = remember(route) { PdfUpload.of(route) }
+    Page(fileLabel(file.name).text, back, Modifier.testTag("pdf-upload")) {
+        Column(Modifier.padding(horizontal = filesSide).padding(top = cornerRoom())) {
+            if (machine.offersPdf())
+                PdfFile(machine, MediaSource.Upload(file.id), file.name, file.size)
+            else MessageLine("This file is not available.")
+        }
+    }
+}
+
 private val filesSide = 12.dp
 
 @Composable
@@ -156,16 +186,35 @@ internal fun FilesScreen(
     val book = files.book
     val browser = rememberLazyListState()
     val results = rememberLazyListState()
-    val back = { if (!files.back()) close() }
+    val comments = changes?.comments
+    if (comments != null) ForgetsRemoved(comments)
+    val back = {
+        if (comments?.selection != null) comments.clearSelection() else if (!files.back()) close()
+    }
     BackHandler(book != null || files.returning != null || files.searching) { back() }
     val context = LocalContext.current
     val contents = book?.let { key(it) { rememberContentsCopy(files, it) } }
-    val hasBar = book != null && !book.fitsInMemory && showsLines(files, book)
+    val numbered = book != null && showsLines(files, book)
+    val hasBar = book != null && !book.fitsInMemory && numbered
+    val linked = files.linkedItem != null
     val opened = book?.path ?: (files.returning ?: files.first)?.path
     Page(
         opened?.let { fileLabel(it.substringAfterLast('/')).text } ?: "Files",
         back,
         Modifier.testTag("files"),
+        bottom =
+            if (comments == null) null
+            else
+                { room ->
+                    ReviewPanel(comments, room, close) { path, place ->
+                        when {
+                            place.origin != "file" || book == null || book.path != path -> null
+                            book.changed -> false
+                            files.loading || files.failure != null || !book.canReview -> null
+                            else -> book.passage(place.first, place.line) == place
+                        }
+                    }
+                },
         actions =
             listOfNotNull(
                 book?.let {
@@ -179,22 +228,39 @@ internal fun FilesScreen(
                 thread?.action(),
             ),
         detail = {
-            Text(
-                fileLabel(opened?.takeIf { '/' in it } ?: place.prefixPoints(100)),
-                if (opened == null) Modifier else Modifier.testTag("file-title"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                inlineContent = marks,
-                maxLines = 1,
-                overflow =
-                    if (opened == null) TextOverflow.Ellipsis else TextOverflow.StartEllipsis,
-                style = MaterialTheme.typography.bodySmall,
-            )
+            if (linked)
+                Text(
+                    "Read only · Outside the session folder",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            else
+                Text(
+                    fileLabel(opened?.takeIf { '/' in it } ?: place.prefixPoints(100)),
+                    if (opened == null) Modifier else Modifier.testTag("file-title"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    inlineContent = marks,
+                    maxLines = 1,
+                    overflow =
+                        if (opened == null) TextOverflow.Ellipsis else TextOverflow.StartEllipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                )
         },
     ) {
         Column(
             Modifier.padding(horizontal = filesSide)
                 .padding(top = if (opened != null) cornerRoom() else 12.dp)
         ) {
+            if (linked && opened != null)
+                SelectionContainer {
+                    Text(
+                        fileLabel(opened),
+                        Modifier.testTag("file-title")
+                            .heightIn(max = 100.dp)
+                            .verticalScroll(rememberScrollState()),
+                        inlineContent = marks,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             if (opened == null) FileField(files)
             contents?.Problem()
             val gone = thread?.takeIf { files.failure?.code in goneFiles }
@@ -207,7 +273,7 @@ internal fun FilesScreen(
                         Action("Try again", "files-retry") { files.retry() }
                     }
                 }
-            if (project != null)
+            if (!linked && project != null)
                 RelocateFolder(
                     files.machine,
                     project,
@@ -228,7 +294,7 @@ internal fun FilesScreen(
                     Modifier.padding(8.dp).testTag("files-loading"),
                 )
             when {
-                book != null -> key(book) { FileLines(files, book, thread != null) }
+                book != null -> key(book) { FileLines(files, book, thread != null, comments) }
                 opened != null -> Unit
                 files.searching -> FileResults(files, results, changes)
                 else -> FileBrowser(files, browser, changes)
@@ -243,13 +309,14 @@ private fun offeredView(files: SessionFiles, book: FileBook): FileView? {
     val connection = files.pictures.connection
     return book.view()?.takeIf {
         FILE_VIEWS in connection?.features.orEmpty() &&
-            (it != FileView.Svg || files.pictures.offers(connection))
+            (it != FileView.Svg || files.linkedItem == null && files.pictures.offers(connection))
     }
 }
 
 @Composable
 private fun isMedia(files: SessionFiles, book: FileBook) =
-    book.version != null &&
+    files.linkedItem == null &&
+        book.version != null &&
         isMediaName(book.path) &&
         MEDIA in files.pictures.connection?.features.orEmpty()
 
@@ -258,10 +325,16 @@ private fun showsLines(files: SessionFiles, book: FileBook) =
     book.version != null &&
         book.kind == ContentKind.TEXT &&
         !isMedia(files, book) &&
+        !(isPdfName(book.path) && files.machine.offersPdf()) &&
         offeredView(files, book)?.let { book.isRaw(it) } != false
 
 @Composable
-private fun FileLines(files: SessionFiles, book: FileBook, tries: Boolean) {
+private fun FileLines(
+    files: SessionFiles,
+    book: FileBook,
+    tries: Boolean,
+    comments: ReviewComments?,
+) {
     val state = rememberLazyListState()
     val store = files.pictures
     val connection = store.connection
@@ -276,6 +349,18 @@ private fun FileLines(files: SessionFiles, book: FileBook, tries: Boolean) {
         Action(if (tries) "Try again" else "Reload", "file-reload") { files.reload() }
     }
     if (shown != null) LaunchedEffect(book) { files.stop() }
+    if (book.version != null && isPdfName(book.path) && files.machine.offersPdf()) {
+        if (!book.changed)
+            PdfFile(
+                files.machine,
+                MediaSource.File(files.session, book.path),
+                book.path.substringAfterLast('/'),
+                book.size,
+                book.version,
+                files::reload,
+            )
+        return
+    }
     if (isMedia(files, book)) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             MediaFile(
@@ -298,7 +383,8 @@ private fun FileLines(files: SessionFiles, book: FileBook, tries: Boolean) {
             }
         val version = book.version
         if (
-            version == null ||
+            files.linkedItem != null ||
+                version == null ||
                 (shown == null && (!isPictureName(book.path) || !store.offers(connection)))
         )
             return notice()
@@ -324,7 +410,7 @@ private fun FileLines(files: SessionFiles, book: FileBook, tries: Boolean) {
         }
         return
     }
-    FileText(files, book, state) { if (!book.fitsInMemory) LoadBar(files, book, state) }
+    FileText(files, book, state, comments) { if (!book.fitsInMemory) LoadBar(files, book, state) }
 }
 
 /**
@@ -336,6 +422,7 @@ internal fun FileText(
     files: FileReading,
     book: FileBook,
     state: LazyListState,
+    comments: ReviewComments? = null,
     rest: @Composable () -> Unit,
 ) {
     LaunchedEffect(book) { book.colours.follow(files.machine.worker) }
@@ -359,37 +446,66 @@ internal fun FileText(
     val revision = book.revision
     val palette = LocalWhalesharkColors.current
     val digits = if (book.fitsInMemory) book.lines.toString().length else LARGE_FILE_DIGITS
-    val complete = book.quotable && !files.loading && files.failure == null
+    val complete = book.canReview && !files.loading && files.failure == null
+    val review = comments?.takeIf { complete }
+    if (review != null)
+        Caption(
+            "Tap a number to comment. Hold to select a range.",
+            Modifier.padding(vertical = 4.dp),
+        )
+    var width by remember { mutableIntStateOf(0) }
+    val minimumWidth = with(LocalDensity.current) { width.toDp() }
+    val selection = review?.selection?.takeIf { it.path == book.path }
+    val editing = review?.open?.takeIf { it.path == book.path }
+    val selectedPlace =
+        (selection?.place ?: editing?.place)?.takeIf {
+            it.origin == "file" && book.passage(it.first, it.line) == it
+        }
     val content: @Composable () -> Unit = {
         LazyColumn(
             Modifier.fillMaxSize()
                 .nestedScroll(remember(book) { ScrollWatch(book::scrolled) })
                 .testTag("file-lines")
+                .onSizeChanged { width = it.width }
                 .horizontalScroll(rememberScrollState()),
             state,
         ) {
             items(book.lines) { index ->
                 val number = index + 1L
+                val marked =
+                    selectedPlace != null && number in selectedPlace.first..selectedPlace.line
                 val highlighted = book.mark && book.target == number
                 val row =
-                    if (highlighted)
+                    if (marked)
+                        Modifier.widthIn(min = minimumWidth)
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                    else if (highlighted)
                         Modifier.background(MaterialTheme.colorScheme.secondaryContainer)
                     else Modifier
-                Row(row.testTag("line-$number")) {
+                Row(row.testTag("line-$number"), verticalAlignment = Alignment.CenterVertically) {
                     val label: @Composable () -> Unit = {
                         Text(
                             "${number.toString().padStart(digits)}  ",
                             fontFamily = FontFamily.Monospace,
                         )
                     }
-                    if (complete) DisableSelection(label) else label()
+                    if (comments != null && book.fitsInMemory)
+                        FileNumber(
+                            review,
+                            book,
+                            number,
+                            marked,
+                            selection?.choosingEnd == true,
+                            label,
+                        )
+                    else if (complete) DisableSelection(label) else label()
                     val inked = book.colours.lines.getOrNull(index).orEmpty()
                     Text(
                         remember(index, revision, inked, palette) {
                             val code = buildAnnotatedString {
                                 append(book.line(index))
                                 for ((start, end, ink) in inked) addStyle(
-                                    SpanStyle(palette[ink.token]),
+                                    ink.style(palette),
                                     start,
                                     end,
                                 )
@@ -408,8 +524,54 @@ internal fun FileText(
             }
         }
     }
-    if (complete) Selectable(source = { fileSource(book.path, it) }, content = content)
+    if (complete && book.quotable)
+        Selectable(source = { fileSource(book.path, it) }, content = content)
     else SelectionContainer(content = content)
+}
+
+@Composable
+private fun FileNumber(
+    comments: ReviewComments?,
+    book: FileBook,
+    number: Long,
+    marked: Boolean,
+    choosing: Boolean,
+    label: @Composable () -> Unit,
+) {
+    val size = Modifier.sizeIn(minWidth = touchTarget, minHeight = touchTarget)
+    if (comments == null) {
+        Box(size, contentAlignment = Alignment.CenterEnd) { label() }
+        return
+    }
+    fun choose() {
+        val place = book.passage(number, number) ?: return
+        comments.choose(book.path, place) { anchor ->
+            if (book.passage(anchor.line, anchor.line) != anchor) null
+            else book.passage(anchor.line, number)?.let { ReviewSelection(book.path, it, false) }
+        }
+    }
+    DisableSelection {
+        Box(
+            size
+                .testTag("line-number-$number")
+                .combinedClickable(
+                    enabled = !comments.busy,
+                    onClickLabel = if (choosing) "End range" else "Comment",
+                    onLongClickLabel = "Start range",
+                    onLongClick = {
+                        book.passage(number, number)?.let { comments.hold(book.path, it) }
+                    },
+                    onClick = ::choose,
+                )
+                .semantics {
+                    contentDescription = "Line $number"
+                    selected = marked
+                },
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            label()
+        }
+    }
 }
 
 /** Room for the numbers of all lines that fit, so that the lines stay where they are. */
@@ -434,11 +596,12 @@ private fun MissingLine(book: FileBook) {
 
 internal val FileBook.quotable
     get() =
-        next == null &&
-            !changed &&
-            !clipped &&
-            revision > 0 &&
+        canReview &&
             path.substringAfterLast('.', "").lowercase() in setOf("md", "markdown", "mdown", "mkd")
+
+private val FileBook.canReview
+    get() =
+        next == null && !changed && !clipped && revision > 0 && whole && kind == ContentKind.TEXT
 
 internal fun fileSource(path: String, texts: List<AnnotatedString>): String? {
     val lines =

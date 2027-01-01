@@ -43,6 +43,7 @@ export type GivenInput =
       begins?: NewsDelivery["begins"];
       watch?: WatchDelivery;
       automaticId?: string;
+      access?: { instructions: string };
       accepted?: () => void;
       origin?: QueuedEntry["origin"];
       /** Left out when the session only goes on with what it had begun, or took this before. */
@@ -236,6 +237,7 @@ export interface Live {
   beside?: RestingScope;
   background: SessionBackground;
   unconfirmedCommands?: boolean;
+  piStatus?: string[];
   /** Runs until what ended in the background is no longer written down. */
   forgetTimer?: unknown;
   /** How often in a row the agent could not start fresh for the same waiting message. */

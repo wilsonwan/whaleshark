@@ -43,7 +43,14 @@ function subscribe(listener: () => void) {
 }
 
 function SecondMenu({ children }: { children?: ReactNode }) {
-  return <Menu trigger={<IconButton label="Second menu" icon={null} />}>{children}</Menu>;
+  return (
+    <Menu
+      finalFocus={() => !document.activeElement?.hasAttribute("data-conversation-find")}
+      trigger={<IconButton label="Second menu" icon={null} />}
+    >
+      {children}
+    </Menu>
+  );
 }
 
 function Second({ id, visible }: { id: string; visible: boolean }) {

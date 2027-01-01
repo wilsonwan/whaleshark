@@ -67,6 +67,10 @@ export const clientMethodExamples = {
     params: [{ ...share, page: "8".repeat(32), url: "http://localhost:5050/preview" }],
     result: [{ url: "http://127.0.0.1:5050/preview", title: "Preview" }],
   },
+  "browser.screenshot": {
+    params: [{ ...share, document: documentHandle }],
+    result: [{ width: 800, height: 600, picture: "/9j/2Q==" }],
+  },
   "browser.act": {
     params: [
       { ...share, input: { document: documentHandle, action: "click", ref: elementHandle } },
@@ -1345,6 +1349,7 @@ const sessionData = (
   state,
   created: 1765450800000,
   lastActivity,
+  neverAutoArchive: false,
   ...(state === "working" && { workingSince: lastActivity }),
   request,
   ...(mode === undefined ? {} : { mode }),
@@ -1392,7 +1397,13 @@ const listedSession = (
   state: string,
   fields: Partial<
     Record<
-      keyof typeof listFields | "worktree" | "pullRequest" | "links" | "parent" | "move",
+      | keyof typeof listFields
+      | "worktree"
+      | "pullRequest"
+      | "links"
+      | "parent"
+      | "move"
+      | "neverAutoArchive",
       unknown
     >
   >,
@@ -1913,7 +1924,11 @@ const webhookExamples = {
   "webhooks.list": { params: [{}], result: [{ webhooks: [hook] }] },
   "webhooks.create": { params: [hookPlan], result: [{ webhook: hook, secret: "first-example" }] },
   "webhooks.update": {
-    params: [{ ...hookKey, ifUpdatedAt: 100, enabled: false }],
+    params: [
+      { ...hookKey, ifUpdatedAt: 100, enabled: false },
+      { ...hookKey, ifUpdatedAt: 100, coalesce: { path: "issue.id", seconds: 120 } },
+      { ...hookKey, ifUpdatedAt: 100, coalesce: null },
+    ],
     result: [{ webhook: { ...hook, enabled: false, updatedAt: 101 } }],
   },
   "webhooks.delete": { params: [hookKey], result: [{}] },
@@ -1943,7 +1958,37 @@ const webhookExamples = {
               outcome,
             }),
           ),
+          { ...received, id: "wg5EFnr-836G3mGtYtOeSQ", outcome: "waiting", dueAt: 120110 },
+          {
+            ...received,
+            id: "sg5EFnr-836G3mGtYtOeSQ",
+            outcome: "superseded",
+            replacedBy: "wg5EFnr-836G3mGtYtOeSQ",
+          },
         ],
+      },
+    ],
+  },
+  "webhooks.delivery": {
+    params: [{ ...hookKey, delivery: received.id }],
+    result: [
+      {
+        delivery: started,
+        headers: { "x-github-event": "issues", "x-github-delivery": "issue-1" },
+        body: "{}",
+        prompt: "Review the update.",
+      },
+    ],
+  },
+  "webhooks.preview": {
+    params: [{ ...hookKey, event: "issues", body: '{"issue":{"id":42}}' }],
+    result: [
+      { matches: true, reason: null, group: "42", prompt: "Review the update." },
+      {
+        matches: false,
+        reason: "Condition did not match: action is opened",
+        group: null,
+        prompt: null,
       },
     ],
   },
@@ -3153,6 +3198,10 @@ const forgeRepository = {
     },
   ],
 };
+const moveToFolder = {
+  params: [{ session: sessionId, project: apiId, destination: "no-folder" }],
+  result: [{ project: "new-private-project" }],
+};
 const continueWithoutFolder = {
   params: [{ session: sessionId, project: apiId }],
   result: [{ project: "bed16b9a-f7fc-4014-883d-0cb59b6f8aae" }],
@@ -3174,6 +3223,16 @@ const projectsRelocate = {
 const projectsToTrust = {
   params: [{ project: apiId }],
   result: [{ holds: true }, { holds: false }],
+};
+const reviewRepositoryCommand = {
+  params: [
+    {
+      project: apiId,
+      command: { name: "Check", line: "make check", setup: false, waitForSetup: false },
+      allow: true,
+    },
+  ],
+  result: [{}],
 };
 const projectsSetChoices = {
   params: [
@@ -3285,6 +3344,16 @@ const waitingInstall = {
   id: "0f7c58a3-6f0e-4c57-9d0c-5a1c7c1e6f11",
   agent: "another",
   waiting: true,
+};
+const defaultLaunch = { command: null, args: [] };
+const customLaunch = { command: "/opt/bin/custom", args: ["a b", "'quoted'"] };
+const getLaunch = { params: [{ agent: "codex" }], result: [defaultLaunch] };
+const setLaunch = {
+  params: [
+    { agent: "codex", ...customLaunch },
+    { agent: "codex", ...defaultLaunch },
+  ],
+  result: [customLaunch, defaultLaunch],
 };
 const setupProviders = {
   params: [
@@ -3723,13 +3792,23 @@ const agentsModels = {
 
 const cliList = { params: [{}], result: [{ missing: false, conversations: [] }] };
 const cliTake = { params: [{ id: sessionId }], result: [{ session: sessionId }] };
+const preparation = "372fe142-b6e4-4701-90d8-2c2ab5450eb0";
+const worktreesPrepare = {
+  params: [{ project: apiId, base: { kind: "current" }, preparation }],
+  result: [{ accepted: true }, { accepted: false }],
+};
+const worktreesRelease = { params: [{ preparation }], result: [{}] };
 const sessionsStart = {
   params: [
     { project: apiId, agent: "fake" },
     { project: apiId, agent: "fake", mode: "accept-edits" },
     { project: apiId, agent: "fake", model: "fake-large", thinkingLevel: "high" },
     { project: apiId, agent: "fake", model: "fake-small" },
-    { project: apiId, agent: "fake", worktree: { base: { kind: "current" }, hint: "Fix login" } },
+    {
+      project: apiId,
+      agent: "fake",
+      worktree: { base: { kind: "current" }, hint: "Fix login", preparation },
+    },
     {
       project: apiId,
       agent: "fake",
@@ -3873,6 +3952,7 @@ const settingsUpdate = {
     { worktreeFolder: "/home/ada/worktrees", branchPrefix: "ada/" },
     { worktreeFolder: "D:\\Worktrees" },
     { worktreeFolder: null },
+    { prepareWorktrees: true },
     { projectsFolder: "~/code" },
     { projectsFolder: "c:/Code" },
     { projectsFolder: "~\\Code" },
@@ -3905,6 +3985,12 @@ const settingsUpdate = {
     { displayIcon: "" },
     { continueAfterLimit: true, snoozeUntilLimit: true },
     { archiveAfterMerge: "week" },
+    {
+      archiveInactive: true,
+      archiveIdleDays: 28,
+      archiveKeepPullRequests: true,
+      archiveOnClose: true,
+    },
     { worktreeSweep: true, worktreeIdleDays: 30 },
     { promptSuggestions: false },
     { keepAwake: false },
@@ -3965,6 +4051,17 @@ const sessionsRename = {
   result: [{}],
 };
 
+const sessionsSetAutoArchive = {
+  params: [
+    { session: sessionId, neverAutoArchive: true },
+    { session: sessionId, neverAutoArchive: false },
+  ],
+  result: [{}],
+};
+const sessionsPreviewArchive = {
+  params: [{ archiveInactive: true, archiveIdleDays: 7, archiveKeepPullRequests: false }],
+  result: [{ count: 2 }],
+};
 const sessionsUnsent = {
   params: [
     { device: "phone", sessions: [sessionId] },
@@ -4077,7 +4174,13 @@ const sessionsArchived = {
       epoch,
       sessions: [
         archivedSession(30, sessionId, "Fix the build", archivedAt + 60_000),
-        archivedSession(30, otherSessionId, "Old spike", archivedAt),
+        listedSession(
+          30,
+          otherSessionId,
+          "done",
+          { archivedAt, neverAutoArchive: true },
+          "Old spike",
+        ),
       ],
       next: archivedPlace,
     },
@@ -4105,10 +4208,36 @@ const quickReplies = [
 const sideChats = [sideChat, { ...sideChat, working: true, empty: false }];
 const ofSideChat = [{ chat: sideChat.id }];
 const sideChatExamples = {
+  "sideChats.list": {
+    params: [{ session: sessionId }, { session: sessionId, archived: true as const }],
+    result: [
+      {
+        chats: [
+          {
+            id: sideChat.id,
+            session: sessionId,
+            title: "Which file holds the limits?",
+            created: 1760000000000,
+            state: "done" as const,
+          },
+        ],
+      },
+      { chats: [] },
+    ],
+  },
+  "sideChats.find": {
+    params: [{ query: "build" }],
+    result: [
+      { chats: [{ id: sideChat.id, session: sessionId, title: "Build the app?" }] },
+      { chats: [] },
+    ],
+  },
   "sideChats.open": {
     params: [
       { session: sessionId },
       { session: sessionId, fresh: true as const, replace: sideChat.id },
+      { session: sessionId, create: true as const },
+      { session: sessionId, chat: sideChat.id },
     ],
     result: sideChats.map((chat) => ({ chat })),
   },
@@ -4195,6 +4324,17 @@ const moveExamples = {
         busy: "Two sessions are moving already.",
       }).map(([reason, message]) => ({ state: "refused", reason, message })),
     ],
+  },
+  "sessions.decideMove": {
+    params: [
+      {
+        ...moveSession,
+        id: "ae2f90ac-1772-4d05-839c-b6208e9c2442",
+        decision: "accept",
+        computer: lampId,
+      },
+    ],
+    result: [{}],
   },
   "sessions.startMove": {
     params: [true, false].map((code) => ({
@@ -5408,6 +5548,17 @@ export const unknownItemExamples: readonly { item: unknown; read: unknown }[] = 
   },
 ];
 
+const timelineFind = {
+  params: [
+    { session: sessionId, query: "tea" },
+    { session: sessionId, query: "tea", before: 35 },
+  ],
+  result: [
+    { matches: [{ item: "answer", seq: 40, rev: 45, count: 2 }], before: 35 },
+    { matches: [] },
+  ],
+};
+
 const timelineFetch = {
   params: [
     { session: sessionId },
@@ -5664,6 +5815,37 @@ const reading = {
   readAt: 1765504800000,
   message: null,
   spendReset: true,
+};
+const limitAddress = "https://limits.example.org/team";
+const customExamples = {
+  "usage.limitSource": {
+    params: [{}],
+    result: [{ address: limitAddress, name: "Team", keySet: true, enabled: true }],
+  },
+  "usage.setLimitSource": { params: [{ address: limitAddress, name: "Team" }], result: [{}] },
+  "usage.enableLimitSource": { params: [{ enabled: false }], result: [{}] },
+  "usage.disconnectLimitSource": { params: [{}], result: [{}] },
+  "usage.customLimits": {
+    params: [{}, { refresh: true }],
+    result: [
+      { source: null },
+      {
+        source: {
+          name: "Team",
+          state: "ok",
+          accounts: [
+            {
+              id: "engineering",
+              label: "Engineering",
+              windows: [{ id: "week", label: "Weekly", percentUsed: 34.5, resetsAt: null }],
+            },
+          ],
+          readAt: 1800230400000,
+          message: null,
+        },
+      },
+    ],
+  },
 };
 const usageLimits = {
   params: [{}, { refresh: true }],
@@ -6283,6 +6465,7 @@ const dictationDownload = { params: [{ model: "cohere-2-nano" }], result: [{}] }
 const dictationCancelDownload = { params: [{ model: "cohere-2-nano" }], result: [{}] };
 const dictationDeleteModel = { params: [{ model: "qwen3-asr-1.7b" }], result: [{}] };
 const dictationResetGpu = { params: [{}], result: [{}] };
+const dictationUnload = { params: [{}], result: [{}] };
 const dictationRecommend = {
   params: [{ languages: ["en"] }, { languages: ["pt-BR", "en-US"] }],
   result: [{ model: "cohere-2-nano" }, { model: null }],
@@ -6519,6 +6702,20 @@ const cleanupRow = {
   branch: "ws/fix-login",
   present: true,
   branchKept: false,
+};
+const setupAfterCleanup = {
+  params: [{ session: sessionId, cacheCleanup: "cleanup-1" }],
+  result: [{ setup: { ...runningSetup, cacheCleanup: "cleanup-1" } }],
+};
+const cleanCaches = {
+  params: [{ plan: "review", sessions: [sessionId] }],
+  result: [
+    {
+      results: [
+        { session: sessionId, outcome: "cleaned", paths: ["node_modules"], bytes: 53000000 },
+      ],
+    },
+  ],
 };
 const cleanupPlan = {
   params: [{}],
@@ -6762,6 +6959,13 @@ const terminalsChanged = [
   { terminal: lostTerminal },
 ];
 const terminalsRemoved = [{ terminal: "t-4f2a9c1e" }];
+const terminalsOpenPage = [
+  {
+    terminal: "t-4f2a9c1e",
+    transfer: 1,
+    url: "http://localhost:4321/sign-in?from=terminal#continue",
+  },
+];
 const terminalsResync = [
   { transfer: 1, offset: 4194304, snapshotBytes: 3072 },
   { transfer: 4294967295, offset: 9007199254740991, snapshotBytes: 4194304 },
@@ -7149,6 +7353,7 @@ const shownDevices = [
 ];
 const deviceLists = [
   { tools: "ready", devices: shownDevices },
+  { tools: "failed", devices: [], androidOff: true },
   { tools: "missing", devices: [] },
   {
     tools: "ready",
@@ -7212,6 +7417,19 @@ const deviceExamples = {
     ],
     result: [{}, { text: "Hello" }],
   },
+  "devices.conditions": {
+    params: [{ transfer: 1 }],
+    result: [{ available: ["fontScale"], fontScale: 1.24 }],
+  },
+  "devices.setCondition": {
+    params: [{ transfer: 1, change: { kind: "location", latitude: 12.25, longitude: -30.5 } }],
+    result: [{ available: ["location"], location: { latitude: 12.25, longitude: -30.5 } }],
+  },
+  "devices.helperStatus": {
+    params: [{}],
+    result: [{ enabled: true, tools: [{ name: "adb", state: "ready", running: true }] }],
+  },
+  "devices.setHelpers": { params: [{ enabled: false }], result: [{ enabled: false, tools: [] }] },
   "devices.giveBack": { params: [{ device: "emulator-5554" }], result: [{}] },
   "devices.start": {
     params: [{ device: "avd:Pixel_9" }, { device: "avd:Tall_phone" }],
@@ -7288,6 +7506,36 @@ const deviceExamples = {
 };
 const recordTrace = "4bf92f3577b34da6a3ce929d0e0e4736";
 const recordExamples = {
+  "computer.processes": {
+    params: [{}],
+    result: [
+      {
+        sampledAt: 1782000012000,
+        speedLimit: 90,
+        processes: [
+          { id: "srv:1", pid: 20, name: "Whaleshark", kind: "server" },
+          {
+            id: "task:2",
+            parent: "srv:1",
+            pid: 23,
+            name: "builder",
+            kind: "agent",
+            session: sessionId,
+            processor: 142,
+            cpuMs: 8423,
+            bytes: 525000,
+            readBytes: 4096,
+            writtenBytes: 0,
+            stopToken: "sample-ticket",
+          },
+        ],
+      },
+    ],
+  },
+  "computer.stopProcess": {
+    params: [{ session: sessionId, stopToken: "sample-ticket", action: "interrupt" }],
+    result: [{}],
+  },
   "computer.use": {
     params: [{}],
     result: [
@@ -7499,6 +7747,16 @@ const imageExamples = {
           end: "before",
         },
         after: { version: imageVersion, offset: 262_144 },
+      },
+      {
+        source: {
+          kind: "change",
+          session: sessionId,
+          path: "docs/map.png",
+          side: "base",
+          comparison: "auto",
+          end: "before",
+        },
       },
       {
         source: { kind: "reply", session: sessionId, item: "i2", address: "./docs/map.svg" },
@@ -7805,6 +8063,35 @@ const forgeWriteExamples = {
 };
 const existingPull = { ...destination, number: pullSummary.number };
 const expectedHead = pullSummary.headCommit;
+const stackExample = {
+  method: "merge" as const,
+  layers: [
+    {
+      number: 41,
+      title: "Prepare",
+      head: "first",
+      base: "main",
+      headCommit: "b".repeat(40),
+      action: "merge" as const,
+    },
+    {
+      number: existingPull.number,
+      title: "Build",
+      head: "second",
+      base: "first",
+      headCommit: expectedHead,
+      action: "merge" as const,
+    },
+    {
+      number: 43,
+      title: "Follow up",
+      head: "third",
+      base: "second",
+      headCommit: "c".repeat(40),
+      action: "retarget" as const,
+    },
+  ],
+};
 const reviewLine = {
   path: "src/login.ts",
   side: "new",
@@ -7874,6 +8161,25 @@ const pullWriteExamples = {
   "forge.updateBranch": {
     params: [{ ...existingPull, expectedHead }],
     result: [{ accepted: true }],
+  },
+  "forge.previewStackMerge": { params: [existingPull], result: [stackExample] },
+  "forge.mergeStack": {
+    params: [{ ...existingPull, ...stackExample }],
+    result: [
+      {
+        steps: [
+          { number: 41, action: "merge", status: "done" },
+          { number: existingPull.number, action: "retarget", status: "done" },
+          {
+            number: existingPull.number,
+            action: "merge",
+            status: "failed",
+            message: "Checks failed.",
+          },
+          { number: 43, action: "retarget", status: "skipped" },
+        ],
+      },
+    ],
   },
   "forge.merge": {
     params: [
@@ -8208,6 +8514,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("browser.filmEnded", 3410, filmEnded.params),
     {
       type: "request",
+      method: "browser.screenshot",
+      id: 7,
+      params: clientMethodExamples["browser.screenshot"].params[0],
+    },
+    {
+      type: "request",
       method: "browser.open",
       id: 6,
       params: clientMethodExamples["browser.open"].params[0],
@@ -8262,9 +8574,11 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("projects.places", 8301, projectsPlaces.params),
     ...requests("forge.repository", 8311, forgeRepository.params),
     ...requests("projects.toTrust", 8321, projectsToTrust.params),
+    ...requests("sessions.moveToFolder", 98222, moveToFolder.params),
     ...requests("sessions.continueWithoutFolder", 98221, continueWithoutFolder.params),
     ...requests("projects.missing", 98211, projectsMissing.params),
     ...requests("projects.relocate", 98201, projectsRelocate.params),
+    ...requests("projects.reviewRepositoryCommand", 97541, reviewRepositoryCommand.params),
     ...requests("projects.setChoices", 8322, projectsSetChoices.params),
     ...requests("projects.icons", 8326, projectsIcons.params),
     ...requests("clones.subscribe", 230, clonesSubscribe.params),
@@ -8274,6 +8588,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("projects.icon", 245, projectsIcon.params),
     ...requests("projects.removal", 246, projectsRemoval.params),
     ...requests("projects.remove", 98231, projectsRemove.params),
+    ...requests("agents.getLaunch", 6960, getLaunch.params),
+    ...requests("agents.setLaunch", 6970, setLaunch.params),
     ...requests("agents.setupProviders", 6950, setupProviders.params),
     ...requests("agents.setupStart", 6900, setupStart.params),
     ...requests("agents.setupInput", 6910, setupInput.params),
@@ -8282,6 +8598,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("agents.list", 250, agentsList.params),
     ...requests("sessions.cli", 19800, cliList.params),
     ...requests("sessions.continueCli", 19801, cliTake.params),
+    ...requests("worktrees.prepare", 35000, worktreesPrepare.params),
+    ...requests("worktrees.release", 35001, worktreesRelease.params),
     ...requests("sessions.start", 260, sessionsStart.params),
     ...requests("sessions.send", 270, sessionsSend.params),
     ...requests("sessions.stop", 280, sessionsStop.params),
@@ -8298,6 +8616,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.suggestName", 1005, sessionsSuggestName.params),
     ...requests("sessions.rename", 1000, sessionsRename.params),
     ...requests("sessions.unsent", 19010, sessionsUnsent.params),
+    ...requests("sessions.setAutoArchive", 19014, sessionsSetAutoArchive.params),
+    ...requests("sessions.previewArchive", 19018, sessionsPreviewArchive.params),
     ...requests("sessions.pin", 1010, sessionsPin.params),
     ...requests("sessions.keep", 1015, sessionsKeep.params),
     ...requests("sessions.snooze", 1020, sessionsSnooze.params),
@@ -8310,6 +8630,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.archived", 1060, sessionsArchived.params),
     ...requests("sessions.get", 1070, sessionsGet.params),
     ...requests("sessions.search", 8300, sessionsSearch.params),
+    ...requests("sideChats.find", 8399, sideChatExamples["sideChats.find"].params),
+    ...requests("sideChats.list", 8445, sideChatExamples["sideChats.list"].params),
     ...requests("sideChats.open", 8400, sideChatExamples["sideChats.open"].params),
     ...requests("sideChats.received", 8405, sideChatExamples["sideChats.received"].params),
     ...requests("sideChats.send", 8410, sideChatExamples["sideChats.send"].params),
@@ -8325,6 +8647,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.copy", 8480, goingBackExamples["sessions.copy"].params),
     ...requests("projects.setTrust", 610, projectsSetTrust.params),
     ...requests("settings.update", 620, settingsUpdate.params),
+    ...requests("timeline.find", 29800, timelineFind.params),
     ...requests("timeline.fetch", 295, timelineFetch.params),
     ...requests("timeline.edits", 8200, timelineEdits.params),
     ...requests("timeline.subscribe", 500, timelineSubscribe.params),
@@ -8335,6 +8658,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("dictation.cancelDownload", 640, dictationCancelDownload.params),
     ...requests("dictation.deleteModel", 650, dictationDeleteModel.params),
     ...requests("dictation.resetGpu", 660, dictationResetGpu.params),
+    ...requests("dictation.unload", 3678, dictationUnload.params),
     ...requests("dictation.recommend", 665, dictationRecommend.params),
     ...requests("settings.update", 31200, [apiChoice]),
     ...requests("titleApi.state", 31201, apiState.params),
@@ -8352,6 +8676,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("dictation.addHeardAs", 8150, addHeardAs.params),
     ...requests("dictation.begin", 680, dictationBegin.params),
     ...requests("dictation.audio", 690, dictationAudio.params),
+    ...requests("dictation.skipCleanUp", 31240, dictationFinish.params),
     ...requests("dictation.finish", 700, dictationFinish.params),
     ...requests("dictation.cancel", 710, dictationCancel.params),
     ...requests("terminals.list", 720, terminalsList.params),
@@ -8384,6 +8709,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("record.add", 9460, recordExamples["record.add"].params),
     ...requests("record.export", 9465, recordExamples["record.export"].params),
     ...requests("computer.use", 39480, recordExamples["computer.use"].params),
+    ...requests("computer.stopProcess", 39482, recordExamples["computer.stopProcess"].params),
+    ...requests("computer.processes", 39481, recordExamples["computer.processes"].params),
     ...requests("record.report", 9480, recordExamples["record.report"].params),
     ...requests("record.receiver", 31220, recordExamples["record.receiver"].params),
     ...requests("record.setReceiver", 31223, recordExamples["record.setReceiver"].params),
@@ -8405,6 +8732,15 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("pages.list", 1200, pagesList.params),
     ...requests("pages.read", 1210, pagesRead.params),
     ...requests("pages.restore", 1215, pagesRestore.params),
+    ...requests("usage.limitSource", 39800, customExamples["usage.limitSource"].params),
+    ...requests("usage.setLimitSource", 39801, customExamples["usage.setLimitSource"].params),
+    ...requests("usage.enableLimitSource", 39802, customExamples["usage.enableLimitSource"].params),
+    ...requests(
+      "usage.disconnectLimitSource",
+      39803,
+      customExamples["usage.disconnectLimitSource"].params,
+    ),
+    ...requests("usage.customLimits", 39804, customExamples["usage.customLimits"].params),
     ...requests("usage.limits", 1780, usageLimits.params),
     ...requests("usage.spendReset", 1782, usageSpendReset.params),
     ...requests("usage.report", 1370, usageReport.params),
@@ -8415,6 +8751,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.cancelWorktreeSetup", 7880, sessionsCancelWorktreeSetup.params),
     ...requests("worktrees.check", 1110, worktreesCheck.params),
     ...requests("worktrees.remove", 1120, worktreesRemove.params),
+    ...requests("sessions.setupAfterCleanup", 7890, setupAfterCleanup.params),
+    ...requests("worktrees.cleanCaches", 7895, cleanCaches.params),
     ...requests("worktrees.cleanupPlan", 1125, cleanupPlan.params),
     ...requests("worktrees.cleanUp", 1126, cleanUp.params),
     ...Object.entries(forgeWriteExamples).flatMap(([name, examples], index) =>
@@ -8473,6 +8811,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(3410, filmEnded.result),
     ...replies(3, clientMethodExamples["browser.act"].result),
     ...replies(6, clientMethodExamples["browser.open"].result),
+    ...replies(7, clientMethodExamples["browser.screenshot"].result),
     ...replies(1, clientMethodExamples["browser.read"].result),
     ...replies(4, clientMethodExamples["visual.check"].result),
     refusal(
@@ -8507,15 +8846,19 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(8301, projectsPlaces.result),
     ...replies(8311, forgeRepository.result),
     ...replies(8321, projectsToTrust.result),
+    ...replies(98222, moveToFolder.result),
     ...replies(98221, continueWithoutFolder.result),
     ...replies(98211, projectsMissing.result),
     ...replies(98201, projectsRelocate.result),
+    ...replies(97541, reviewRepositoryCommand.result),
     ...replies(8322, projectsSetChoices.result),
     ...replies(8326, projectsIcons.result),
     ...replies(230, clonesSubscribe.result),
     ...replies(235, clonesCancel.result),
     ...replies(240, projectsRename.result),
     ...replies(242, projectsSetArchived.result),
+    ...replies(6960, getLaunch.result),
+    ...replies(6970, setLaunch.result),
     ...replies(6950, setupProviders.result),
     ...replies(6900, setupStart.result),
     ...replies(6910, setupInput.result),
@@ -8537,6 +8880,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(1005, sessionsSuggestName.result),
     ...replies(1000, sessionsRename.result),
     ...replies(19010, sessionsUnsent.result),
+    ...replies(19014, sessionsSetAutoArchive.result),
+    ...replies(19018, sessionsPreviewArchive.result),
     ...replies(1010, sessionsPin.result),
     ...replies(1015, sessionsKeep.result),
     ...replies(1020, sessionsSnooze.result),
@@ -8554,6 +8899,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(8300, sessionsSearch.result),
     ...replies(610, projectsSetTrust.result),
     ...replies(620, settingsUpdate.result),
+    ...replies(29800, timelineFind.result),
     ...replies(295, timelineFetch.result),
     ...replies(8200, timelineEdits.result),
     ...replies(500, timelineSubscribe.result),
@@ -8564,6 +8910,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(640, dictationCancelDownload.result),
     ...replies(650, dictationDeleteModel.result),
     ...replies(660, dictationResetGpu.result),
+    ...replies(3678, dictationUnload.result),
     ...replies(665, dictationRecommend.result),
     ...replies(31200, settingsUpdate.result),
     ...replies(31201, apiState.result),
@@ -8580,6 +8927,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(8150, addHeardAs.result),
     ...replies(680, dictationBegin.result),
     ...replies(690, dictationAudio.result),
+    ...replies(31240, dictationFinish.result),
     ...replies(700, dictationFinish.result),
     ...replies(710, dictationCancel.result),
     ...replies(720, terminalsList.result),
@@ -8621,6 +8969,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(9460, recordExamples["record.add"].result),
     ...replies(9465, recordExamples["record.export"].result),
     ...replies(39480, recordExamples["computer.use"].result),
+    ...replies(39482, recordExamples["computer.stopProcess"].result),
+    ...replies(39481, recordExamples["computer.processes"].result),
     ...replies(9480, recordExamples["record.report"].result),
     ...replies(31220, recordExamples["record.receiver"].result),
     ...replies(31223, recordExamples["record.setReceiver"].result),
@@ -8653,6 +9003,11 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(1200, pagesList.result),
     ...replies(1210, pagesRead.result),
     ...replies(1215, pagesRestore.result),
+    ...replies(39800, customExamples["usage.limitSource"].result),
+    ...replies(39801, customExamples["usage.setLimitSource"].result),
+    ...replies(39802, customExamples["usage.enableLimitSource"].result),
+    ...replies(39803, customExamples["usage.disconnectLimitSource"].result),
+    ...replies(39804, customExamples["usage.customLimits"].result),
     ...replies(1780, usageLimits.result),
     ...replies(1782, usageSpendReset.result),
     refusal(1783, "failed", "The agent has no banked resets"),
@@ -8666,6 +9021,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(7880, sessionsCancelWorktreeSetup.result),
     ...replies(1110, worktreesCheck.result),
     ...replies(1120, worktreesRemove.result),
+    ...replies(7890, setupAfterCleanup.result),
+    ...replies(7895, cleanCaches.result),
     ...replies(1125, cleanupPlan.result),
     ...replies(1126, cleanUp.result),
     refusal(6940, "setup_busy", "Too many setups are running."),
@@ -8806,6 +9163,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...notificationsSent.map((data) => ({ type: "event", name: "notifications.sent", data })),
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
     ...quickReplies.map((data) => ({ type: "event", name: "quickReplies.changed", data })),
+    { type: "event", name: "sideChats.listChanged", data: { session: sessionId } },
     ...sideChats.map((data) => ({ type: "event", name: "sideChats.changed", data })),
     ...wordListChanged.map((data) => ({ type: "event", name: "dictation.wordListChanged", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
@@ -8824,6 +9182,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...deviceLists.map((data) => ({ type: "event", name: "devices.changed", data })),
     ...deviceEndings.map((data) => ({ type: "event", name: "devices.ended", data })),
     ...cloneStates.map((data) => ({ type: "event", name: "clones.changed", data })),
+    ...dictationFinish.params.map((data) => ({ type: "event", name: "dictation.cleaning", data })),
     ...dictationRevised.map((data) => ({ type: "event", name: "dictation.revised", data })),
     ...dictationText.map((data) => ({ type: "event", name: "dictation.text", data })),
     ...dictationPreview.map((data) => ({ type: "event", name: "dictation.preview", data })),
@@ -8836,6 +9195,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...setupOutput.map((data) => ({ type: "event", name: "agents.setupOutput", data })),
     ...terminalsChanged.map((data) => ({ type: "event", name: "terminals.changed", data })),
     ...terminalsRemoved.map((data) => ({ type: "event", name: "terminals.removed", data })),
+    ...terminalsOpenPage.map((data) => ({ type: "event", name: "terminals.openPage", data })),
     ...terminalsResync.map((data) => ({ type: "event", name: "terminals.resync", data })),
     ...childDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
     { type: "event", name: "directory.changed", data: forwardChange },
@@ -9047,7 +9407,11 @@ const gitStatus = {
 };
 
 const gitBaseFiles = {
-  params: [{ target: { session: sessionId } }],
+  params: [
+    { target: { session: sessionId } },
+    { target: { session: sessionId }, comparison: { name: "main", remote: null } },
+    { target: { session: sessionId }, commit: "a".repeat(40), details: true },
+  ],
   result: [
     {
       base: "origin/main",
@@ -9058,6 +9422,16 @@ const gitBaseFiles = {
       more: false,
     },
     { base: null, files: [], more: false },
+    {
+      base: "a".repeat(40),
+      files: [{ path: "new", oldPath: "old", change: "renamed" }],
+      more: false,
+      details: {
+        message: "Move notes\n\nKeep the full text.",
+        author: "Ada",
+        authoredAt: 1700000000000,
+      },
+    },
   ],
 };
 
@@ -9074,6 +9448,13 @@ const gitWhitespaceOnly = {
 
 const gitDiff = {
   params: [
+    {
+      target: { session: sessionId },
+      path: "new",
+      oldPath: "old",
+      side: "base",
+      comparison: { name: "main", remote: "origin" },
+    },
     { target: { session: sessionId }, path: "notes", side: "commit", commit: "a".repeat(40) },
     { target: { project: apiId }, path: "src/app.ts", side: "unstaged" },
     { target: { session: sessionId }, path: "src/app.ts", side: "base", ignoreWhitespace: true },
@@ -9604,11 +9985,13 @@ const filesSearch = {
 
 const filesFind = {
   params: [
+    { target: { project: apiId }, query: "src", folders: true },
     { target: { project: apiId }, query: "rdme" },
     { target: { session: sessionId }, query: "src/cli" },
     { target: { project: apiId }, query: "" },
   ],
   result: [
+    { paths: ["src/index.ts"], folders: ["src"], complete: true },
     { paths: ["README.md", "docs/readme-old/notes.txt"], complete: true },
     { paths: ["src/client.ts", "src/server/cli.ts", "src/server/client test.ts"], complete: true },
     { paths: [], complete: true },
@@ -9645,9 +10028,11 @@ export const methodExamples: Record<
   "projects.places": projectsPlaces,
   "forge.repository": forgeRepository,
   "projects.toTrust": projectsToTrust,
+  "sessions.moveToFolder": moveToFolder,
   "sessions.continueWithoutFolder": continueWithoutFolder,
   "projects.missing": projectsMissing,
   "projects.relocate": projectsRelocate,
+  "projects.reviewRepositoryCommand": reviewRepositoryCommand,
   "projects.setChoices": projectsSetChoices,
   "projects.icons": projectsIcons,
   "clones.subscribe": clonesSubscribe,
@@ -9663,10 +10048,49 @@ export const methodExamples: Record<
   "agents.setupStop": setupStop,
   "agents.setupRuns": setupRuns,
   "agents.list": agentsList,
+  "copilot.agents": { params: [{ target: { project: apiId } }], result: [{ agents: [] }] },
   "agents.models": agentsModels,
   "sessions.cli": cliList,
   "sessions.continueCli": cliTake,
+  "sessions.startComparison": {
+    params: [
+      {
+        key: sessionId,
+        project: apiId,
+        base: { kind: "current" },
+        text: "Try this",
+        choices: [
+          { agent: "fake", model: "one" },
+          { agent: "fake", model: "two", mode: "ask" },
+        ],
+      },
+    ],
+    result: [
+      {
+        results: [
+          { state: "started", session: sessionId },
+          { state: "not-started", error: { code: "failed", message: "Not available" } },
+        ],
+      },
+    ],
+  },
   "sessions.start": sessionsStart,
+  "sessions.sendWithSecrets": {
+    params: [
+      {
+        session: sessionId,
+        key: "80bc97bd-fa23-4e55-a004-42237331e603",
+        text: "Use 🔒TOKEN",
+        secrets: [{ name: "TOKEN", value: "example-value" }],
+      },
+    ],
+    result: [{}],
+  },
+  "projects.retiredSecrets": { params: [{ project: apiId }], result: [{ entries: [] }] },
+  "projects.restoreSecret": {
+    params: [{ project: apiId, id: "80bc97bd-fa23-4e55-a004-42237331e603" }],
+    result: [{}],
+  },
   "sessions.send": sessionsSend,
   "sessions.stop": sessionsStop,
   "sessions.stopSubagent": sessionsStopSubagent,
@@ -9678,10 +10102,12 @@ export const methodExamples: Record<
   "skills.read": skillsRead,
   "sessions.commands": sessionsCommands,
   "projects.setTrust": projectsSetTrust,
+  "settings.checkWindowsShells": { params: [{}], result: [{}] },
   "settings.update": {
     ...settingsUpdate,
     params: [
       ...settingsUpdate.params,
+      { windowsShell: "git-bash" },
       childLimits,
       forwardSetting,
       agentAccess,
@@ -9742,7 +10168,13 @@ export const methodExamples: Record<
     ],
     result: [{}],
   },
+  "agents.acpOffers": {
+    params: [{ agent: "pebble" }],
+    result: [{ options: [], auth: [], known: false, commands: [] }],
+  },
   "agents.acp": { params: [{ action: "registry" }], result: [{ entries: [], cached: false }] },
+  "agents.getLaunch": getLaunch,
+  "agents.setLaunch": setLaunch,
   "agents.setSecret": {
     params: [
       { agent: "claudecode", name: "SERVICE_TOKEN", value: "example-value" },
@@ -9760,6 +10192,8 @@ export const methodExamples: Record<
   "sessions.suggestName": sessionsSuggestName,
   "sessions.rename": sessionsRename,
   "sessions.unsent": sessionsUnsent,
+  "sessions.setAutoArchive": sessionsSetAutoArchive,
+  "sessions.previewArchive": sessionsPreviewArchive,
   "sessions.pin": sessionsPin,
   "sessions.keep": sessionsKeep,
   "sessions.snooze": sessionsSnooze,
@@ -9775,6 +10209,7 @@ export const methodExamples: Record<
   ...goingBackExamples,
   ...moveExamples,
   "sessions.get": sessionsGet,
+  "timeline.find": timelineFind,
   "timeline.fetch": timelineFetch,
   "timeline.edits": timelineEdits,
   "timeline.subscribe": timelineSubscribe,
@@ -9783,13 +10218,17 @@ export const methodExamples: Record<
   "git.status": gitStatus,
   "git.diff": gitDiff,
   "git.commits": {
-    params: [{ target: { session: sessionId }, offset: 0 }],
+    params: [
+      { target: { session: sessionId }, offset: 0 },
+      { target: { session: sessionId }, offset: 50, comparison: "auto" },
+    ],
     result: [
       {
         base: "origin/main",
         commits: [{ id: "a".repeat(40), subject: "Add notes", at: 1700000000000 }],
         more: false,
       },
+      { base: "main", scope: "history", commits: [], more: false },
     ],
   },
   "git.baseFiles": gitBaseFiles,
@@ -9811,7 +10250,7 @@ export const methodExamples: Record<
   },
   "git.writeMessage": gitWriteMessage,
   "git.branches": {
-    params: [{ target: gitSessionTarget }],
+    params: [{ target: gitSessionTarget }, { target: gitSessionTarget, forComparison: true }],
     result: [
       {
         branches: [
@@ -9848,6 +10287,29 @@ export const methodExamples: Record<
   ...forgeExamples,
   "files.list": filesList,
   "files.read": filesRead,
+  "files.readLinked": {
+    params: [
+      { session: sessionId, item: "answer-1", path: "/reports/build notes.md" },
+      {
+        session: sessionId,
+        item: "answer-1",
+        path: "/reports/build notes.md",
+        offset: 8,
+        known: fileVersion,
+      },
+    ],
+    result: [
+      {
+        version: fileVersion,
+        size: 8,
+        start: 0,
+        next: null,
+        content: { kind: "text", text: "# Notes\n" },
+      },
+      { version: fileVersion, size: 8, start: 8, next: null, content: { kind: "unchanged" } },
+      { version: runVersion, size: 24, start: 0, next: null, content: { kind: "binary" } },
+    ],
+  },
   "files.search": filesSearch,
   "files.find": filesFind,
   "files.locate": filesLocate,
@@ -9857,6 +10319,7 @@ export const methodExamples: Record<
   "dictation.cancelDownload": dictationCancelDownload,
   "dictation.deleteModel": dictationDeleteModel,
   "dictation.resetGpu": dictationResetGpu,
+  "dictation.unload": dictationUnload,
   "dictation.recommend": dictationRecommend,
   "titleApi.state": apiState,
   "titleApi.setKey": apiSetKey,
@@ -9872,8 +10335,11 @@ export const methodExamples: Record<
   "dictation.addHeardAs": addHeardAs,
   "dictation.begin": dictationBegin,
   "dictation.audio": dictationAudio,
+  "dictation.skipCleanUp": dictationFinish,
   "dictation.finish": dictationFinish,
   "dictation.cancel": dictationCancel,
+  "worktrees.prepare": worktreesPrepare,
+  "worktrees.release": worktreesRelease,
   "worktrees.bases": worktreesBases,
   "projects.setWorktreeSettings": projectsSetWorktreeSettings,
   "sessions.worktree": sessionsWorktree,
@@ -9882,6 +10348,8 @@ export const methodExamples: Record<
   "sessions.cancelWorktreeSetup": sessionsCancelWorktreeSetup,
   "worktrees.check": worktreesCheck,
   "worktrees.remove": worktreesRemove,
+  "sessions.setupAfterCleanup": setupAfterCleanup,
+  "worktrees.cleanCaches": cleanCaches,
   "worktrees.cleanupPlan": cleanupPlan,
   "worktrees.cleanUp": cleanUp,
   "terminals.list": terminalsList,
@@ -9900,6 +10368,7 @@ export const methodExamples: Record<
   "pages.restore": pagesRestore,
   "browser.announce": announce,
   "browser.filmEnded": filmEnded,
+  ...customExamples,
   "usage.limits": usageLimits,
   "usage.spendReset": usageSpendReset,
   "usage.report": usageReport,
@@ -9908,6 +10377,24 @@ export const methodExamples: Record<
   ...oauthExamples,
   "sessions.moveToWorktree": moveToWorktree,
   "sessions.switchAgent": sessionsSwitchAgent,
+  "folderApprovals.list": {
+    params: [{}, { project: "shop" }],
+    result: [
+      {
+        approvals: [
+          {
+            id: requestId,
+            project: "shop",
+            path: "/work/shop",
+            agent: "opencode",
+            createdAt: 1760000000000,
+            rule: { kind: "command", command: "npm test", ordinaryArguments: false },
+          },
+        ],
+      },
+    ],
+  },
+  "folderApprovals.revoke": { params: [{ ids: [requestId] }], result: [{}] },
   "sessions.restartAgent": sessionsRestartAgent,
   ...pullWriteExamples,
   ...webhookExamples,
@@ -9932,6 +10419,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,
   "quickReplies.changed": quickReplies,
+  "sideChats.listChanged": [{ session: sessionId }],
   "sideChats.changed": sideChats,
   "dictation.wordListChanged": wordListChanged,
   "dictation.changed": dictationStates,
@@ -9953,6 +10441,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "devices.ended": deviceEndings,
   "clones.changed": cloneStates,
   "dictation.text": dictationText,
+  "dictation.cleaning": dictationFinish.params,
   "dictation.revised": dictationRevised,
   "dictation.preview": dictationPreview,
   "dictation.notice": dictationNotice,
@@ -9964,6 +10453,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   "agents.setupOutput": setupOutput,
   "terminals.changed": terminalsChanged,
   "terminals.removed": terminalsRemoved,
+  "terminals.openPage": terminalsOpenPage,
   "terminals.resync": terminalsResync,
 };
 

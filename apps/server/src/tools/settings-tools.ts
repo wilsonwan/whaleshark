@@ -89,11 +89,16 @@ const toolAgent = z.strictObject({
 });
 
 const {
+  windowsShell: _windowsShell,
   quickReplies: _quickReplies,
   usageSources: _usageSources,
   agentDetails: _agentDetails,
   keepRecord: _,
   archiveAfterMerge: _archive,
+  archiveInactive: _archiveInactive,
+  archiveIdleDays: _archiveIdleDays,
+  archiveKeepPullRequests: _archiveKeepPullRequests,
+  archiveOnClose: _archiveOnClose,
   agentPreferences: _agentPreferences,
   ...settingsForAgents
 } = settingsUpdateParamsSchema.shape;
@@ -139,10 +144,14 @@ const values = z
   })
   .omit({
     titleApi: true,
+    gitTextWriter: true,
+    dictationWriter: true,
+    modelAliases: true,
     titleInstructions: true,
     projectsFolder: true,
     updateByItself: true,
     updateAgents: true,
+    checkAgentUpdates: true,
     scope: true,
     changed: true,
   })

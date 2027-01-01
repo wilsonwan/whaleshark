@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.FILE_NAMES
+import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
+import io.github.wilsonwan.whaleshark.protocol.LINKED_FILE_READ
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,7 +19,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.robolectric.annotation.Config
 
-@Config(shadows = [ConversationClock::class])
+@Config(shadows = [ConversationClock::class, PageCalls::class])
 class FileLinksTest : ShellFixture(ConversationClock.rule()) {
     private fun TestScope.settle() =
         repeat(6) {
@@ -28,24 +30,27 @@ class FileLinksTest : ShellFixture(ConversationClock.rule()) {
     private suspend fun TestScope.answer(
         text: String,
         streaming: Boolean = false,
+        before: String? = null,
         setup: FakeMachine.() -> Unit = {},
     ): FakeMachine {
-        val item = buildJsonObject {
+        fun part(index: Int, body: String) = buildJsonObject {
             put("kind", "agent")
-            put("id", "a1")
-            put("seq", 1)
+            put("id", "a$index")
+            put("seq", index)
             put("rev", 1)
             put("time", 1)
             put("author", "fake")
             put("model", JsonNull)
-            put("text", text)
+            put("text", body)
             put("streaming", streaming)
         }
+        val items =
+            if (before == null) listOf(part(1, text)) else listOf(part(1, before), part(2, text))
         val fake =
             FakeMachine(
                 backgroundScope,
                 listOf(FakeMachine.project(), FakeMachine.session("s1")),
-                mapOf("s1" to listOf(item)),
+                mapOf("s1" to items),
             )
         fake.setup()
         openList(fake)
@@ -83,13 +88,120 @@ class FileLinksTest : ShellFixture(ConversationClock.rule()) {
 
     @Test
     fun aFileOutsideTheProjectKeepsItsPath() = runTest {
-        answer("See [the note](/etc/note).")
+        val fake = answer("See [the note](/etc/note).")
         shows("See the note /etc/note.")
+        assertEquals(emptyList<String>(), links())
+        assertEquals(0, fake.params("files.readLinked").size)
+    }
+
+    @Test
+    fun aLinkedLineUsesItsOwnItemAndBackKeepsTheConversation() = runTest {
+        val text = "Read [summary](/reports/a/summary.md#L2)."
+        val fake =
+            answer(text, before = "Done.\n\n") {
+                features = listOf(FILE_NAMES, FILE_VIEWS, LINKED_FILE_READ)
+                answers("files.readLinked") { files.page("first\nsecond\n") }
+            }
+        val shown = "Read summary /reports/a/summary.md#L2."
+        shows(shown)
+        assertEquals(0, fake.params("files.readLinked").size)
+        assertEquals(0, fake.params("files.locate").size)
+        compose.onNodeWithText(shown).performFirstLinkClick()
+        settle()
+        shows("Read only · Outside the session folder")
+        tag("file-title").assertTextEquals("/reports/a/summary.md")
+        tag("line-2").assertIsDisplayed()
+        compose.onNodeWithText("second").assertExists()
+        val asked = fake.params("files.readLinked").single()
+        assertEquals("a2", asked.string("item"))
+        assertEquals("s1", asked.string("session"))
+        assertEquals("/reports/a/summary.md", asked.string("path"))
+        assertEquals(0, fake.params("files.list").size)
+        tap("back")
+        settle()
+        tag("files").assertDoesNotExist()
+        shows(shown)
+    }
+
+    @Test
+    fun aMissingOutsideFileKeepsItsPathAndCanBeRetried() = runTest {
+        val text = "See /reports/one.txt:2."
+        val fake =
+            answer(text) {
+                features = listOf(LINKED_FILE_READ)
+                answers("files.readLinked") { files.page("first\nsecond\n") }
+                failNext("files.readLinked", "not_found", "No report here")
+            }
+        shows(text)
+        compose.onNodeWithText(text).performFirstLinkClick()
+        settle()
+        tag("file-title").assertTextEquals("/reports/one.txt")
+        shows("Read only · Outside the session folder")
+        shows("No report here")
+        tap("files-retry")
+        settle()
+        tag("line-2").assertIsDisplayed()
+        assertEquals(2, fake.params("files.readLinked").size)
+    }
+
+    @Test
+    fun anInlineReportDoesNotOpenItsNeighbour() = runTest {
+        provider()
+        PageCalls.reset()
+        val html = "<img src='near.png'><script>run()</script>"
+        val fake =
+            answer("See `/reports/index.html`.") {
+                features = listOf(LINKED_FILE_READ, FILE_VIEWS)
+                answers("files.readLinked") { files.page(html, size = html.length.toLong()) }
+            }
+        val text = "See /reports/index.html."
+        shows(text)
+        compose.onNodeWithText(text).performFirstLinkClick()
+        settle()
+        tag("file-page").assertExists()
+        val view = compose.activity.window.decorView.webViews().single()
+        assertEquals(false, view.settings.javaScriptEnabled)
+        assertEquals(403, view.request("file:///reports/near.png", false)!!.statusCode)
+        assertEquals("/reports/index.html", fake.params("files.readLinked").single().string("path"))
+        assertEquals(0, fake.params("images.read").size)
+        assertEquals(0, fake.params("files.read").size)
     }
 
     private fun FakeMachine.finds(vararg names: Pair<String, String>) {
         features = listOf(FILE_NAMES)
         locatedFiles += names
+    }
+
+    @Test
+    fun aDroppedLinkCanStillNameAFileInTheSessionFolder() = runTest {
+        val text =
+            "[docs/note:2](#L2) [docs/note](vscode://file/demo/docs/note:2) " +
+                "[`docs/note`](sandbox:/docs/note) [/demo/docs/note]() " +
+                "[/reports/a.md](#x)"
+        val fake =
+            answer(text) {
+                features = listOf(FILE_NAMES, LINKED_FILE_READ)
+                locatedFiles["docs/note"] = "docs/note"
+                locatedFiles["/demo/docs/note"] = "docs/note"
+            }
+        compose.awaitNodes(hasText("docs/note:2", substring = true))
+        settle()
+        assertEquals(
+            listOf("/demo/docs/note", "docs/note", "docs/note", "docs/note:2"),
+            links().sorted(),
+        )
+        compose.onNodeWithText("docs/note:2", substring = true).performFirstLinkClick()
+        settle()
+        tag("line-2").assertIsDisplayed()
+        assertEquals("docs/note", fake.params("files.read").first().string("path"))
+        assertEquals(0, fake.params("files.readLinked").size)
+    }
+
+    @Test
+    fun anOutsidePathIsOnlyLinkedWhereItStandsOutsideTheCaption() = runTest {
+        answer("[/reports/a.md](#x) and /reports/a.md") { features = listOf(LINKED_FILE_READ) }
+        shows("/reports/a.md #x and /reports/a.md")
+        assertEquals(listOf("/reports/a.md"), links())
     }
 
     @Test

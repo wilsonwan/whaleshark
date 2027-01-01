@@ -57,7 +57,14 @@ function toolRule(
 ) {
   if (server === "whaleshark" || !isFields(_meta)) return;
   const { persist, ...about } = _meta;
-  if (persist !== "session" && !(Array.isArray(persist) && persist.includes("session"))) return;
+  const offered = Array.isArray(persist) ? persist : [persist];
+  const session = offered.includes("session");
+  const always =
+    offered.includes("always") &&
+    offered.every((value) => typeof value === "string") &&
+    (cwd == null || validPath(cwd)) &&
+    (environmentId == null || validId(environmentId));
+  if (!session && !always) return;
   if (![server, tool].every((name) => /^[\p{L}\p{N}_.:/+-]+$/u.test(name))) return;
   const words = `${tool} from ${server} with these exact inputs`;
   const choice = sessionChoice(`Allow ${words} for this session`, words, clean);
@@ -77,7 +84,19 @@ function toolRule(
         : value;
     },
   );
-  if (visible) return { key: createHash("sha256").update(identity).digest("hex"), choice };
+  if (!visible) return;
+  const key = createHash("sha256").update(identity).digest("hex");
+  return {
+    key,
+    choice: session ? choice : undefined,
+    folder: always
+      ? {
+          key,
+          words,
+          rule: { kind: "tool" as const, server, tool, input: visibleJson(input, clean) },
+        }
+      : undefined,
+  };
 }
 
 export function validId(id: unknown): id is string {
@@ -267,7 +286,7 @@ export function codexPrompt(
     const prefix = child ? "From a subagent. " : "";
     if (method === userInput) {
       const asked = questions(params, prefix, clean);
-      return asked && { ...asked, context: {} };
+      return asked && { ...asked, context: {}, folderRule: undefined };
     }
     const reasons: string[] = [];
     if (params.reason != null) reasons.push(scopeText(params.reason, clean));
@@ -371,7 +390,7 @@ export function codexPrompt(
           ...(grant && reach === "session" && { words: "Only the permissions shown" }),
         };
       });
-    if (rule) offered.splice(1, 0, rule.choice);
+    if (rule?.choice) offered.splice(1, 0, rule.choice);
     const prompt = checked(
       {
         kind: "approval",
@@ -385,7 +404,7 @@ export function codexPrompt(
         ...(deny && { deny }),
         ...(grant && { grant }),
         ...(elicited && { elicited }),
-        ...(rule && { sessionKey: rule.key }),
+        ...(rule?.choice && { sessionKey: rule.key }),
       },
     );
     if (!prompt) return;
@@ -395,7 +414,7 @@ export function codexPrompt(
       ...(folder && { folder }),
       ...(more.length > 0 && { more: capitalized(more.join(", ")) }),
     };
-    return { ...prompt, context };
+    return { ...prompt, context, folderRule: rule?.folder };
   } catch {
     return undefined;
   }

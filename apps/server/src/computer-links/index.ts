@@ -1,3 +1,4 @@
+import { folderMode, fileMode } from "../private-files.ts";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, networkInterfaces } from "node:os";
@@ -25,7 +26,7 @@ import { findOwnSsh, type Account } from "../hub/own-ssh.ts";
 import { MethodError } from "../method-error.ts";
 import type { Handlers } from "../methods.ts";
 import { ownNetwork } from "../phones/addresses.ts";
-import { AuthorizedKeys, KeysFileError } from "../phones/authorized-keys.ts";
+import { AuthorizedKeys, type KeyStore, KeysFileError } from "../phones/authorized-keys.ts";
 import { computerName } from "../phones/code.ts";
 import {
   computerLineText,
@@ -91,7 +92,7 @@ export interface ComputerLinksOptions {
   };
   id: string;
   dataDir: string;
-  uid: number;
+  uid: number | undefined;
   clock: SessionClock;
   log: (line: string) => void;
   hub: HubForLinks;
@@ -114,7 +115,7 @@ export interface ComputerLinksOptions {
 export class ComputerLinks {
   readonly #options: ComputerLinksOptions;
   readonly #store: LinkStore;
-  readonly #keys: AuthorizedKeys | undefined;
+  readonly #keys: KeyStore | undefined;
   readonly #instance: string;
   readonly #closed: string | undefined;
   readonly #taker: Taker;
@@ -136,7 +137,11 @@ export class ComputerLinks {
     this.#store = new LinkStore(dataDir, log);
     this.#instance = instanceOf(dataDir);
     this.#keys =
-      account && new AuthorizedKeys({ home: account.home, uid, instance: this.#instance });
+      account?.builtInSsh?.keys ??
+      (account && uid !== undefined
+        ? new AuthorizedKeys({ home: account.home, uid, instance: this.#instance })
+        : undefined);
+    if (account?.builtInSsh) account.builtInSsh.link = (id, key) => this.#allows(id, key);
     this.#hubWay = new HubWay({
       clock,
       way: hub.way,
@@ -166,6 +171,7 @@ export class ComputerLinks {
       shares: () => !!this.#store.kept.shares,
     });
     this.#taker = new Taker({
+      doors: account?.builtInSsh?.doors,
       ...(options.moves && { move: options.moves.receive, ready: options.moves.ready }),
       run: (computer, asked, signal) => this.#visitors.run(computer, asked, signal),
       modes: (computer, claims) => this.#visitors.modes(computer, claims),
@@ -213,6 +219,11 @@ export class ComputerLinks {
 
   start(): void {
     this.#options.work.observe((previous, current) => this.#visitors.changed(previous, current));
+    if (this.#options.uid === undefined) {
+      const { takes, hub } = this.#store.kept;
+      void this.#taker.open(takes && hub !== null && hub === this.#options.hub.id);
+      return;
+    }
     this.#matchLines();
     this.hubChanged();
     for (const to of this.#store.kept.to) this.#connect(to);
@@ -221,6 +232,7 @@ export class ComputerLinks {
 
   async stop(): Promise<void> {
     this.#stop.abort();
+    this.#options.account?.builtInSsh?.recheck();
     for (const line of this.#lines.values()) line.stop();
     this.#lines.clear();
     this.#away.stop();
@@ -287,6 +299,7 @@ export class ComputerLinks {
   }
 
   #changed(): void {
+    this.#options.account?.builtInSsh?.recheck();
     this.#options.moves?.changed();
     if (!this.#followers.size) return;
     const state = this.#state();
@@ -393,7 +406,7 @@ export class ComputerLinks {
     const folder = this.#folderOf(computer);
     this.#stopLine(computer);
     rmSync(folder, { recursive: true, force: true });
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    mkdirSync(folder, { recursive: true, mode: folderMode(folder) });
     try {
       await generateKey(folder, "whaleshark-link");
     } catch (error) {
@@ -426,7 +439,7 @@ export class ComputerLinks {
     const to: To = { ...known, name, way: { user, addresses, hostKeys } };
     this.#replaceTo(to);
     writeFileSync(join(this.#folderOf(computer), knownHostsFile), knownHosts({ hostKeys }), {
-      mode: 0o600,
+      mode: fileMode(join(this.#folderOf(computer), knownHostsFile)),
     });
     this.#connect(to);
     this.#changed();
@@ -515,6 +528,22 @@ export class ComputerLinks {
 
   // The computer that takes work.
 
+  #allows(id: string, key: string) {
+    const { from, hub, out } = this.#store.kept;
+    const matches = from.filter((one) => one.line === id || one.key === key);
+    const [known] = matches;
+    return (
+      !this.#stop.signal.aborted &&
+      this.#closed === undefined &&
+      hub !== null &&
+      matches.length === 1 &&
+      known?.line === id &&
+      known.key === key &&
+      !out.includes(known.computer) &&
+      this.#mayUseThis(known.computer)
+    );
+  }
+
   #computerOf(line: string): string | undefined {
     const { takes, from, hub } = this.#store.kept;
     if (!takes || hub !== this.#options.hub.id) return undefined;
@@ -564,13 +593,15 @@ export class ComputerLinks {
     const publicKey = Buffer.from(key, "base64");
     let isIn = false;
     try {
-      const line = computerLineText({
-        kind: "link",
-        id,
-        instance: this.#instance,
-        publicKey,
-        command: linkTakeCommand(account.program(), id),
-      });
+      const line: OwnLine | string = account.builtInSsh
+        ? { kind: "link", id, key: encodedKey(publicKey) }
+        : computerLineText({
+            kind: "link",
+            id,
+            instance: this.#instance,
+            publicKey,
+            command: linkTakeCommand(account.program(), id),
+          });
       this.#keys.change({ remove: isLink((one) => one.key === encodedKey(publicKey)), add: line });
       const refused = await accepts(line);
       if (refused) return { state: "failed", ...refused };
@@ -635,6 +666,7 @@ export class ComputerLinks {
       );
       if (known.length !== this.#store.kept.from.length) this.#store.change({ from: known });
       this.#removeLines((one) => !known.some(({ line }) => line === one.id));
+      if (account.builtInSsh) return;
       for (const { line: id, key } of known) {
         const command = linkTakeCommand(account.program(), id);
         if (lines.some((one) => one.id === id && one.command === command)) continue;

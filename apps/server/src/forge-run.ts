@@ -1,8 +1,8 @@
-import { errorCode, redactForgeTokens as redact } from "@whaleshark/protocol";
+import { errorCode, redactForgeTokens as redact, stackMergeTimeoutMs } from "@whaleshark/protocol";
 import { isUtf8 } from "node:buffer";
 import type { AgentEnvironment, EnvironmentReader } from "./agent-environment.ts";
 import { startTree, type ProgramTree } from "./program-tree.ts";
-import { programs, type Programs } from "./program.ts";
+import { ProgramRefusal, programs, type Programs } from "./program.ts";
 import { compareVersions, formatVersion, parseVersion, type Version } from "./agent-versions.ts";
 import { ForgeSlots } from "./forge-slots.ts";
 import {
@@ -14,7 +14,7 @@ import {
   outputOverflow,
 } from "./forge-log-stream.ts";
 import { GitHubToolNeeded, type GitHubTool } from "./forge-github-tool.ts";
-import type { ForgeRequest, LogSink } from "./forge.ts";
+import type { ForgeRequest, ForgeWriteRequest, LogSink } from "./forge.ts";
 import { gitMessage } from "./git-run.ts";
 import { decodeLine } from "./git-target.ts";
 import { MethodError } from "./method-error.ts";
@@ -111,7 +111,11 @@ const issueReplies = [
   "removeSubIssue",
 ] as const;
 
+export class UncertainChange extends MethodError {}
+
 const pullWrites = [
+  "stackPath",
+  "retarget",
   "requestReviews",
   "pullTarget",
   "threadTarget",
@@ -299,6 +303,17 @@ export class GhRunner {
     if (this.#limit && this.#options.clock.now() < this.#limit.until) throw this.#limit;
   }
 
+  stackStep(request: ForgeWriteRequest): ForgeWriteRequest {
+    const reportBy = request.startedAt + stackMergeTimeoutMs - 15_000;
+    const startedAt = this.#options.clock.now();
+    if (startedAt + timeLimitMs > reportBy)
+      throw new MethodError(
+        errorCode.timedOut,
+        "There is not enough time to start another step. Refresh the stack before continuing.",
+      );
+    return { ...request, startedAt };
+  }
+
   async withinDeadline<T>(
     request: ForgeRequest,
     work: (signal: AbortSignal) => Promise<T>,
@@ -464,7 +479,7 @@ export class GhRunner {
               )
                 this.#options.onSignedOut?.(error);
               if (mutation && sent && error instanceof MethodError)
-                throw new MethodError(
+                throw new UncertainChange(
                   error.code,
                   (operation === "merge"
                     ? "The pull request may have merged. Load it again. "
@@ -579,7 +594,9 @@ function execute(
         },
         { onExit: "force" },
       );
-    } catch {
+    } catch (error) {
+      if (error instanceof ProgramRefusal)
+        return reject(new MethodError(errorCode.forgeUnavailable, error.message));
       return failed();
     }
     const { child } = tree;

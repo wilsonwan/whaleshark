@@ -1,14 +1,17 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineState
-import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.ReadAloudState
 import io.github.wilsonwan.whaleshark.protocol.ReadingVoice
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -36,6 +39,7 @@ internal class ReadAloud(
     private val hold: (MachineConnection?) -> () -> Unit,
     private val phoneVoice: suspend () -> Voice,
     scope: CoroutineScope,
+    private val worker: CoroutineDispatcher = Dispatchers.Default,
 ) {
     init {
         player.dictating = { listens }
@@ -64,16 +68,23 @@ internal class ReadAloud(
         player.speedChanged()
     }
 
+    var skipCode by mutableStateOf(true)
+        private set
+
     /** [chooseVoice] is called when no voice is ready to read. */
-    fun read(target: ReadTarget, markdown: String, chooseVoice: () -> Unit) =
-        read(target, chooseVoice) {
-            val skipCode = settings.choice.skipCode
-            withContext(Dispatchers.Default) {
-                spokenParts(parseMarkdown(markdown, pictures = true), skipCode).flatMap {
-                    speechParts(it, ProtocolLimits.MAX_READ_ALOUD_TEXT_LENGTH)
-                }
-            }
+    fun read(
+        target: ReadTarget,
+        markdown: String,
+        start: ReadingStart? = null,
+        chooseVoice: () -> Unit,
+    ) {
+        if (start != null && player.jump(target, start)) return
+        val skip = settings.choice.skipCode
+        skipCode = skip
+        read(target, chooseVoice, start ?: ReadingStart(0, 0)) {
+            withContext(worker) { spokenParts(parseMarkdown(markdown, pictures = true), skip) }
         }
+    }
 
     fun sample(machine: Machine?) =
         read(sampleTarget.copy(machine = machine?.entry?.id.orEmpty()), {}) { listOf(SAMPLE) }
@@ -81,12 +92,14 @@ internal class ReadAloud(
     private fun read(
         target: ReadTarget,
         chooseVoice: () -> Unit,
+        start: ReadingStart = ReadingStart(0, 0),
         text: suspend () -> List<String>,
     ) {
-        player.read(target) {
+        player.read(target, start) {
             if (listens) throw ReadingFailed(DICTATING)
             val parts = text()
-            if (parts.isEmpty()) throw ReadingFailed(NOTHING_TO_READ)
+            if (start.part !in parts.indices || start.offset !in parts[start.part].indices)
+                throw ReadingFailed(NOTHING_TO_READ)
             val ready = voice(target.machine)
             if (ready == null) {
                 chooseVoice()

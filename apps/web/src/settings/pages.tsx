@@ -16,6 +16,7 @@ import {
   BookA,
   BotMessageSquare,
   Folder,
+  Globe,
   GitBranch,
   GitPullRequestArrow,
   Info,
@@ -39,6 +40,7 @@ import { HubPage, hubPages } from "../hub";
 import { LicencesPage, OwnLicencePage } from "../licences";
 import { McpPage } from "../mcp";
 import type { SettingsPage } from "../shell";
+import { BrowserPage } from "./BrowserPage";
 import { AboutPage } from "./AboutPage";
 import { AgentTools } from "./AgentTools";
 import { ConnectionsPage } from "./ConnectionsPage";
@@ -138,6 +140,13 @@ const categories: readonly Category[] = [
         render: () => <NotificationsPage />,
       },
       {
+        id: "browser",
+        icon: Globe,
+        title: "Browser",
+        systems: ["linux", "windows", "macos"],
+        render: () => <BrowserPage />,
+      },
+      {
         id: "shortcuts",
         icon: Keyboard,
         title: "Keyboard shortcuts",
@@ -183,7 +192,7 @@ const categories: readonly Category[] = [
         icon: GitPullRequestArrow,
         title: "Commits and PRs",
         terms:
-          "commit message pull request text rules conventional commits template ticket co-author co-authored-by attribution credit merge squash",
+          "commit message pull request text rules conventional commits template ticket co-author co-authored-by attribution credit merge squash default branch auto pull keep up to date",
         machines: "all",
         render: () => <GitTextPage />,
       },
@@ -230,7 +239,7 @@ const categories: readonly Category[] = [
         icon: MessagesSquare,
         title: "Sessions",
         terms:
-          "agent model thinking level fast automatic permission mode default new sessions messages skills slash suggestions return key enter send new line usage limit reset continue snooze choices remind later titles branch names power",
+          "agent model thinking level fast automatic permission mode default folder approvals revoke new sessions messages skills slash suggestions return key enter send new line usage limit reset continue snooze choices remind later titles branch names power",
         machines: "all",
         render: () => <SessionsPage />,
       },

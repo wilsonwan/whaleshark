@@ -35,6 +35,8 @@ import androidx.compose.ui.util.lerp as lerpPixels
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentPreference
+import io.github.wilsonwan.whaleshark.protocol.COPILOT_OPTIONS
+import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -73,10 +75,16 @@ internal class AgentChoices(
     /** Null while the connection keeps none. */
     val preferences: Map<String, AgentPreference>? = null,
     val removedName: String? = null,
+    val comparison: ComparisonState? = null,
+    val customTarget: FileTarget? = null,
+    val customId: String? = null,
+    val chooseCustom: ((String?) -> Unit)? = null,
+    val acp: AcpControls? = null,
+    val blockedAgent: Boolean = false,
 ) {
     /** The agents a picker lists: those not turned off, and the one in use. */
     val offered
-        get() = offeredAgents(agents, preferences, agentId)
+        get() = offeredAgents(agents, preferences, agentId.takeUnless { blockedAgent })
 
     val read
         get() =
@@ -91,6 +99,12 @@ internal class AgentChoices(
                 agent?.let { preferenceFor(it.id) },
                 choice.model,
             )
+
+    val copilotOptions
+        get() =
+            agentId == "copilot" &&
+                connection?.features?.contains(COPILOT_OPTIONS) == true &&
+                (customTarget != null || chooseCustom != null)
 
     val offers
         get() = agent?.offers().orEmpty()
@@ -107,6 +121,14 @@ internal class Running(choices: AgentChoices) {
                 ?.takeIf { choices.read == null }
                 ?.let(choices.lists::lastKnown)
                 ?.let(choice::running)
+    val tiers = if (choices.copilotOptions) model?.windows().orEmpty() else emptyList()
+    val tier =
+        when {
+            tiers.isEmpty() -> null
+            choice.contextTier != null -> tiers.find { it.id == choice.contextTier }
+            !choices.starting || (choices.customId != null && wanted == null) -> null
+            else -> model?.preferredTier()
+        }
     val levels = model?.thinkingLevels.orEmpty()
     val level = choice.level ?: model?.defaultThinkingLevel
     val listed = levels.find { it.id == level }
@@ -131,13 +153,14 @@ internal fun ModelButton(
     val colors = MaterialTheme.colorScheme
     val running = Running(choices)
     val agent = choices.agent
-    val enabled =
-        if (choices.starting) !choices.busy && choices.agents.isNotEmpty()
+    val enabled = choices.canChoose
+    val rows = choices.comparison?.rows
+    val name =
+        if (rows == null) running.name ?: "No agent"
         else
-            choices.connection != null &&
-                agent != null &&
-                (agent.models || choices.offers.isNotEmpty())
-    val name = running.name ?: "No agent"
+            rows.firstOrNull()?.let {
+                choices.nameOf(it) + (if (rows.size > 1) " + ${rows.size - 1}" else "")
+            } ?: "Choose models"
     val fast = choices.choice.fast
     Row(
         modifier
@@ -148,16 +171,18 @@ internal fun ModelButton(
                 role = Role.Button
                 contentDescription = "Agent and model"
                 stateDescription =
-                    listOfNotNull(
-                            agent?.displayName.takeIf { it != name },
-                            AGENT_DEFAULT.takeIf { share == 0f && name == agent?.displayName },
-                            revealHidden(name).text,
-                            running.levelName?.let { revealHidden(it).text },
-                            "fast mode".takeIf { fast },
-                            "Ultracode".takeIf { choices.choice.ultracode },
-                            "busy".takeIf { choices.busy },
-                        )
-                        .joinToString(", ")
+                    rows?.joinToString { it.agent + " / " + choices.nameOf(it) }
+                        ?: listOfNotNull(
+                                agent?.displayName.takeIf { it != name },
+                                AGENT_DEFAULT.takeIf { share == 0f && name == agent?.displayName },
+                                revealHidden(name).text,
+                                running.levelName?.let { revealHidden(it).text },
+                                running.tier?.let { it.sizeLabel() + " tokens" },
+                                "fast mode".takeIf { fast },
+                                "Ultracode".takeIf { choices.choice.ultracode },
+                                "busy".takeIf { choices.busy },
+                            )
+                            .joinToString(", ")
                 if (enabled)
                     onClick {
                         sheet.show()
@@ -191,22 +216,26 @@ internal fun ModelButton(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                running.levelName?.let {
-                    Text(
-                        revealHidden(it),
-                        Modifier.weight(1f, fill = false),
-                        color = colors.onSurfaceVariant,
-                        inlineContent = marks,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                running.levelName
+                    ?.takeIf { rows == null }
+                    ?.let {
+                        Text(
+                            revealHidden(it),
+                            Modifier.weight(1f, fill = false),
+                            color = colors.onSurfaceVariant,
+                            inlineContent = marks,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
             }
+            running.tier?.let { Text(it.sizeLabel(), style = MaterialTheme.typography.labelMedium) }
             if (fast) Icon(LineIcons.zap, contentDescription = null, Modifier.size(14.dp))
             if (choices.busy) RunningMark(size = 14.dp)
         }
     }
-    if (sheet.open && (enabled || choices.busy)) AgentSheet(choices, running, sheet)
+    val switching = choices.blockedAgent && choices.switching != null
+    if (sheet.open && (enabled || choices.busy || switching)) AgentSheet(choices, running, sheet)
 }
 
 /** What a conversation needs to give its session to another agent. */

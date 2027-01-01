@@ -2,7 +2,9 @@ import { CheckboxGroup } from "@base-ui/react/checkbox-group";
 import {
   errorCode,
   maxSecretBytes,
+  mcpSecretSchema,
   minSecretLength,
+  folderApprovalsFeature,
   sayInsteadFeature,
 } from "@whaleshark/protocol";
 import {
@@ -48,6 +50,7 @@ import { AgentToolsTerms } from "../devices";
 import { DiffView, lineCounts, type FileChange } from "../diff";
 import { RunsOnHub } from "../hub";
 import {
+  hasFeature,
   ready,
   sentenceOf,
   useConnection,
@@ -92,6 +95,8 @@ import {
   arrivalWords,
   carefulFirst,
   choiceLabel,
+  questionBody,
+  questionTitle,
   requestGist,
   requestTitle,
   shownHunks,
@@ -348,7 +353,10 @@ function ApprovalAsk({
   instead: Draft | null;
 }) {
   const { careful, lasting, usual } = carefulFirst(details.choices);
-  const scopes = scopesOf(details);
+  const folder = hasFeature(useConnection(), folderApprovalsFeature)
+    ? details.folderChoice
+    : undefined;
+  const scopes = scopesOf(details, folder);
   const scope =
     scopes && (scopes.find(({ words }) => words === answering.read().scope) ?? scopes[0]!);
   const writing = isWriting(instead);
@@ -380,6 +388,17 @@ function ApprovalAsk({
   };
   return parts(
     <>
+      {folder && scope?.choice === folder && (
+        <div className="flex flex-col gap-1 text-small wrap-anywhere">
+          <p>For this agent in this folder, including future sessions</p>
+          <pre className={codeBox}>
+            <Revealed text={folder.path} />
+          </pre>
+          <p className="whitespace-pre-wrap font-medium">
+            <Revealed text={folder.words} />
+          </p>
+        </div>
+      )}
       {words ? (
         <p className="text-muted wrap-anywhere">
           <Revealed text={words} />
@@ -391,7 +410,9 @@ function ApprovalAsk({
       ) : (
         <ApprovalAsked
           subject={details.subject}
-          exactInput={details.choices.some((choice) => choice.reach === "session" && choice.words)}
+          exactInput={
+            !!folder || details.choices.some((choice) => choice.reach === "session" && choice.words)
+          }
         />
       )}
       {reasonLast ? reason : null}
@@ -724,11 +745,18 @@ function QuestionView({
   return (
     <div data-question="" className="flex min-w-0 flex-col gap-2.5">
       <p className="font-medium wrap-anywhere" title={question.header || undefined}>
-        <span id={textId}>{question.text}</span>
+        <span id={textId} className="whitespace-pre-wrap">
+          {questionTitle(question)}
+        </span>
         {question.multiple && question.minItems === undefined && question.maxItems === undefined ? (
           <span className="font-normal text-muted"> Choose any</span>
         ) : null}
       </p>
+      {question.piDialog?.method === "confirm" && questionBody(question) && (
+        <p className="whitespace-pre-wrap wrap-anywhere">
+          <Revealed text={questionBody(question)} />
+        </p>
+      )}
       {options.length === 0 ? null : question.multiple ? (
         <CheckboxGroup
           aria-labelledby={textId}
@@ -763,7 +791,10 @@ function QuestionView({
           capabilities={capabilities}
           label="Your answer"
           describedBy={textId}
-          placeholder={options.length ? "Or write your own answer" : "Your answer"}
+          placeholder={
+            question.piDialog?.placeholder ??
+            (options.length && !question.piDialog ? "Or write your own answer" : "Your answer")
+          }
           disabled={disabled}
           onEnter={onEnter}
           onOpen={onOpen}
@@ -800,8 +831,10 @@ function PressToAnswer({
   const keep = useKeepInPlace();
   const box = useRef<HTMLDivElement>(null);
   const [isOpened, setOpened] = useState(false);
-  const { options, written, text, header } = question;
-  const writes = written && (isOpened || field.occupied || options.length === 0);
+  const { options, written, header } = question;
+  const text = questionTitle(question);
+  const writes =
+    written && (isOpened || field.occupied || options.length === 0 || !!question.piDialog);
   useLayoutEffect(() => {
     if (isOpened) box.current?.querySelector("textarea")?.focus({ preventScroll: true });
   }, [isOpened]);
@@ -812,6 +845,11 @@ function PressToAnswer({
       <p id={textId} className="font-medium wrap-anywhere" title={header || undefined}>
         <Revealed text={text} />
       </p>
+      {question.piDialog?.method === "confirm" && questionBody(question) && (
+        <p className="whitespace-pre-wrap wrap-anywhere">
+          <Revealed text={questionBody(question)} />
+        </p>
+      )}
       {options.length > 0 && (
         <ChoiceRows
           choices={options}
@@ -860,7 +898,7 @@ function PressToAnswer({
           capabilities={capabilities}
           label="Your answer"
           describedBy={textId}
-          placeholder="Your answer"
+          placeholder={question.piDialog?.placeholder ?? "Your answer"}
           disabled={reply.busy}
           onEnter={send}
           onOpen={() => answering.update({ open: true })}
@@ -868,6 +906,15 @@ function PressToAnswer({
       </div>
     ),
   );
+}
+
+function writtenAnswer(question: Question, text: string) {
+  if (!text.trim()) return null;
+  if (question.piDialog?.method !== "editor") return text;
+  const endings = questionBody(question).match(/\r\n?|\n/g);
+  if (!endings) return text;
+  let line = 0;
+  return text.replace(/\r\n?|\n/g, () => endings[line++] ?? endings[0]!);
 }
 
 function QuestionAsk({
@@ -912,7 +959,7 @@ function QuestionAsk({
         return {
           chosen: (chosen[index] ?? []).map((option) => question.options[option]!.label),
           ...(attachments.length && { attachments }),
-          written: text.trim() === "" ? null : text,
+          written: writtenAnswer(question, text),
         };
       });
       reply.send("send", { kind: "question", answers });
@@ -1016,6 +1063,12 @@ function clearSecret(input: HTMLInputElement) {
 function SecretAsk({ details, reply, parts, open }: AskedProps<SecretDetails> & { open: boolean }) {
   const field = useRef<HTMLInputElement>(null);
   const feedback = useId();
+  const validate = (value: string, notice = "") => {
+    const checked = checkSecret(value, notice);
+    return checked.ready && details.mcp && !mcpSecretSchema.safeParse(value).success
+      ? { ready: false, message: "Use a single line without control characters" }
+      : checked;
+  };
   const [check, setCheck] = useState(() => checkSecret(""));
   const [shown, setShown] = useState(false);
   const [fieldKey, setFieldKey] = useState(0);
@@ -1044,7 +1097,7 @@ function SecretAsk({ details, reply, parts, open }: AskedProps<SecretDetails> & 
     const line = text.slice(0, end);
     if (/[\r\n]/.test(line)) {
       setCheck({
-        ...checkSecret(input.value),
+        ...validate(input.value),
         message: "A secret of several lines cannot be given here",
       });
       return;
@@ -1053,14 +1106,14 @@ function SecretAsk({ details, reply, parts, open }: AskedProps<SecretDetails> & 
     input.value = input.value.slice(0, start) + line + input.value.slice(input.selectionEnd!);
     input.setSelectionRange(start + line.length, start + line.length);
     setCheck(
-      checkSecret(input.value, end < text.length ? "The line break at the end was left out" : ""),
+      validate(input.value, end < text.length ? "The line break at the end was left out" : ""),
     );
   }
 
   function submit(provide: boolean) {
     const input = field.current!;
     if (reply.busy || !reply.settled()) return;
-    if (provide && !checkSecret(input.value).ready) return;
+    if (provide && !validate(input.value).ready) return;
     const value = provide ? input.value : null;
     forget();
     reply.send(provide ? "provide" : "decline", { kind: "secret", value });
@@ -1069,7 +1122,11 @@ function SecretAsk({ details, reply, parts, open }: AskedProps<SecretDetails> & 
     <>
       <div className="flex flex-col gap-0.5 wrap-anywhere">
         <p>
-          <Revealed text={details.what} />
+          {details.mcp ? (
+            "This computer saves the key privately. The agent never receives it."
+          ) : (
+            <Revealed text={details.what} />
+          )}
         </p>
         {details.why ? (
           <p className="text-small text-muted">
@@ -1081,7 +1138,7 @@ function SecretAsk({ details, reply, parts, open }: AskedProps<SecretDetails> & 
         <Input
           key={fieldKey}
           type={shown ? "text" : "password"}
-          aria-label={details.what}
+          aria-label={details.mcp?.variable ?? details.what}
           ref={field}
           disabled={reply.busy}
           aria-describedby={feedback}
@@ -1089,7 +1146,7 @@ function SecretAsk({ details, reply, parts, open }: AskedProps<SecretDetails> & 
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="off"
-          onChange={(event) => setCheck(checkSecret(event.currentTarget.value))}
+          onChange={(event) => setCheck(validate(event.currentTarget.value))}
           onPaste={(event) => {
             event.preventDefault();
             insert(event.currentTarget, event.clipboardData.getData("text/plain"));
@@ -1129,7 +1186,7 @@ function SecretAsk({ details, reply, parts, open }: AskedProps<SecretDetails> & 
         disabled={!check.ready}
         onClick={() => submit(true)}
       >
-        Provide
+        {details.mcp ? "Save key" : "Provide"}
       </AnswerButton>
     </>,
   );
@@ -1411,6 +1468,23 @@ export function RequestCard({
     several.length ? several : [{ request: id, seq }],
   );
   const { open, chosen } = state;
+  const [moreBelow, setMoreBelow] = useState(false);
+  const folder = details?.kind === "approval" && details.folderChoice;
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body || !open || !folder) return;
+    body.scrollTop = 0;
+    const measure = () => setMoreBelow(body.scrollTop + body.clientHeight < body.scrollHeight - 1);
+    measure();
+    const observer =
+      typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+    observer?.observe(body);
+    body.addEventListener("scroll", measure);
+    return () => {
+      observer?.disconnect();
+      body.removeEventListener("scroll", measure);
+    };
+  }, [bodyRef, folder, open, state.scope]);
   const isInProject = useIsInProject(session);
   const pressAnswers =
     (!!chat || isInProject) && details?.kind === "question" && isOnePress(details.questions);
@@ -1510,6 +1584,7 @@ export function RequestCard({
       >
         {body}
       </div>
+      {folder && moreBelow && <p className="text-small text-muted">Scroll for more ↓</p>}
       {foot}
       <LockedLine />
       <p role="alert" className="text-small text-error wrap-anywhere empty:hidden">
@@ -1544,7 +1619,6 @@ export function RequestCard({
       details?.kind !== "question" ||
       event.defaultPrevented ||
       event.nativeEvent.isComposing ||
-      event.altKey ||
       event.ctrlKey ||
       event.metaKey ||
       event.shiftKey ||
@@ -1554,7 +1628,8 @@ export function RequestCard({
     const target = event.target;
     if (
       !(target instanceof HTMLElement) ||
-      target.closest("input, textarea, select, [contenteditable], [role=textbox]")
+      (!event.altKey &&
+        target.closest("input, textarea, select, [contenteditable], [role=textbox]"))
     )
       return;
     const section = target.closest("[data-question]");
@@ -1563,8 +1638,16 @@ export function RequestCard({
       : details.questions.findIndex(numbered);
     const question = details.questions[index];
     const option = Number(event.key) - 1;
-    if (!question || !numbered(question) || !question.options[option]) return;
+    if (
+      !question ||
+      !question.options[option] ||
+      (event.altKey
+        ? !question.piDialog || !event.currentTarget.contains(target)
+        : !numbered(question))
+    )
+      return;
     event.preventDefault();
+    event.stopPropagation();
     answering.choose(question, index, [option]);
   };
   const keys = chat?.keys;
@@ -1646,7 +1729,31 @@ export function RequestCard({
       besideTitle={nextRequest}
       onKeyDown={(event) => {
         if (!pressAnswers) chooseByKey(event);
-        else if (open) markChoice(event, event.currentTarget);
+        else if (
+          open &&
+          !reply.busy &&
+          !event.defaultPrevented &&
+          event.target instanceof HTMLElement &&
+          event.currentTarget.contains(event.target) &&
+          details?.kind === "question" &&
+          details.questions[0].piDialog &&
+          event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey &&
+          !event.nativeEvent.isComposing &&
+          /^[1-9]$/.test(event.key)
+        ) {
+          const choice =
+            event.currentTarget.querySelectorAll<HTMLElement>("[data-choice]")[
+              Number(event.key) - 1
+            ];
+          if (choice) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) choice.click();
+          }
+        } else if (open) markChoice(event, event.currentTarget);
       }}
       icon={icon}
       title={shownTitle}

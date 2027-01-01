@@ -8,6 +8,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+
+data class DictationContext(val before: String, val after: String)
 
 data class DictationState(
     val model: String,
@@ -22,6 +25,17 @@ data class DictationState(
     val customAddress: String? = null,
     /** Whether the models run on a GPU, which decides the speed that counts. */
     val onGpu: Boolean = false,
+    val cleanUpInstructions: String? = null,
+    val correctionPhrase: String? = null,
+    val device: String = "auto",
+    val engine: String = "stopped",
+    val engineBusy: Boolean = false,
+    val language: String? = null,
+    val translateToEnglish: Boolean = false,
+    val filterSilence: Boolean = true,
+    val removeFillers: Boolean = true,
+    val liveText: Boolean = true,
+    val unloadAfterMinutes: Int? = 15,
 )
 
 /**
@@ -54,6 +68,9 @@ data class DictationModel(
     val download: DictationDownload,
     /** Null from an older server, and for a model nobody measured. */
     val measured: ModelMeasures? = null,
+    val languageCodes: List<String> = emptyList(),
+    val canTranslateToEnglish: Boolean = false,
+    val liveText: Boolean = false,
 )
 
 data class DictationDownload(
@@ -82,6 +99,8 @@ sealed interface DictationEvent : KnownEvent {
 
     data class Text(override val dictation: String, val piece: Long, val text: String) : Recording
 
+    data class Cleaning(override val dictation: String) : Recording
+
     data class Revised(override val dictation: String, val piece: Long, val text: String) :
         Recording
 
@@ -99,11 +118,19 @@ sealed interface DictationEvent : KnownEvent {
         val reason: String,
         val message: String?,
         val cleanUp: DictationCleanUp?,
+        val replacement: String? = null,
     ) : Recording
 }
 
 /** In Unicode code points. */
 const val MAX_CUSTOM_ADDRESS_LENGTH = 2048
+const val DICTATION_OPTIONS = "dictation-options"
+private val languageCode = Regex("[a-z]{2,3}")
+val unloadDelays = listOf(0, 2, 5, 10, 15, 60)
+
+private fun Fields.flag(key: String, default: Boolean) =
+    optional(key) { _, _ -> boolean(key) } ?: default
+
 private val recordingId = Regex("[A-Za-z0-9-]+")
 private val modelId = Regex("[a-z][a-z0-9.-]*")
 private val providers = cloudProviders.toSet()
@@ -165,7 +192,6 @@ private fun readMeasures(f: Fields) =
 private fun readDictationModel(f: Fields): DictationModel {
     f.text("licence", Limits.MAX_DICTATION_MODEL_TEXT_LENGTH)
     f.boolean("wordList")
-    f.boolean("liveText")
     return DictationModel(
         f.model("id"),
         f.text("name", Limits.MAX_DICTATION_MODEL_TEXT_LENGTH),
@@ -173,6 +199,14 @@ private fun readDictationModel(f: Fields): DictationModel {
         f.text("languages", Limits.MAX_DICTATION_MODEL_TEXT_LENGTH),
         readDownload(f.fields("download")),
         f.optional("measured") { _, _ -> readMeasures(f.fields("measured")) },
+        f.optional("languageCodes") { _, path ->
+                f.texts("languageCodes", 256, 3).also {
+                    if (!it.all(languageCode::matches)) invalid(path, "invalid language code")
+                }
+            }
+            .orEmpty(),
+        f.flag("canTranslateToEnglish", false),
+        f.boolean("liveText"),
     )
 }
 
@@ -247,6 +281,26 @@ internal fun readDictationState(f: Fields): DictationState {
         cloud?.offered.orEmpty(),
         cloud?.address,
         device != "cpu" && gpuState == "available",
+        f.optional("cleanUpInstructions") { _, _ -> f.allowEmpty("cleanUpInstructions", 2000) },
+        f.optional("correctionPhrase") { _, _ -> f.allowEmpty("correctionPhrase", 100) },
+        device,
+        f.fields("engine").string("state"),
+        f.flag("engineBusy", false),
+        f.nullable("language") { value, path ->
+            readString(value, path).also {
+                if (!languageCode.matches(it)) invalid(path, "invalid language code")
+            }
+        },
+        f.flag("translateToEnglish", false),
+        f.flag("filterSilence", true),
+        f.flag("removeFillers", true),
+        f.flag("liveText", true),
+        if ("unloadAfterMinutes" !in f.json) 15
+        else
+            f.nullable("unloadAfterMinutes") { value, path ->
+                val count = readCount(value, path)
+                unloadDelays.find { it.toLong() == count } ?: invalid(path, "invalid unload delay")
+            },
     )
 }
 
@@ -266,17 +320,19 @@ private fun readCleanUp(f: Fields) =
 
 private fun readEnd(f: Fields): DictationEvent.Ended {
     val id = f.dictation()
+    val replacement =
+        f.optional("replacement") { _, _ -> f.text("replacement", Limits.MAX_PIECE_TEXT_LENGTH) }
     val cleanUp = f.nullable("cleanUp") { _, _ -> readCleanUp(f.fields("cleanUp")) }
     val limit = Limits.MAX_DICTATION_END_MESSAGE_LENGTH
     return when (val reason = f.string("reason")) {
         "finished",
         "cancelled" -> {
             if (f.required("message") != JsonNull) invalid(f.at("message"), "expected null")
-            DictationEvent.Ended(id, reason, null, cleanUp)
+            DictationEvent.Ended(id, reason, null, cleanUp, replacement)
         }
         "failed",
         "too_slow",
-        "limit" -> DictationEvent.Ended(id, reason, f.text("message", limit), cleanUp)
+        "limit" -> DictationEvent.Ended(id, reason, f.text("message", limit), cleanUp, replacement)
         else -> {
             val message = (f.json["message"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             val bounded = message?.takeIf { it.codePointCount(0, it.length) in 1..limit }
@@ -296,6 +352,7 @@ internal val dictationReaders: Map<String, (Fields) -> DictationEvent> =
                     it.text("text", Limits.MAX_PIECE_TEXT_LENGTH),
                 )
             },
+        "dictation.cleaning" to { DictationEvent.Cleaning(it.dictation()) },
         "dictation.revised" to
             {
                 DictationEvent.Revised(
@@ -326,6 +383,8 @@ internal val dictationReaders: Map<String, (Fields) -> DictationEvent> =
 fun readDictationEvent(event: Event) =
     dictationReaders[event.name]?.invoke(Fields(event.data, "data"))
 
+fun unloadDictation() = SessionCall(SessionMethods.dictationUnload, JsonObject(emptyMap()))
+
 fun subscribeDictation() = SessionCall(SessionMethods.dictationSubscribe, JsonObject(emptyMap()))
 
 /** A word from a project's word list, and what speech of it tends to come out as. */
@@ -340,6 +399,7 @@ fun beginDictation(
     agent: String?,
     engine: String? = null,
     terms: List<DictationTerm>? = null,
+    context: DictationContext? = null,
 ) =
     SessionCall(
         SessionMethods.dictationBegin,
@@ -347,6 +407,18 @@ fun beginDictation(
             if (engine != null) {
                 require(engine == "local" || engine in providers)
                 put("engine", engine)
+            }
+            if (context != null) {
+                require(
+                    listOf(context.before, context.after).all {
+                        it.codePointCount(0, it.length) <= 250
+                    }
+                )
+                put("finalCleanUp", true)
+                putJsonObject("context") {
+                    put("before", context.before)
+                    put("after", context.after)
+                }
             }
             if (terms != null) {
                 require(terms.size <= 500)
@@ -393,6 +465,12 @@ fun dictationAudio(id: String, seq: Long, pcm: String) =
         },
     )
 
+fun skipDictationCleanUp(id: String) =
+    SessionCall(
+        SessionMethods.dictationSkipCleanUp,
+        buildJsonObject { put("dictation", checkedId(id)) },
+    )
+
 fun finishDictation(id: String) =
     SessionCall(SessionMethods.dictationFinish, buildJsonObject { put("dictation", checkedId(id)) })
 
@@ -413,7 +491,10 @@ fun cancelDictationDownload(model: String) =
 fun deleteDictationModel(model: String) =
     SessionCall(SessionMethods.dictationDeleteModel, modelParams(model))
 
-/** What to change: each field left null stays as it is, except [clearsAddress]. */
+/**
+ * What to change: each field left null stays as it is, except [clearsAddress], [automaticLanguage]
+ * and [neverUnload].
+ */
 data class DictationChange(
     val model: String? = null,
     val device: String? = null,
@@ -423,6 +504,14 @@ data class DictationChange(
     val customAddress: String? = null,
     val clearsAddress: Boolean = false,
     val cloudFallback: Boolean? = null,
+    val language: String? = null,
+    val automaticLanguage: Boolean = false,
+    val translateToEnglish: Boolean? = null,
+    val filterSilence: Boolean? = null,
+    val removeFillers: Boolean? = null,
+    val liveText: Boolean? = null,
+    val unloadAfterMinutes: Int? = null,
+    val neverUnload: Boolean = false,
 )
 
 fun configureDictation(change: DictationChange) =
@@ -452,6 +541,22 @@ fun configureDictation(change: DictationChange) =
             else change.customAddress?.let { put("customAddress", it) }
             change.cloudFallback?.let { put("cloudFallback", it) }
             change.cleanUp?.let { put("cleanUp", it) }
+            if (change.automaticLanguage) put("language", JsonNull)
+            else
+                change.language?.let {
+                    require(languageCode.matches(it))
+                    put("language", it)
+                }
+            change.translateToEnglish?.let { put("translateToEnglish", it) }
+            change.filterSilence?.let { put("filterSilence", it) }
+            change.removeFillers?.let { put("removeFillers", it) }
+            change.liveText?.let { put("liveText", it) }
+            if (change.neverUnload) put("unloadAfterMinutes", JsonNull)
+            else
+                change.unloadAfterMinutes?.let {
+                    require(it in unloadDelays)
+                    put("unloadAfterMinutes", it)
+                }
         },
     )
 

@@ -939,6 +939,77 @@ describe("session cards", () => {
     return { ...rendered, source, button, over, drop, line };
   }
 
+  test("dropping on a shared heading chooses the session’s computer and ignores an unrelated heading", async () => {
+    writeSavedSetting("sidebar.grouping", "project");
+    const local = createMockSource({
+      projects: [
+        { ...project("left", "Shared"), sharedKey: "shared" },
+        project("only", "Local only"),
+      ],
+      sessions: [session("one", { project: "left" }), session("two", { project: "only" })],
+    });
+    const remote = createMockSource({
+      projects: [{ ...project("right", "Shared"), sharedKey: "shared" }, project("here", "Remote")],
+      sessions: [session("three", { project: "here", title: "Move me" })],
+    });
+    const localMove = vi.spyOn(local, "moveToFolder");
+    const remoteMove = vi.spyOn(remote, "moveToFolder");
+    const store = createMachinesStore(
+      fakeMachines([localSummary(), sshSummary(forgeId, "Garden")]).part,
+    );
+    const merged = mergedSource(store, (machine) => (machine.id === "local" ? local : remote));
+    const stop = store.start();
+    onTestFinished(() => {
+      stop();
+      merged.close();
+    });
+    const { user } = renderApp({ source: merged.root });
+    await machinesConnected(merged.root, 2);
+    const drag = (name: string) => {
+      const heading = within(list("Sessions")).getByRole("heading", { name });
+      fireEvent.dragStart(row("Move me"));
+      fireEvent.dragOver(heading);
+      fireEvent.drop(heading);
+    };
+    drag("Local only");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    drag("Shared");
+    const dialog = within(await screen.findByRole("dialog", { name: "Move to folder" }));
+    expect(dialog.getByRole("option", { selected: true }).textContent).toContain("Garden");
+    await waitFor(() => expect(document.activeElement).toBe(dialog.getByRole("combobox")));
+    await user.keyboard("{Enter}");
+    expect(remoteMove).toHaveBeenCalledExactlyOnceWith("three", "here", "right");
+    expect(localMove).not.toHaveBeenCalled();
+  });
+
+  test("dropping a session on a folder asks first, Escape cancels and Enter moves once", async () => {
+    const { source, user, button } = fourFolders();
+    const move = vi.spyOn(source, "moveToFolder");
+    const drop = async () => {
+      const origin = row("In a");
+      expect(origin.draggable).toBe(true);
+      const target = button("b").closest("li")!;
+      fireEvent.dragStart(origin);
+      fireEvent.dragOver(target);
+      expect(target.style.outline).toContain("accent");
+      fireEvent.drop(target);
+      const dialog = within(await screen.findByRole("dialog", { name: "Move to folder" }));
+      expect(dialog.getAllByRole("option")[0]!.textContent).toContain("Folder b");
+      expect(dialog.getByRole("option", { selected: true }).textContent).toContain("Folder b");
+      expect(dialog.getByText("Current")).toBeTruthy();
+      await waitFor(() => expect(document.activeElement).toBe(dialog.getByRole("combobox")));
+    };
+    await drop();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await drop();
+    expect(move).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(move).toHaveBeenCalledExactlyOnceWith("in-a", "a", "b");
+    expect(await screen.findByText("Moved to Folder b.")).toBeTruthy();
+    expect(source.getState()!.sessions.find((item) => item.id === "in-a")?.project).toBe("b");
+  });
+
   test("the first filtered move keeps hidden pins and the unfiltered session order", async () => {
     const { user, button, source } = fourFolders();
     act(() =>
@@ -1626,6 +1697,68 @@ describe("row actions", () => {
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   }
 
+  test("moving waits for the agent and stays hidden without server support", async () => {
+    const { source, user } = start([session("a", { title: "Active", state: "working" })]);
+    const move = vi.spyOn(source, "moveToFolder");
+    const menu = await openMenu("Active");
+    const blocked = within(menu).getByRole("menuitem", { name: /Move to folder/ });
+    expect(blocked.getAttribute("aria-disabled")).toBe("true");
+    expect(blocked.textContent).toContain("Wait for the agent");
+    await closeMenu(user);
+    vi.spyOn(source, "getConnection").mockReturnValue({
+      source: "server",
+      state: connectedState(1, "0.0.0", []),
+      machine: "studio",
+      live: true,
+      tooOld: false,
+    });
+    await openMenu("Active");
+    expect(menuItems().some((label) => label?.startsWith("Move to folder"))).toBe(false);
+    await closeMenu(user);
+    expect(move).not.toHaveBeenCalled();
+  });
+
+  test("a row can move without opening it and the open session can search, retry and keep its draft", async () => {
+    restoreRealTimers();
+    const { source, user } = start([
+      session("a", { title: "Alpha" }),
+      session("b", { title: "Beta", worktree: { branch: "topic", state: "ready" } }),
+    ]);
+    const move = vi.spyOn(source, "moveToFolder");
+    act(() => showView({ kind: "session", id: "a" }));
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    await user.type(box, "draft");
+    const pick = async () => {
+      await user.click(await screen.findByRole("menuitem", { name: "Move to folder…" }));
+      const field = await screen.findByRole("combobox", { name: "Search folders" });
+      await waitFor(() => expect(document.activeElement).toBe(field));
+      return field;
+    };
+    await openMenu("Beta");
+    await pick();
+    expect(screen.getByText(/uncommitted changes stay/)).toBeTruthy();
+    await user.keyboard("{Enter}");
+    expect(move).not.toHaveBeenCalled();
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(move).toHaveBeenCalledExactlyOnceWith("b", "p1", "no-folder");
+    await screen.findByText("Moved to No folder.");
+    expect(box.value).toBe("draft");
+    expect(box.isConnected).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Session menu" }));
+    const field = await pick();
+    await user.type(field, "gateway");
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    move.mockResolvedValueOnce({ ok: false, failure: { message: "Folder busy" } });
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("Folder busy")).toBeTruthy();
+    await user.click(screen.getByRole("option", { name: /api-gateway/ }));
+    await screen.findByText("Moved to api-gateway.");
+    expect(move).toHaveBeenLastCalledWith("a", "p1", "p2");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toBe(
+      "draft",
+    );
+  });
+
   test("undoing Archive restores a timed subagent snooze and skips an expired one", async () => {
     writeSavedSetting("ask.archive", false);
     const { user, source } = start([
@@ -1748,10 +1881,12 @@ describe("row actions", () => {
       expect(menuItems()).toEqual([
         ...places,
         "Pin",
+        "Automatic archive",
         "Rename",
         "Suggest a new name",
         "Mark as unread",
         "Copy session ID",
+        "Move to folder…Wait for the agent to finish or stop it first.",
         "Move to worktree…",
         "Move into a project…",
         "Details",
@@ -1761,12 +1896,14 @@ describe("row actions", () => {
       expect(menuItems()).toEqual([
         ...places,
         "Pin",
+        "Automatic archive",
         "Rename",
         "Suggest a new name",
         "Mark as read",
         "Snooze",
         "Archive",
         "Copy session ID",
+        "Move to folder…",
         "Move to worktree…",
         "Move into a project…",
         "Details",
@@ -1790,12 +1927,14 @@ describe("row actions", () => {
       await openMenu("Asleep");
       expect(menuItems()).toEqual([
         ...places,
+        "Automatic archive",
         "Rename",
         "Suggest a new name",
         "Mark as unread",
         "Wake now",
         "Archive",
         "Copy session ID",
+        "Move to folder…",
         "Move to worktree…",
         "Move into a project…",
         "Details",
@@ -1805,6 +1944,7 @@ describe("row actions", () => {
       await openMenu("Gone");
       expect(menuItems()).toEqual([
         ...places,
+        "Automatic archive",
         "Rename",
         "Suggest a new name",
         "Mark as unread",
@@ -3259,5 +3399,257 @@ describe("a session back from a snooze", () => {
     expect(mark("Rested")?.[0]).toBe("working");
     act(() => source.put({ sessions: [{ ...back, lastActivity: T0 } as Session] }));
     expect(mark("Rested")).toEqual(["unread", "New"]);
+  });
+});
+
+test("different session titles retain the same comparison code and their original agents", () => {
+  const comparison = { id: "6248dc7b-457a-4029-9ca5-e5c6d28ab3c5", agent: "first", model: "small" };
+  start([
+    session("a", { title: "Trace the request", comparison }),
+    session("b", { title: "Follow the call", comparison: { ...comparison, agent: "second" } }),
+  ]);
+  expect(row("Trace the request").textContent).toContain("Compare 6248dc7b · first / small");
+  expect(row("Follow the call").textContent).toContain("Compare 6248dc7b · second / small");
+});
+
+describe("arranging pinned sessions", () => {
+  const first = "10000000-0000-4000-8000-000000000001";
+  const second = "20000000-0000-4000-8000-000000000002";
+  const away = "30000000-0000-4000-8000-000000000003";
+  const order = () => readSavedSetting("sidebar.sessionPinOrder");
+  async function computers(empty = false) {
+    const local = createMockSource({
+      projects,
+      sessions: [
+        session("same/id", { title: "Apple", pinnedAt: empty ? null : 30 }),
+        session("b", { title: "Berry", pinnedAt: empty ? null : 20, unread: true }),
+        session("d", { title: "Date" }),
+      ],
+    });
+    const remote = createMockSource({
+      projects,
+      sessions: [session("same/id", { title: "Cherry", pinnedAt: empty ? null : 10 })],
+    });
+    const store = createMachinesStore(
+      fakeMachines([
+        localSummary(undefined, { serverId: first }),
+        sshSummary(forgeId, "Garden", undefined, { serverId: second }),
+      ]).part,
+    );
+    const merged = mergedSource(store, (machine) => (machine.id === "local" ? local : remote));
+    const stop = store.start();
+    onTestFinished(() => {
+      stop();
+      merged.close();
+    });
+    const { user } = renderApp({ source: merged.root });
+    await machinesConnected(merged.root, 2);
+    return { user, local, remote };
+  }
+
+  test("Needs you keeps request order among pins until the first move", async () => {
+    const { local } = await computers();
+    act(() =>
+      local.put({
+        sessions: [
+          needing("same/id", "trust", T0, { title: "Apple", pinnedAt: 30 }),
+          needing("b", "approval", T0 - minute, { title: "Berry", pinnedAt: 20 }),
+          needing("d", "approval", T0 - hour, { title: "Date" }),
+        ],
+      }),
+    );
+    await waitFor(() => expect(titles("Sessions")).toEqual(["Berry", "Apple", "Date", "Cherry"]));
+    act(() => showView({ kind: "project", id: "local/p1" }));
+    const projectRows = () =>
+      within(list("Sessions in whaleshark"))
+        .getAllByRole("button")
+        .map((item) => item.querySelector(".session-title")!.textContent);
+    expect(projectRows()).toEqual(["Date", "Berry", "Apple"]);
+    const apple = within(list("Sessions")).getByRole("button", { name: /^Apple,/ });
+    fireEvent.keyDown(apple, { altKey: true, key: "ArrowUp" });
+    expect(order()).toEqual([first + "/30/same/id", first + "/20/b", second + "/10/same/id"]);
+    expect(titles("Sessions")).toEqual(["Apple", "Berry", "Date", "Cherry"]);
+    expect(projectRows()).toEqual(["Apple", "Berry", "Date"]);
+  });
+
+  test("dragging between two pins preserves the server ids, slashes and marks", async () => {
+    const { local, remote } = await computers();
+    const before = local.getState()?.sessions;
+    const pin = vi.spyOn(remote, "pin");
+    fireEvent.dragStart(row("Cherry"));
+    fireEvent.dragOver(row("Berry"));
+    expect(list("Sessions").querySelector("[data-pin-insertion]")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.drop(row("Berry"));
+    expect(order()).toEqual([]);
+    fireEvent.dragStart(row("Cherry"));
+    fireEvent.drop(row("Date"));
+    expect(order()).toEqual([]);
+    fireEvent.dragStart(row("Cherry"));
+    fireEvent.drop(row("Berry"));
+    expect(order()).toEqual([first + "/30/same/id", second + "/10/same/id", first + "/20/b"]);
+    expect(titles("Sessions")).toEqual(["Apple", "Cherry", "Berry", "Date"]);
+    expect(local.getState()?.sessions).toEqual(before);
+    expect(pin).not.toHaveBeenCalled();
+    act(() => remote.put({ sessions: [session("same/id", { pinnedAt: 10, title: "Plum" })] }));
+    await waitFor(() => expect(titles("Sessions")).toEqual(["Apple", "Plum", "Berry", "Date"]));
+  });
+
+  test("keyboard and menu moves keep focus and Undo restores the middle pin", async () => {
+    const { user } = await computers();
+    act(() => row("Cherry").focus());
+    await user.keyboard("{Alt>}{ArrowUp}{/Alt}");
+    expect(titles("Sessions")).toEqual(["Apple", "Cherry", "Berry", "Date"]);
+    expect(document.activeElement).toBe(row("Cherry"));
+    fireEvent.contextMenu(row("Berry"));
+    const down = await screen.findByRole("menuitem", { name: "Move down" });
+    expect(down.getAttribute("aria-disabled")).toBe("true");
+    await user.click(screen.getByRole("menuitem", { name: "Move up" }));
+    expect(titles("Sessions")).toEqual(["Apple", "Berry", "Cherry", "Date"]);
+    fireEvent.contextMenu(row("Berry"));
+    await user.click(await screen.findByRole("menuitem", { name: "Unpin" }));
+    await screen.findByText("Session unpinned");
+    await waitFor(() => expect(titles("Sessions")).toEqual(["Apple", "Cherry", "Berry", "Date"]));
+    fireEvent.keyDown(row("Apple"), { key: "z", ctrlKey: true });
+    await waitFor(() => expect(titles("Sessions")).toEqual(["Apple", "Berry", "Cherry", "Date"]));
+  });
+
+  test("a drop pins at the indicated position and the first pin has its own destination", async () => {
+    const { local } = await computers(true);
+    fireEvent.dragStart(row("Apple"));
+    fireEvent.drop(screen.getByText("Drop here to pin"));
+    await waitFor(() => expect(order()).toEqual([first + "/" + T0 + "/same/id"]));
+    await waitFor(() => expect(row("Apple").getAttribute("aria-label")).toContain("pinned"));
+    fireEvent.dragStart(row("Date"));
+    const target = row("Apple").closest("li")!;
+    fireEvent.dragOver(target);
+    expect(screen.getByText("Drop to pin")).toBeTruthy();
+    fireEvent(target, new MouseEvent("drop", { bubbles: true, clientY: 50 }));
+    await waitFor(() => expect(order()[1]).toBe(first + "/" + T0 + "/d"));
+    expect(local.getState()?.sessions.find((s) => s.id === "d")?.pinnedAt).toBe(T0);
+  });
+
+  test("an older connection still pins by time and cannot complete an earlier drag", async () => {
+    const local = createAgentSource({
+      features: ["saved-settings", "session-pin-order"],
+      sessions: [
+        session("a", { title: "Apple", pinnedAt: 20 }),
+        session("b", { title: "Berry", pinnedAt: 10 }),
+      ],
+    });
+    const store = createMachinesStore(
+      fakeMachines([localSummary(undefined, { serverId: first })]).part,
+    );
+    const merged = mergedSource(store, () => local);
+    const stop = store.start();
+    onTestFinished(() => {
+      stop();
+      merged.close();
+    });
+    const saved = [first + "/10/b", first + "/20/a"];
+    writeSavedSetting("sidebar.sessionPinOrder", saved);
+    renderApp({ source: merged.root });
+    await machinesConnected(merged.root, 1);
+    expect(titles("Sessions")).toEqual(["Berry", "Apple"]);
+    fireEvent.dragStart(row("Apple"));
+    act(() => local.reconnect(["saved-settings"]));
+    await waitFor(() => expect(row("Apple").draggable).toBe(false));
+    fireEvent.drop(row("Berry"));
+    expect(titles("Sessions")).toEqual(["Apple", "Berry"]);
+    fireEvent.contextMenu(row("Apple"));
+    expect(await screen.findByRole("menuitem", { name: "Unpin" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Move down" })).toBeNull();
+    expect(order()).toEqual(saved);
+  });
+
+  test("a move made elsewhere during a drag wins over the stale drop", async () => {
+    await computers();
+    fireEvent.dragStart(row("Cherry"));
+    const newer = [first + "/20/b", first + "/30/same/id", second + "/10/same/id"];
+    act(() => writeSavedSetting("sidebar.sessionPinOrder", newer));
+    fireEvent.drop(row("Berry"));
+    expect(screen.getByText(/The list changed/)).toBeTruthy();
+    expect(order()).toEqual(newer);
+    expect(titles("Sessions")).toEqual(["Berry", "Apple", "Cherry", "Date"]);
+  });
+
+  test("a no-op and a drop on a session that just disappeared leave no order", async () => {
+    const { remote } = await computers();
+    fireEvent.dragStart(row("Apple"));
+    fireEvent.drop(row("Berry"));
+    expect(order()).toEqual([]);
+    fireEvent.dragStart(row("Apple"));
+    const cherry = row("Cherry");
+    fireEvent.dragOver(cherry);
+    act(() => remote.remove({ sessions: ["same/id"] }));
+    fireEvent.drop(cherry);
+    expect(order()).toEqual([]);
+  });
+
+  test("a full order drops stale pins but keeps Undo and unavailable computers", async () => {
+    const stale = Array.from({ length: 70 }, (_, i) => first + "/1/" + (10 + i) + "é".repeat(211));
+    const berry = first + "/20/b";
+    const absent = away + "/1/gone";
+    writeSavedSetting("sidebar.sessionPinOrder", [...stale, berry, absent, first + "/1/d"]);
+    const { user } = await computers();
+    fireEvent.contextMenu(row("Berry"));
+    await user.click(await screen.findByRole("menuitem", { name: "Unpin" }));
+    await screen.findByText("Session unpinned");
+    fireEvent.keyDown(row("Cherry"), { altKey: true, key: "ArrowUp" });
+    expect(order()).toEqual([second + "/10/same/id", first + "/30/same/id", berry, absent]);
+    fireEvent.keyDown(row("Apple"), { key: "z", ctrlKey: true });
+    await waitFor(() => expect(titles("Sessions")).toEqual(["Cherry", "Apple", "Berry", "Date"]));
+  });
+
+  test("saving a move needs both room for the value and working device storage", async () => {
+    const large = Array.from({ length: 80 }, (_, i) => away + "/1/" + i + "é".repeat(230));
+    writeSavedSetting("sidebar.sessionPinOrder", large);
+    await computers();
+    const move = () => fireEvent.keyDown(row("Berry"), { altKey: true, key: "ArrowUp" });
+    move();
+    expect(screen.getByText(/pinned list is too large/)).toBeTruthy();
+    expect(order()).toEqual(large);
+    act(() => writeSavedSetting("sidebar.sessionPinOrder", []));
+    const write = localStorage.setItem.bind(localStorage);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation((key, value) => {
+      if (key.endsWith("sessionPinOrder")) throw new Error("No space");
+      write(key, value);
+    });
+    move();
+    expect(screen.getByText(/Could not save the pin order/)).toBeTruthy();
+    expect(order()).toEqual([]);
+    expect(titles("Sessions")).toEqual(["Apple", "Berry", "Cherry", "Date"]);
+  });
+
+  test("undoing a batch unpin restores both positions even after changing the ordinary sort", async () => {
+    const { user } = await computers();
+    fireEvent.keyDown(row("Cherry"), { altKey: true, key: "ArrowUp" });
+    act(() => writeSavedSetting("sidebar.sort", "name"));
+    const original = ["Apple", "Cherry", "Berry", "Date"];
+    expect(titles("Sessions")).toEqual(original);
+    for (const title of ["Cherry", "Berry"])
+      fireEvent.keyDown(row(title), { key: "Enter", ctrlKey: true });
+    const bar = within(screen.getByRole("toolbar", { name: "Selected sessions" }));
+    await user.click(bar.getByRole("button", { name: "Unpin" }));
+    await screen.findByText("2 sessions unpinned");
+    await waitFor(() => expect(titles("Sessions")).toEqual(["Apple", "Berry", "Cherry", "Date"]));
+    fireEvent.keyDown(row("Apple"), { key: "z", metaKey: true });
+    await waitFor(() => expect(titles("Sessions")).toEqual(original));
+  });
+
+  test("a move through a filter preserves the hidden and unavailable slots", async () => {
+    const missing = second + "/11/missing";
+    const apple = first + "/30/same/id";
+    const cherry = second + "/10/same/id";
+    const berry = first + "/20/b";
+    writeSavedSetting("sidebar.sessionPinOrder", [apple, missing, cherry, berry]);
+    const { user } = await computers();
+    await user.click(screen.getByRole("button", { name: "Sort and filter" }));
+    const machines = within(await screen.findByRole("group", { name: "Computers" }));
+    await user.click(machines.getByRole("button", { name: "This computer" }));
+    await user.keyboard("{Escape}");
+    expect(titles("Sessions")).toEqual(["Apple", "Berry", "Date"]);
+    fireEvent.keyDown(row("Berry"), { altKey: true, key: "ArrowUp" });
+    expect(order()).toEqual([berry, missing, cherry, apple]);
   });
 });

@@ -6,6 +6,7 @@ import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { Input } from "../ui/Input";
+import { ModelNotes } from "../ui/ModelNotes";
 import { Switch } from "../ui/Switch";
 
 export type ModelAction =
@@ -112,6 +113,7 @@ export const ModelRow = memo(function ModelRow({
             {model.added && <Badge>Added</Badge>}
             {problem && <span className="shrink-0 text-meta text-muted">{problem}</span>}
           </span>
+          <ModelNotes model={model} />
           <span className="truncate font-code text-meta text-muted" title={id}>
             {id}
           </span>

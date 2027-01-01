@@ -1,9 +1,9 @@
 import { Button } from "@base-ui/react/button";
 import { Browser, useBrowserTab } from "../browser/Browser";
-import { ChangesView } from "../changes";
+import { ChangesView, useFileReview } from "../changes";
 import { DeviceTab, useShowsDevices, useSessionDesktop, chooseDesktopHere } from "../devices";
 import { FilesView } from "../files";
-import { SelectionArea } from "../composer";
+import { SelectionArea, sideChatDraft } from "../composer";
 import { FilePicture } from "../pictures";
 import { Maximize2, Minimize2, Plus, SquareTerminal } from "lucide-react";
 import { plainText } from "../git/paths";
@@ -28,8 +28,18 @@ import { gitStoreFor, retireGitStore, setGitCommandSource, useGitDirectory } fro
 import { useGitSource } from "../git/source";
 import { useCapabilities } from "../new-session";
 import { useSource, useSourceState, isWithoutFolder, folderOwner, type Session } from "../sessions";
-import { canHaveSideChat, openSideChat, sideChatField } from "../side-chat";
-import { SideChatView } from "../side-chat-panel";
+import {
+  boundChat,
+  canHaveSideChat,
+  openSideChat,
+  sideChatField,
+  listTab,
+  newChatTab,
+  resumeChat,
+  showChatTab,
+  useChatList,
+} from "../side-chat";
+import { SideChatView, SideChatList } from "../side-chat-panel";
 import { SubagentsView } from "../subagents";
 import { Tabs, type TabItem } from "../ui/Tabs";
 import { KeyHint } from "../ui/KeyHint";
@@ -46,6 +56,7 @@ import {
   toolTabs,
   useArrangement,
   type ToolTab,
+  type OpenTab,
 } from "./tool-tabs";
 import {
   getToolsTabShows,
@@ -74,6 +85,20 @@ interface ToolsTabEntry {
   ) => ReactNode;
 }
 
+function FilesPanel({ session, branch }: { session: Session; branch?: string }) {
+  const review = useFileReview(session.id);
+  return (
+    <FilesView
+      session={session}
+      branch={branch}
+      review={review}
+      Picture={FilePicture}
+      SelectionArea={SelectionArea}
+      RelocateFolder={RelocateFolder}
+    />
+  );
+}
+
 const toolsTabs: readonly ToolsTabEntry[] = [
   {
     value: "git",
@@ -81,7 +106,7 @@ const toolsTabs: readonly ToolsTabEntry[] = [
       gone ??
       (session ? (
         <GitView
-          key={JSON.stringify([session.id, branch])}
+          key={JSON.stringify([session.id, session.project, branch])}
           session={session}
           branch={branch}
           RelocateFolder={RelocateFolder}
@@ -97,7 +122,11 @@ const toolsTabs: readonly ToolsTabEntry[] = [
     panel: (session, branch, gone) =>
       gone ??
       (session ? (
-        <ChangesView key={JSON.stringify([session.id, branch])} session={session} branch={branch} />
+        <ChangesView
+          key={JSON.stringify([session.id, session.project, branch])}
+          session={session}
+          branch={branch}
+        />
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its changes</div>
       )),
@@ -108,7 +137,7 @@ const toolsTabs: readonly ToolsTabEntry[] = [
       gone ??
       (session ? (
         <PullRequestView
-          key={JSON.stringify([session.id, branch])}
+          key={JSON.stringify([session.id, session.project, branch])}
           session={session}
           branch={branch}
         />
@@ -121,13 +150,10 @@ const toolsTabs: readonly ToolsTabEntry[] = [
     panel: (session, branch, gone) =>
       gone ??
       (session ? (
-        <FilesView
-          key={JSON.stringify([session.id, branch])}
+        <FilesPanel
+          key={JSON.stringify([session.id, session.project, branch])}
           session={session}
           branch={branch}
-          Picture={FilePicture}
-          SelectionArea={SelectionArea}
-          RelocateFolder={RelocateFolder}
         />
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its files</div>
@@ -158,15 +184,18 @@ const toolsTabs: readonly ToolsTabEntry[] = [
   },
 ];
 
+const isChat = (tab: OpenTab): tab is "side-chat" | `side-chat:${string}` =>
+  tab === "side-chat" || tab.startsWith("side-chat:");
+
 const skip = () => () => {};
 const noSnapshot = () => null;
 
 /** What the list of tabs also offers. It opens the pane at the bottom and is no tab. */
 const terminal = "terminal";
-type Openable = ToolTab | typeof terminal;
+type Openable = ToolTab | typeof terminal | "new-chat";
 
-const openableKeys: Record<Openable, string> = { ...toolTabKeys, terminal: "T" };
-const openableIcons = { ...toolTabIcons, terminal: SquareTerminal };
+const openableKeys: Record<Openable, string> = { ...toolTabKeys, terminal: "T", "new-chat": "N" };
+const openableIcons = { ...toolTabIcons, terminal: SquareTerminal, "new-chat": Plus };
 
 interface OpenableTab {
   tab: Openable;
@@ -327,7 +356,8 @@ export function ToolsPane({
     ) : null;
   const withoutFolder = isWithoutFolder(directory, session?.project);
   useGitDirectory(source, withoutFolder ? null : session, branch);
-  const store = session && !withoutFolder ? gitStoreFor(source, session.id, branch) : null;
+  const store =
+    session && !withoutFolder ? gitStoreFor(source, session.id, session.project, branch) : null;
   const snapshot = useSyncExternalStore(
     store?.subscribe ?? skip,
     store?.getSnapshot ?? noSnapshot,
@@ -336,12 +366,22 @@ export function ToolsPane({
   const noRepository =
     snapshot?.status.kind === "shown" && snapshot.status.status.repository === null;
   const key = session ? `${session.machine}:${session.id}` : "";
-  const capabilities = useCapabilities(useSource(), session?.agent ?? "");
+  const sessions = useSource();
+  const capabilities = useCapabilities(sessions, session?.agent ?? "");
   const sideChats = session !== null && canHaveSideChat(session, capabilities);
+  const list = useChatList(sideChats ? session?.id : undefined);
+  const multiple = sideChats && list.supported;
   const devices = useShowsDevices();
   const desktopReady = useSessionDesktop(session);
-  const labelFor = (tab: ToolTab) =>
-    tab === "device" && desktopReady ? "Device · Linux desktop" : toolTabLabels[tab];
+  const kind = (tab: OpenTab): ToolTab => (isChat(tab) ? "side-chat" : tab);
+  const labelFor = (tab: OpenTab) => {
+    if (tab === listTab) return "Side chats";
+    if (session && multiple && isChat(tab)) {
+      const id = boundChat(session, tab);
+      return list.chats?.find((row) => row.id === id)?.title ?? "Side chat";
+    }
+    return tab === "device" && desktopReady ? "Device · Linux desktop" : toolTabLabels[kind(tab)];
+  };
   const offered = (entry: ToolTab, isOpen: boolean) => {
     if (withoutFolder && (entry === "git" || entry === "pull-request" || entry === "changes"))
       return false;
@@ -349,16 +389,29 @@ export function ToolsPane({
     return entry !== "side-chat" || sideChats;
   };
   const arrangement = useArrangement(key);
-  const openTabs = arrangement.open.filter((entry) => offered(entry, true));
+  useEffect(() => {
+    if (session?.archivedAt == null) return;
+    for (const entry of arrangement.open) if (isChat(entry)) closeToolTab(key, entry);
+  }, [key, session?.archivedAt, arrangement.open]);
+  const openTabs = arrangement.open.filter(
+    (entry) => offered(kind(entry), true) && (!entry.startsWith("side-chat:") || multiple),
+  );
   const browser = useBrowserTab(openTabs.includes("browser") ? session : null);
   const lastSelected = openTabs.find((entry) => entry === arrangement.selected);
   const unavailable = (entry: ToolTab) =>
     noRepository && (entry === "git" || entry === "pull-request") ? noRepositoryReason : undefined;
   const closedTabs = toolTabs
-    .filter((entry) => !openTabs.includes(entry) && offered(entry, false))
-    .map((entry) => ({ tab: entry, label: labelFor(entry), unavailable: unavailable(entry) }));
+    .filter(
+      (entry) =>
+        (!openTabs.includes(entry) || (multiple && entry === "side-chat")) && offered(entry, false),
+    )
+    .map((entry) => ({
+      tab: entry,
+      label: entry === "side-chat" ? "Side chat" : labelFor(entry),
+      unavailable: unavailable(entry),
+    }));
   const wide = useToolsWide();
-  const dragged = useRef<ToolTab | null>(null);
+  const dragged = useRef<OpenTab | null>(null);
   const open = session !== null;
   useLayoutEffect(() => {
     setGitCommandSource(source);
@@ -370,9 +423,26 @@ export function ToolsPane({
   const handledShows = useRef(shows);
   useLayoutEffect(() => {
     if (handledShows.current === shows) return;
+    if (tab === "side-chat:resume" && multiple && !list.chats && !list.failure) return;
     handledShows.current = shows;
-    if (isToolTab(tab)) openToolTab(key, tab);
-  }, [shows, tab, key]);
+    if (tab === "side-chat:resume") {
+      const previous =
+        multiple &&
+        session &&
+        !boundChat(session, "side-chat") &&
+        sideChatDraft(sessions, session).hasUnsent;
+      openToolTab(
+        key,
+        multiple && session && !previous
+          ? resumeChat(
+              session,
+              list.chats ?? [],
+              (entry) => sideChatDraft(sessions, session, entry).hasUnsent,
+            )
+          : "side-chat",
+      );
+    } else if (isToolTab(tab)) openToolTab(key, tab);
+  }, [shows, tab, key, multiple, session, sessions, list.chats, list.failure]);
   const values: ToolsTab[] = [...openTabs, ...beside.map((visual) => visual.value)];
   const visual = beside.find((entry) => entry.value === tab);
   const selected = visual?.value ?? lastSelected ?? values[0];
@@ -383,7 +453,7 @@ export function ToolsPane({
     if (entry === "browser") browser.close();
     closeToolTab(key, entry);
   };
-  const closeTab = (entry: ToolTab) => {
+  const closeTab = (entry: OpenTab) => {
     if (entry === selected) {
       const index = values.indexOf(entry);
       const next = values[index + 1] ?? values[index - 1];
@@ -405,7 +475,7 @@ export function ToolsPane({
       focusChosenTab();
     },
   };
-  const leave = (entry: ToolTab) => {
+  const leave = (entry: OpenTab) => {
     closeTab(entry);
     if (values.length === 1) hideToolsPane();
   };
@@ -414,14 +484,15 @@ export function ToolsPane({
     showToolsTab(entry);
   };
   const openTab = (entry: Openable) => {
+    if (entry === "new-chat") return showChatTab(newChatTab());
     if (entry === terminal) return showTerminal();
     if (entry === "side-chat") return openSideChat();
     selectTab(entry);
     focusChosenTab();
   };
-  const openable: OpenableTab[] = session
-    ? [...closedTabs, { tab: terminal, label: "Terminal", unavailable: undefined }]
-    : closedTabs;
+  const openable: OpenableTab[] = [...closedTabs];
+  if (multiple) openable.push({ tab: "new-chat", label: "New side chat", unavailable: undefined });
+  if (session) openable.push({ tab: terminal, label: "Terminal", unavailable: undefined });
   const [nothingClosed, setNothingClosed] = useState<{ key: string; shows: number }>();
   useEffect(() => {
     if (!nothingClosed) return;
@@ -429,8 +500,10 @@ export function ToolsPane({
     return () => clearTimeout(timer);
   }, [nothingClosed]);
   useReopener(() => {
-    const last = arrangement.closed?.findLast(({ tab }) =>
-      closedTabs.some((entry) => entry.tab === tab && !entry.unavailable),
+    const last = arrangement.closed?.findLast(
+      ({ tab }) =>
+        (multiple && isChat(tab)) ||
+        closedTabs.some((entry) => entry.tab === tab && !entry.unavailable),
     );
     if (!last) {
       setNothingClosed({ key, shows });
@@ -438,20 +511,27 @@ export function ToolsPane({
       return null;
     }
     reopenToolTab(key, last.tab);
-    openTab(last.tab);
-    const target = last.tab === "side-chat" ? sideChatField : chosenTab;
+    if (isChat(last.tab)) showChatTab(last.tab);
+    else openTab(last.tab);
+    const target = isChat(last.tab) ? sideChatField : chosenTab;
     settleFocus({ focusAfter: target });
     return target;
   });
   const items: TabItem<ToolsTab>[] = openTabs.map((value) => {
-    const entry = toolsTabs.find((candidate) => candidate.value === value)!;
-    const reason = unavailable(value);
+    const entry = toolsTabs.find((candidate) => candidate.value === kind(value))!;
+    const reason = unavailable(kind(value));
+    const waitingForChat =
+      multiple &&
+      value === "side-chat" &&
+      !arrangement.side?.ids[value] &&
+      !list.chats &&
+      !list.failure;
     return {
       value,
-      icon: <TabIcon tab={value} />,
+      icon: <TabIcon tab={kind(value)} />,
       label: value === "browser" ? browser.label : labelFor(value),
       disabled: !!reason,
-      title: reason,
+      title: reason ?? (isChat(value) ? labelFor(value) : undefined),
       drag: {
         draggable: true,
         onDragStart: (event) => {
@@ -471,9 +551,25 @@ export function ToolsPane({
         },
       },
       menu: opensTabMenu(value, setMenu),
-      close: { label: "Close " + toolTabLabels[value], onClose: () => closeTab(value) },
+      close: { label: "Close " + labelFor(value), onClose: () => closeTab(value) },
       panel:
-        shown && selected === value ? entry.panel(session, branch, gone, () => leave(value)) : null,
+        !shown || selected !== value || waitingForChat ? null : multiple &&
+          session &&
+          isChat(value) ? (
+          value === listTab ? (
+            <SideChatList key={key} session={session} />
+          ) : (
+            <SideChatView
+              key={key + value}
+              session={session}
+              tab={value}
+              title={labelFor(value)}
+              newest={list.chats?.[0]?.id}
+            />
+          )
+        ) : (
+          entry.panel(session, branch, gone, () => leave(value))
+        ),
     };
   });
   if (visuals)

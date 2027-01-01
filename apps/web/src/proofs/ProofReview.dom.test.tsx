@@ -93,6 +93,28 @@ async function start(shown: object = item, features = ["proofs", "image-read"]) 
   return app;
 }
 
+test("a saved cart picture opens full size with only proof and image support", async () => {
+  const at = await startApp(["proofs", "image-read"]);
+  const title = "One item in the cart";
+  await at.timeline({ ...item, id: "p1", proof: "cart", title, advice: "Keep this layout." });
+  await at.user.click(await screen.findByRole("button", { name: "Review " + title }));
+  await waitFor(() =>
+    expect(at.requests("images.read")[0]?.params).toMatchObject({
+      source: { kind: "proof", item: "p1", picture: "picture" },
+    }),
+  );
+  await act(async () => {
+    at.fake.replyTo(
+      "images.read",
+      result({ mediaType: "image/jpeg", version: "1", size: 4, data: "/9j/2Q==", next: null }),
+    );
+    await flush();
+  });
+  const dialog = within(screen.getByRole("dialog", { name: title }));
+  expect(await dialog.findByRole("img", { name: title })).toBeDefined();
+  expect(at.requests("browser.announce")).toHaveLength(0);
+});
+
 test("a reply stays unread behind a proof review", async () => {
   const at = await start();
   await at.open();

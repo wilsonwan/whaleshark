@@ -49,8 +49,12 @@ export class TerminalClient {
     socket.once("close", () => this.client.streamClosed());
   }
 
-  static async connect(path: string): Promise<TerminalClient> {
+  static async connect(path: string, pages = true): Promise<TerminalClient> {
     const client = new TerminalClient(await connectClient(path));
+    if (!pages)
+      client.client.hello.features = client.client.hello.features.filter(
+        (feature) => feature !== "terminal-open-page",
+      );
     client.client.open();
     await client.client.ready;
     return client;

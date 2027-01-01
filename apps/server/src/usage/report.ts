@@ -1,9 +1,15 @@
 import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
-import { errorCode, type PriceRow, type Result } from "@whaleshark/protocol";
+import {
+  errorCode,
+  resolveModels,
+  type ModelAlias,
+  type PriceRow,
+  type Result,
+} from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
-import { exact } from "./figures.ts";
+import { exact, modelKeyOf } from "./figures.ts";
 import type { UsageHistory } from "./history.ts";
 import type { NativeUsage } from "./native-log.ts";
 import { prices, pricesAsOf } from "./prices.ts";
@@ -19,6 +25,7 @@ interface Group {
   model: string | null;
   sums: Sums;
   folder?: string;
+  customPrice?: boolean;
 }
 
 const pageSize = 200;
@@ -51,10 +58,11 @@ function page(
   );
   const end = offset + pageSize;
   const groups = saved.groups.slice(offset - saved.first, end - saved.first);
-  const rows = groups.map(({ key, agent, model, values, folder }) => {
+  const rows = groups.map(({ key, agent, model, values: stored, folder, customPrice }) => {
+    const values = stored.speed ? { ...stored, speed: { ...stored.speed } } : stored;
     switch (by) {
       case "model":
-        return { ...values, agent, model };
+        return { ...values, agent, model, ...(customPrice && { customPrice: true as const }) };
       case "project": {
         const row = folder === undefined ? project.get(key) : undefined;
         return {
@@ -78,7 +86,7 @@ function page(
   });
   return {
     ...(scanning && { scanning: true }),
-    totals: { ...saved.totals },
+    totals: { ...saved.totals, ...(saved.totals.speed && { speed: { ...saved.totals.speed } }) },
     sessions: saved.sessions,
     ...(offset === 0 && saved.trend && { trend: structuredClone(saved.trend) }),
     rows,
@@ -103,6 +111,7 @@ export async function usageReport(
   overrides: PriceRow[] = [],
   step = 10_000,
   now = () => performance.now(),
+  aliases: ModelAlias[] = [],
 ): Promise<Report> {
   const { db } = history;
   const { offset, ...question } = params;
@@ -146,6 +155,7 @@ export async function usageReport(
       question,
       Math.floor(offset / savedRows),
       overrides,
+      aliases,
       version,
       permission,
     ]);
@@ -162,6 +172,7 @@ export async function usageReport(
       return page(db, params, saved, native?.scanning);
     }
 
+    const resolve = resolveModels(aliases);
     const totals = new Sums();
     const groups = new Map<string, Group>();
     const sessions = new Set<string>();
@@ -174,7 +185,9 @@ export async function usageReport(
       projectId = part.project,
       folder?: string,
     ) {
-      const { agent: agentId, model, modelKey, at } = part;
+      const { agent: agentId, at } = part;
+      const model = resolve(agentId, part.model);
+      const modelKey = model === part.model ? part.modelKey : modelKeyOf(agentId, model);
       if ((agent && agent !== agentId) || (project && project !== projectId)) return;
       sessions.add(session);
       const key = by === "session" ? session : by === "project" ? projectId : modelKey;
@@ -185,8 +198,13 @@ export async function usageReport(
         groups.set(groupId, group);
       }
       const turns = part.turnsFor(params);
-      totals.include(part, turns);
-      group.sums.include(part, by === "model" ? part.rows : turns);
+      totals.include(part, turns, model, modelKey);
+      group.sums.include(
+        part,
+        by === "model" ? (aliases.length ? part.modelTurns(model, resolve) : part.rows) : turns,
+        model,
+        modelKey,
+      );
       if (buckets) {
         while (bucket + 1 < buckets.length && at >= buckets[bucket + 1]!) bucket++;
         let line = series.get(agentId);
@@ -194,7 +212,7 @@ export async function usageReport(
           line = buckets.map(() => new Sums());
           series.set(agentId, line);
         }
-        line?.[bucket]!.include(part, turns);
+        line?.[bucket]!.include(part, turns, model, modelKey);
       }
     }
     const pause = async () => {
@@ -237,13 +255,17 @@ export async function usageReport(
       count: sorted.length,
       groups: sorted
         .slice(offset, offset + savedRows)
-        .map(({ key, agent, model, folder, sums }) => ({
-          key,
-          agent,
-          model,
-          folder,
-          values: sums.figures(price).result(),
-        })),
+        .map(({ key, agent, model, folder, sums }) => {
+          const figures = sums.figures(price);
+          return {
+            key,
+            agent,
+            model,
+            folder,
+            customPrice: figures.customPrice,
+            values: figures.result(),
+          };
+        }),
     };
     const result = page(db, params, report, native?.scanning);
     check();

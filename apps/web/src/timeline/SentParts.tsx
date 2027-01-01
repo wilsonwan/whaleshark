@@ -1,8 +1,9 @@
 import type { ComponentProps, ReactElement } from "react";
-import { Markdown } from "../markdown";
+import { Markdown, PlainText } from "../markdown";
 import { cx } from "../ui/classes";
 
 const fence = /^ {0,3}(`{3,}(?!.*`)|~{3,})/;
+const review = /^.+, (?:removed )?lines \d+–\d+\n> /m;
 const source = /^From .+:$/;
 
 /** The text cut before each quote and after it. The line that names its source stays with a quote. */
@@ -53,7 +54,13 @@ export function SentParts({
     typeof part === "string"
       ? cutQuotes(part).map(({ text, isQuote }) => ({
           isQuote,
-          content: <Markdown text={text} breaks {...named} />,
+          content: review.test(text) ? (
+            <p className="whitespace-pre-wrap">
+              <PlainText text={text} />
+            </p>
+          ) : (
+            <Markdown text={text} breaks secretMarks {...named} />
+          ),
         }))
       : { isQuote: true, content: part },
   );

@@ -7,6 +7,7 @@ import { Select } from "../ui/SearchSelect";
 import { agentShares, idleAgents, trends } from "./dashboard";
 import { useAgentNames } from "./looks";
 import { BreakdownRows } from "./BreakdownRows";
+import { SpeedCost } from "./SpeedCost";
 import { ranked } from "./breakdown";
 import { compact, mix } from "./mix";
 import { combine, dollars, tokens, type Query, type Report, type Figures } from "./report";
@@ -104,7 +105,15 @@ function Figure({ label, title, children }: { label: string; title: string; chil
     </div>
   );
 }
-const Totals = memo(function Totals({ total, partial }: { total: Figures; partial: boolean }) {
+const Totals = memo(function Totals({
+  total,
+  partial,
+  showTokens,
+}: {
+  total: Figures;
+  partial: boolean;
+  showTokens: boolean;
+}) {
   const savings = total.cacheSavingsMicros;
   const figures = [
     { label: "Output", size: BigInt(total.output) },
@@ -125,6 +134,11 @@ const Totals = memo(function Totals({ total, partial }: { total: Figures; partia
           {compact.format(size)}
         </Figure>
       ))}
+      {!showTokens && total.speed && (
+        <div className="col-span-full">
+          <SpeedCost figures={total} />
+        </div>
+      )}
     </article>
   );
 });
@@ -272,7 +286,7 @@ export const UsageCharts = memo(function UsageCharts({
           <p className="mt-3 text-small text-muted">Some connections did not report history.</p>
         )}
       </article>
-      <Totals total={total} partial={partial} />
+      <Totals total={total} partial={partial} showTokens={showTokens} />
       <TokenMix total={total} />
       <Breakdown
         key={breakdownKey}

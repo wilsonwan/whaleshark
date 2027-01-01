@@ -153,7 +153,7 @@ test("imported pictures respect image, message and count limits", () => {
   expect(attachments.importImages([large, image + "!", image, image])).toMatchObject([
     { index: 2, attachment: { kind: "image", size: pixel.length } },
   ]);
-  expect(setup().attachments.importImages(Array<string>(11).fill(image))).toHaveLength(10);
+  expect(setup().attachments.importImages(Array<string>(101).fill(image))).toHaveLength(100);
 });
 
 async function stored(outcome: Outcome, settled: Promise<unknown>): Promise<Attachment> {
@@ -263,30 +263,30 @@ describe("an upload", () => {
     ]);
   });
 
-  test("of an image fails once its kind is known when it is over 5 MiB, and a file of that size is stored", async () => {
+  test("of an image fails once its kind is known when it is over 10 MiB, and a file of that size is stored", async () => {
     const { upload, client, entries } = setup();
-    const large = upload({ name: "large.png", size: 5 * mebibyte + 1, transfer: 1 });
+    const large = upload({ name: "large.png", size: 10 * mebibyte + 1, transfer: 1 });
     client.send(1, png);
     const error = await refused(large.settled, large.outcome);
-    expect(error).toMatchObject({ code: "invalid_params", message: "An image is at most 5 MiB" });
+    expect(error).toMatchObject({ code: "invalid_params", message: "An image is at most 10 MiB" });
     expect(entries()).toEqual([]);
 
-    const most = upload({ name: "most.png", size: 5 * mebibyte, transfer: 2 });
-    const body = new Uint8Array(5 * mebibyte);
+    const most = upload({ name: "most.png", size: 10 * mebibyte, transfer: 2 });
+    const body = new Uint8Array(10 * mebibyte);
     body.set(png);
     for (let offset = 0; offset < body.length; offset += mebibyte) {
       client.send(2, body.subarray(offset, offset + mebibyte));
     }
     expect(await stored(most.outcome, most.settled)).toMatchObject({
       kind: "image",
-      size: 5 * mebibyte,
+      size: 10 * mebibyte,
     });
 
-    const notes = upload({ name: "notes.txt", size: 6 * mebibyte, transfer: 3 });
-    for (let sent = 0; sent < 6; sent++) client.send(3, new Uint8Array(mebibyte).fill(0x61));
+    const notes = upload({ name: "notes.txt", size: 11 * mebibyte, transfer: 3 });
+    for (let sent = 0; sent < 11; sent++) client.send(3, new Uint8Array(mebibyte).fill(0x61));
     expect(await stored(notes.outcome, notes.settled)).toMatchObject({
       kind: "file",
-      size: 6 * mebibyte,
+      size: 11 * mebibyte,
     });
   });
 

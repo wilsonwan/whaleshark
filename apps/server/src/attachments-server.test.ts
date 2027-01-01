@@ -126,21 +126,52 @@ describe("on one server", () => {
 
   const open = () => startSession(client, "fake", project);
 
-  test("uploading a 21 MiB file is refused at once, before any byte is stored", async () => {
+  test("uploading a file one byte over 50 MiB is refused at once, before any byte is stored", async () => {
     expect(
       await refusal(
         client.client.call("attachments.upload", {
           name: "huge.bin",
-          size: 21 * mebibyte,
+          size: 50 * mebibyte + 1,
           transfer: 1,
         }),
       ),
     ).toEqual({
       code: "invalid_params",
       message:
-        "Invalid params for attachments.upload at params.size: Too big: expected number to be <=20971520",
+        "Invalid params for attachments.upload at params.size: Too big: expected number to be <=52428800",
     });
     expect(existsSync(attachmentsFolder())).toBe(false);
+  });
+
+  test("negotiated file and picture boundaries apply before a message is sent", async () => {
+    const old = await connect(undefined, "large-attachments");
+    await expect(
+      old.client.call("attachments.upload", {
+        transfer: 1,
+        name: "big",
+        size: 20 * mebibyte + 1,
+      }),
+    ).rejects.toMatchObject({ failure: { code: "invalid_params" } });
+    await expect(upload(old, "over.png", png(5 * mebibyte + 1))).rejects.toMatchObject({
+      failure: { code: "invalid_params" },
+    });
+    const picture = await upload(client, "at.png", png(10 * mebibyte));
+    await expect(upload(client, "over.png", png(10 * mebibyte + 1))).rejects.toMatchObject({
+      failure: { code: "invalid_params" },
+    });
+    const session = await open();
+    await expect(send(old, session, "look", [picture.id])).rejects.toMatchObject({
+      failure: { code: "invalid_params" },
+    });
+    const first = await upload(client, "one.mp4", text(50 * mebibyte));
+    const second = await upload(client, "two.mp4", text(50 * mebibyte));
+    const extra = await upload(client, "extra", text(1));
+    await expect(send(client, session, "", [first.id, second.id, extra.id])).rejects.toMatchObject({
+      failure: { code: "invalid_params" },
+    });
+    await send(client, session, "", [first.id, second.id]);
+    await waitForEmptyQueue(client, session);
+    expect(users(await items(client, session)).at(-1)?.attachments).toEqual([first, second]);
   });
 
   test("uploading a fifth upload while four are open is refused with too_many_uploads; its frames and those of a transfer nobody opened are skipped without a log line, and the four finish", async () => {
@@ -292,6 +323,29 @@ describe("on one server", () => {
     await client.client.call("sessions.stop", { session });
   });
 
+  test("a hundred ordered files survive old readers, a queue edit and a refused edit", async () => {
+    const session = await open();
+    const files: Attachment[] = [];
+    for (let i = 0; i < 100; i++) files.push(await upload(client, String(i), text(1)));
+    const old = await connect(undefined, "large-attachments");
+    const ids = files.map((file) => file.id);
+    await expect(send(old, session, "", ids.slice(0, 11))).rejects.toMatchObject({
+      failure: { code: "invalid_params" },
+    });
+    await client.client.call("sessions.send", { session, text: "slow" });
+    await send(client, session, "", ids, "queue");
+    const [short] = await queueOf(old, session);
+    expect(short?.attachments).toEqual(files.slice(0, 10));
+    expect(short?.text).toContain("90 more attachments");
+    const edit = { session, entry: short!.id, text: "", attachments: ids.slice(0, 10) };
+    await expect(old.client.call("sessions.editQueued", edit)).rejects.toMatchObject({
+      failure: { code: "invalid_params" },
+    });
+    await client.client.call("sessions.editQueued", { ...edit, attachments: ids.reverse() });
+    expect((await queueOf(client, session))[0]?.attachments).toEqual(files.reverse());
+    await client.client.call("sessions.stop", { session });
+  });
+
   test("two attachments queued during slow and then unqueued are pending again and can be sent", async () => {
     const session = await open();
     const first = await upload(client, "one.txt", text(10));
@@ -327,7 +381,7 @@ describe("on one server", () => {
 describe("on a server of its own", () => {
   useSessionServers();
 
-  test("an attachment already sent is refused with already_sent, one whose file is gone is pruned at start and then not_found, and 11 are invalid_params", async () => {
+  test("an attachment already sent is refused with already_sent, one whose file is gone is pruned at start and then not_found, and 101 are invalid_params", async () => {
     let server = await start();
     let client = await connect();
     const session = await startSession(client);
@@ -357,24 +411,41 @@ describe("on a server of its own", () => {
       "Pruned the attachments: 0 pending past an hour, 0 sent past 30 days, 0 of queue entries that are gone, 2 whose file was gone, 0 folders and 0 partial uploads that no attachment names",
     ]);
 
-    const eleven = await Promise.all(
-      Array.from({ length: 11 }, (_, index) => upload(client, `${index}.txt`, text(1))),
-    );
+    const eleven: Attachment[] = [];
+    for (let i = 0; i < 11; i++) eleven.push(await upload(client, String(i), text(1)));
     expect(
       await refusal(
         send(
           client,
           session,
           "many",
-          eleven.map((attachment) => attachment.id),
+          Array.from({ length: 101 }, (_, i) => eleven[i % eleven.length]!.id),
         ),
       ),
     ).toEqual({
       code: "invalid_params",
       message:
-        "Invalid params for sessions.send at params.attachments: Too big: expected array to have <=10 items",
+        "Invalid params for sessions.send at params.attachments: Too big: expected array to have <=100 items",
     });
     expect(new Set(Object.values(stateById()))).toEqual(new Set(["pending"]));
+    await send(
+      client,
+      session,
+      "",
+      eleven.map((attachment) => attachment.id),
+    );
+    await waitForEmptyQueue(client, session);
+    await stop(server);
+    await start();
+    const old = await connect(undefined, "large-attachments");
+    expect(users(await items(old, session)).at(-1)).toMatchObject({
+      text: expect.stringContaining("1 more attachment"),
+      attachments: eleven.slice(0, 10),
+    });
+    expect(users(await items(await connect(), session)).at(-1)).toMatchObject({
+      text: "",
+      attachments: eleven,
+    });
   });
 
   test("an image to an agent that takes only files is unsupported and changes nothing", async () => {

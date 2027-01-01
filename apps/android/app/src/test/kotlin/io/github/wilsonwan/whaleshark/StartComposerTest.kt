@@ -7,7 +7,9 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.protocol.ComputerLinks
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.Turn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -20,6 +22,214 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 class StartComposerTest : ComputersFixture() {
+    private suspend fun TestScope.sharedFolder(voice: Boolean = false): Map<String, FakeMachine> {
+        val fakes =
+            computers(
+                "office" to (SharingExample.office + FakeMachine.session("s")),
+                "studio" to SharingExample.studio,
+            ) {
+                features += ComputerLinks.FEATURE
+                if (voice) features += "dictation"
+                answers("computerLinks.subscribe") { SharingExample.links }
+                answers(SharingExample.CHOOSE) { SharingExample.chosen }
+            }
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            app.hub.linked.picture.value.states.size == 2
+        }
+        press("new-session")
+        if (!voice) tag("message").performTextReplacement("On either copy")
+        tag("choose-connection").assertContentDescriptionEquals("Connection: Automatic")
+        return fakes
+    }
+
+    @Test
+    fun choosingThisComputerExplicitlyBypassesAutomaticForThisDraft() = runTest {
+        val fakes = sharedFolder()
+        press("choose-connection")
+        tag("connection-automatic").assertIsSelected()
+        tag("connection-office").assertIsNotSelected()
+        press("connection-office")
+        tag("choose-connection").assertContentDescriptionEquals("Connection: office")
+        press("choose-connection")
+        tag("connection-office").assertIsSelected()
+        press("connection-automatic")
+        tag("choose-connection").assertContentDescriptionEquals("Connection: Automatic")
+        press("choose-connection")
+        press("connection-office")
+        press("start")
+        awaitTag("conversation")
+        assertTrue(fakes.values.all { it.params(SharingExample.CHOOSE).isEmpty() })
+        assertEquals(
+            JsonPrimitive("p"),
+            fakes.getValue("office").params("sessions.start").single()["project"],
+        )
+    }
+
+    @Test
+    fun namingAnotherComputerUsesItsCopyWithoutAsking() = runTest {
+        val fakes = sharedFolder()
+        press("choose-connection")
+        press("connection-studio")
+        assertDraft("studio", "Renamed", "On either copy")
+        press("start")
+        awaitTag("conversation")
+        assertTrue(fakes.values.all { it.params(SharingExample.CHOOSE).isEmpty() })
+        assertEquals(
+            JsonPrimitive("copy"),
+            fakes.getValue("studio").params("sessions.start").single()["project"],
+        )
+    }
+
+    @Test
+    fun automaticSurvivesRotationAndOpensOnlyTheChosenConversation() = runTest {
+        val fakes = sharedFolder()
+        val office = fakes.getValue("office")
+        val studio = fakes.getValue("studio")
+        val choose = office.hold(SharingExample.CHOOSE)
+        val start = studio.hold("sessions.start")
+        press("start")
+        tag("stop-waiting").assertExists()
+        compose.activityRule.scenario.recreate()
+        loaded("stop-waiting")
+        choose.complete(Unit)
+        settle()
+        tag("stop-waiting").assertDoesNotExist()
+        compose.activityRule.scenario.recreate()
+        loaded("starting-pane")
+        start.complete(Unit)
+        settle()
+        awaitTag("conversation")
+        assertEquals(1, office.params(SharingExample.CHOOSE).size)
+        assertTrue(office.params("sessions.start").isEmpty())
+        assertTrue(office.timelineCalls().isEmpty())
+        assertEquals(JsonPrimitive("copy"), studio.params("sessions.start").single()["project"])
+        assertEquals(
+            JsonPrimitive("On either copy"),
+            studio.params("sessions.send").single()["text"],
+        )
+        assertEquals(1, studio.timelineCalls().size)
+    }
+
+    @Test
+    fun backAndStopWaitingBothRestoreTheEditableMessage() = runTest {
+        val fakes = sharedFolder()
+        for (back in listOf(true, false)) {
+            val choose = fakes.getValue("office").hold(SharingExample.CHOOSE)
+            press("start")
+            tag("stop-waiting").assertExists()
+            if (back) systemBack() else tap("stop-waiting")
+            settle()
+            choose.complete(Unit)
+            settle()
+            tag("message").assertIsEnabled().assertTextContains("On either copy")
+            tag("start").assertIsEnabled()
+            assertTrue(fakes.values.all { it.params("sessions.start").isEmpty() })
+        }
+    }
+
+    @Test
+    fun comparingAcrossAgentsKeepsTheNextTaskAndRecoversOnlyTheRefusedMessage() = runTest {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    buildJsonObject {
+                        put("id", "server")
+                        put("seq", 5)
+                        put("kind", "machine")
+                        putJsonObject("data") {
+                            put("name", "office")
+                            put("hostName", "office")
+                            put("icon", "")
+                            put("serverId", "01324567-89ab-4123-9123-456789abcdef")
+                        }
+                    },
+                    FakeMachine.project(),
+                    FakeMachine.session("one"),
+                    FakeMachine.session("two"),
+                ),
+            )
+        fake.features = listOf("model-comparison")
+        fake.agents = catalogue(capable("fake", "models"), capable("other", "models"))
+        fake.models["fake"] = fullList
+        fake.models["other"] = listing(model("o", default = true), model("p"))
+        fake.bases["p"] = PlaceSheetTest.bases(byDefault = false)
+        fake.answers("sessions.startComparison") {
+            buildJsonObject {
+                putJsonArray("results") {
+                    addJsonObject {
+                        put("state", "started")
+                        put("session", "one")
+                    }
+                    addJsonObject {
+                        put("state", "not-sent")
+                        put("session", "two")
+                        putJsonObject("error") {
+                            put("code", "failed")
+                            put("message", "Turn refused")
+                        }
+                    }
+                }
+            }
+        }
+        openList(fake)
+        tap("new-session")
+        flush()
+        inBox("model").performClick()
+        flush()
+        tap("compare-models")
+        tap("all-models")
+        flush()
+        tag("model-id-a").assertIsOn()
+        tap("agent-other")
+        flush()
+        tap("model-id-p")
+        tag("model-id-p").assertIsOn()
+        tap("compare-done")
+        flush()
+        tap("new-place")
+        tag("place-folder").assertDoesNotExist()
+        tag("comparison-fetch").assertIsOn().performClick()
+        dismissSheet("Where to work")
+        inBox("message").performTextInput("Compare this")
+        val reply = fake.hold("sessions.startComparison")
+        tap("start")
+        compose.waitUntil(10_000) {
+            testScheduler.runCurrent()
+            fake.params("sessions.startComparison").isNotEmpty()
+        }
+        val request = fake.params("sessions.startComparison").single()
+        assertEquals("Compare this", request["text"]?.jsonPrimitive?.content)
+        assertEquals(PlaceSheetTest.remote("main", fetch = false), request["base"])
+        assertEquals(
+            listOf("a", "p"),
+            request.getValue("choices").jsonArray.map {
+                it.jsonObject.getValue("model").jsonPrimitive.content
+            },
+        )
+        inBox("message").performTextInput("Next task")
+        fake.restart()
+        reply.cancel()
+        flush()
+        val check = "compare-check-" + request.getValue("key").jsonPrimitive.content
+        loaded(check)
+        tag(check).performScrollTo().performClick()
+        compose.waitUntil(10_000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithTag("compare-recover-two").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(listOf(request, request), fake.params("sessions.startComparison"))
+        fake.restart()
+        flush()
+        inBox("message").assertTextContains("Next task")
+        tag("compare-recover-two").performScrollTo().performClick()
+        flush()
+        loaded("conversation")
+        tag("message").assertTextContains("Compare this")
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
     @Test
     fun physicalReturnCanStartASessionOnlyWithASendableMessage() = runTest {
         val fake = openList()
@@ -39,6 +249,23 @@ class StartComposerTest : ComputersFixture() {
             JsonPrimitive("Review the plan"),
             fake.params("sessions.send").single()["text"],
         )
+    }
+
+    @Test
+    fun aLockWithoutItsValueBlocksStartingByButtonAndReturn() = runTest {
+        val fake = openList()
+        tap("new-session")
+        flush()
+        val field = tag("message").performClick()
+        field.performTextReplacement("use 🔒TOKEN")
+        tag("start")
+            .assertIsNotEnabled()
+            .assert(state("Add the secret value again or remove its lock before sending."))
+        field.performKeyInput { pressKey(Key.Enter) }
+        flush()
+        assertTrue(fake.params("sessions.start").isEmpty())
+        field.performTextReplacement("Continue")
+        tag("start").assertIsEnabled()
     }
 
     @Test
@@ -1072,9 +1299,7 @@ class StartComposerTest : ComputersFixture() {
         tag("new-session").assertIsNotFocused()
     }
 
-    @Test
-    fun theEmptyFormStartsAVoiceConversationThatOpensItsSession() = runTest {
-        val (fake, sessions, microphone) = listen()
+    private suspend fun TestScope.sayFirstMessage(fake: FakeMachine, microphone: TestMicrophone) {
         tag("start").assertDoesNotExist()
         assertTrue(microphone.samples(ShortArray(16 * 400)))
         assertTrue(microphone.samples(ShortArray(16 * 400) { if (it % 2 == 0) 4000 else -4000 }))
@@ -1085,6 +1310,41 @@ class StartComposerTest : ComputersFixture() {
         fake.ended()
         flush()
         flush()
+    }
+
+    @Test
+    fun aVoiceConversationStaysOnItsComputerEvenWhenAutomaticWouldSendItElsewhere() = runTest {
+        val fakes = sharedFolder(voice = true)
+        val office = fakes.getValue("office")
+        val sessions = shell.machines.value!!.single { it.entry.id == "office" }.sessions!!
+        val microphone = TestMicrophone()
+        val speaker = SilentSpeaker()
+        sessions.microphone = microphone
+        sessions.speaker = { speaker }
+        press("talk")
+        tag("conversation-phase").assertTextEquals("Listening")
+        sayFirstMessage(office, microphone)
+        assertTrue(fakes.values.all { it.params(SharingExample.CHOOSE).isEmpty() })
+        assertTrue(fakes.getValue("studio").params("sessions.start").isEmpty())
+        assertEquals(1, office.params("sessions.start").size)
+        loaded("conversation-phase")
+        tag("conversation-phase").assertTextEquals("The agent is working")
+        val composer = checkNotNull(sessions.composer)
+        assertNotNull(composer.conversation)
+        office.play(composer.id, Turn.REPLY)
+        settle()
+        assertEquals(listOf("Hello world"), speaker.said)
+        kotlinx.coroutines.delay(1_000)
+        settle()
+        tag("conversation-phase").assertTextEquals("Listening")
+        assertEquals(2, microphone.starts)
+        press("conversation-end")
+    }
+
+    @Test
+    fun theEmptyFormStartsAVoiceConversationThatOpensItsSession() = runTest {
+        val (fake, sessions, microphone) = listen()
+        sayFirstMessage(fake, microphone)
         loaded("conversation-phase")
         tag("conversation-phase").assertTextEquals("The agent is working")
         assertEquals(1, fake.params("sessions.start").size)

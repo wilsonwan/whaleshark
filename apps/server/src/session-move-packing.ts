@@ -1,3 +1,6 @@
+import { folderMode } from "./private-files.ts";
+import { programs } from "./program.ts";
+import { localFolder } from "./host-paths.ts";
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -113,9 +116,32 @@ export class SessionMovePacking implements MovePacking {
     return this.#pending.size + this.#sending.size >= maxSessionMoves;
   }
 
-  async look(id: string): Promise<MoveLook> {
-    if (this.#sending.has(id)) return refused("changing");
+  left(id: string) {
     const found = family(this.#options, id);
+    if (found.state === "refused") throw new MoveProblem(found.message);
+    const left = stays(this.#options, found.records);
+    const labels = {
+      terminals: "live terminals",
+      previews: "previews",
+      branches: "independent child branches",
+      sideChats: "side chats",
+      background: "background tasks",
+      guestLinks: "guest links",
+      automations: "automations",
+    };
+    const list = Object.entries(left).flatMap(([key, value]) =>
+      value ? [labels[key as keyof typeof labels] + " (" + value + ")"] : [],
+    );
+    return list.length
+      ? "Left on the original computer · " +
+          list.join(", ") +
+          ". Open the moved-from link to go back."
+      : undefined;
+  }
+
+  async look(id: string, preview = false): Promise<MoveLook> {
+    if (this.#sending.has(id)) return refused("changing");
+    const found = family(this.#options, id, preview);
     if (found.state === "refused") return found;
     if (this.#busy()) return refused("busy");
     const { records, root } = found;
@@ -204,7 +230,7 @@ export class SessionMovePacking implements MovePacking {
     };
     try {
       this.#prepare();
-      await mkdir(dir, { mode: 0o700 });
+      await mkdir(dir, { mode: folderMode(dir) });
       const writer = new Writer(path, signal);
       try {
         const { root, records } = found;
@@ -248,7 +274,7 @@ export class SessionMovePacking implements MovePacking {
       );
     if (freeSpace(this.#options.dataDir) < fullBelow + bytes * (place ? 3 : 2)) return false;
     if (!place) return true;
-    let work = this.#options.worktreeFolder();
+    let work = localFolder(this.#options.worktreeFolder(), this.#options.system ?? programs);
     while (!existsSync(work) && dirname(work) !== work) work = dirname(work);
     return (
       freeSpace(work) >= bytes + fullBelow && freeSpace(place.source.common) >= bytes + fullBelow
@@ -317,7 +343,7 @@ export class SessionMovePacking implements MovePacking {
         "space",
       );
     const { dir, transfer, journal } = pending;
-    await mkdir(dir, { mode: 0o700 });
+    await mkdir(dir, { mode: folderMode(dir) });
     const path = join(dir, "stream");
     await spool(path, move.bytes, stream, signal);
     const reader = new Reader(path);
@@ -379,12 +405,13 @@ export class SessionMovePacking implements MovePacking {
         JSON.stringify(journal),
       );
       if (checkout) await installCheckout(this.#options, checkout, controller.signal);
+      const repositoryId = checkout ? await fileIdentity(checkout.plan.repository) : undefined;
       controller.signal.throwIfAborted();
       const store = new SessionStore(db);
       inTransaction(db, () => {
         transfer.commit();
         if (checkout) {
-          store.insertWorktree(checkout.plan);
+          store.insertWorktree(checkout.plan, repositoryId);
           store.attachWorktree(transfer.session, checkout.plan.id);
         }
         for (const { path } of journal.media) {

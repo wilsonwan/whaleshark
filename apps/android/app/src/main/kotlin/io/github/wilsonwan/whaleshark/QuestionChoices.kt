@@ -49,7 +49,10 @@ internal fun Response.withoutChoice() = copy(selected = emptySet())
 /** Whether the field for own words stands below the choices of the [single] question. */
 internal fun PendingRequest.takesWords(question: Question) =
     question.written &&
-        (writes || question.options.isEmpty() || responses.singleOrNull()?.written?.empty == false)
+        (writes ||
+            question.piDialog?.method == "input" ||
+            question.options.isEmpty() ||
+            responses.singleOrNull()?.written?.empty == false)
 
 private const val ADVICE = "(recommended)"
 private const val NOT_SENT = "Not sent"

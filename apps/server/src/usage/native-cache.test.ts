@@ -1110,3 +1110,26 @@ test("an unchanged compressed log and databases are reused, then read whole on c
   expect(access.databases).toEqual([dbPath]);
   expect(reader.rows.map(({ input }) => input)).toEqual([7, 17, 18]);
 });
+
+test("assistant speed survives cache reload, duplicate suppression and append", async () => {
+  answers = { claudecode: true, pi: false };
+  path = join(home, savedPlaces.claudecode);
+  const line = (id: string, speed: string) =>
+    JSON.stringify({
+      type: "assistant",
+      timestamp: new Date(now).toISOString(),
+      sessionId: "s",
+      message: { id, model: "m", usage: { speed, input_tokens: 5 } },
+    }) + "\n";
+  write(line("one", "standard") + line("one", "fast"));
+  await reader.refresh();
+  restart();
+  clearAccess();
+  expect((await reader.snapshot()).rows).toMatchObject([{ fast: true }]);
+  expect(access.reads).toEqual([]);
+  appendFileSync(path, line("two", "standard"));
+  await reader.refresh();
+  expect(reader.rows).toMatchObject([{ fast: true }, { fast: false }]);
+  restart();
+  expect((await reader.snapshot()).rows).toMatchObject([{ fast: true }, { fast: false }]);
+});

@@ -2,12 +2,39 @@ package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.RepositoryAddress.Found
 import io.github.wilsonwan.whaleshark.protocol.RepositoryAddress.NoRepository
+import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RepositoriesTest {
+    @Test
+    fun pullAddressesKeepTheOriginalDestination() {
+        val url = "https://www.GITHUB.com:443/Acme/shop.web/pull/2147483647/?view=all#comment"
+        assertEquals(
+            ConversationPull(
+                url,
+                LinkRepository("github", "github.com", "Acme", "shop.web"),
+                Int.MAX_VALUE,
+            ),
+            conversationPull(url),
+        )
+        for (address in
+            listOf(
+                "http://github.com/a/b/pull/1",
+                "https://a@github.com/a/b/pull/1",
+                "https://github.com:444/a/b/pull/1",
+                "https://github.com/-a/b/pull/1",
+                "https://github.com/a/../pull/1",
+                "https://github.com/a/b/pull/0",
+                "https://github.com/a/b/pull/2147483648",
+                "https://github.com/a/b/pull/1/files",
+                "https://github.com/a/b/commit/aaaaaaa",
+            )) assertNull(address, conversationPull(address))
+    }
+
     private val tides = gitHubAddress(RepositoryName("sample", "tide-tables"))
 
     @Test
@@ -53,6 +80,43 @@ class RepositoriesTest {
             text,
             repositoryAddress(text),
         )
+    }
+
+    @Test
+    fun cloneParentsKeepTheirSpellingInRequestsAndEvents() {
+        val events = ExportedExamples.table("events").objects(CLONES_CHANGED)
+        val clone = events.flatMap { it.objects("clones") }.first()
+        for (path in listOf("/home/code", "//a/b\\c", "C:\\Code", "d:/Code", "\\\\?\\C:\\Code")) {
+            val request = CloneRequest(clone.str("url"), parent = path)
+            assertEquals(path, cloneRepository(request).params.str("parent"))
+            val rows = JsonArray(listOf(clone.with("parent", path)))
+            assertEquals(path, readClonesEvent(events.first().with("clones", rows)).single().parent)
+        }
+    }
+
+    @Test
+    fun cloneDetailsAreOptionalAndBounded() {
+        val event =
+            ExportedExamples.table("events").objects(CLONES_CHANGED).first {
+                it.getValue("clones").jsonArray.isNotEmpty()
+            }
+        val job = event.getValue("clones").jsonArray.first().jsonObject
+        fun read(speed: Long, details: String): Clone {
+            val extended = buildJsonObject {
+                for ((key, value) in job) put(key, value)
+                put("bytesPerSecond", speed)
+                put("gitDetails", details)
+            }
+            return readClonesEvent(buildJsonObject { putJsonArray("clones") { add(extended) } })
+                .single()
+        }
+        val text = "first\n" + "x".repeat(16378)
+        val clone = read(2048, text)
+        assertEquals(2048L, clone.bytesPerSecond)
+        assertEquals(text, clone.gitDetails)
+        assertTrue(runCatching { read(-1, text) }.exceptionOrNull() is JsonReadException)
+        assertTrue(runCatching { read(1, text + "x") }.exceptionOrNull() is JsonReadException)
+        assertNull(readClonesEvent(event).first().bytesPerSecond)
     }
 
     @Test

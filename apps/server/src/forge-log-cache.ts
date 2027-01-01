@@ -1,14 +1,14 @@
-import { randomUUID } from "node:crypto";
 import {
-  closeSync,
-  constants,
-  fchmodSync,
-  fstatSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  rmSync,
-} from "node:fs";
+  folderMode,
+  fileMode,
+  windowsFiles,
+  requireDescriptors,
+  owned,
+  tightenFolder,
+  tightenHandle,
+} from "./private-files.ts";
+import { randomUUID } from "node:crypto";
+import { closeSync, constants, fstatSync, mkdirSync, openSync, readdirSync, rmSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
@@ -27,16 +27,16 @@ import { repositoryKey } from "./repository-key.ts";
 
 export const logLimits = { capacity: logCapacity, bytes: 512 * 1024 * 1024, jobs: 200 };
 
-function folder(path: string, uid: number) {
+function folder(path: string, uid: number | undefined) {
   try {
-    mkdirSync(path, { mode: 0o700 });
+    mkdirSync(path, { mode: folderMode(path) });
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
   }
   const fd = openSync(path, constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try {
-    if (fstatSync(fd).uid !== uid) throw diskFailure();
-    fchmodSync(fd, 0o700);
+    if (!owned(fstatSync(fd), uid)) throw diskFailure();
+    tightenFolder(fd);
     return fd;
   } catch (error) {
     closeSync(fd);
@@ -44,7 +44,7 @@ function folder(path: string, uid: number) {
   }
 }
 
-function directory(dataDir: string, uid: number) {
+function directory(dataDir: string, uid: number | undefined) {
   const parent = folder(join(dataDir, "cache"), uid);
   try {
     const fd = folder("/proc/self/fd/" + parent + "/forge-logs", uid);
@@ -102,9 +102,11 @@ export class LogCache {
   #bytes = 0;
   #listeners = new Map<Forge, () => void>();
 
-  constructor(dataDir: string, uid: number, limits = logLimits) {
+  constructor(dataDir: string, uid: number | undefined, limits = logLimits) {
     this.#limits = limits;
+    if (uid === undefined || windowsFiles()) return;
     try {
+      requireDescriptors();
       this.#directory = directory(dataDir, uid);
     } catch {
       this.#directory = undefined;
@@ -205,9 +207,9 @@ export class LogCache {
       request.signal.throwIfAborted();
       deadline();
     };
-    const file = await open(entry.path, "wx+", 0o600);
+    const file = await open(entry.path, "wx+", fileMode(entry.path));
     try {
-      await file.chmod(0o600);
+      await tightenHandle(file);
       entry.inode = (await file.stat({ bigint: true })).ino;
       const writer = new LogWriter(
         file,

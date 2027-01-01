@@ -4,6 +4,7 @@ import {
   maxEngineMessageLength,
   type CloudProvider,
   type DictationState,
+  type RecognitionOptions,
   type EngineState,
   type GpuState,
   type ModelDownload,
@@ -36,13 +37,13 @@ import {
   EngineClosed,
   EngineError,
   type EngineDevice,
+  type SpeechTask,
+  type Transcript,
+  type LoadedModel,
   type EngineSystem,
   type PreviewText,
   type TranscribeOptions,
 } from "./speech-engine.ts";
-
-/** How long the engine's process lives after its last call while no dictation holds it. */
-export const idleCloseMs = 10 * 60_000;
 
 const voiceId = "cloud.voice";
 
@@ -73,8 +74,8 @@ export interface DictationHold {
   detectVoice(pcm: Int16Array): Promise<Float32Array>;
   resetVoice(): Promise<void>;
   /** On a GPU that fails, it is tried once more on the CPU. */
-  transcribe(pcm: Int16Array, options: TranscribeOptions): Promise<string>;
-  startPreview(): Promise<void>;
+  transcribe(pcm: Int16Array, options: TranscribeOptions): Promise<Transcript>;
+  startPreview(options?: SpeechTask): Promise<void>;
   feedPreview(pcm: Int16Array): Promise<PreviewText>;
   endPreview(): Promise<void>;
   /** Idempotent. */
@@ -97,7 +98,7 @@ export class Dictation {
   #files: ModelFiles;
   #downloader: Downloader;
   #downloads = new Map<string, ModelDownload>();
-  #offers = new Map<string, Omit<ModelOffer, "id">>();
+  #offers = new Map<string, LoadedModel>();
   #download: { id: string; controller: AbortController } | undefined;
   #engine: ChildEngine;
   #engineState: EngineState = { state: "stopped" };
@@ -110,6 +111,7 @@ export class Dictation {
   #closeOnRelease = false;
   #dictating = false;
   #idleTimer: unknown;
+  #idleSince = 0;
   #listeners = new Set<(state: DictationState) => void>();
 
   constructor(options: DictationOptions) {
@@ -122,6 +124,7 @@ export class Dictation {
     this.#settingsPath = join(folder, "settings.json");
     this.#gpuPath = join(folder, "gpu.json");
     this.#settings = readSettings(this.#settingsPath, options.list, options.log);
+    this.#reconcile(this.#settings, {});
     this.#gpuFailure = readGpuFailure(this.#gpuPath, options.log);
     this.#files = new ModelFiles({
       dataDir: options.dataDir,
@@ -135,7 +138,7 @@ export class Dictation {
       log: options.log,
       ...(options.freeSpace ? { freeSpace: options.freeSpace } : {}),
     });
-    for (const entry of options.list.models) {
+    for (const entry of this.#options.list.models) {
       this.#downloads.set(entry.id, this.#presence(entry));
     }
     this.#engine = new ChildEngine({
@@ -154,6 +157,53 @@ export class Dictation {
     return this.#settings.cleanUp;
   }
 
+  get recognition(): RecognitionOptions {
+    const {
+      language,
+      translateToEnglish,
+      filterSilence,
+      removeFillers,
+      liveText,
+      unloadAfterMinutes,
+    } = this.#settings;
+    return {
+      language,
+      translateToEnglish,
+      filterSilence,
+      removeFillers,
+      liveText,
+      unloadAfterMinutes,
+    };
+  }
+
+  #capabilities(entry: ModelEntry) {
+    const loaded = this.#offers.get(entry.id);
+    const codes = entry.languageCodes ?? [];
+    return {
+      languageCodes: codes.filter(
+        (code) => !loaded?.languageCodes || loaded.languageCodes.includes(code),
+      ),
+      canTranslateToEnglish: loaded?.canTranslateToEnglish ?? entry.canTranslateToEnglish ?? false,
+    };
+  }
+
+  #reconcile(next: DictationSettings, change: ParsedParams<"dictation.configure">) {
+    const { languageCodes, canTranslateToEnglish } = this.#capabilities(this.#entry(next.model));
+    if (next.language !== null && !languageCodes.includes(next.language)) {
+      if (change.language)
+        throw new MethodError(errorCode.invalidParams, "This model cannot select that language.");
+      next.language = null;
+    }
+    if (next.translateToEnglish && !canTranslateToEnglish) {
+      if (change.translateToEnglish)
+        throw new MethodError(
+          errorCode.invalidParams,
+          "This model cannot translate speech into English.",
+        );
+      next.translateToEnglish = false;
+    }
+  }
+
   state(): DictationState {
     return {
       models: this.#options.list.models.map((entry) => ({
@@ -162,6 +212,7 @@ export class Dictation {
         bytes: entry.bytes,
         licence: entry.licence,
         languages: entry.languages,
+        ...this.#capabilities(entry),
         wordList: this.#offers.get(entry.id)?.wordList ?? entry.wordList,
         liveText: this.#offers.get(entry.id)?.liveText ?? entry.liveText,
         ...(entry.measured && { measured: entry.measured }),
@@ -173,7 +224,11 @@ export class Dictation {
       using: this.#loaded?.device ?? null,
       gpu: this.#gpuState(),
       dictating: this.#dictating,
+      engineBusy: this.#holds > 0 || this.#calls > 0,
+      ...this.recognition,
       cleanUp: this.#settings.cleanUp,
+      cleanUpInstructions: this.#settings.cleanUpInstructions ?? "",
+      correctionPhrase: this.#settings.correctionPhrase ?? "",
       cloud: this.#cloud.state(
         this.#settings,
         this.#downloads.get(voiceId) ?? {
@@ -218,7 +273,7 @@ export class Dictation {
     return {
       offer: {
         id: entry.id,
-        liveText: offered?.liveText ?? entry.liveText,
+        liveText: this.#settings.liveText && (offered?.liveText ?? entry.liveText),
         wordList: offered?.wordList ?? entry.wordList,
       },
       name: entry.name,
@@ -258,6 +313,15 @@ export class Dictation {
   #configure(change: ParsedParams<"dictation.configure">): void {
     const model = change.model === undefined ? undefined : this.#entry(change.model).id;
     const next = {
+      language: change.language === undefined ? this.#settings.language : change.language,
+      translateToEnglish: change.translateToEnglish ?? this.#settings.translateToEnglish,
+      filterSilence: change.filterSilence ?? this.#settings.filterSilence,
+      removeFillers: change.removeFillers ?? this.#settings.removeFillers,
+      liveText: change.liveText ?? this.#settings.liveText,
+      unloadAfterMinutes:
+        change.unloadAfterMinutes === undefined
+          ? this.#settings.unloadAfterMinutes
+          : change.unloadAfterMinutes,
       model: model ?? this.#settings.model,
       modelChosen: this.#settings.modelChosen || model !== undefined,
       device: change.device ?? this.#settings.device,
@@ -267,7 +331,11 @@ export class Dictation {
         change.customAddress === undefined ? this.#settings.customAddress : change.customAddress,
       cloudFallback: change.cloudFallback ?? this.#settings.cloudFallback,
       cleanUp: change.cleanUp ?? this.#settings.cleanUp,
+      cleanUpInstructions: change.cleanUpInstructions ?? this.#settings.cleanUpInstructions,
+      correctionPhrase: change.correctionPhrase ?? this.#settings.correctionPhrase,
     };
+    this.#reconcile(next, change);
+    const delayChanged = next.unloadAfterMinutes !== this.#settings.unloadAfterMinutes;
     const changed =
       next.model !== this.#settings.model ||
       next.device !== this.#settings.device ||
@@ -279,9 +347,9 @@ export class Dictation {
     writeSettings(this.#settingsPath, next);
     this.#settings = next;
     if (changed && (this.#loaded !== undefined || this.#loading !== undefined)) {
-      if (this.#holds > 0) this.#closeOnRelease = true;
+      if (this.#holds > 0 || this.#calls > 0 || this.#loading) this.#closeOnRelease = true;
       else void this.#close("the dictation settings changed");
-    }
+    } else if (delayChanged) this.#scheduleUnload();
     this.#emit();
   }
 
@@ -358,7 +426,7 @@ export class Dictation {
   async deleteModel(id: string): Promise<void> {
     const entry = this.#entry(id);
     if (this.#loaded?.id === entry.id || this.#loading?.id === entry.id) {
-      if (this.#holds > 0) {
+      if (this.#holds > 0 || this.#calls > 0 || this.#loading) {
         throw new MethodError(
           errorCode.dictationBusy,
           "The model is in use by a running dictation",
@@ -369,6 +437,12 @@ export class Dictation {
     this.cancelDownload(entry.id);
     this.#files.remove(entry);
     this.#setDownload(entry.id, { state: "absent" });
+  }
+
+  async unload(): Promise<void> {
+    if (this.#loading || this.#holds > 0 || this.#calls > 0 || this.#dictating)
+      throw new MethodError(errorCode.dictationBusy, "The speech engine is busy.");
+    if (this.#engineState.state !== "stopped") await this.#close("unloaded by request");
   }
 
   resetGpu(): void {
@@ -420,11 +494,12 @@ export class Dictation {
   }
 
   async #engineHold(
-    settings: Pick<DictationSettings, "model" | "device">,
+    settings: Pick<DictationSettings, "model" | "device"> & SpeechTask,
     cloud?: ModelOffer,
     fallbackWords?: readonly string[],
   ): Promise<DictationHold> {
     this.#holds++;
+    if (!this.#dictating) this.#emit();
     this.#stopIdleTimer();
     let loaded: Loaded;
     try {
@@ -439,6 +514,17 @@ export class Dictation {
       liveText: loaded.liveText,
       wordList: loaded.wordList,
     };
+    const effective = (options: SpeechTask): SpeechTask => {
+      const current = this.#loaded;
+      if (!current || current.id === voiceId) return {};
+      const capabilities = this.#capabilities(this.#entry(current.id));
+      const { language, translateToEnglish } = cloud ? settings : options;
+      return {
+        ...(language && capabilities.languageCodes.includes(language) && { language }),
+        translateToEnglish: !!translateToEnglish && capabilities.canTranslateToEnglish,
+        ...(options.removeFillers !== undefined && { removeFillers: options.removeFillers }),
+      };
+    };
     return {
       model: offer,
       detectVoice: (pcm) => this.#call(() => this.#engine.detectVoice(pcm)),
@@ -446,13 +532,14 @@ export class Dictation {
       transcribe: (pcm, options) =>
         this.#call(
           () =>
-            this.#engine.transcribe(
-              pcm,
-              fallbackWords && this.#loaded?.wordList ? { wordList: fallbackWords } : options,
-            ),
+            this.#engine.transcribe(pcm, {
+              ...effective(options),
+              wordList: fallbackWords && this.#loaded?.wordList ? fallbackWords : options.wordList,
+            }),
           { retryOnCpu: true },
         ),
-      startPreview: () => this.#call(() => this.#engine.startPreview()),
+      startPreview: (options = {}) =>
+        this.#call(() => this.#engine.startPreview(effective(options))),
       feedPreview: (pcm) => this.#call(() => this.#engine.feedPreview(pcm)),
       endPreview: () => this.#call(() => this.#engine.endPreview()),
       release: () => {
@@ -487,6 +574,7 @@ export class Dictation {
     if (this.#loaded?.id === id) return this.#loaded;
     const promise = (id === voiceId ? this.#loadVoice() : this.#load(id, device)).finally(() => {
       this.#loading = undefined;
+      if (!this.#holds) this.#becameIdle();
     });
     this.#loading = { id, promise };
     return promise;
@@ -603,7 +691,22 @@ export class Dictation {
       );
     }
     const offer = { liveText: model.liveText, wordList: model.wordList };
-    this.#offers.set(entry.id, offer);
+    this.#offers.set(entry.id, model);
+    if (entry.id === this.#settings.model) {
+      const next = { ...this.#settings };
+      this.#reconcile(next, {});
+      if (
+        next.language !== this.#settings.language ||
+        next.translateToEnglish !== this.#settings.translateToEnglish
+      ) {
+        this.#settings = next;
+        try {
+          writeSettings(this.#settingsPath, next);
+        } catch (error) {
+          this.#log(`Cannot save speech options: ${String(error)}`);
+        }
+      }
+    }
     const loaded = { id: entry.id, device: model.device, ...offer };
     this.#loaded = loaded;
     this.#setEngine({ state: "ready" });
@@ -611,6 +714,7 @@ export class Dictation {
   }
 
   async #call<T>(run: () => Promise<T>, options: { retryOnCpu?: boolean } = {}): Promise<T> {
+    this.#stopIdleTimer();
     this.#calls++;
     try {
       const loaded = this.#loaded;
@@ -619,13 +723,14 @@ export class Dictation {
       } catch (error) {
         if (loaded?.device !== "gpu" || !isGpuFailure(error)) throw error;
         this.#gpuFailed(error);
-        await this.#loadOn(this.#entry(loaded.id), "cpu");
+        const entry = this.#entry(loaded.id);
+        await this.#loadOn(entry, "cpu");
         if (!options.retryOnCpu) throw error;
         return await run();
       }
     } finally {
       this.#calls--;
-      this.#startIdleTimer();
+      this.#becameIdle();
     }
   }
 
@@ -666,21 +771,41 @@ export class Dictation {
 
   #release(): void {
     this.#holds--;
-    if (this.#holds === 0 && this.#closeOnRelease) {
+    this.#becameIdle();
+  }
+
+  #becameIdle() {
+    if (this.#holds || this.#calls || this.#loading || this.#closing.signal.aborted) return;
+    if (!this.#dictating) this.#emit();
+    if (this.#closeOnRelease) {
       this.#closeOnRelease = false;
       void this.#close("the dictation settings changed");
       return;
     }
-    this.#startIdleTimer();
+    this.#idleSince = this.#clock.now();
+    this.#scheduleUnload();
   }
 
-  #startIdleTimer(): void {
+  #scheduleUnload() {
     this.#stopIdleTimer();
-    if (this.#holds > 0 || this.#calls > 0 || this.#engineState.state === "stopped") return;
+    const minutes = this.#settings.unloadAfterMinutes;
+    if (
+      minutes === null ||
+      this.#holds ||
+      this.#calls ||
+      this.#loading ||
+      this.#engineState.state === "stopped"
+    )
+      return;
+    const delay = this.#idleSince + minutes * 60_000 - this.#clock.now();
+    if (delay <= 0) {
+      void this.#close("idle");
+      return;
+    }
     this.#idleTimer = this.#clock.setTimeout(() => {
       this.#idleTimer = undefined;
-      void this.#close("it was idle for 10 minutes");
-    }, idleCloseMs);
+      if (!this.#holds && !this.#calls && !this.#loading) void this.#close("idle");
+    }, delay);
   }
 
   #stopIdleTimer(): void {
@@ -694,7 +819,7 @@ export class Dictation {
     this.#loaded = undefined;
     this.#log(`Closing the speech engine: ${reason}`);
     await this.#engine.close();
-    this.#setEngine({ state: "stopped" });
+    if (!this.#loading && !this.#loaded) this.#setEngine({ state: "stopped" });
   }
 
   #entry(id: string): ModelEntry {

@@ -1,5 +1,5 @@
 import { Button } from "@base-ui/react/button";
-import { Copy, MessageCircleQuestionMark, MessagesSquare } from "lucide-react";
+import { Volume2, Copy, MessageCircleQuestionMark, MessagesSquare } from "lucide-react";
 import { type RefObject, useState } from "react";
 
 const look =
@@ -9,12 +9,14 @@ const look =
 export function WordsBar({
   ref,
   copy,
+  read,
   ask,
   askAside,
 }: {
   ref: RefObject<HTMLDivElement | null>;
   /** Rejects when the words could not be copied. */
   copy: () => Promise<void>;
+  read?: (() => void) | undefined;
   ask: (() => void) | null | undefined;
   /** Asks in the side chat of the session. */
   askAside?: (() => void) | null | undefined;
@@ -26,12 +28,18 @@ export function WordsBar({
       role="toolbar"
       aria-label="Selected words"
       onMouseDown={(event) => event.preventDefault()}
-      className="floating-layer absolute z-20 flex items-center gap-0.5 rounded-card p-1 select-none"
+      className="floating-layer absolute z-20 flex max-w-full flex-wrap items-center gap-0.5 rounded-card p-1 select-none"
     >
       <Button className={look} onClick={() => void copy().catch(() => setFailed(true))}>
         <Copy aria-hidden />
         {failed ? <span role="alert">Could not copy</span> : "Copy"}
       </Button>
+      {read && (
+        <Button className={look} onClick={read}>
+          <Volume2 aria-hidden />
+          Read from here
+        </Button>
+      )}
       {ask && (
         <Button className={`${look} text-accent`} onClick={ask}>
           <MessageCircleQuestionMark aria-hidden />

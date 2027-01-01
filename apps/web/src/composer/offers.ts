@@ -19,17 +19,27 @@ export type Offer =
       /** Its last activity, when its title does not tell it from another one. */
       active: number | null;
     }
-  | { kind: "file"; path: string };
+  | { kind: "file" | "folder"; path: string }
+  | ReferenceOffer;
+
+export type ReferenceOffer = {
+  kind: "session" | "side" | "project" | "model" | "pull";
+  name: string;
+  about: string;
+  insertion: string;
+  transcript?: { machine: string; id: string };
+};
 
 /** The word at the caret that opens a list. `end` is where the word ends. */
-export type Word = { sign: "/" | ":" | "@"; start: number; end: number; query: string };
+export type Word = { sign: "/" | ":" | "@" | "#"; start: number; end: number; query: string };
 
 export function wordAt(text: string, caret: number): Word | null {
-  const opened = /(?:^|\s)([/@:])(\S*)$/u.exec(text.slice(0, caret));
+  const opened = /(?:^|\s)([/@:#])(\S*)$/u.exec(text.slice(0, caret));
   if (!opened) return null;
   const sign = opened[1] as Word["sign"];
   const start = caret - opened[2]!.length - 1;
-  const end = sign === "@" ? caret : caret + /^\S*/u.exec(text.slice(caret))![0].length;
+  const end =
+    sign === "@" || sign === "#" ? caret : caret + /^\S*/u.exec(text.slice(caret))![0].length;
   return { sign, start, end, query: text.slice(start + 1, end) };
 }
 
@@ -113,10 +123,11 @@ export function put(value: string, word: Word, offer: Offer): { text: string; ca
     const rest = before + (before ? after.replace(/^[ \t]/u, "") : after);
     return { text: start + rest, caret: before ? start.length + rest.length : start.length };
   }
+  if ("insertion" in offer) return replaceWord(value, word, offer.insertion);
   const written =
     offer.kind === "prompt"
       ? offer.text
-      : offer.kind === "file"
+      : "path" in offer
         ? mention(offer.path)
         : offer.kind === "thread"
           ? `@${offer.name} `

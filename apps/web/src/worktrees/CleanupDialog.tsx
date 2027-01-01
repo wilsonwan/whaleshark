@@ -1,10 +1,11 @@
+import { worktreeCacheCleanupFeature } from "@whaleshark/protocol";
 import { useEffect, useRef, useState } from "react";
 import { PathText } from "../git/PathText";
 import {
+  hasFeature,
   useConnection,
   useSource,
   type CleanupPlan,
-  type CleanupResult,
   appFailures,
   type Failure,
 } from "../sessions";
@@ -12,16 +13,16 @@ import { closeCleanup, focusAfterClose, useOverlays } from "../shell/overlays";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { connected, useCleanupMachine, type CleanupTarget } from "./cleanup";
-import { CleanupReport, type Choice } from "./CleanupReport";
+import { CleanupReport, type Choice, type ReviewResult } from "./CleanupReport";
 
 type Review =
   | { kind: "checking" }
-  | { kind: "failed"; failure: Failure; uncertain?: boolean }
+  | { kind: "failed"; failure: Failure; uncertain?: boolean; cleaning?: boolean }
   | {
       kind: "review" | "removing" | "done";
       plan: CleanupPlan;
       choices: ReadonlyMap<string, Choice>;
-      results?: ReadonlyMap<string, CleanupResult>;
+      results?: ReadonlyMap<string, ReviewResult>;
     };
 
 export function CleanupOverlay() {
@@ -41,6 +42,7 @@ export function CleanupDialog({
   const source = useSource();
   const connection = useConnection();
   const [attempt, setAttempt] = useState(target);
+  const supportsCaches = hasFeature(connection, worktreeCacheCleanupFeature);
   const [review, setReview] = useState<Review>({ kind: "checking" });
   const cancel = useRef<HTMLButtonElement>(null);
   const submitted = useRef(false);
@@ -58,6 +60,7 @@ export function CleanupDialog({
       kind: "failed",
       failure: { message: appFailures.connection_lost },
       uncertain: removing,
+      cleaning: removing && [...review.choices.values()].includes("cache"),
     });
 
   const checking = review.kind === "checking";
@@ -80,6 +83,8 @@ export function CleanupDialog({
   const report = review.kind === "checking" || review.kind === "failed" ? null : review;
   const selected = [...(report?.choices ?? [])].filter(([, choice]) => choice !== "keep");
   const empty = report?.plan.proposed.length === 0;
+  const caches = supportsCaches && report?.plan.skipped.some((item) => item.caches);
+  const cleaning = selected.some(([, choice]) => choice === "cache");
   const unsupported = review.kind === "failed" && review.failure.code === "unknown_method";
   const retry =
     (review.kind === "done" || review.kind === "failed") &&
@@ -99,19 +104,23 @@ export function CleanupDialog({
     submitted.current = true;
     const pending = { ...review, kind: "removing" } as const;
     setReview(pending);
-    const outcome = await source.cleanUp({
-      plan: review.plan.plan,
-      remove: selected.map(([id]) => id),
-      deleteBranches: selected.flatMap(([id, choice]) => (choice === "delete" ? [id] : [])),
-    });
+    const outcome = cleaning
+      ? await source.cleanCaches({ plan: review.plan.plan, sessions: selected.map(([id]) => id) })
+      : await source.cleanUp({
+          plan: review.plan.plan,
+          remove: selected.map(([id]) => id),
+          deleteBranches: selected.flatMap(([id, choice]) => (choice === "delete" ? [id] : [])),
+        });
     if (source.getConnection() !== connection) return;
     const next: Review = outcome.ok
       ? {
           ...review,
           kind: "done",
-          results: new Map(outcome.value.results.map((item) => [item.session, item])),
+          results: new Map<string, ReviewResult>(
+            outcome.value.results.map((item) => [item.session, item] as const),
+          ),
         }
-      : { kind: "failed", failure: outcome.failure, uncertain: !outcome.failure.code };
+      : { kind: "failed", failure: outcome.failure, cleaning, uncertain: !outcome.failure.code };
     setReview((current) => (current === pending ? next : current));
   }
 
@@ -128,13 +137,21 @@ export function CleanupDialog({
       footer={
         <>
           <Button ref={cancel} disabled={removing} onClick={close}>
-            {review.kind === "checking" || (review.kind === "review" && !empty) || removing
+            {review.kind === "checking" ||
+            (review.kind === "review" && (!empty || caches)) ||
+            removing
               ? "Cancel"
               : "Close"}
           </Button>
-          {review.kind === "review" && !empty && (
+          {review.kind === "review" && (!empty || caches) && (
             <Button variant="primary" disabled={!selected.length} onClick={() => void remove()}>
-              Remove {selected.length} {selected.length === 1 ? "worktree" : "worktrees"}
+              {cleaning || empty ? (
+                "Clean packages and caches"
+              ) : (
+                <>
+                  Remove {selected.length} {selected.length === 1 ? "worktree" : "worktrees"}
+                </>
+              )}
             </Button>
           )}
           {retry && (
@@ -161,18 +178,31 @@ export function CleanupDialog({
         <div role="alert" className="wrap-anywhere">
           <PathText text={review.failure.message} />
           {unsupported && <p>This server does not support worktree cleanup.</p>}
-          {review.uncertain && <p>The outcome is unknown. Some worktrees may have been removed.</p>}
+          {review.uncertain && (
+            <p>
+              The outcome is unknown.{" "}
+              {review.cleaning
+                ? "Some packages and caches may have been cleaned."
+                : "Some worktrees may have been removed."}
+            </p>
+          )}
         </div>
       )}
       {report && (
         <CleanupReport
           plan={report.plan}
+          supportsCaches={supportsCaches}
           choices={report.choices}
           removing={removing}
           results={report.results}
           change={(id, choice) => {
-            if (report.kind === "review")
-              setReview({ ...report, choices: new Map(report.choices).set(id, choice) });
+            if (report.kind !== "review") return;
+            const choices = new Map(report.choices);
+            if (choice !== "keep")
+              for (const [key, other] of choices) {
+                if ((choice === "cache") !== (other === "cache")) choices.set(key, "keep");
+              }
+            setReview({ ...report, choices: choices.set(id, choice) });
           }}
         />
       )}

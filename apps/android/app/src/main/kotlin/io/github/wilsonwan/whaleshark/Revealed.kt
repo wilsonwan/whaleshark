@@ -173,7 +173,17 @@ internal fun markedText(original: AnnotatedString): AnnotatedString {
             offsets[span.start],
             offsets[span.end],
         )
-        for (tag in listOf("address", FILE, THREAD, ANSWER_PART, TABLE_SOURCE)) for (link in
+        for (tag in
+            listOf(
+                "address",
+                FILE,
+                THREAD,
+                ANSWER_PART,
+                TABLE_SOURCE,
+                TABLE_CELLS,
+                FORMULA,
+                SPOKEN_WORD,
+            )) for (link in
             original.getStringAnnotations(tag, 0, original.length)) addStringAnnotation(
             link.tag,
             link.item,

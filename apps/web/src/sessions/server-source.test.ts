@@ -5,7 +5,9 @@ import {
   changedSettingsFeature,
   folderCustomIconsFeature,
   projectChoicesFeature,
+  folderAgentsFeature,
   usageChoiceFeature,
+  usagePricingFeature,
   gitTextRulesFeature,
   sessionTitleInstructionsFeature,
   settingsEntityId,
@@ -78,6 +80,96 @@ async function connected(features: string[] = []) {
   await listAgentsOnConnect(fake);
   return { fake, source };
 }
+
+test("only a computer announcing folder approvals receives the new calls and answer", async () => {
+  const older = await connected();
+  const before = older.fake.requests.length;
+  const answer = { kind: "approval" as const, choice: "allow-folder" };
+  expect((await older.source.listFolderApprovals()).ok).toBe(false);
+  expect((await older.source.revokeFolderApprovals(["one"])).ok).toBe(false);
+  expect((await older.source.answer("session", "request", answer)).ok).toBe(false);
+  expect(older.fake.requests).toHaveLength(before);
+  const { source, fake } = await connected(["folder-approvals"]);
+  const list = source.listFolderApprovals();
+  fake.replyTo("folderApprovals.list", resultOf({ approvals: [] }));
+  expect(await list).toEqual({ ok: true, value: [] });
+  const change = source.revokeFolderApprovals(["one"]);
+  expect(fake.requests.at(-1)?.params).toEqual({ ids: ["one"] });
+  fake.replyTo("folderApprovals.revoke", resultOf({}));
+  expect((await change).ok).toBe(true);
+  const yes = source.answer("session", "request", answer);
+  expect(fake.requests.at(-1)?.params).toEqual({ session: "session", request: "request", answer });
+  fake.replyTo("sessions.answer", resultOf({}));
+  expect((await yes).ok).toBe(true);
+});
+
+test.each([true, false])(
+  "Copilot options follow the negotiated feature (%s)",
+  async (supported) => {
+    const { source, fake } = await connected(supported ? ["copilot-options"] : []);
+    const fields = { contextTier: "big", copilotAgent: "a".repeat(64) };
+    const base = { agent: "copilot", project: "p1", model: "two" };
+    void source.startSession({
+      ...base,
+      ...fields,
+      mode: null,
+      thinkingLevel: null,
+      text: "Hello",
+    });
+    expect(fake.requests.at(-1)?.params).toEqual({ ...base, ...(supported && fields) });
+    void source.setModel("s", "two", null, undefined, undefined, null);
+    expect(fake.requests.at(-1)?.params).toEqual({
+      session: "s",
+      model: "two",
+      thinkingLevel: null,
+      ...(supported && { contextTier: null }),
+    });
+  },
+);
+
+test("automatic archive calls and directory flags follow the connected server", async () => {
+  const proposal = { archiveInactive: true, archiveIdleDays: 8, archiveKeepPullRequests: true };
+  const old = await connected();
+  const before = old.fake.requests.length;
+  expect((await old.source.previewArchive(proposal)).ok).toBe(false);
+  expect((await old.source.setAutoArchive("s", true)).ok).toBe(false);
+  expect((await old.source.updateSettings(proposal)).ok).toBe(false);
+  expect(old.fake.requests).toHaveLength(before);
+  const { fake, source } = await connected(["automatic-archive"]);
+  fake.subscribed(1, {
+    epoch: "e1",
+    seq: 1,
+    reset: true,
+    entities: [sessionEntity("s", 1, { neverAutoArchive: true })],
+  });
+  await flush();
+  expect(source.getState()?.sessions[0]?.neverAutoArchive).toBe(true);
+  const preview = source.previewArchive(proposal);
+  expect(fake.requests.at(-1)?.params).toEqual(proposal);
+  fake.replyTo("sessions.previewArchive", resultOf({ count: 2 }));
+  expect(await preview).toEqual({ ok: true, value: 2 });
+  const save = source.setAutoArchive("s", false);
+  expect(fake.requests.at(-1)?.params).toEqual({ session: "s", neverAutoArchive: false });
+  fake.replyTo("sessions.setAutoArchive", resultOf({}));
+  expect((await save).ok).toBe(true);
+});
+
+test("moving folders requires the connected server to offer it and returns the allocated folder", async () => {
+  const old = await connected();
+  expect((await old.source.moveToFolder("one", "p", "q")).ok).toBe(false);
+  expect(old.fake.requests.some((request) => request.method === "sessions.moveToFolder")).toBe(
+    false,
+  );
+  const { source, fake } = await connected(["session-folder-move"]);
+  const moved = source.moveToFolder("one", "p", "no-folder");
+  expect(fake.requests.at(-1)?.params).toEqual({
+    session: "one",
+    project: "p",
+    destination: "no-folder",
+  });
+  fake.replyTo("sessions.moveToFolder", resultOf({ project: "fresh" }));
+  expect(await moved).toEqual({ ok: true, value: "fresh" });
+});
 
 test("private file checks and deletion use the session id and only send an explicit choice", async () => {
   const { source, fake } = await connected(["delete-session", "delete-session-files"]);
@@ -1501,6 +1593,43 @@ describe("answering and the other actions", () => {
   });
 
   test.each([true, false])(
+    "browser settings preserve false and send neither write to older servers, supported %s",
+    async (known) => {
+      const settings = settingsEntity(1);
+      const { source, fake } = await liveSource({
+        state: connectedState(1, "1", known ? ["agent-browser-access"] : []),
+        entities: [
+          { ...settings, data: { ...settings.data, agentBrowserAccess: false } } as Entity,
+          {
+            kind: "project",
+            id: "p1",
+            seq: 1,
+            data: { name: "Shop", path: "/shop", ...(known && { agentBrowserAccess: false }) },
+          },
+        ],
+      });
+      expect(source.getState()?.settings?.agentBrowserAccess).toBe(known ? false : undefined);
+      expect(source.getState()?.projects[0]?.agentBrowserAccess).toBe(known ? false : undefined);
+      const changes = [
+        source.updateSettings({ agentBrowserAccess: true }),
+        source.setProjectChoices("p1", { agentBrowserAccess: null }),
+      ];
+      await flush();
+      const calls = fake.requests.filter(
+        (r) => r.method === "settings.update" || r.method === "projects.setChoices",
+      );
+      expect(calls.map((r) => r.params)).toEqual(
+        known ? [{ agentBrowserAccess: true }, { project: "p1", agentBrowserAccess: null }] : [],
+      );
+      if (known) {
+        fake.replyTo("settings.update", resultOf({}));
+        fake.replyTo("projects.setChoices", resultOf({}));
+      }
+      for (const result of await Promise.all(changes)) expect(result.ok).toBe(known);
+    },
+  );
+
+  test.each([true, false])(
     "title instructions in the directory and the two writes, supported %s",
     async (known) => {
       const { fake, source } = await liveSource({
@@ -1547,6 +1676,36 @@ describe("answering and the other actions", () => {
     },
   );
 
+  test("a folder agent changes only on servers that announce support", async () => {
+    for (const supported of [true, false]) {
+      const features = supported
+        ? [projectChoicesFeature, folderAgentsFeature]
+        : [projectChoicesFeature];
+      const { fake, source } = await liveSource({
+        state: connectedState(1, "0.0.0", features),
+        entities: [
+          {
+            kind: "project",
+            id: "p1",
+            seq: 1,
+            data: { name: "Map", path: "/map", agentOverrides: { agent: false } },
+          },
+        ],
+      });
+      const change = { agentOverride: { agent: "agent", enabled: null } };
+      const answer = source.setProjectChoices("p1", change);
+      await flush();
+      if (supported) {
+        expect(source.getState()?.projects[0]?.agentOverrides).toEqual({ agent: false });
+        expect(
+          fake.requests.find(({ method }) => method === "projects.setChoices")?.params,
+        ).toEqual({ project: "p1", ...change });
+        fake.replyTo("projects.setChoices", resultOf({}));
+      } else expect(fake.waiting()).not.toContain("projects.setChoices");
+      expect((await answer).ok).toBe(supported);
+    }
+  });
+
   test("a mark needs the new feature but the letter and reset also work on older connections", async () => {
     const mark = { kind: "symbol", name: "folder", color: 12 } as const;
     for (const supports of [false, true]) {
@@ -1577,6 +1736,17 @@ describe("answering and the other actions", () => {
         expect(await answer).toEqual({ ok: true, value: undefined });
       }
     }
+  });
+
+  test("automatic updates cannot be enabled or reset on an older connection", async () => {
+    const { fake, source } = await liveSource({ state: connectedState(1, "0.0.0", []) });
+    for (const outcome of [
+      source.updateSettings({ gitAutoPull: true }),
+      source.setProjectChoices("p1", { gitAutoPull: null }),
+    ])
+      expect(await outcome).toMatchObject({ ok: false, failure: { code: "unsupported" } });
+    expect(fake.waiting()).not.toContain("settings.update");
+    expect(fake.waiting()).not.toContain("projects.setChoices");
   });
 
   test("how commits and pull requests are written is sent only to a server that has it", async () => {
@@ -1614,6 +1784,31 @@ describe("answering and the other actions", () => {
       );
       for (const outcome of known ? outcomes.slice(2) : outcomes)
         expect(await outcome).toMatchObject({ ok: false, failure: { code: "unsupported" } });
+    }
+  });
+
+  test("model names require usage-pricing and ordinary prices still reach an older server", async () => {
+    for (const modern of [true, false]) {
+      const fake = fakeServer(
+        connectedState(
+          1,
+          "0.0.0",
+          modern ? [usagePricingFeature, changedSettingsFeature] : [changedSettingsFeature],
+        ),
+      );
+      const source = createServerSource(fake.server);
+      await flush();
+      const prices = { priceOverrides: [], changed: { priceOverrides: ["/reef"] } };
+      const names = {
+        modelAliases: [{ agent: null, model: "reef", countAs: "bay" }],
+        changed: { modelAliases: ["/reef"] },
+      };
+      void source.updateSettings(prices);
+      void source.updateSettings(names);
+      await flush();
+      expect(
+        fake.requests.filter((row) => row.method === "settings.update").map((row) => row.params),
+      ).toEqual(modern ? [prices, names] : [prices]);
     }
   });
 
@@ -2005,6 +2200,21 @@ describe("the queue, models, compaction and the session's new fields", () => {
     }
   });
 
+  test("ACP downloads wait for transfer, inspection and cleanup", async () => {
+    const { fake } = await call((source) =>
+      source.changeAcp({
+        action: "download",
+        key: "pebble",
+        version: "1.2.3",
+        requestId: "attempt",
+      }),
+    );
+    expect(fake.requests[0]).toMatchObject({
+      method: "agents.acp",
+      options: { timeoutMs: 600_000 },
+    });
+  });
+
   test("ACP changes allow time for inspection and cleanup", async () => {
     const { fake } = await call((source) =>
       source.changeAcp({ action: "signIn", id: "pebble", method: "login" }),
@@ -2161,6 +2371,33 @@ describe("the queue, models, compaction and the session's new fields", () => {
     expect(await result).toEqual({ ok: false, failure: { code: "agent_unavailable", message } });
   });
 
+  test("a connection without ACP offers cannot silently drop a selected mode", async () => {
+    const { source, fake } = await liveSource();
+    const options = [{ id: "mode", value: "plan" }];
+    expect(
+      await source.setModel("s1", null, null, undefined, undefined, undefined, options),
+    ).toMatchObject({
+      ok: false,
+      failure: { code: "unsupported" },
+    });
+    expect(fake.requests.some((item) => item.method === "sessions.setModel")).toBe(false);
+    const current = await liveSource({ state: connectedState(1, "1", ["acp-offers"]) });
+    const pending = current.source.setModel(
+      "s1",
+      null,
+      null,
+      undefined,
+      undefined,
+      undefined,
+      options,
+    );
+    expect(
+      current.fake.requests.find((item) => item.method === "sessions.setModel")?.params,
+    ).toMatchObject({ acpOptions: options });
+    reply(current.fake);
+    expect(await pending).toMatchObject({ ok: true });
+  });
+
   test("set model sends both values, null for a default, with the slow-call timeout", async () => {
     const chosen = await call((source) => source.setModel("s1", "fake-large", "high"));
     expect(chosen.fake.requests[0]).toMatchObject({
@@ -2274,3 +2511,70 @@ test.each([false, true])(
     await queued;
   },
 );
+
+test("sends only one comparison request to a server that announced it", async () => {
+  const request = {
+    key: "04831db0-66b1-4cb9-9ba0-5e89fe772901",
+    project: "p1",
+    base: { kind: "current" as const },
+    text: "Read",
+    choices: ["one", "two"].map((model) => ({ agent: "fake", model })),
+  };
+  const older = await liveSource({ state: connectedState(1, "1", []) });
+  expect((await older.source.startComparison(request)).ok).toBe(false);
+  expect(older.fake.waiting()).not.toContain("sessions.startComparison");
+  const { source, fake } = await liveSource({
+    state: connectedState(1, "1", ["model-comparison"]),
+  });
+  const answer = source.startComparison(request);
+  expect(fake.requests.at(-1)).toMatchObject({
+    method: "sessions.startComparison",
+    params: request,
+  });
+  const result = {
+    results: [
+      { state: "started", session: "one" },
+      { state: "started", session: "two" },
+    ],
+  };
+  fake.replyTo("sessions.startComparison", resultOf(result));
+  expect(await answer).toEqual({ ok: true, value: result });
+  expect(fake.waiting()).not.toContain("sessions.send");
+});
+
+test("temporary values travel only in a keyed immediate send on a supporting connection", async () => {
+  const key = "80bc97bd-fa23-4e55-a004-42237331e603";
+  const secrets = [{ name: "TOKEN", value: "made up value" }];
+  for (const supported of [false, true]) {
+    const { fake, source } = await liveSource({
+      state: connectedState(1, "0.0.0", supported ? ["message-secrets"] : []),
+    });
+    fake.requests.length = 0;
+    const send = (delivery: "start" | "queue") =>
+      source.send(
+        "s1",
+        "use 🔒TOKEN",
+        delivery,
+        undefined,
+        undefined,
+        key,
+        undefined,
+        undefined,
+        undefined,
+        secrets,
+      );
+    expect((await send("queue")).ok).toBe(false);
+    expect(fake.requests).toHaveLength(0);
+    const sent = send("start");
+    if (supported) {
+      expect(fake.requests).toMatchObject([
+        {
+          method: "sessions.sendWithSecrets",
+          params: { session: "s1", key, text: "use 🔒TOKEN", secrets },
+        },
+      ]);
+      fake.replyTo("sessions.sendWithSecrets", resultOf({}));
+    } else expect(fake.requests).toHaveLength(0);
+    expect((await sent).ok).toBe(supported);
+  }
+});

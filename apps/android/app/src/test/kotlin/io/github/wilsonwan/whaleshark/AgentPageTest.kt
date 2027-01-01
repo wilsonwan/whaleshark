@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
@@ -403,9 +404,139 @@ class AgentPageTest : ShellFixture() {
         settle()
         openSettings("agents")
         settle()
-        tag("agent-fake").performClick()
+        tag("agent-${agent.getValue("id").jsonPrimitive.content}").performClick()
         settle()
         return fake
+    }
+
+    private fun TestScope.advanced() {
+        tag("agent-page-list").performScrollToNode(hasTestTag("agent-advanced"))
+        tag("agent-advanced").performClick()
+        settle()
+    }
+
+    @Test
+    fun launchDraftSurvivesARefusalAndDoesNotSaveWhileBusyOrDisconnected() = runTest {
+        val fake =
+            connected(
+                FakeMachine.settings("agentPreferences" to buildJsonObject {}),
+                listOf("agent-launch"),
+                capable("codex"),
+            ) {
+                answers("agents.getLaunch") {
+                    buildJsonObject {
+                        put("command", JsonNull)
+                        putJsonArray("args") {}
+                    }
+                }
+                answers("agents.setLaunch") { JsonObject(it - "agent") }
+            }
+        tag("launch-command").assertDoesNotExist()
+        advanced()
+        tag("launch-command").performTextInput("../tool")
+        tag("launch-save").assertIsNotEnabled()
+        tag("launch-command").performTextReplacement("/opt/tool")
+        tag("launch-add").performScrollTo().performClick()
+        tag("launch-argument-0").performTextInput("  'two words'  ")
+        fake.failNext("agents.setLaunch", "invalid_params", "Use a local path.")
+        tag("launch-save").performScrollTo().performClick()
+        settle()
+        compose.onNodeWithText("Use a local path.").assertExists()
+        tag("launch-command").assertTextContains("/opt/tool")
+        val sent = fake.params("agents.setLaunch").single()
+        assertEquals(JsonArray(listOf(JsonPrimitive("  'two words'  "))), sent["args"])
+        val held = fake.stall("agents.setLaunch")
+        tag("launch-save").performScrollTo().performClick()
+        settle()
+        tag("launch-save").assertIsNotEnabled()
+        fake.drop()
+        settle()
+        tag("agent-page").assertDoesNotExist()
+        held.complete(Unit)
+    }
+
+    @Test
+    fun theSettingsFolderEditsOnlyItsPlainVariable() = runTest {
+        val prefs =
+            Json.parseToJsonElement(
+                """{"codex":{"env":[{"name":"CODEX_HOME","value":"/old"},{"name":"KEY","secret":true}]}}"""
+            )
+        val fake =
+            connected(
+                FakeMachine.settings("agentPreferences" to prefs),
+                listOf(CHANGED_SETTINGS),
+                capable("codex"),
+            )
+        advanced()
+        tag("settings-folder").assertTextContains("/old")
+        tag("settings-folder").performTextReplacement("relative")
+        tag("folder-save").assertIsNotEnabled()
+        tag("settings-folder").performTextReplacement("/personal settings")
+        tag("folder-save").performScrollTo().performClick()
+        settle()
+        val params = fake.params("settings.update").single()
+        assertEquals(
+            JsonArray(listOf(JsonPrimitive("codex/env/CODEX_HOME"))),
+            params.getValue("changed").jsonObject["agentPreferences"],
+        )
+        val saved = params.getValue("agentPreferences").jsonObject.getValue("codex").jsonObject
+        assertEquals(
+            Json.parseToJsonElement(
+                """[{"name":"KEY","secret":true},{"name":"CODEX_HOME","value":"/personal settings"}]"""
+            ),
+            saved["env"],
+        )
+        assertTrue(fake.params("agents.setSecret").isEmpty())
+    }
+
+    @Test
+    fun anOlderServerStillEditsVariablesAndKeepsOtherFields() = runTest {
+        val prefs =
+            Json.parseToJsonElement("""{"fake":{"later":1,"env":[{"name":"KEY","secret":true}]}}""")
+        val fake =
+            connected(FakeMachine.settings("agentPreferences" to prefs), listOf(CHANGED_SETTINGS)) {
+                answers("agents.setSecret") { buildJsonObject {} }
+            }
+        advanced()
+        tag("launch-command").assertDoesNotExist()
+        tag("variable-edit-KEY").performScrollTo().performClick()
+        fun field() = tag("variable-value").fetchSemanticsNode().config
+        assertEquals("", field()[SemanticsProperties.EditableText].text)
+        tag("variable-value").performTextInput("replacement-token")
+        val masked = field()
+        assertTrue(masked.contains(SemanticsProperties.Password))
+        assertFalse(masked.contains(SemanticsActions.CopyText))
+        assertEquals(
+            passwordDots("replacement-token".length),
+            masked[SemanticsProperties.EditableText].text,
+        )
+        tag("variable-save").performScrollTo().performClick()
+        settle()
+        val secret = fake.params("agents.setSecret").single()
+        assertEquals(JsonPrimitive("KEY"), secret["name"])
+        assertEquals(JsonPrimitive("fake"), secret["agent"])
+        assertEquals(JsonPrimitive("replacement-token"), secret["value"])
+        tag("variable-add").performScrollTo().performClick()
+        tag("variable-secret").assertIsOn()
+        tag("variable-name").performTextInput("1BAD")
+        tag("variable-save").assertIsNotEnabled()
+        tag("variable-name").performTextReplacement("KEY")
+        compose.onNodeWithText("KEY is already set.").assertExists()
+        tag("variable-name").performTextReplacement("REGION")
+        tag("variable-value").performTextInput("discard-me")
+        tag("variable-secret").performScrollTo().performClick()
+        assertFalse(field().contains(SemanticsProperties.Password))
+        assertEquals("", field()[SemanticsProperties.EditableText].text)
+        tag("variable-value").performTextInput("west")
+        tag("variable-save").performScrollTo().performClick()
+        settle()
+        val params = fake.params("settings.update").single()
+        assertFalse("replacement-token" in params.toString())
+        assertEquals(JsonPrimitive(1), fake.preferences().getValue("fake").jsonObject["later"])
+        assertEquals(
+            JsonArray(listOf(JsonPrimitive("fake/env/REGION"))),
+            params.getValue("changed").jsonObject["agentPreferences"],
+        )
     }
 
     private fun TestScope.settle() {

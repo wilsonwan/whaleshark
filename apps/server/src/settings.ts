@@ -14,6 +14,9 @@ import {
   partsOfSetting,
   settingOfParts,
   settingsUpdateParamsSchema,
+  windowsShellSchema,
+  effectiveShell,
+  type WindowsShells,
   type Approval,
   subagentSettings,
   branchInstructionsSchema,
@@ -26,9 +29,11 @@ import {
   onlyModelsSchema,
   permissionModeSchema,
   priceOverridesSchema,
+  modelAliasesSchema,
   projectTrustSchema,
   newSessionAgentUpdateSchema,
   titleWriterUpdateSchema,
+  shortTextWriterUpdateSchema,
   titleInstructionsSchema,
   titleApiSchema,
   gitTextRulesSchema,
@@ -77,6 +82,8 @@ export const defaultSettings: SettingsValues = {
   gitTextRules: "",
   pullRequestTemplate: true,
   dropAgentCredit: false,
+  gitAutoPull: false,
+  agentBrowserAccess: true,
   allowPortForwardStreams: true,
   discoverSessionPorts: true,
   agentSettingsAccess: "default",
@@ -90,8 +97,13 @@ export const defaultSettings: SettingsValues = {
   keepAwake: true,
   keepRecord: true,
   archiveAfterMerge: "off",
+  archiveInactive: false,
+  archiveIdleDays: 7,
+  archiveKeepPullRequests: false,
+  archiveOnClose: false,
   updateByItself: true,
   updateAgents: false,
+  checkAgentUpdates: true,
 };
 
 interface ValueSchema<T> {
@@ -103,6 +115,8 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   defaultProjectTrust: projectTrustSchema,
   newSessionAgent: newSessionAgentUpdateSchema.nullable(),
   titleWriter: titleWriterUpdateSchema.nullable(),
+  gitTextWriter: shortTextWriterUpdateSchema.nullable(),
+  dictationWriter: shortTextWriterUpdateSchema.nullable(),
   titleInstructions: titleInstructionsSchema,
   titleApi: titleApiSchema.nullable(),
   worktreeFolder: worktreeFolderSchema.nullable(),
@@ -114,15 +128,24 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   gitTextRules: gitTextRulesSchema,
   pullRequestTemplate: z.boolean(),
   dropAgentCredit: z.boolean(),
+  gitAutoPull: z.boolean(),
   displayName: displayNameSchema,
   displayIcon: displayIconSchema,
   priceOverrides: priceOverridesSchema,
+  modelAliases: modelAliasesSchema,
   ...subagentSettings,
   continueAfterLimit: z.boolean(),
   archiveAfterMerge: archiveAfterMergeSchema,
+  archiveInactive: z.boolean(),
+  archiveIdleDays: z.int().min(1).max(365),
+  archiveKeepPullRequests: z.boolean(),
+  archiveOnClose: z.boolean(),
   snoozeUntilLimit: z.boolean(),
+  prepareWorktrees: z.boolean(),
   worktreeSweep: z.boolean(),
   worktreeIdleDays: z.int().min(1).max(365),
+  windowsShell: windowsShellSchema,
+  agentBrowserAccess: z.boolean(),
   allowPortForwardStreams: z.boolean(),
   discoverSessionPorts: z.boolean(),
   agentSettingsAccess: agentSettingsAccessSchema,
@@ -137,6 +160,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   keepRecord: z.boolean(),
   updateByItself: z.boolean(),
   updateAgents: z.boolean(),
+  checkAgentUpdates: z.boolean(),
 };
 
 const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
@@ -149,6 +173,7 @@ const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
   "displayName",
   "displayIcon",
   "priceOverrides",
+  "modelAliases",
   "agentPreferences",
   "onlyModels",
   "agentDetails",
@@ -173,20 +198,29 @@ const settingAccess: Record<Name, Rule> = {
   gitTextStyle: { access: "agent", confirm: true },
   gitTextRules: { access: "agent", confirm: true },
   pullRequestTemplate: { access: "agent", confirm: true },
+  gitAutoPull: { access: "person", confirm: false },
   dropAgentCredit: { access: "agent", confirm: true },
   displayName: { access: "agent", confirm: true },
   displayIcon: { access: "agent", confirm: true },
+  modelAliases: { access: "person", confirm: false },
   priceOverrides: { access: "agent", confirm: false },
   worktreeIdleDays: { access: "agent", confirm: false },
   newSessionAgent: { access: "agent", confirm: true },
   titleWriter: { access: "person", confirm: false },
+  gitTextWriter: { access: "person", confirm: false },
+  dictationWriter: { access: "person", confirm: false },
   titleInstructions: { access: "person", confirm: false },
   titleApi: { access: "person", confirm: false },
   worktreeFolder: { access: "agent", confirm: true },
   projectsFolder: { access: "person", confirm: false },
+  prepareWorktrees: { access: "person", confirm: false },
   worktreeSweep: { access: "agent", confirm: true },
   continueAfterLimit: { access: "agent", confirm: true },
   archiveAfterMerge: { access: "person", confirm: false },
+  archiveInactive: { access: "person", confirm: false },
+  archiveIdleDays: { access: "person", confirm: false },
+  archiveKeepPullRequests: { access: "person", confirm: false },
+  archiveOnClose: { access: "person", confirm: false },
   snoozeUntilLimit: { access: "agent", confirm: true },
   defaultPermissionMode: { access: "widenable", confirm: true },
   defaultProjectTrust: { access: "widenable", confirm: true },
@@ -195,6 +229,8 @@ const settingAccess: Record<Name, Rule> = {
   subagentFailures: { access: "widenable", confirm: true },
   agentSettingsAccess: { access: "person", confirm: false },
   agentAnswerScope: { access: "person", confirm: false },
+  windowsShell: { access: "person", confirm: false },
+  agentBrowserAccess: { access: "person", confirm: false },
   allowPortForwardStreams: { access: "person", confirm: false },
   discoverSessionPorts: { access: "person", confirm: false },
   agentPreferences: { access: "person", confirm: false },
@@ -207,6 +243,7 @@ const settingAccess: Record<Name, Rule> = {
   keepRecord: { access: "person", confirm: false },
   updateByItself: { access: "person", confirm: false },
   updateAgents: { access: "person", confirm: false },
+  checkAgentUpdates: { access: "person", confirm: false },
 };
 
 export function settingChange(
@@ -298,11 +335,16 @@ export interface SettingsOptions {
   log: (line: string) => void;
 }
 
+function projectsFolder(path: string) {
+  return path.startsWith("~\\") ? path.replaceAll("\\", "/") : path;
+}
+
 export class Settings {
   #options: SettingsOptions;
   #platform: NodeJS.Platform;
   #changes = new Map<string, number[]>();
   #pending = new Map<string, { names: Name[]; stale: AbortController }>();
+  #shells?: WindowsShells;
   #values: SettingsValues = { ...defaultSettings };
   #onlyHere: ReadonlySet<FollowedSetting> = new Set();
 
@@ -323,7 +365,7 @@ export class Settings {
     const { db, log } = this.#options;
     const rows = db
       .prepare(
-        `SELECT name, CASE WHEN name IN ('priceOverrides','allowPortForwardStreams','discoverSessionPorts') AND octet_length(value) > ?
+        `SELECT name, CASE WHEN name IN ('priceOverrides','modelAliases','agentBrowserAccess','allowPortForwardStreams','discoverSessionPorts') AND octet_length(value) > ?
            THEN NULL ELSE value END AS value
          FROM settings WHERE name IN (${names.map(() => "?").join(", ")})`,
       )
@@ -335,6 +377,9 @@ export class Settings {
       if (value === undefined && name === "allowPortForwardStreams") {
         values[name] = false;
         log("The stored allowPortForwardStreams value is invalid, so port forwarding is off");
+      } else if (value === undefined && name === "agentBrowserAccess") {
+        values[name] = false;
+        log("The stored agentBrowserAccess value is invalid, so agent browser access is off");
       } else if (value === undefined && name === "discoverSessionPorts") {
         values[name] = false;
         log("The stored discoverSessionPorts value is invalid, so discovery is off");
@@ -348,9 +393,12 @@ export class Settings {
           `The stored setting ${name} holds a value this server does not know, so it uses the default`,
         );
       } else {
-        values[name] = value;
+        values[name] =
+          name === "projectsFolder" && typeof value === "string" ? projectsFolder(value) : value;
       }
     }
+    if (this.#platform === "win32") values.windowsShell ??= "auto";
+    else delete values.windowsShell;
     this.#values = values as unknown as SettingsValues;
     this.#loadOnlyHere();
     for (const name of followedNames) {
@@ -438,7 +486,7 @@ export class Settings {
   }
 
   #value(name: Name) {
-    if (name === "priceOverrides") return this.#values.priceOverrides ?? [];
+    if (name === "priceOverrides" || name === "modelAliases") return this.#values[name] ?? [];
     if (name === "displayName" || name === "displayIcon") return this.#values[name] ?? "";
     return this.#values[name];
   }
@@ -478,13 +526,48 @@ export class Settings {
     if (caller !== "person") caller.check();
     const parsed = settingsUpdateParamsSchema.safeParse(params);
     if (!parsed.success) throw new SettingsError(errorCode.invalidParams, "Invalid settings");
+    if (parsed.data.projectsFolder)
+      parsed.data.projectsFolder = projectsFolder(parsed.data.projectsFolder);
     for (const path of [parsed.data.worktreeFolder, parsed.data.projectsFolder]) {
       if (!path) continue;
       const error = hostPathError(path, this.#platform);
       if (error) throw new SettingsError(errorCode.invalidParams, error);
     }
-    const writer = parsed.data.titleWriter;
-    if (writer && writer !== "api") {
+    const choice = parsed.data.windowsShell;
+    if (choice !== undefined) {
+      if (this.#platform !== "win32" || caller !== "person")
+        throw new SettingsError(errorCode.notAllowed, "This shell setting is unavailable.");
+      if (choice !== "auto" && !this.#shells?.[choice])
+        throw new SettingsError(
+          errorCode.invalidParams,
+          "This shell is not installed. Check again.",
+        );
+    }
+    const next = parsed.data.titleApi;
+    const old = this.#values.titleApi;
+    if (
+      caller === "person" &&
+      next !== undefined &&
+      (!next || (old && (next.kind !== old.kind || next.address !== old.address)))
+    ) {
+      if (this.#values.titleWriter === "api" && parsed.data.titleWriter === undefined)
+        parsed.data.titleWriter = null;
+      for (const field of ["gitTextWriter", "dictationWriter"] as const) {
+        const value = this.#values[field];
+        if (value && "api" in value && parsed.data[field] === undefined) parsed.data[field] = null;
+      }
+    }
+    for (const writer of [
+      parsed.data.titleWriter,
+      parsed.data.gitTextWriter,
+      parsed.data.dictationWriter,
+    ]) {
+      if (!writer || writer === "api") continue;
+      if ("api" in writer) {
+        if (!(next === undefined ? old : next))
+          throw new SettingsError(errorCode.invalidParams, "Set a model API connection first.");
+        continue;
+      }
       const adapter = this.#options.adapters?.find(({ id }) => id === writer.agent);
       if (!adapter) throw new SettingsError(errorCode.invalidParams, "Unknown title writer agent.");
       if (!adapter.title)
@@ -647,9 +730,20 @@ export class Settings {
     ]);
   }
 
+  shellsChecked(shells: WindowsShells) {
+    if (sameStoredValue(this.#shells, shells)) return;
+    this.#shells = shells;
+    this.publish();
+  }
+
   publish(): void {
+    const choice = this.#values.windowsShell;
+    if (this.#shells && choice)
+      this.#shells = { ...this.#shells, effective: effectiveShell(choice, this.#shells) };
+
     const data = {
       ...this.#values,
+      ...(this.#shells && { windowsShells: { ...this.#shells } }),
       onlyHere: [...this.#onlyHere].sort(),
       ...(this.#values.titleApi && { titleKeySet: this.#options.titleKeySet?.() }),
     };

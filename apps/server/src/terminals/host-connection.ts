@@ -1,4 +1,6 @@
 import { connect, type Socket } from "node:net";
+import { connectLocalServer } from "../../../../packages/local-server/src/local-server.ts";
+import type { HostEndpoint } from "./host-endpoint.ts";
 import { errorCode } from "@whaleshark/protocol";
 import { isSystemError } from "../exit.ts";
 import { MethodError } from "../method-error.ts";
@@ -48,6 +50,12 @@ export type HostProbe =
   | { kind: "refused" }
   /** A host that took the connection and sent no hello in time. */
   | { kind: "silent" };
+
+function probeFailure(error: unknown): HostProbe {
+  if (isSystemError(error) && error.code === "ENOENT") return { kind: "absent" };
+  if (isSystemError(error) && error.code === "ECONNREFUSED") return { kind: "refused" };
+  return { kind: "silent" };
+}
 
 interface Pending {
   op: HostOp;
@@ -100,7 +108,7 @@ export class HostConnection {
    * the limit.
    */
   static async probe(
-    path: string,
+    path: HostEndpoint,
     events: HostEvents,
     clock: SessionClock,
     log: (line: string) => void,
@@ -113,15 +121,25 @@ export class HostConnection {
     }
   }
 
-  static #probeOnce(
-    path: string,
+  static async #probeOnce(
+    path: HostEndpoint,
     events: HostEvents,
     clock: SessionClock,
     log: (line: string) => void,
     deadline: number,
   ): Promise<HostProbe | "again"> {
+    let socket: Socket;
+    try {
+      socket =
+        typeof path === "string"
+          ? connect(path)
+          : await connectLocalServer(path.folder, path.system, {
+              timeoutMs: deadline - clock.now(),
+            });
+    } catch (error) {
+      return probeFailure(error);
+    }
     return new Promise((resolve) => {
-      const socket = connect(path);
       let settled = false;
       const settle = (outcome: HostProbe | "again") => {
         if (settled) return;
@@ -137,13 +155,10 @@ export class HostConnection {
         Math.max(0, deadline - clock.now()),
       );
       socket.once("error", (error) => {
-        if (connection !== undefined) return;
-        if (isSystemError(error) && error.code === "ENOENT") settle({ kind: "absent" });
-        else if (isSystemError(error) && error.code === "ECONNREFUSED") settle({ kind: "refused" });
-        else settle({ kind: "silent" });
+        if (connection === undefined) settle(probeFailure(error));
       });
       let connection: HostConnection | undefined;
-      socket.once("connect", () => {
+      const connected = () => {
         connection = new HostConnection(socket, events, clock, log, (value) => {
           if (value === undefined) {
             settle(clock.now() < deadline ? "again" : { kind: "silent" });
@@ -162,7 +177,9 @@ export class HostConnection {
             connection: connection as HostConnection,
           });
         });
-      });
+      };
+      if (typeof path === "string") socket.once("connect", connected);
+      else connected();
     });
   }
 

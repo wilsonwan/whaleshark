@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setText
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
@@ -120,6 +121,7 @@ internal fun MessageBox(
     open: Boolean,
     dictate: Connected?,
     modifier: Modifier = Modifier,
+    offerPhone: Boolean = false,
     shortPlaceholder: String = placeholder,
     busy: Boolean = false,
     focus: FocusRequester = remember { FocusRequester() },
@@ -148,7 +150,14 @@ internal fun MessageBox(
     val window = LocalWindowInfo.current.containerSize.height
     val limit = with(LocalDensity.current) { window.toDp() } * WINDOW_SHARE
     Surface(
-        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier
+            .then(
+                if (owner is ComposerState && enabled && !busy && !recording)
+                    Modifier.pictureDrop(input)
+                else Modifier
+            )
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         shape = boxShape,
         color = LocalLookColors.current.box,
         border =
@@ -162,6 +171,8 @@ internal fun MessageBox(
                 above?.invoke()
                 FollowThreads(input)
                 SuggestionList(input, minOf(SUGGESTIONS_HEIGHT, room * PANE_SHARE))
+                input.secretTextProblem()?.let { MessageLine(it) }
+                SecretChips(input)
                 DraftAttachments(input, input.draft, busy || recording)
                 QuoteSheets(owner, !busy && !recording, enabled && !busy, focus)
                 if (recording) RecordingLevel(owner, Modifier.align(Alignment.CenterHorizontally))
@@ -184,7 +195,7 @@ internal fun MessageBox(
                         words,
                         (recording && owner.conversation != null) ||
                             (launcher && busy) ||
-                            (owner is ComposerState && owner.savingDraft),
+                            (owner is ComposerState && owner.savingDraft && !offerPhone),
                         focus,
                         left,
                         prediction.takeUnless { recording },
@@ -215,7 +226,7 @@ internal fun MessageBox(
                         Arrangement.End,
                         Alignment.CenterVertically,
                     ) {
-                        if (dictate != null) Dictate(owner, dictate, activate, focus)
+                        if (offerPhone || dictate != null) Dictate(owner, dictate, activate, focus)
                         actions()
                     }
                 }) { (field, start, model, end), constraints ->
@@ -277,6 +288,12 @@ private fun Plus(
         keyboard?.show()
     }
     val rows: @Composable ColumnScope.() -> Unit = {
+        if (input.secretsAllowed)
+            PlusRow("Add secret", "add-secret", LineIcons.lockKeyhole) {
+                open = false
+                expand()
+                input.addSecret()
+            }
         if (input.listsFiles)
             PlusRow(
                 if (input.threads == null) "A file from the folder" else "A thread or a file",
@@ -317,7 +334,8 @@ private fun Plus(
             prompts = true
         }
     }
-    val connection = input.machine.connection
+    // Read as state, so that what can be attached follows the connection.
+    val connection = input.machine.link.state.collectAsState().value as? Connected
     val loading = connection != null && input.machine.agents.current(connection) == null
     val target = input.attachmentTarget()
     if (busy) PlusButton("attach-off", enabled = false) {}
@@ -407,14 +425,25 @@ private fun MessageInput.returnPressed(
         key.hasModifiers(KeyEvent.META_CTRL_ON) || key.hasModifiers(KeyEvent.META_META_ON)
     if (!plain && !shift && !shortcut) return false
     val list = suggestions
-    if (!shift && list?.loading == true) return true
+    if (!shift && list?.loading == true && (!plain || list.rows.isEmpty())) return true
+    if (plain && list != null && list.title != SKILLS_TITLE) {
+        val row = list.rows.getOrNull(list.active)
+        if (row != null || preparingConversation) {
+            if (key.repeatCount == 0) {
+                if (row != null) pick(list, row) else retry(list)
+            }
+            return true
+        }
+    }
     if (plain && list?.title == SKILLS_TITLE) {
         val row = list.rows.getOrNull(list.active)
-        if (list.failure != null) {
+        if (list.failure != null && row == null) {
             if (key.repeatCount == 0) retry(list)
             return true
         }
-        if (row?.kind == SuggestionKind.SKILL) {
+        if (
+            row != null && (row.kind == SuggestionKind.SKILL || row.kind == SuggestionKind.ACTION)
+        ) {
             if (key.repeatCount == 0) pick(list, row)
             return true
         }
@@ -461,6 +490,10 @@ internal fun DraftField(
     val prompts by LocalSharers.current.settings.prompts.all.collectAsState()
     val showSkillsInSlash = LocalPhoneSettings.current.showSkillsInSlash
     val returnKey = LocalPhoneSettings.current.returnKey
+    val clipboard =
+        androidx.compose.ui.platform.LocalContext.current.getSystemService(
+            android.content.ClipboardManager::class.java
+        )
     SideEffect {
         input.prompts = prompts
         input.showSkillsInSlash = showSkillsInSlash
@@ -472,9 +505,11 @@ internal fun DraftField(
             left?.invoke() ?: focus.clearFocus()
         }
     }
+    val lock = secretColour()
     CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
         TextField(
-            value = input.value,
+            value =
+                input.value.let { it.copy(annotatedString = it.annotatedString.secretMarks(lock)) },
             onValueChange = input::type,
             readOnly = readOnly,
             enabled = enabled,
@@ -483,7 +518,11 @@ internal fun DraftField(
                     .onGloballyPositioned { placed = it }
                     .predictionSwipes(window.containerSize.width, { placed }) { shown }
                     .testTag(if (launcher) "new-session" else "message")
-                    .semantics { if (launcher) contentDescription = placeholder }
+                    .semantics {
+                        if (launcher) contentDescription = placeholder
+                        if (enabled && !readOnly && "🔒" in input.draft.text)
+                            setText { input.replaceText(it.text) }
+                    }
                     .focusRequester(requester)
                     .onFocusChanged {
                         input.focus(it.isFocused)
@@ -492,8 +531,24 @@ internal fun DraftField(
                             typing.value = it.isFocused
                     }
                     .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         val key = event.nativeKeyEvent
+                        val plainPaste =
+                            event.type == KeyEventType.KeyDown &&
+                                event.key == Key.V &&
+                                key.isShiftPressed &&
+                                (key.isCtrlPressed || key.isMetaPressed)
+                        if (plainPaste) {
+                            val clip =
+                                clipboard.primaryClip
+                                    ?.takeIf { it.itemCount > 0 }
+                                    ?.getItemAt(0)
+                                    ?.text
+                                    ?.toString()
+                            if (clip != null && enabled && !readOnly && input.review == null)
+                                input.literalPaste(clip)
+                            return@onPreviewKeyEvent true
+                        }
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         if (
                             event.key == Key.Z &&
                                 (key.isCtrlPressed || key.isMetaPressed) &&
@@ -510,7 +565,8 @@ internal fun DraftField(
                             return@onPreviewKeyEvent enabled &&
                                 !readOnly &&
                                 input.returnPressed(key, returnKey, onReturn)
-                        if (list == null) return@onPreviewKeyEvent false
+                        if (list == null || input.value.composition != null)
+                            return@onPreviewKeyEvent false
                         when (event.key) {
                             Key.DirectionUp -> list.move(-1)
                             Key.DirectionDown -> list.move(1)

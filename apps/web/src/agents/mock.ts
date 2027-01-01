@@ -30,7 +30,10 @@ export function mockSetup(agents: Agent[]): SetupSource {
       agents[index] = {
         ...agent,
         state: check,
-        version: "1.0.0",
+        version:
+          run.action === "install" ? (agent.release?.latestVersion ?? "1.0.0") : agent.version,
+        ...(run.action === "install" &&
+          agent.release && { release: { ...agent.release, newer: false } }),
         message: needsLogin ? "Sign in to continue." : null,
       };
       emit({

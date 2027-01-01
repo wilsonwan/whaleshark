@@ -75,6 +75,8 @@ object PullWrites {
     val revertPullRequest = SessionMethod("forge.revertPullRequest") { Reverted(it.itemNumber()) }
     val setDraft = SessionMethod("forge.setDraft", ::changed)
     val updateBranch = SessionMethod("forge.updateBranch") { Updating(it.confirm("accepted")) }
+    val previewStackMerge = SessionMethod("forge.previewStackMerge", ::readStackPlan)
+    val mergeStack = SessionMethod("forge.mergeStack", ::readStackReport)
     val merge =
         SessionMethod("forge.merge") { f ->
             Merged(
@@ -103,6 +105,7 @@ object PullWrites {
             revertPullRequest,
             setDraft,
             updateBranch,
+            mergeStack,
             merge,
             setAutoMerge,
             setPullRequestState,

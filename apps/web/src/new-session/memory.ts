@@ -34,6 +34,7 @@ export interface WorktreeChoice {
 }
 
 export interface NewSessionMemory {
+  incoming?: { target: object; reserved: () => boolean; leave: () => void };
   machine: string | null;
   /** Whether the person chose the connection for the message being written. */
   named: boolean;
@@ -57,6 +58,7 @@ export interface NewSessionMemory {
 }
 
 const empty: NewSessionMemory = {
+  incoming: undefined,
   machine: null,
   named: false,
   kept: {},
@@ -109,19 +111,21 @@ export function memoryFor(machine: string) {
 
 /** Whether a new session is being written or started. */
 export function writingNewSession(machine = newMachine()) {
-  const { starting, draft } = memoryFor(machine);
-  return starting || draft !== "" || draftFor(newSessionKey, machine).occupied;
+  const { starting, draft, incoming } = memoryFor(machine);
+  return !!incoming || starting || draft !== "" || draftFor(newSessionKey, machine).occupied;
 }
 
 export function selectTarget(machine: string, project?: string, explicit = true) {
   const previous = newMachine();
   const next = memoryFor(machine);
+  const reserved = next.incoming?.reserved();
+  if (project && !reserved) next.incoming?.leave();
   if (previous !== machine) {
     draftFor(newSessionKey, previous).dropUploads();
     saved.set(previous, memory);
   }
   saved.delete(machine);
-  const moved = explicit && previous !== machine;
+  const moved = explicit && previous !== machine && !reserved;
   const { model, mode } = pickedIn(memory);
   const along = {
     ...((memory.prepared.model || memory.carried.model) && { model }),
@@ -131,7 +135,12 @@ export function selectTarget(machine: string, project?: string, explicit = true)
     ...next,
     ...(moved && { carried: { ...next.carried, ...along } }),
     machine: explicit ? machine : null,
-    ...(project && { project, choice: next.choice?.project === project ? next.choice : undefined }),
+    ...(project &&
+      !reserved && {
+        project,
+        incoming: undefined,
+        choice: next.choice?.project === project ? next.choice : undefined,
+      }),
   });
 }
 
@@ -248,12 +257,21 @@ export function getMemory(): NewSessionMemory {
   return memory;
 }
 
+export function rememberFor(machine: string, change: Partial<NewSessionMemory>) {
+  if (newMachine() === machine) return remember(change);
+  saved.set(machine, { ...memoryFor(machine), ...change });
+}
+
 export function remember(change: Partial<NewSessionMemory>) {
+  const choosing = change.project !== undefined && !("incoming" in change);
+  if (choosing && memory.incoming?.reserved()) return;
+  if (choosing) memory.incoming?.leave();
   const switched = change.project !== undefined && change.project !== memory.choice?.project;
   memory = {
     ...memory,
     ...(change.starting === false && { creating: false }),
     ...(switched && { choice: undefined }),
+    ...(choosing && { incoming: undefined }),
     ...change,
   };
   for (const listener of listeners) listener();

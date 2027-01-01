@@ -24,7 +24,14 @@ import {
   type RefObject,
 } from "react";
 import { lineCounts, type FileChange, type Hunk } from "../diff";
-import { errorCode, gitCommitsFeature, gitInitFeature } from "@whaleshark/protocol";
+import { ReviewBase } from "./ReviewBase";
+import {
+  errorCode,
+  type GitComparison,
+  gitBranchReviewFeature,
+  gitCommitsFeature,
+  gitInitFeature,
+} from "@whaleshark/protocol";
 import { StartGit, insideRepository } from "../git";
 import { gitStoreFor } from "../git/holder";
 import { diffContent, diffRequest, fileLists, hiddenDiffText, type FileRow } from "../git/model";
@@ -49,6 +56,7 @@ import {
   sinceText,
   hasFeature,
   useConnection,
+  useMachineRows,
   agentRunning,
   type Outcome,
   type Session,
@@ -67,7 +75,7 @@ import { commentsOf, type Section, type SessionComments } from "./comments";
 import { useEarlierEdits, withEarlier } from "./earlier-edits";
 import { CurrentMatch, useFind, useFindFile } from "./Find";
 import { Filling, useDrawn } from "./filling";
-import { CommentedDiffs } from "./LineNotes";
+import { CommentedDiffs, useCommentLocations } from "./LineNotes";
 import {
   changeRanges,
   holdsTurnStart,
@@ -83,6 +91,7 @@ interface Shown {
   key: string;
   path: string;
   fullPath?: string;
+  renamedFrom?: string;
   /** The path that comments on the file have. */
   commentPath?: string | null;
   side?: DiffSide;
@@ -100,6 +109,8 @@ interface RecordedFile extends Shown {
 }
 
 interface Look {
+  comparison?: GitComparison;
+  resolveBase: (name?: string) => void;
   find: Pick<ReturnType<typeof useFind>, "search" | "match">;
   report: (message: string) => void;
   comments: SessionComments;
@@ -117,7 +128,8 @@ interface Look {
   fold: (key: string, open: boolean | undefined) => void;
 }
 
-const markKey = ({ range }: Pick<Look, "range">, key: string) => `${range}\n${key}`;
+const markKey = ({ range, comparison }: Pick<Look, "range" | "comparison">, key: string) =>
+  `${range === "base" && comparison && comparison !== "auto" ? JSON.stringify(comparison) : range}\n${key}`;
 
 function markView({ range, whitespace }: Look) {
   return (range === "uncommitted" || range === "base") && whitespace.ignored
@@ -197,7 +209,11 @@ function FileSection({
             className={cx("size-3 shrink-0 text-muted", open && "rotate-90")}
           />
           <FileName path={file.path} />
-          {file.note ? <span className="shrink-0 text-meta text-muted">{file.note}</span> : null}
+          {file.note ? (
+            <span title={file.note} className="max-w-1/2 shrink-0 truncate text-meta text-muted">
+              {file.note}
+            </span>
+          ) : null}
           <Counts added={file.added} removed={file.removed} />
         </button>
         {file.stamp ? (
@@ -216,6 +232,11 @@ function FileSection({
         ) : null}
       </div>
       {file.failure}
+      {open && file.renamedFrom && (
+        <p className="px-3 py-1 text-small text-muted wrap-anywhere">
+          <PathText text={file.renamedFrom} /> → <PathText text={file.path} />
+        </p>
+      )}
       {open ? (
         <CurrentMatch value={look.find.match?.key === file.key ? look.find.match : undefined}>
           {file.body}
@@ -247,6 +268,7 @@ function RecordedSection({ file, look }: { file: RecordedFile; look: Look }) {
     [edits, needed],
   );
   useFindFile(look.find.search, file.key, file.path, changes);
+  useCommentLocations(look.comments, file.commentPath ?? null, changes);
   const body =
     changes && (drawn || look.find.match?.key === file.key) ? (
       <CommentedDiffs
@@ -264,10 +286,19 @@ function RecordedSection({ file, look }: { file: RecordedFile; look: Look }) {
 }
 
 /** The list of files, which is what scrolls. */
-function Scroller({ children }: { children: ReactNode }) {
+function Scroller({ children, position }: { children: ReactNode; position?: RefObject<number> }) {
   const [root, setRoot] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (root && position) root.scrollTop = position.current;
+  }, [root, position]);
   return (
-    <div ref={setRoot} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+    <div
+      onScroll={(event) => {
+        if (position) position.current = event.currentTarget.scrollTop;
+      }}
+      ref={setRoot}
+      className="min-h-0 min-w-0 flex-1 overflow-y-auto"
+    >
       <ScrollRootContext value={root}>{root && children}</ScrollRootContext>
     </div>
   );
@@ -293,7 +324,11 @@ function ListedFile({ file, look }: { file: Shown; look: Look }) {
       <span className="min-w-0 truncate">
         <PathText text={splitPath(file.path).name} />
       </span>
-      {file.note ? <span className="shrink-0 text-meta text-muted">{file.note}</span> : null}
+      {file.note ? (
+        <span title={file.note} className="max-w-1/2 shrink-0 truncate text-meta text-muted">
+          {file.note}
+        </span>
+      ) : null}
       {isSeen ? <Check role="img" aria-label="Seen" className="ml-auto size-3 shrink-0" /> : null}
     </button>
   );
@@ -487,6 +522,7 @@ type DiffRead =
 
 const diffReadsAtOnce = 8;
 const diffFilesPerRequest = 16;
+const noHunks: readonly Hunk[] = [];
 
 const isFromConnection = (outcome: Outcome<unknown>) => !outcome.ok && !outcome.failure.code;
 
@@ -500,7 +536,7 @@ function useDiff(
   diffs: DiffBatcher,
   { seen, drawn }: { seen: boolean; drawn: boolean },
 ) {
-  const [read, setRead] = useState<{ key: string; value: DiffRead }>();
+  const [read, setRead] = useState<{ key: string; asOf: object; value: DiffRead }>();
   const [attempt, setAttempt] = useState(0);
   const key = JSON.stringify(request);
   const inView = useRef(seen);
@@ -521,11 +557,11 @@ function useDiff(
       const show = () =>
         setRead((before) => {
           if (before?.key === key) {
-            if (sameDiff(before.value, value)) return before;
+            if (sameDiff(before.value, value)) return { ...before, asOf };
             if (value.kind === "failed" && isFromConnection(outcome) && "result" in before.value)
-              return { key, value: { ...value, result: before.value.result } };
+              return { key, asOf, value: { ...value, result: before.value.result } };
           }
-          return { key, value };
+          return { key, asOf, value };
         });
       if (inView.current) show();
       else startTransition(show);
@@ -538,6 +574,7 @@ function useDiff(
   const current = read?.key === key;
   return {
     read: current ? read.value : ({ kind: "reading" } as const),
+    fresh: current && read.asOf === asOf && read.value.kind === "read",
     /** What stays in place until the diff is read in another way. */
     former: !current && read && "result" in read.value ? read.value.result : undefined,
     retry:
@@ -686,6 +723,7 @@ function DiffSection({
   request,
   asOf,
   sectionKey,
+  counted,
   note,
   look,
 }: {
@@ -693,12 +731,13 @@ function DiffSection({
   request: DiffRequest;
   asOf: object | null;
   sectionKey: string;
+  counted?: (path: string, diff: GitDiff | undefined) => void;
   note?: string;
   look: GitLook;
 }) {
   const { filling } = look;
   const { element, seen, drawn } = useDrawn(filling, sectionKey);
-  const { read, former, retry } = useDiff(session, request, asOf, look.diffs, {
+  const { read, fresh, former, retry } = useDiff(session, request, asOf, look.diffs, {
     seen,
     drawn: drawn || !!look.find.search,
   });
@@ -717,17 +756,26 @@ function DiffSection({
   }, [filling, sectionKey, busy]);
   const section =
     request.side === "staged" || request.side === "unstaged" ? request.side : undefined;
-  const hunks = changes?.[0]?.hunks;
+  const hunks = changes?.[0] && (changes[0].hunks ?? noHunks);
   const commentPath = look.commentPath?.(request.path) ?? null;
+  const canCheck = fresh && (!look.whitespace.ignored || !!hunks?.length);
+  useCommentLocations(look.comments, section ? null : commentPath, canCheck ? changes : undefined);
   useLayoutEffect(() => {
     if (commentPath && section && hunks)
-      return look.comments.showSection(commentPath, section, hunks);
-  }, [look.comments, commentPath, section, hunks]);
+      return look.comments.showSection(commentPath, section, hunks, canCheck);
+  }, [look.comments, commentPath, section, hunks, canCheck]);
+  const latest = read.kind === "read" ? read.result : undefined;
+  useEffect(() => {
+    if (!counted || !latest) return;
+    counted(sectionKey, latest);
+    return () => counted(sectionKey, undefined);
+  }, [latest, counted, sectionKey]);
   const result = "result" in read ? read.result : former;
   const shown = result ? contentOf(result, request.path, { ...look, section, commentPath }) : null;
   const file: Shown = {
     key: sectionKey,
     path: request.path,
+    renamedFrom: request.side === "base" || request.side === "commit" ? request.oldPath : undefined,
     commentPath,
     side: request.side,
     note,
@@ -754,7 +802,7 @@ const readSection = (box: HTMLElement, earlier: unknown) =>
 
 function useFolderStatus(session: Session, branch: string | undefined) {
   const source = useGitSource();
-  const store = gitStoreFor(source, session.id, branch);
+  const store = gitStoreFor(source, session.id, session.project, branch);
   const readStatus = () => store.getSnapshot().status;
   const status = useSyncExternalStore(store.subscribe, readStatus, readStatus);
   const running = agentRunning(session);
@@ -790,6 +838,7 @@ function GitChanges({
 }) {
   const { session, look } = comparison;
   const { store, status, last, freshStatus, isRead } = useFolderStatus(session, branch);
+  const commentPath = useMemo(() => gitCommentPath(last), [last]);
   const offersInit = hasFeature(useConnection(), gitInitFeature);
   const plain = last?.repository === null && !last.gitDirectory;
   const { setKeys } = comparison.arranged;
@@ -816,13 +865,13 @@ function GitChanges({
         {offersInit && <StartGit target={{ session: session.id }} reload={store.refresh} />}
       </div>
     );
-  const commentPath = gitCommentPath(last);
   const props = { ...comparison, look: { ...look, commentPath } };
   const read = isRead ? freshStatus : undefined;
   const note = last?.repository && last.folder !== last.repository.root && (
     <p className="px-3 py-2 text-muted">{insideRepository}</p>
   );
-  if (look.range === "base")
+  const unborn = look.comparison && last?.repository?.head === null;
+  if (look.range === "base" && !unborn)
     return (
       <>
         {note}
@@ -852,12 +901,16 @@ function GitChanges({
   return (
     <>
       {note}
+      {unborn && look.range === "base" && (
+        <Status>No commits yet. Showing uncommitted changes.</Status>
+      )}
       <Uncommitted
         key={JSON.stringify([session.id, last.repository.root])}
         failure={status.kind === "failed" ? status.failure.message : undefined}
         {...props}
         first={last}
         repository={last.repository}
+        refreshing={status.kind === "shown" && !!status.refreshing}
         freshStatus={freshStatus}
         refresh={store.refresh}
       />
@@ -878,12 +931,14 @@ function Uncommitted({
   repository,
   first,
   refresh,
+  refreshing,
   freshStatus,
   failure,
 }: ComparisonProps & {
   repository: NonNullable<GitStatus["repository"]>;
   first: GitStatus;
   refresh: () => void;
+  refreshing: boolean;
   freshStatus: GitStatus | null;
   failure?: string;
 }) {
@@ -938,6 +993,27 @@ function Uncommitted({
     const lists = fileLists(listed);
     return [...lists.conflicts, ...lists.staged, ...lists.changes];
   }, [listed]);
+  const complete =
+    freshStatus === page.first &&
+    !refreshing &&
+    !problem &&
+    !busy &&
+    !page.next &&
+    listed.complete &&
+    !listed.truncated &&
+    listed.unlisted === 0;
+  const { comments, commentPath } = look;
+  useLayoutEffect(() => {
+    if (!complete || !commentPath) return;
+    const paths = new Map<string, Set<Section>>();
+    for (const row of rows) {
+      const path = commentPath(row.path);
+      const sections = paths.get(path) ?? new Set<Section>();
+      sections.add(row.list === "staged" ? "staged" : "unstaged");
+      paths.set(path, sections);
+    }
+    return comments.showWorkingTree(paths);
+  }, [complete, rows, comments, commentPath]);
   const { files, allHidden, line } = useHiddenFiles(
     rows,
     (row) => ({
@@ -945,7 +1021,12 @@ function Uncommitted({
       commentPath: look.commentPath?.(row.path) ?? null,
       side: diffRequest(row).side,
     }),
-    { session: session.id, sides: bothSides, asOf: freshStatus, choice: look.whitespace },
+    {
+      session: session.id,
+      sides: bothSides,
+      asOf: freshStatus,
+      choice: look.whitespace,
+    },
   );
   const { setKeys } = arranged;
   useKeys(files, (row) => row.key, setKeys);
@@ -1024,12 +1105,22 @@ function ComparedFiles({
   const source = useGitSource();
   const [attempt, setAttempt] = useState(0);
   const [read, setRead] = useState<{ key: string; value: BaseRead }>();
-  const key = session.id + "\n" + attempt;
+  const { comparison, resolveBase } = look;
+  const key = JSON.stringify([session.id, attempt, commit, comparison]);
   useEffect(() => {
     if (status === undefined && !commit) return;
     let live = true;
-    void source.baseFiles(session.id, commit).then((outcome) => {
+    const reading = comparison
+      ? source.baseFiles(
+          session.id,
+          commit,
+          commit ? undefined : comparison,
+          commit ? true : undefined,
+        )
+      : source.baseFiles(session.id, commit);
+    void reading.then((outcome) => {
       if (!live) return;
+      if (!commit && comparison && outcome.ok) resolveBase(outcome.value.base ?? undefined);
       const value: BaseRead = outcome.ok
         ? { kind: "read", files: outcome.value }
         : {
@@ -1046,9 +1137,18 @@ function ComparedFiles({
     return () => {
       live = false;
     };
-  }, [source, session.id, key, status, commit]);
+  }, [source, session.id, key, status, commit, comparison, resolveBase]);
   const value: BaseRead = read?.key === key ? read.value : { kind: "reading" };
   const listed = value.kind === "read" ? value.files.files : undefined;
+  const [counts, setCounts] = useState(new Map<string, Pick<GitDiff, "added" | "removed">>());
+  const counted = useCallback((path: string, diff: GitDiff | undefined) => {
+    setCounts((before) => {
+      const next = new Map(before);
+      if (diff) next.set(path, { added: diff.added, removed: diff.removed });
+      else next.delete(path);
+      return next;
+    });
+  }, []);
   const side = commit ? "commit" : "base";
   const { files, allHidden, line } = useHiddenFiles(
     listed ?? [],
@@ -1056,6 +1156,7 @@ function ComparedFiles({
     {
       session: session.id,
       sides: [side],
+      comparison: commit ? undefined : comparison,
       commit,
       asOf: value.kind === "read" ? value.files : null,
       choice: look.whitespace,
@@ -1076,21 +1177,50 @@ function ComparedFiles({
         />
       </>
     );
-  const { base, more } = value.files;
+  const { base, more, details } = value.files;
+  const heading = details ? (
+    <div className="space-y-1 px-3 py-2">
+      <p className="whitespace-pre-wrap wrap-anywhere">{details.message}</p>
+      <p className="text-small text-muted wrap-anywhere">
+        {details.author} · {dateTimeText(details.authoredAt)}
+      </p>
+    </div>
+  ) : null;
+  const fallback = base === "HEAD" && comparison === "auto";
+  const invitation = fallback && (
+    <Status>Showing open changes against HEAD. Choose a base branch to compare.</Status>
+  );
   if (base === null)
     return <p className="px-3 py-2 text-muted">This repository names no default branch.</p>;
   if (!listed?.length)
     return (
-      <p className="px-3 py-2 text-muted">
-        {commit ? (
-          "No changes"
-        ) : (
-          <>
-            No changes against <PathText text={base} />
-          </>
-        )}
-      </p>
+      <div className="overflow-y-auto">
+        {heading}
+        {invitation}
+        <p className="px-3 py-2 text-muted">
+          {commit ? (
+            "No changes"
+          ) : (
+            <>
+              No changes against <PathText text={base} />
+            </>
+          )}
+        </p>
+      </div>
     );
+  const complete = !more && files.length > 0 && files.every((file) => counts.has(file.path));
+  const totals = complete
+    ? files.reduce(
+        (sum, { path }) => {
+          const lines = counts.get(path)!;
+          return {
+            added: sum.added + (lines.added ?? 0),
+            removed: sum.removed + (lines.removed ?? 0),
+          };
+        },
+        { added: 0, removed: 0 },
+      )
+    : null;
   const shown: Shown[] = files.map((file) => ({
     key: file.path,
     path: file.path,
@@ -1103,7 +1233,17 @@ function ComparedFiles({
       {list && !allHidden ? <FileList files={shown} look={look} /> : null}
       <Scroller>
         {line}
-        {!commit && !allHidden && (
+        {heading}
+        {comparison && totals && (
+          <div
+            className="flex items-center px-3 py-1 text-small text-muted"
+            aria-label="Comparison totals"
+          >
+            {files.length} {files.length === 1 ? "file" : "files"} <Counts {...totals} />
+          </div>
+        )}
+        {invitation}
+        {!commit && !fallback && !allHidden && (
           <p className="px-3 py-1.5 text-small text-muted">
             Compared with where this branch left <PathText text={base} />, uncommitted edits and new
             files included.
@@ -1115,13 +1255,23 @@ function ComparedFiles({
             session={session.id}
             request={{
               path: file.path,
-              ...(commit ? { side: "commit", commit } : { side: "base" }),
+              ...(file.oldPath && { oldPath: file.oldPath }),
+              ...(commit
+                ? { side: "commit", commit }
+                : { side: "base", ...(comparison && { comparison }) }),
               ...(look.whitespace.ignored ? { ignoreWhitespace: true } : {}),
             }}
+            counted={comparison ? counted : undefined}
             asOf={value.files}
             sectionKey={file.path}
             note={
-              file.change === "added" ? "New" : file.change === "deleted" ? "Deleted" : undefined
+              file.change === "renamed"
+                ? "Renamed from " + plainText(file.oldPath!)
+                : file.change === "added"
+                  ? "New"
+                  : file.change === "deleted"
+                    ? "Deleted"
+                    : undefined
             }
             look={look}
           />
@@ -1167,6 +1317,8 @@ function Commits({
   select: (item?: BranchCommit) => void;
 }) {
   const source = useGitSource();
+  const { comparison, resolveBase } = look;
+  const position = useRef(0);
   const [page, setPage] = useState<BranchCommits>();
   const [failure, setFailure] = useState<string>();
   const [request, ask] = useState<{ more: boolean; before?: BranchCommits }>();
@@ -1190,7 +1342,9 @@ function Commits({
       let target = 0;
       do {
         const count = current?.commits.length ?? 0;
-        const result = await source.commits(session.id, count);
+        const result = await (comparison
+          ? source.commits(session.id, count, comparison)
+          : source.commits(session.id, count));
         if (!live) return;
         if (!result.ok) {
           setFailure(result.failure.message);
@@ -1201,6 +1355,7 @@ function Commits({
         if (current.commits.length === count) break;
       } while (current.more && current.commits.length < target);
       setFailure(undefined);
+      if (comparison) resolveBase(current.base ?? undefined);
       setPage(current);
     };
     void read().then(() => {
@@ -1209,7 +1364,7 @@ function Commits({
     return () => {
       live = false;
     };
-  }, [source, session.id, request]);
+  }, [source, session.id, request, comparison, resolveBase]);
   const more = () => {
     setFailure(undefined);
     setLoading(true);
@@ -1231,6 +1386,7 @@ function Commits({
           </span>
         </button>
         <ComparedFiles
+          key={selected.id}
           session={session}
           look={{ ...look, range: selected.id }}
           list={list}
@@ -1240,7 +1396,17 @@ function Commits({
       </>
     );
   return (
-    <Scroller>
+    <Scroller position={position}>
+      {page?.scope && (
+        <p className="px-3 py-2 text-small text-muted">
+          {page.scope === "history"
+            ? "Recent HEAD history" +
+              (page.base === null && page.commits.length
+                ? " · Choose a base branch to compare."
+                : "")
+            : "Commits outside " + plainText(page.base ?? "the base")}
+        </p>
+      )}
       {page?.commits.map((commit) => (
         <button
           type="button"
@@ -1259,9 +1425,11 @@ function Commits({
       ))}
       {page && !page.commits.length ? (
         <Status>
-          {page.base === null
-            ? "This repository names no default branch."
-            : "No commits on this branch"}
+          {page.scope === "history"
+            ? "No commits yet"
+            : page.base === null
+              ? "This repository names no default branch."
+              : "No commits on this branch"}
         </Status>
       ) : null}
       {loading ? (
@@ -1275,6 +1443,7 @@ function Commits({
   );
 }
 
+const sessionBases = new WeakMap<ReturnType<typeof gitStoreFor>, GitComparison>();
 const rangeItems = changeRanges.map((range) => ({ value: range, label: rangeLabels[range] }));
 
 export function ChangesView({ session, branch }: { session: Session; branch?: string }) {
@@ -1306,7 +1475,12 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
     setShownReveal(reveal);
     setRange(reveal.range);
     if (reveal.range !== choice) setShowsHidden(false);
-    setLed({ path: reveal.path });
+    if (reveal.commit) {
+      select(reveal.commit);
+      setFolds(new Map());
+      setShowsHidden(false);
+      setLed(null);
+    } else setLed({ path: reveal.path });
   }
   const goTo = useCallback(
     (place: ChangesPlace) => {
@@ -1332,6 +1506,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
   }, [led, goTo]);
   useEffect(() => {
     if (!reveal) return;
+    if (reveal.commit) return revealed(reveal);
     const show = () => {
       if (!goTo(reveal)) return false;
       revealed(reveal);
@@ -1351,7 +1526,14 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
   const [start] = useSavedSetting("changes.start");
   const [list, setList] = useState(true);
   const source = useGitSource();
-  const offersCommits = hasFeature(useConnection(), gitCommitsFeature);
+  const primary = useConnection();
+  const connection = useMachineRows().find((m) => m.id === session.machine)?.connection ?? primary;
+  const review = hasFeature(connection, gitBranchReviewFeature);
+  const offersCommits = review || hasFeature(connection, gitCommitsFeature);
+  const [base, setBase] = useState<GitComparison>(
+    () => sessionBases.get(gitStoreFor(source, session.id, branch)) ?? "auto",
+  );
+  const [resolved, resolveBase] = useState<string>();
   const range = choice === "commits" && !offersCommits ? "session" : choice;
   const [diffs, setDiffs] = useState(() => ({
     source,
@@ -1370,6 +1552,8 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
   const [problem, report] = useState("");
   const look: Look = {
     find,
+    comparison: review ? base : undefined,
+    resolveBase,
     report,
     comments,
     filling,
@@ -1401,6 +1585,21 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
             }}
           />
         </div>
+        {review && (range === "base" || (range === "commits" && !selected)) && (
+          <ReviewBase
+            session={session.id}
+            choice={base}
+            resolved={resolved}
+            choose={(next) => {
+              if (JSON.stringify(next) === JSON.stringify(base)) return;
+              sessionBases.set(gitStoreFor(source, session.id, branch), next);
+              setBase(next);
+              resolveBase(undefined);
+              setFolds(new Map());
+              showHidden(false);
+            }}
+          />
+        )}
         {showingFiles ? (
           <div className="flex items-center gap-1">
             <IconButton
@@ -1458,7 +1657,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
         />
       ) : (
         <GitChanges
-          key={range}
+          key={JSON.stringify([range, look.comparison])}
           showUncommitted={() => setRange("uncommitted")}
           branch={branch}
           session={session}

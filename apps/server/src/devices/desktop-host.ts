@@ -1,3 +1,4 @@
+import { folderMode, fileMode } from "../private-files.ts";
 import { spawn } from "node:child_process";
 import { randomBytes, randomInt } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -107,15 +108,15 @@ export async function launchDesktop(dataDir: string, ended: () => void): Promise
   const folder = join(dataDir, "desktops");
   const mark = "desk-" + randomBytes(16).toString("hex");
   const root = runtime(mark);
-  mkdirSync(folder, { recursive: true, mode: 0o700 });
-  writeFileSync(join(folder, mark), "", { flag: "wx", mode: 0o600 });
+  mkdirSync(folder, { recursive: true, mode: folderMode(folder) });
+  writeFileSync(join(folder, mark), "", { flag: "wx", mode: fileMode(join(folder, mark)) });
   let closing: Promise<void> | undefined;
   const close = () => (closing ??= clear(folder, mark));
   try {
-    mkdirSync(root, { mode: 0o700 });
+    mkdirSync(root, { mode: folderMode(root) });
     const auth = join(root, "auth");
     const cookie = randomBytes(16);
-    writeFileSync(auth, authority(cookie), { mode: 0o600 });
+    writeFileSync(auth, authority(cookie), { mode: fileMode(auth) });
     let number = randomInt(1000, 30000);
     while (existsSync("/tmp/.X" + number + "-lock") || existsSync("/tmp/.X11-unix/X" + number))
       number++;

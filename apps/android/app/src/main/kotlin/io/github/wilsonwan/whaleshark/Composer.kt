@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,6 +52,7 @@ internal fun Composer(
     line: (@Composable () -> Unit)? = null,
     ask: Ask? = null,
     ring: UsageRing? = null,
+    details: (() -> Unit)? = null,
     after: () -> Long = { 0 },
 ) {
     val connection = state as? Connected
@@ -58,9 +61,15 @@ internal fun Composer(
     val holds = controls.stopHolds(session, children)
     val agents = controls.machine.agents
     val agent = connection?.let { agents.listed(it) }?.find { it.id == session.agent }
-    val known = agents.cached.find { it.id == session.agent }
+    val known = agents.last(session.agent)
     val problem =
         if (draft.overfull) "This is too long with the words you added. Remove some of them."
+        else if (
+            controls.editing != null &&
+                !controls.held.changes &&
+                draft.chips.any { it.availableOnPhone && it.ready == null }
+        )
+            "Upload the saved files before changing the queued message."
         else draft.attachmentProblem(agent ?: known.takeIf { connection == null })
     val reserved = controls.reserved
     var confirm by remember(controls, holds, connection, session.running) { mutableStateOf(false) }
@@ -75,7 +84,8 @@ internal fun Composer(
         rests && (it.offersResume || draft.empty && !editing && controls.replacing == null)
     }
     val available = if (editing) SendAction.SAVE else controls.nextAction(session, agent)
-    val action = available?.preferred(connection, LocalPhoneSettings.current.waitForEnd)
+    val phone = LocalPhoneSettings.current
+    val action = available?.preferred(connection, phone.waitForEnd)
     val something =
         draft.text.isNotBlank() ||
             draft.chips.isNotEmpty() ||
@@ -113,20 +123,52 @@ internal fun Composer(
             if (holds.isNotEmpty()) confirm = true else controls.stop(connection, holds)
         }
     }
+    val directory by controls.machine.link.directory.snapshot.collectAsState()
+    val folder = directory.project(session.project)
+    val off = folder != null && controls.machine.blocksMessages(session.project, session.agent)
+    val offReason = "${agents.name(session.agent)} is turned off for this folder."
     val choices = controls.agentChoices(session, connection)
+    val side = LocalSideChat.current
+    val fork = controls.copyPoint?.takeUnless { goesBack || sending || editing || reserved }
+    ComposerActions(
+        controls.input,
+        choices,
+        choosing,
+        side = side?.sheet?.let { it::show },
+        fork = fork?.let { { controls.machine.goingBack(controls.id).copy(it) } },
+        compact =
+            details?.takeIf {
+                connection != null &&
+                    agent?.compact == true &&
+                    session.canCompact &&
+                    !controls.busy(Operation.COMPACT)
+            },
+    )
     val talk = rememberTalk(controls)
-    val speech = connection?.takeIf {
-        !rests && controls.machine.dictation.available(it) && session.archivedAt == null
-    }
+    val writable = !rests && session.archivedAt == null
+    val speech = connection?.takeIf { writable && controls.machine.dictation.available(it) }
+    val onPhone = writable && phone.dictationEnabled && phone.dictateOnPhone
     val talking = controls.conversation != null
     val listening = controls.dictating && !talking
     val openNext = LocalAfterSend.current
     val recovery = controls.folderRecovery
     val repeat = !editing && recovery.repeat != null
     val resume = repeat || !editing && recovery.resumeDraft
-    val blocked = !editing && (recovery.blocked || session.worktreeBlocked)
+    val restore =
+        session.restoreHint(connection).takeIf {
+            !editing && controls.replacing == null && action == SendAction.SEND
+        }
+    val blocked =
+        !editing && (off || recovery.blocked || session.worktreeBlocked && restore == null)
     fun send(chosen: SendAction, accepted: (() -> Unit)? = null) {
-        if (blocked || !editing && recovery.blocked) return
+        if (
+            blocked ||
+                !editing && recovery.blocked ||
+                controls.input.secretProblem(
+                    chosen != SendAction.SEND || resume || controls.replacing != null
+                ) != null
+        )
+            return
         if (repeat) {
             if (connection != null) recovery.resume(connection)
             return
@@ -146,24 +188,34 @@ internal fun Composer(
             if (resume) "Resume" else action.label,
             "send",
             disabled =
-                when {
-                    blocked -> "Check the session’s folder before sending."
-                    editing && !controls.held.changes && offline != null -> offline
-                    reserved -> "Updating the queued message."
-                    sending -> "Saving the message."
-                    controls.sendsWhenWritten -> "Writing the last words, then sending."
-                    repeat && controls.busy(Operation.AGAIN) -> "Resuming the message."
-                    repeat -> offline
-                    warning != null -> warning
-                    problem != null -> problem
-                    !listening && !draft.sendable -> "Enter a message."
-                    else -> null
-                },
+                controls.input.secretProblem(
+                    action != SendAction.SEND || resume || controls.replacing != null
+                )
+                    ?: when {
+                        off && !editing -> offReason
+                        blocked -> "Check the session’s folder before sending."
+                        editing && !controls.held.changes && offline != null -> offline
+                        reserved -> "Updating the queued message."
+                        sending -> "Saving the message."
+                        controls.sendsWhenWritten -> "Writing the last words, then sending."
+                        repeat && controls.busy(Operation.AGAIN) -> "Resuming the message."
+                        repeat -> offline
+                        warning != null -> warning
+                        problem != null -> problem
+                        !listening && !draft.sendable -> "Enter a message."
+                        else -> null
+                    },
             effect = "end dictation and send".takeIf { listening },
             working = sending || controls.sendsWhenWritten,
             alternatives =
                 buildList {
-                    if (resume || blocked) return@buildList
+                    if (
+                        resume ||
+                            blocked ||
+                            controls.input.review != null ||
+                            controls.input.temporary.isNotEmpty()
+                    )
+                        return@buildList
                     if (available == SendAction.STEER) {
                         add(
                             Alternative(
@@ -216,10 +268,9 @@ internal fun Composer(
             act = stop,
         )
     val resumeEnd =
-        if (session.state == SessionState.STOPPED && connection != null && ask == null) {
+        if (!off && session.state == SessionState.STOPPED && connection != null && ask == null) {
             val store = controls.machine.timeline.collectAsState().value
             val history = store?.takeIf { it.session == controls.id }?.snapshot?.collectAsState()
-            val directory by controls.machine.link.directory.snapshot.collectAsState()
             controls.resumeEnd(session, history?.value, directory)?.let { stopped ->
                 EndAction(
                     EndLook.RESUME,
@@ -274,6 +325,17 @@ internal fun Composer(
         }
     Column(Modifier.fillMaxWidth()) {
         Notices(room) {
+            if (off && !asking) {
+                MessageLine("$offReason Enable it or switch agents to send another message.")
+                if (choices.switching?.reason == null && choices.offered.isNotEmpty())
+                    Chip("Switch agent", "switch-folder-agent") {
+                        choosing.show()
+                        choosing.browsed = true
+                        choosing.page = SheetPage.ALL
+                        choosing.listed = choices.offered.first().id
+                    }
+                ChooseFolderAgents(controls.machine, session.project, session.agent)
+            }
             if (rests && bar == null) MessageLine(PROJECT_PAUSED_LINE)
             DictationNotes(controls)
             if (sending || stopping || goesBack || controls.busy(Operation.UNQUEUE))
@@ -297,9 +359,38 @@ internal fun Composer(
         if (!asking || rests) HeldMessages(controls, queue, room, rests)
         if (connection == null && !rests) WaitingForConnection()
         if (!asking) line?.invoke()
+        if (!asking && !rests && restore != null)
+            MessageLine(restore, color = MaterialTheme.colorScheme.onSurfaceVariant)
         controls.conversation?.let { ConversationBar(it) }
         if (!asking)
             controls.machine.cards.chat?.takeIf { it.chat == controls.id }?.let { FolderAsks(it) }
+        val piStatus = session.piStatus.orEmpty()
+        if (!asking && bar == null && piStatus.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val color = MaterialTheme.colorScheme.onSurfaceVariant
+                Text(
+                    "Pi",
+                    Modifier.padding(vertical = 4.dp),
+                    color = color,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Column(
+                    Modifier.weight(1f).heightIn(max = 120.dp).verticalScroll(rememberScrollState())
+                ) {
+                    for (status in piStatus) Text(
+                        status,
+                        Modifier.heightIn(min = 24.dp).padding(vertical = 4.dp),
+                        color = color,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
         val growth =
             rememberGrowth(ask?.request to asking, if (asking) PANEL_TIME else COLLAPSE_TIME)
         Box(Modifier.grows(growth)) {
@@ -320,11 +411,6 @@ internal fun Composer(
                     enabled = !reserved,
                     shortPlaceholder = "Message",
                     attachable = known?.files == true || known?.images == true,
-                    unattachable =
-                        "Files can be attached when $name is connected."
-                            .takeIf {
-                                connection == null
-                            },
                     folder = workingFolder(controls.id, controls.machine),
                     open = open,
                     share = expansion.value,
@@ -337,6 +423,7 @@ internal fun Composer(
                             { ReplacesLine(!sending, controls::cancelReplacing) }
                         },
                     dictate = speech,
+                    offerPhone = onPhone,
                     busy = sending || reserved,
                     prediction = prediction,
                     projectFolder = projectFolder,
@@ -392,10 +479,12 @@ internal fun ComposerState.agentChoices(
 ): AgentChoices {
     val agent = connection?.let { machine.agents.listed(it) }?.find { it.id == session.agent }
     val known = machine.agents.cached.find { it.id == session.agent }
+    val preferences = machine.folderPreferences(machine.shownDirectory().project(session.project))
+    val off = machine.blocksMessages(session.project, session.agent)
     return AgentChoices(
         machine.models,
         connection,
-        agent ?: known.takeIf { connection == null },
+        if (off) null else agent ?: known.takeIf { connection == null },
         session.agent,
         coordinator?.pending ?: session.choice,
         session.mode,
@@ -413,8 +502,15 @@ internal fun ComposerState.agentChoices(
             if (connection != null) switch(connection, it)
         },
         agents = machine.agents.cached,
+        customTarget = FileTarget.Session(id),
+        customId = session.copilotAgent,
+        acp =
+            acpControlsFor(machine, agent, connection, FileTarget.Session(id)) { options ->
+                if (connection != null) changeModel(connection, session, session.choice, options)
+            },
         removedName = machine.agents.removedName(session.agent),
-        preferences = machine.agentPreferences.current,
+        blockedAgent = off,
+        preferences = preferences,
         stars = machine.stars.on(connection),
         switching =
             AgentSwitching(

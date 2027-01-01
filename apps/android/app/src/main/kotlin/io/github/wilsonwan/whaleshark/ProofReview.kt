@@ -31,7 +31,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-private const val TOO_MANY = "${ProtocolLimits.MAX_MESSAGE_ATTACHMENTS} notes fit in one message."
+private const val TOO_MANY = "10 notes fit in one message."
 private const val NOT_DRAWN = "A picture for the notes could not be made. Try again."
 /** How long a page may take to say what stands at a place. */
 private val elementTime = 2.seconds
@@ -234,7 +234,7 @@ internal class ProofReview(
     fun start(note: ProofNote, shown: Bitmap? = null, element: (suspend () -> String?)? = null) {
         if (unreadable || sending || !settle()) return
         failure = null
-        if (notes.size == ProtocolLimits.MAX_MESSAGE_ATTACHMENTS) {
+        if (notes.size == 10) {
             failure = TOO_MANY
             return
         }

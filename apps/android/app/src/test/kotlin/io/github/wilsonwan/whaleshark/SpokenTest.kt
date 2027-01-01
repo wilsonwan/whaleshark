@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.text.AnnotatedString
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -58,6 +59,16 @@ class SpokenTest {
         assertEquals(listOf("Open a link."), spoken("Open <https://example.com/a>."))
         assertEquals(listOf("See the start file."), spoken("See [the start file](src/start.ts)."))
         assertEquals(listOf("a b c d e."), spoken("a \\| b ~~c~~ #d `e`"))
+    }
+
+    @Test
+    fun selectingAfterAnAddressSkipsBothWordsOfItsSpokenName() {
+        val source = AnnotatedString("again https://example.com again")
+        val answer = SpokenAnswer(listOf(MarkdownBlock.Prose(source)), skipCode = true)
+        val text = (answer.rendered.single() as MarkdownBlock.Prose).text
+        assertEquals(listOf("again a link again."), answer.parts)
+        assertEquals(ReadingStart(0, 6), selectedStart(listOf(text.subSequence(6, 11))))
+        assertEquals(ReadingStart(0, 13), selectedStart(listOf(text.subSequence(26, 31))))
     }
 
     @Test

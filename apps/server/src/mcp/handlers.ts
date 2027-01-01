@@ -28,7 +28,12 @@ export async function repoFiles(
       const page = await reader.read({ target: { project }, path: file, offset: 0 }, 256 * 1024);
       if (page.content.kind !== "text" || Buffer.byteLength(page.content.text) !== page.size)
         throw new Error("Incomplete MCP text.");
-      files.push({ file, servers: parseConfiguration(page.content.text, platform).map(preview) });
+      const config = parseConfiguration(page.content.text, platform);
+      files.push(
+        "reason" in config
+          ? { file, reason: config.reason }
+          : { file, servers: config.servers.map(preview) },
+      );
     } catch (error) {
       if (error instanceof MethodError && error.code === errorCode.notFound) continue;
       if (error instanceof MethodError && error.code === errorCode.outsideFolder) throw error;

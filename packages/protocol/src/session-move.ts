@@ -4,6 +4,16 @@ import { maxMachineNameLength, serverIdSchema } from "./server-id.ts";
 import { boundedText, safeCount } from "./messages.ts";
 
 export const moveSettingsFeature = "session-move-settings";
+export const moveProposalsFeature = "session-move-proposals";
+export const moveProposalSchema = z
+  .object({
+    id: z.uuid(),
+    reason: boundedText(500).regex(/\S/u),
+    computer: serverIdSchema.optional(),
+    state: z.enum(["offered", "accepted"]),
+  })
+  .refine((value) => value.state === "offered" || !!value.computer);
+export type MoveProposal = z.output<typeof moveProposalSchema>;
 export const moveHistoryFeature = "session-move-history";
 export const sessionMoveFeature = "session-move";
 export const maxSessionMoveBytes = 1_000_000_000;

@@ -23,9 +23,9 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.Way
 import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.machines.costly
-import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.FollowedSetting
 import io.github.wilsonwan.whaleshark.protocol.Hub
+import io.github.wilsonwan.whaleshark.protocol.LinkedTo
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.Phones
@@ -90,6 +90,8 @@ open class WhalesharkApp : Application() {
             scope,
         )
     }
+
+    internal open fun createRecognition(): PhoneRecognition = AndroidRecognition(this)
 
     internal open fun createReadAloudPlayer() =
         ReadAloudPlayer(scope, ::Speakers, PhoneSound(this)) { readAloudSettings.choice.speed }
@@ -255,11 +257,22 @@ open class WhalesharkApp : Application() {
                 awake = SleepingClock,
             )
             .also { sessions ->
+                sessions.computers = { shell.machines.value.orEmpty().mapNotNull { it.sessions } }
+                sessions.linkedServer = lookup@{ other ->
+                    val all = shell.machines.value.orEmpty()
+                    val here = all.find { it.sessions === sessions }?.serverId ?: return@lookup null
+                    val there = all.find { it.sessions === other }?.serverId ?: return@lookup null
+                    val states = hub.linked.picture.value.states
+                    val to = states[here]?.to?.find { it.computer == there }
+                    val from = states[there]?.from?.find { it.computer == here }
+                    there.takeIf { to != null && to.state != LinkedTo.NEW && to.key == from?.key }
+                }
                 sessions.browsers = browsers
                 sessions.library.kept = adding
                 sessions.costly = getSystemService(ConnectivityManager::class.java).costly()
                 sessions.gitHub.keepOpen = { signInHold.keep(connection) }
                 sessions.setups.keepOpen = { signInHold.keep(connection) }
+                sessions.acp.keepOpen = { machines.connections.keep(connection) }
                 sessions.mcp.signIn.keepOpen = { signInHold.keep(connection) }
                 sessions.mcp.signIn.leaveBrowser = { comeToFront() }
                 sessions.closing = { updates.install?.closing == true || builds.closing }
@@ -300,7 +313,7 @@ open class WhalesharkApp : Application() {
         val videos = scope.async(Dispatchers.IO) { emptyFolder(cacheDir, "proof-videos") }
         proofVideos = ProofVideos { videos.await() }
         shared = sharedSettings(scope, this)
-        phone = PhoneSettings(scope, this, shared = shared)
+        phone = PhoneSettings(scope, this, shared = shared, recognition = createRecognition())
         scope.launch { recentModels.load() }
         scope.launch { keptChoices.load() }
         scope.launch { comments.load() }
@@ -354,7 +367,10 @@ open class WhalesharkApp : Application() {
                         PackageManager.PERMISSION_GRANTED
             }
         shared.onChange { name ->
-            if (ServerSettingName.of(name)?.followed == FollowedSetting.PRICE_OVERRIDES)
+            if (
+                ServerSettingName.of(name)?.followed in
+                    setOf(FollowedSetting.PRICE_OVERRIDES, FollowedSetting.MODEL_ALIASES)
+            )
                 scope.launch { shell.usage.pricesChanged() }
         }
         others =
@@ -385,6 +401,7 @@ open class WhalesharkApp : Application() {
             drafts.load()
             launch { drafts.keep() }
             drafts.outbox.load()
+            drafts.cleanCopies()
             drafts.automations.load()
             launch { drafts.automations.keep() }
             forgeForms.load(drafts.forge)
@@ -409,7 +426,7 @@ open class WhalesharkApp : Application() {
             false
         }
         Shortcuts(this).follow(scope, shell.machines, lock.settings)
-        widgets.follow(shell.machines)
+        widgets.follow(shell.machines, reading)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -496,7 +513,8 @@ internal class Shell(
     private val file by lazy { SavedMachines(folder, known) }
     private val identities = SeenIdentities(folder)
     val lists = KeptLists(folder)
-    private val firstLists = mutableMapOf<String, DirectorySnapshot>()
+    private val firstLists = mutableMapOf<String, SavedList>()
+    private val listChanges = ListChangeFiles(folder)
     private val writing = Mutex()
     @Volatile private var seen = emptyMap<String, Identity>()
     private val made = mutableMapOf<String, Int>()
@@ -535,7 +553,7 @@ internal class Shell(
         if (loaded != null && !saved.damaged) drafts.outbox.keepOnly(ids.toSet())
         withContext(Dispatchers.IO) {
             lists.keepOnly(ids)
-            for (id in ids) lists.read(id)?.let { firstLists[id] = it }
+            for (id in ids) lists.readSaved(id)?.let { firstLists[id] = it }
         }
         hubRoutes.clear()
         hubRoutes.putAll(withContext(Dispatchers.IO) { engine.learnedWays.hubRoutes() })
@@ -622,9 +640,11 @@ internal class Shell(
     }
 
     private fun keepList(id: String, sessions: MachineSessions) {
-        val last = KeptList(id, lists, firstLists.remove(id))
+        val first = firstLists.remove(id)
+        val last = KeptList(id, lists, first?.snapshot, first?.access)
         sessions.last = last
-        last.follow(sessions.scope, sessions.link.directory)
+        last.follow(sessions.scope, sessions.link.directory, sessions.link.state)
+        sessions.listChanges.start(listChanges)
     }
 
     private fun follow(id: String, sessions: MachineSessions) {
@@ -898,9 +918,23 @@ internal class Shell(
                 .toMap()
         }
 
+    private suspend fun endListPairing(id: String) {
+        firstLists.remove(id)
+        val sessions = machines.value?.find { it.entry.id == id }?.sessions
+        if (sessions != null) sessions.listChanges.endPairing()
+        else
+            withContext(Dispatchers.IO) {
+                listChanges.forget(id)
+                lists.drop(id)
+            }
+    }
+
     suspend fun forget(id: String, address: Address) =
-        withContext(Dispatchers.IO) {
-            changes.withLock { known.forget(id, address) }
+        withContext(Dispatchers.Main.immediate) {
+            changes.withLock {
+                endListPairing(id)
+                withContext(Dispatchers.IO) { known.forget(id, address) }
+            }
         }
 
     val lettingIn =
@@ -942,6 +976,7 @@ internal class Shell(
                     val saved = if (pins.isEmpty()) null else form.duplicate(entries)
                     if (saved != null) {
                         val address = requireNotNull(pairedAt)
+                        if (arrived == null) endListPairing(saved.id)
                         val next =
                             checkNotNull(
                                 saveAddresses(saved, mapOf(address to pins.getValue(address)))
@@ -1009,7 +1044,12 @@ internal class Shell(
                 seen[old.id]
                     ?.takeIf { moved && next != null }
                     ?.let { remember(seen + (old.id to it.copy(server = null))) }
-                if (moved) hubRoutes.remove(old.id)
+                if (moved) {
+                    hubRoutes.remove(old.id)
+                    firstLists.remove(old.id)
+                    machines.value?.find { it.entry.id == old.id }?.sessions?.listChanges?.retire()
+                    withContext(Dispatchers.IO) { listChanges.forget(old.id) }
+                }
                 if (next == null) {
                     if (server != null && updated.none { seen[it.id]?.server == server })
                         removedComputers.write { putBoolean(server, true) }

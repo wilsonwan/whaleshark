@@ -12,9 +12,12 @@ export interface SettingsItem {
   terms?: string;
   needsDeliveryChoice?: boolean;
   needsMergeArchive?: boolean;
+  needsBrowserAccess?: boolean;
   needsServerDiscovery?: boolean;
   needsServerForwarding?: boolean;
   needsTitleInstructions?: boolean;
+  needsWindowsShell?: boolean;
+  needsAutoPull?: boolean;
   /** The systems whose desktop app has it, when that is not every app and browser with the page. */
   systems?: Systems;
   /** The page it leads to, when that is not its row on `page`. */
@@ -24,6 +27,12 @@ export interface SettingsItem {
 const everyDesktop: Systems = ["windows", "linux", "macos"];
 
 export const settingsItems: readonly SettingsItem[] = [
+  {
+    page: "browser",
+    name: "Search engine",
+    terms: "browser web address duckduckgo google bing brave kagi ecosia custom url",
+    systems: everyDesktop,
+  },
   { page: "general", name: "Colours", terms: "colour mode color theme light dark appearance look" },
   { page: "general", name: "Light theme", terms: "make your own import export colours" },
   { page: "general", name: "Dark theme", terms: "make your own import export colours" },
@@ -31,6 +40,11 @@ export const settingsItems: readonly SettingsItem[] = [
   { page: "general", name: "Code font", terms: "monospace" },
   { page: "general", name: "Zoom", terms: "UI scale size compact comfortable" },
   { page: "general", name: "Message size", terms: "message text px" },
+  {
+    page: "general",
+    name: "Session summary",
+    terms: "look card contents arrange order details branch usage context to-do",
+  },
   { page: "general", name: "Code size", terms: "text px" },
   {
     page: "general",
@@ -54,11 +68,21 @@ export const settingsItems: readonly SettingsItem[] = [
     name: "What to show",
     terms: "conversations session mode minimal balanced full progress tool calls",
   },
+  {
+    page: "general",
+    name: "Fold earlier reports",
+    terms: "conversations subagents watched pull requests updates",
+  },
   { page: "general", name: "Expand reasoning", terms: "conversations session thinking summaries" },
   {
     page: "general",
     name: "Open file links in",
     terms: "conversations answers files dialog side pane viewer",
+  },
+  {
+    page: "general",
+    name: "Open commit and pull request links in",
+    terms: "conversations github git browser answers PRs",
   },
   {
     page: "general",
@@ -69,6 +93,12 @@ export const settingsItems: readonly SettingsItem[] = [
     page: "general",
     name: "Same settings on all my devices",
     terms: "sync synchronise share everywhere computers phone",
+  },
+  {
+    page: "general",
+    name: "Keep running in the background",
+    systems: ["linux"],
+    terms: "system tray background close window notifications quit",
   },
   ...Object.values(confirmations).map(({ name, terms }) => ({
     page: "general" as const,
@@ -115,6 +145,7 @@ export const settingsItems: readonly SettingsItem[] = [
     terms: "branch name prefix fixed word semantic custom kind of work",
   },
   { page: "worktrees", name: "Your rules", terms: "branch name instructions custom rules" },
+  { page: "worktrees", name: "Prepare worktrees while typing", terms: "checkout before send" },
   { page: "worktrees", name: "Fetch first", terms: "fetch before creating a worktree newest" },
   { page: "worktrees", name: "Clean up now", terms: "worktree cleanup remove delete" },
   { page: "worktrees", name: "Suggest worktrees not used for", terms: "propose idle days" },
@@ -141,6 +172,12 @@ export const settingsItems: readonly SettingsItem[] = [
   },
   {
     page: "commits",
+    name: "Keep the default branch up to date",
+    terms: "automatic git pull remote clean idle",
+    needsAutoPull: true,
+  },
+  {
+    page: "commits",
     name: "Leave out agent credit",
     terms: "co-author co-authored-by attribution merge squash commit message pull request",
   },
@@ -153,6 +190,18 @@ export const settingsItems: readonly SettingsItem[] = [
     page: "windows",
     name: "Uninstall Whaleshark",
     terms: "removing remove delete windows linux wsl",
+  },
+  {
+    page: "windows",
+    name: "Agent browser access",
+    terms: "screenshot picture local pages",
+    needsBrowserAccess: true,
+  },
+  {
+    page: "sessions",
+    name: "Agent browser access",
+    terms: "screenshot picture local pages",
+    needsBrowserAccess: true,
   },
   {
     page: "windows",
@@ -213,6 +262,12 @@ export const settingsItems: readonly SettingsItem[] = [
   },
   {
     page: "sessions",
+    name: "Shell",
+    terms: "terminals powershell git bash project commands worktree setup",
+    needsWindowsShell: true,
+  },
+  {
+    page: "sessions",
     name: "Title instructions",
     terms: "session titles language new title",
     needsTitleInstructions: true,
@@ -227,7 +282,7 @@ export const settingsItems: readonly SettingsItem[] = [
   {
     page: "sessions",
     name: "Archive a session after its pull request was merged",
-    terms: "automatic merge",
+    terms: "automatic merge inactive days without activity keep sessions closes without merging",
     needsMergeArchive: true,
   },
   { page: "sessions", name: "Keep awake while an agent works", terms: "sleep suspend power" },
@@ -316,8 +371,13 @@ export function findSettings(
   system: DesktopPlatform | undefined,
   deliveryChoice = true,
   mergeArchive = true,
-  servers = { discovery: true, forwarding: false },
+  servers: { discovery: boolean; forwarding: boolean; browserAccess?: boolean } = {
+    discovery: true,
+    forwarding: false,
+  },
   titleInstructions = true,
+  windowsShell = false,
+  autoPull = true,
 ): SettingsItem[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
@@ -329,7 +389,14 @@ export function findSettings(
       (!servers.discovery || (item.page === "windows") !== (system === "windows"))
     )
       return false;
+    if (
+      item.needsBrowserAccess &&
+      (servers.browserAccess === false || (item.page === "windows") !== (system === "windows"))
+    )
+      return false;
     if (item.needsServerForwarding && !servers.forwarding) return false;
+    if (item.needsWindowsShell && !windowsShell) return false;
+    if (item.needsAutoPull && !autoPull) return false;
     if (item.needsTitleInstructions && !titleInstructions) return false;
     if (item.needsDeliveryChoice && !deliveryChoice) return false;
     if (!pages.has(item.page) || !existsOn(item.systems, system)) return false;

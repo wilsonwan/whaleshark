@@ -11,13 +11,14 @@ import { PathText, plainText, splitPath } from "../git";
 import { Button } from "../ui/Button";
 import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
 import { ScrollRootContext } from "../ui/keep-in-place";
-import { currentFiles, openFile, SessionFolder, viewerTarget } from "./context";
+import { MoveToFiles, currentFiles, openFile, SessionFolder, viewerTarget } from "./context";
 import { FilesStore, Transfers } from "./store";
 import { type FilePictureProps, Viewer } from "./Viewer";
 
 export function FileDialog({
   origin,
   path,
+  linkedItem,
   line,
   opener,
   close,
@@ -25,6 +26,7 @@ export function FileDialog({
 }: {
   origin: FilesStore;
   path: string;
+  linkedItem?: string;
   line?: number;
   opener: HTMLButtonElement;
   close: () => void;
@@ -36,7 +38,7 @@ export function FileDialog({
   const transferred = useRef(false);
   const [reader] = useState(() => {
     const store = new FilesStore(origin.source, origin.session, new Transfers());
-    store.open(path, line);
+    store.open(path, line, linkedItem);
     return store;
   });
   useSyncExternalStore(reader.subscribe, reader.snapshot);
@@ -49,7 +51,7 @@ export function FileDialog({
   const transfer = () => {
     if (currentFiles(origin)) {
       transferred.current = true;
-      openFile(path, line);
+      openFile(path, line, linkedItem);
     }
     close();
   };
@@ -83,25 +85,29 @@ export function FileDialog({
         ref={body}
         className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto overscroll-contain"
       >
-        <div className="flex items-start gap-2 px-1 text-small text-muted">
-          <FolderOpen aria-hidden className="mt-0.5 size-4 shrink-0" />
-          <span className="sr-only">Session folder</span>
-          {folder ? (
-            <span className="select-text wrap-anywhere" title={plainText(folder)}>
-              <PathText text={folder} />
-            </span>
-          ) : (
-            "Session folder unavailable"
-          )}
-        </div>
+        {!linkedItem && (
+          <div className="flex items-start gap-2 px-1 text-small text-muted">
+            <FolderOpen aria-hidden className="mt-0.5 size-4 shrink-0" />
+            <span className="sr-only">Session folder</span>
+            {folder ? (
+              <span className="select-text wrap-anywhere" title={plainText(folder)}>
+                <PathText text={folder} />
+              </span>
+            ) : (
+              "Session folder unavailable"
+            )}
+          </div>
+        )}
         <ScrollRootContext value={null}>
-          <Viewer
-            store={reader}
-            file={reader.file!}
-            session={reader.session}
-            Picture={Picture}
-            inDialog
-          />
+          <MoveToFiles value={transfer}>
+            <Viewer
+              store={reader}
+              file={reader.file!}
+              session={reader.session}
+              Picture={Picture}
+              inDialog
+            />
+          </MoveToFiles>
         </ScrollRootContext>
       </div>
     </DialogFrame>

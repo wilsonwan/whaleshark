@@ -7,6 +7,7 @@ import {
   type MachineSettings,
 } from "../sessions";
 import { Button } from "../ui/Button";
+import { updating } from "./setup";
 import { isRemoved } from "./details";
 import type { Setups } from "./runs";
 
@@ -27,7 +28,7 @@ export function availableUpdates(
 ) {
   return agents.filter(
     (agent) =>
-      agent.state === "outdated" &&
+      updating(agent) &&
       !isRemoved(settings, agent.id) &&
       agent.setup?.install?.command &&
       agent.setup.install.unattended &&

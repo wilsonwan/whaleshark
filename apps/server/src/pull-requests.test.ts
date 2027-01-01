@@ -1035,8 +1035,9 @@ test("an approval belongs to one watch version and only an approved stop adds a 
   expect(await notices()).toMatchObject([{ text: "Stopped watching #42 at the agent's request." }]);
 });
 test("the watch timer skips slow and missed checks, realigns after jumps and clears on shutdown", async () => {
-  const { watch, gh, clock, responses, db, session, close } = await linked();
+  const { watch, gh, clock, responses, db, session, close, handlers, call } = await linked();
   const store = new SessionStore(db);
+  await handlers["settings.update"]({ checkAgentUpdates: false }, call);
   const before = clock.pending;
   gh.answer(none, { ...responses, Watch: state() });
   await watch();
@@ -1249,6 +1250,51 @@ test("a turn checks upstream eligibility before calling the forge", async () => 
     if (kind === "supported") expect(gh.api()[0]?.args[1]).toBe(open());
     else expect(gh.calls(), kind).toEqual([]);
   }
+});
+
+test("without a client a closed pull waits for an open child pull to merge", async () => {
+  const { session, start, db, gh, clock, answers, refresh, handlers, call, failed } = await setup();
+  const child = await start();
+  db.prepare("UPDATE sessions SET parent_id=? WHERE id=?").run(session, child);
+  gh.answer(none, { ...answers, [open()]: { json: [pull] } });
+  await refresh();
+  const other = { ...pull, number: 43, html_url: pull.html_url.replace("/42", "/43") };
+  gh.answer(none, { ...answers, [open()]: { json: [other] }, [pulls + "/43"]: { json: other } });
+  await refresh(false, child);
+  const initial = clock.now();
+  await handlers["settings.update"]({ archiveOnClose: true }, call);
+  const ended = { ...pull, state: "closed", merged_at: null };
+  gh.answer(none, {
+    ...answers,
+    [pulls + "/42"]: { json: ended },
+    [pulls + "/43"]: { json: other },
+  });
+  clock.advance(300000);
+  const states = () =>
+    db
+      .prepare("SELECT state FROM session_pull_requests WHERE checked_at>? ORDER BY number")
+      .all(initial);
+  await vi.waitFor(() => expect(states()).toEqual([{ state: "closed" }, { state: "open" }]), {
+    timeout: 10000,
+  });
+  clock.advance(0);
+  const count = () =>
+    db.prepare("SELECT count(*) AS n FROM sessions WHERE archived_at IS NOT NULL").get()?.n;
+  expect(count()).toBe(0);
+  gh.answer(none, {
+    ...answers,
+    [pulls + "/42"]: { json: ended },
+    [pulls + "/43"]: { json: { ...other, state: "closed", merged_at: "today" } },
+  });
+  clock.advance(300000);
+  await vi.waitFor(
+    () => {
+      clock.advance(0);
+      expect(count()).toBe(2);
+    },
+    { timeout: 10000 },
+  );
+  expect(failed).toEqual([]);
 });
 
 test("polling a tree finds both merges and archives without a client", async () => {

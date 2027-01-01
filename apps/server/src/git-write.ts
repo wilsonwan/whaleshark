@@ -1,12 +1,13 @@
 import { StringDecoder } from "node:string_decoder";
-import { existsSync } from "node:fs";
-import { access, constants, realpath, copyFile, rename } from "node:fs/promises";
+import { createReadStream, existsSync } from "node:fs";
+import { access, constants, realpath, copyFile, rename, stat } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { isSystemError } from "./exit.ts";
 import { lockCommitIndex } from "./git-commit-index.ts";
 import { createHash } from "node:crypto";
 import {
   errorCode,
+  hostPathKey,
   gitCommitIdSchema,
   isBranchName,
   isGitPath,
@@ -23,7 +24,7 @@ import { creationProgress, unfinishedCreation } from "./github-creation.ts";
 import { grantScope } from "./forge-run.ts";
 import { signInOptions } from "./forge-github-clone.ts";
 import type { GitHub } from "./forge-github.ts";
-import type { ForgeRequest, Forges } from "./forge.ts";
+import type { ForgeLocation, ForgeRequest, Forges } from "./forge.ts";
 import { readStatus } from "./git-status.ts";
 import { newFileSecrets } from "./likely-secrets.ts";
 import {
@@ -46,7 +47,7 @@ import type { SessionClock } from "./timeline.ts";
 
 const stageTimeLimitMs = 60_000;
 const commitTimeLimitMs = 300_000;
-const remoteTimeLimitMs = 120_000;
+export const remoteTimeLimitMs = 120_000;
 const pushRefreshLimitMs = 5000;
 const statusReserveMs = 5000;
 
@@ -137,13 +138,14 @@ export class GitWriteSlots {
 
   /** Runs `work` holding the slot of `gitDir`, or fails at once with `git_busy` when it is held. */
   async hold<T>(gitDir: string, work: () => Promise<T>): Promise<T> {
-    if (this.#held.has(gitDir)) throw new MethodError(errorCode.gitBusy, writeBusyMessage);
-    this.#held.add(gitDir);
+    const key = hostPathKey(gitDir);
+    if (this.#held.has(key)) throw new MethodError(errorCode.gitBusy, writeBusyMessage);
+    this.#held.add(key);
     this.#invalidate(gitDir);
     try {
       return await work();
     } finally {
-      this.#held.delete(gitDir);
+      this.#held.delete(key);
       this.#invalidate(gitDir);
     }
   }
@@ -172,7 +174,13 @@ interface Publication {
   request: () => ForgeRequest;
 }
 
+interface ToolPublication {
+  check: () => void;
+  pushed: () => void;
+}
+
 interface Scene {
+  tool?: ToolPublication;
   transfer?: Transfer;
   fetchUrl?: string;
   pushUrls?: string[];
@@ -446,7 +454,7 @@ export class GitWriter {
 
   branches(params: ParsedParams<"git.branches">): Promise<Result<"git.branches">> {
     return this.#write("git.branches", params.target, async (scene) => ({
-      branches: await branchChoices(scene, true),
+      branches: await branchChoices(scene, true, params.forComparison),
     }));
   }
 
@@ -560,7 +568,9 @@ export class GitWriter {
       committed,
       expected,
       verify,
+      tool,
     }: {
+      tool?: ToolPublication;
       signal: AbortSignal;
       branch: string;
       remote: string;
@@ -603,6 +613,7 @@ export class GitWriter {
     const head = await verify();
     if (!head) throw new MethodError(errorCode.gitFailed, "There is no commit to push.");
     const push = step("git.push");
+    push.tool = tool;
     if (destination && destination !== (await pushDestination(push, remote))) {
       throw new MethodError(errorCode.gitFailed, "The checkout or push destination changed.");
     }
@@ -901,7 +912,7 @@ async function overwrittenPaths(
   return [...files];
 }
 
-async function branchChoices(scene: Scene, sorted: boolean) {
+async function branchChoices(scene: Scene, sorted: boolean, forComparison = false) {
   const refs = await git(scene, [
     "for-each-ref",
     "--sort=-committerdate",
@@ -949,7 +960,8 @@ async function branchChoices(scene: Scene, sorted: boolean) {
     const remote = remotes.find((value) => ref.startsWith(value + "/"));
     if (!remote) continue;
     const name = ref.slice(remote.length + 1);
-    if (!names.has(name) && isBranchName(name)) local.push({ name, remote, inUse: false });
+    if ((forComparison || !names.has(name)) && isBranchName(name))
+      local.push({ name, remote, inUse: false });
   }
   return local;
 }
@@ -1101,11 +1113,13 @@ async function pushBranch(
       ...(githubTool ? signInOptions(githubTool.command) : []),
       "push",
       "--porcelain",
+      ...(scene.tool ? ["--no-follow-tags", "--recurse-submodules=no"] : []),
       ...(!upstream && !head ? ["--set-upstream"] : []),
       "--end-of-options",
       remote,
       `${head ?? ref}:${ref}`,
     ],
+    check: scene.tool?.check,
     maxStdout: maxWriteStdoutBytes,
     overflow: "drop",
   });
@@ -1119,6 +1133,7 @@ async function pushBranch(
       throw new MethodError(errorCode.forgeSignedOut, "Sign in to GitHub again in Whaleshark.");
   }
   if (output.code !== 0) throw await pushFailure(scene, output, remote, ref);
+  scene.tool?.pushed();
   if (scene.transfer?.push) scene.transfer.push.accepted = true;
   if (head && !upstream) {
     await git(scene, ["config", `branch.${branch}.remote`, remote]);
@@ -1366,7 +1381,11 @@ async function commitDestination(scene: Scene, branch: string) {
   }
 }
 
-async function pushDestination(scene: Scene, remote: string) {
+export async function toolPushDestination(location: ForgeLocation, remote: string) {
+  return pushDestination({ ...location, remoteUrls: [] }, remote, true);
+}
+
+async function pushDestination(scene: Scene, remote: string, single = false) {
   const output = await git(scene, [
     "remote",
     "get-url",
@@ -1375,6 +1394,8 @@ async function pushDestination(scene: Scene, remote: string) {
     "--end-of-options",
     remote,
   ]);
+  if (single && !outputLines(output.stdout, 1)[0])
+    throw new MethodError(errorCode.gitFailed, "The push needs one destination.");
   return createHash("sha256").update(remote).update("\0").update(output.stdout).digest("hex");
 }
 
@@ -1478,17 +1499,99 @@ function pushedRefSummary(stdout: Buffer, ref: string): string | undefined {
   return undefined;
 }
 
-async function hookRuns(scene: Scene, hook: string): Promise<boolean> {
-  const output = await scene.run({
-    cwd: scene.repository.root,
-    args: ["rev-parse", "--git-path", `hooks/${hook}`],
+type HookLocation = Pick<Scene, "run" | "repository">;
+
+async function hookPath({ run, repository: { root } }: HookLocation, hook: string) {
+  const output = await run({
+    cwd: root,
+    args: ["rev-parse", "--git-path", "hooks/" + hook],
     maxStdout: maxSmallOutputBytes,
     overflow: "fail",
   });
-  const [path] = output.code === 0 ? outputLines(output.stdout, 1) : [];
-  if (path === undefined) return false;
+  const [name] = output.code === 0 ? outputLines(output.stdout, 1) : [];
+  return !name || isAbsolute(name) ? name : `${root}/${name}`;
+}
+
+async function prePushSource(location: HookLocation): Promise<"file" | "command" | "disabled"> {
+  const { run, repository } = location;
+  const options = {
+    cwd: repository.root,
+    maxStdout: maxSmallOutputBytes,
+    overflow: "fail",
+  } as const;
+  const failed = () => new MethodError(errorCode.gitFailed, "Cannot inspect configured Git hooks.");
+  const list = await run({
+    ...options,
+    args: ["hook", "list", "--show-scope", "-z", "pre-push"],
+  });
+  // Older Git has no hook command or only supports 'hook run'. Neither runs configured hooks.
+  if (
+    list.code === 1 ||
+    (list.code === 129 &&
+      list.stderr.includes("usage: git hook run") &&
+      !list.stderr.includes("git hook list"))
+  )
+    return "file";
+  if (list.code !== 0) throw failed();
+  const entries = list.stdout.toString().split("\0");
+  if (entries.includes("event-disabled\thook from hookdir")) return "disabled";
+  const names = entries
+    .filter((entry) => entry && entry !== "hook from hookdir")
+    .map((entry) => entry.slice(entry.indexOf("\t") + 1));
+  if (!names.length) return "file";
+  // Git's status prefixes can also be part of a configured hook's name.
+  if (
+    names.every((name) => name.startsWith("event-disabled\t")) &&
+    (await configValue(location, "hook.pre-push.enabled", ["--type=bool"])) === "false"
+  )
+    // A Git that lists the file without that mark still runs it.
+    return entries.includes("hook from hookdir") ? "file" : "disabled";
+  if (names.some((name) => !name.startsWith("disabled\t"))) return "command";
+  const events = await run({
+    ...options,
+    args: ["config", "-z", "--name-only", "--get-regexp", "^hook\\..*\\.event$", "^pre-push$"],
+  });
+  if (events.code !== 0) throw failed();
+  const keys = new Set(events.stdout.toString().split("\0"));
+  return names.some((name) => keys.has(`hook.${name}.event`)) ? "command" : "file";
+}
+
+/** Null means a configured command cannot be represented by a list of hook paths. */
+export async function prePushHooks(location: HookLocation, signal: AbortSignal) {
+  const source = await prePushSource(location);
+  if (source === "disabled") return [];
+  if (source === "command") return null;
+  const path = await hookPath(location, "pre-push");
+  if (!path) throw new MethodError(errorCode.gitFailed, "Cannot resolve the pre-push hook.");
+  const info = await stat(path, { bigint: true }).catch((error: unknown) => {
+    if (isSystemError(error) && (error.code === "ENOENT" || error.code === "ENOTDIR")) return;
+    throw error;
+  });
+  if (!info) return [];
   try {
-    await access(isAbsolute(path) ? path : join(scene.repository.root, path), constants.X_OK);
+    await access(path, constants.X_OK);
+  } catch (error) {
+    if (isSystemError(error) && error.code === "EACCES") return [];
+    throw error;
+  }
+  if (!info.isFile())
+    throw new MethodError(errorCode.gitFailed, "Cannot inspect the pre-push hook.");
+  const target = await realpath(path, { encoding: "buffer" });
+  const digest = createHash("sha256");
+  const bytes: AsyncIterable<Buffer> = createReadStream(path, { signal });
+  for await (const chunk of bytes) digest.update(chunk);
+  return [{ path, target, dev: info.dev, ino: info.ino, digest: digest.digest("hex") }];
+}
+
+async function hookRuns(scene: Scene, hook: string): Promise<boolean> {
+  if (scene.tool && hook === "pre-push") {
+    const source = await prePushSource(scene);
+    if (source !== "file") return source === "command";
+  }
+  const path = await hookPath(scene, hook);
+  if (!path) return false;
+  try {
+    await access(path, constants.X_OK);
     return true;
   } catch {
     return false;

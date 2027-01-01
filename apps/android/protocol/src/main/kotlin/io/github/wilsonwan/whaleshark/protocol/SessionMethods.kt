@@ -36,6 +36,8 @@ enum class AgentState(val wire: String) {
 
 data class OfferedMode(val mode: PermissionMode, val enforcedBy: ModeEnforcer)
 
+data class AgentRelease(val latestVersion: String?, val checkedAt: Long, val newer: Boolean)
+
 data class Agent(
     val id: String,
     val name: String,
@@ -65,6 +67,7 @@ data class Agent(
     val acp: AcpDetails? = null,
     /** The name without the person's choice, only where [name] is their own. */
     val usualName: String? = null,
+    val release: AgentRelease? = null,
 )
 
 class ListedAgents(private val offered: List<Agent>, val removed: Map<String, String>) :
@@ -126,6 +129,16 @@ private fun readAgent(f: Fields): Agent {
         offers("sideChat"),
         f.optional("acp", ::readAcp),
         f.optional("usualName") { _, _ -> text("usualName") },
+        f.optional("release") { _, _ ->
+            val release = f.fields("release")
+            AgentRelease(
+                release.orNull("latestVersion") { _, _ ->
+                    release.text("latestVersion", Limits.MAX_AGENT_TEXT_LENGTH)
+                },
+                release.count("checkedAt"),
+                release.boolean("newer"),
+            )
+        },
     )
 }
 
@@ -138,6 +151,7 @@ object SessionMethods {
     val dictationRecommend = SessionMethod("dictation.recommend", ::readRecommendedModel)
     val dictationBegin = SessionMethod("dictation.begin", ::readDictationBegin)
     val dictationAudio = SessionMethod("dictation.audio") { Unit }
+    val dictationSkipCleanUp = SessionMethod("dictation.skipCleanUp") { Unit }
     val dictationFinish = SessionMethod("dictation.finish") { Unit }
     val dictationCancel = SessionMethod("dictation.cancel") { Unit }
     val dictationDownload = SessionMethod("dictation.download") { Unit }
@@ -147,6 +161,7 @@ object SessionMethods {
     val dictationAddTerm = SessionMethod("dictation.addTerm", ::readWordListTerm)
     val dictationUpdateTerm = SessionMethod("dictation.updateTerm", ::readWordListTerm)
     val dictationRemoveTerm = SessionMethod("dictation.removeTerm") { Unit }
+    val dictationUnload = SessionMethod("dictation.unload") { Unit }
     val dictationConfigure = SessionMethod("dictation.configure") { Unit }
     val dictationSetKey = SessionMethod("dictation.setKey") { Unit }
     val dictationConsent = SessionMethod("dictation.consent") { Unit }
@@ -164,6 +179,8 @@ object SessionMethods {
     val readAloudNext = SessionMethod("readAloud.next", ::readReadPiece)
     val readAloudStop = SessionMethod("readAloud.stop") { Unit }
     val notifications = SessionMethod("notifications.subscribe", ::readStanding)
+    val acpOffers = SessionMethod("agents.acpOffers", ::readAcpOffers)
+    val agentSecret = SessionMethod("agents.setSecret") { Unit }
     val acp = SessionMethod("agents.acp", ::readAcpResult)
     val setupStart = SessionMethod("agents.setupStart") { readSetupRun(it.fields("run")) }
     val setupProviders = SessionMethod("agents.setupProviders", ::readSetupProviders)
@@ -183,12 +200,17 @@ object SessionMethods {
     val cloneProject = SessionMethod("projects.clone") { it.runId("clone") }
     val bringProject = SessionMethod("projects.bring", ::readBrought)
     val setProjectApart = SessionMethod("projects.setApart") { Unit }
+    val reviewRepositoryCommand = SessionMethod("projects.reviewRepositoryCommand") { Unit }
     val setProjectChoices = SessionMethod("projects.setChoices") { Unit }
     val setWorktreeSettings = SessionMethod("projects.setWorktreeSettings") { Unit }
     val clones = SessionMethod("clones.subscribe", ::readClones)
     val cancelClone = SessionMethod("clones.cancel") { Unit }
     val projectRepositories = SessionMethod("projects.repositories", ::readProjectRepositories)
     val projectPlaces = SessionMethod("projects.places", ::readProjectPlaces)
+    val moveToFolder =
+        SessionMethod("sessions.moveToFolder") {
+            it.text("project", Limits.MAX_ENTITY_ID_LENGTH)
+        }
     val continueWithoutFolder =
         SessionMethod("sessions.continueWithoutFolder") {
             it.text("project", Limits.MAX_ENTITY_ID_LENGTH)
@@ -215,9 +237,14 @@ object SessionMethods {
         SessionMethod("titleApi.check") { fields ->
             fields.array("models").mapIndexed { index, id -> readText(id, "models[$index]", 256) }
         }
+    val checkWindowsShells = SessionMethod("settings.checkWindowsShells") { Unit }
     val updateSettings = SessionMethod("settings.update") { Unit }
     val followSettings = SessionMethod("settings.follow") { Unit }
     val setTrust = SessionMethod("projects.setTrust") { Unit }
+    val getLaunch = SessionMethod("agents.getLaunch", ::readLaunch)
+    val setLaunch = SessionMethod("agents.setLaunch", ::readLaunch)
+    val setAgentSecret = SessionMethod("agents.setSecret") { Unit }
+    val setProjectVariables = SessionMethod("projects.setVariables") { Unit }
     val setProjectSecret = SessionMethod("projects.setSecret") { Unit }
     val projectIcon = SessionMethod("projects.icon", ::readProjectIcon)
     val projectIcons = SessionMethod("projects.icons", ::readIconChoices)
@@ -247,10 +274,12 @@ object SessionMethods {
     val skills = SessionMethod("skills.list", ::readSkills)
     val skillText = SessionMethod("skills.read", ::readSkillText)
     val listFiles = SessionMethod("files.list", ::readFileListing)
+    val readLinkedFile = SessionMethod("files.readLinked", ::readFilePage)
     val readFile = SessionMethod("files.read", ::readFilePage)
     val searchFiles = SessionMethod("files.search", ::readFileSearch)
     val findFiles = SessionMethod("files.find", ::readFoundFiles)
     val locateFiles = SessionMethod("files.locate", ::readLocatedFiles)
+    val copilotAgents = SessionMethod("copilot.agents", ::readCopilotAgents)
     val models = SessionMethod("agents.models", ::readModels)
     val setModel = SessionMethod("sessions.setModel") { Unit }
     val compact = SessionMethod("sessions.compact") { Unit }
@@ -267,8 +296,11 @@ object SessionMethods {
     val stopPort = SessionMethod("ports.stop") { Unit }
     val usageReport = SessionMethod("usage.report", ::readUsageReport)
     val spendReset = SessionMethod("usage.spendReset", ::readAgentLimits)
+    val customLimits = SessionMethod("usage.customLimits", ::readCustomLimits)
     val usageLimits = SessionMethod("usage.limits", ::readUsageLimits)
     val usageSources = SessionMethod("usage.sources", ::readUsageSources)
+    val computerProcesses = SessionMethod("computer.processes", ::readComputerProcesses)
+    val stopProcess = SessionMethod("computer.stopProcess") { Unit }
     val computerUse = SessionMethod("computer.use", ::readComputerUse)
     val recordReport = SessionMethod("record.report", ::readDiagnosticsReport)
     val recordExport = SessionMethod("record.export", ::readExportedRecord)
@@ -277,6 +309,7 @@ object SessionMethods {
     val cli = SessionMethod("sessions.cli", ::readCli)
     val continueCli =
         SessionMethod("sessions.continueCli") { it.text("session", Limits.MAX_ENTITY_ID_LENGTH) }
+    val startComparison = SessionMethod("sessions.startComparison", ::readComparisonResult)
     val start =
         SessionMethod("sessions.start") {
             val session = it.fields("session")
@@ -285,13 +318,22 @@ object SessionMethods {
                 readSession(session.fields("data")),
             )
         }
+    val prepareWorktree = SessionMethod("worktrees.prepare") { it.boolean("accepted") }
+    val releaseWorktree = SessionMethod("worktrees.release") { Unit }
     val bases = SessionMethod("worktrees.bases", ::readBases)
     val worktreeSetup = SessionMethod("sessions.worktreeSetup", ::readWorktreeSetup)
     val cancelWorktreeSetup = SessionMethod("sessions.cancelWorktreeSetup", ::readWorktreeSetup)
+    val setupAfterCleanup = SessionMethod("sessions.setupAfterCleanup", ::readWorktreeSetup)
     val retryWorktreeSetup = SessionMethod("sessions.retryWorktreeSetup", ::readWorktreeSetup)
     val worktreeFolder =
         SessionMethod("sessions.worktree") { it.text("sessionFolder", Limits.MAX_PATH_LENGTH) }
     val upload = SessionMethod("attachments.upload") { readAttachment(it.fields("attachment")) }
+    val sendWithSecrets = SessionMethod("sessions.sendWithSecrets") { Unit }
+    val retiredSecrets =
+        SessionMethod("projects.retiredSecrets") {
+            it.list("entries") { row -> RetiredSecret(row.string("id"), row.string("name")) }
+        }
+    val restoreSecret = SessionMethod("projects.restoreSecret") { Unit }
     val send = SessionMethod("sessions.send") { Unit }
     val queue = SessionMethod("sessions.queue") { it.list("entries", read = ::readQueueEntry) }
     val unqueue = SessionMethod("sessions.unqueue") { Unit }
@@ -303,6 +345,8 @@ object SessionMethods {
         SessionMethod("sessions.suggestName") { it.text("title", Limits.MAX_TITLE_LENGTH) }
     val rename = SessionMethod("sessions.rename") { Unit }
     val unsent = SessionMethod("sessions.unsent") { Unit }
+    val setAutoArchive = SessionMethod("sessions.setAutoArchive") { Unit }
+    val previewArchive = SessionMethod("sessions.previewArchive") { it.count("count") }
     val pin = SessionMethod("sessions.pin") { Unit }
     val keep = SessionMethod("sessions.keep") { Unit }
     val privateFiles =
@@ -344,6 +388,7 @@ object SessionMethods {
     val stopBackground = SessionMethod("sessions.stopBackground") { Unit }
     val setMode = SessionMethod("sessions.setMode") { Unit }
     val answer = SessionMethod("sessions.answer") { Unit }
+    val findTimeline = SessionMethod("timeline.find", ::readTimelineFind)
     val fetch =
         SessionMethod("timeline.fetch") {
             TimelinePage(it.list("items", read = ::readItem), it.boolean("older"))
@@ -365,6 +410,7 @@ object SessionMethods {
                 AppRecord.add,
                 SavedSettings.subscribe,
                 SavedSettings.put,
+                checkWindowsShells,
                 followSettings,
                 PullWatching.get,
                 PullWatching.watch,
@@ -378,6 +424,10 @@ object SessionMethods {
                 TerminalMethods.read,
                 TerminalMethods.resize,
                 TerminalMethods.close,
+                DeviceMethods.conditions,
+                DeviceMethods.setCondition,
+                DeviceMethods.helperStatus,
+                DeviceMethods.setHelpers,
                 DeviceMethods.list,
                 DeviceMethods.unwatch,
                 DeviceMethods.attach,
@@ -408,6 +458,8 @@ object SessionMethods {
                 PullWrites.revertPullRequest,
                 PullWrites.setDraft,
                 PullWrites.updateBranch,
+                PullWrites.previewStackMerge,
+                PullWrites.mergeStack,
                 PullWrites.merge,
                 PullWrites.setAutoMerge,
                 PullWrites.setPullRequestState,
@@ -446,6 +498,7 @@ object SessionMethods {
                 dictationRecommend,
                 dictationBegin,
                 dictationAudio,
+                dictationSkipCleanUp,
                 dictationFinish,
                 dictationCancel,
                 dictationDownload,
@@ -456,6 +509,7 @@ object SessionMethods {
                 dictationUpdateTerm,
                 dictationRemoveTerm,
                 dictationConfigure,
+                dictationUnload,
                 dictationSetKey,
                 dictationConsent,
                 readAloudSubscribe,
@@ -491,19 +545,27 @@ object SessionMethods {
                 bringProject,
                 setProjectApart,
                 setProjectChoices,
+                reviewRepositoryCommand,
                 setWorktreeSettings,
                 clones,
                 cancelClone,
                 projectRepositories,
                 projectPlaces,
                 projectToTrust,
+                moveToFolder,
                 continueWithoutFolder,
                 projectMissing,
                 relocateProject,
                 renameProject,
                 setProjectArchived,
                 setTrust,
+                getLaunch,
+                setLaunch,
+                setAgentSecret,
+                setProjectVariables,
                 setProjectSecret,
+                retiredSecrets,
+                restoreSecret,
                 updateSettings,
                 titleApiState,
                 setTitleKey,
@@ -518,6 +580,7 @@ object SessionMethods {
                 page,
                 restorePage,
                 agents,
+                copilotAgents,
                 setupStart,
                 acp,
                 setupProviders,
@@ -530,6 +593,7 @@ object SessionMethods {
                 skillText,
                 listFiles,
                 readFile,
+                readLinkedFile,
                 searchFiles,
                 findFiles,
                 locateFiles,
@@ -537,9 +601,11 @@ object SessionMethods {
                 compact,
                 cli,
                 continueCli,
+                startComparison,
                 start,
                 upload,
                 send,
+                sendWithSecrets,
                 queue,
                 unqueue,
                 editQueued,
@@ -550,6 +616,8 @@ object SessionMethods {
                 rename,
                 pin,
                 unsent,
+                setAutoArchive,
+                previewArchive,
                 keep,
                 privateFiles,
                 delete,
@@ -567,6 +635,8 @@ object SessionMethods {
                 setMode,
                 switchAgent,
                 restartAgent,
+                listApprovals,
+                revokeApprovals,
                 gitInit,
                 gitStatus,
                 gitDiff,
@@ -586,24 +656,31 @@ object SessionMethods {
                 GitWrites.putOnGitHub,
                 GitWrites.startBranch,
                 GitWrites.writeMessage,
+                prepareWorktree,
+                releaseWorktree,
                 worktreeFolder,
                 worktreeSetup,
                 cancelWorktreeSetup,
+                setupAfterCleanup,
                 retryWorktreeSetup,
                 readImage,
                 readMedia,
                 listPorts,
                 stopPort,
                 usageReport,
+                customLimits,
                 usageLimits,
                 usageSources,
                 spendReset,
                 computerUse,
+                computerProcesses,
+                stopProcess,
                 recordReport,
                 recordExport,
                 addFavorite,
                 removeFavorite,
                 answer,
+                findTimeline,
                 fetch,
                 subscribe,
                 unsubscribe,
@@ -659,7 +736,14 @@ fun uploadAttachment(
 /** The protocol's limit for a recording sent as it is. */
 const val MAX_RECORDING_BYTES = 5L * 1024 * 1024
 
-fun listAgents() = SessionCall(SessionMethods.agents, JsonObject(emptyMap()))
+fun listAgents(checkUpdates: Boolean = false) =
+    SessionCall(
+        SessionMethods.agents,
+        buildJsonObject { if (checkUpdates) put("checkUpdates", true) },
+    )
+
+fun listCopilotAgents(target: FileTarget) =
+    SessionCall(SessionMethods.copilotAgents, buildJsonObject { fileTarget(target) })
 
 fun listModels(agent: String, refresh: ModelsRefresh? = null) =
     SessionCall(
@@ -681,10 +765,17 @@ fun setModel(
     thinkingLevel: String?,
     fast: Boolean? = null,
     ultracode: Boolean? = null,
+    contextTier: String? = null,
+    resetContextTier: Boolean = false,
+    acpOptions: Map<String, String>? = null,
 ) =
     SessionCall(
         SessionMethods.setModel,
         buildJsonObject {
+            if (acpOptions != null) {
+                if (acpOptions.isEmpty()) put("acpOptions", JsonArray(emptyList()))
+                else putAcpOptions(acpOptions)
+            }
             require(validChoice(model, thinkingLevel))
             put("session", entityId(session))
             put("model", model)
@@ -692,6 +783,10 @@ fun setModel(
             if (fast != null) {
                 require(!fast || model != null)
                 put("fast", fast)
+            }
+            if (contextTier != null || resetContextTier) {
+                require(contextTier == null || validChoice(model, contextTier))
+                put("contextTier", contextTier)
             }
             if (ultracode != null) put("ultracode", ultracode)
         },
@@ -710,11 +805,16 @@ fun startSession(
     worktree: Base? = null,
     ultracode: Boolean = false,
     from: StartedFrom? = null,
+    contextTier: String? = null,
+    copilotAgent: String? = null,
+    acpOptions: Map<String, String> = emptyMap(),
+    preparation: String? = null,
 ) =
     SessionCall(
         SessionMethods.start,
         buildJsonObject {
             require(agent.length <= Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
+            putAcpOptions(acpOptions)
             require(validChoice(model, thinkingLevel))
             if (model != null) put("model", model)
             if (thinkingLevel != null) put("thinkingLevel", thinkingLevel)
@@ -725,8 +825,20 @@ fun startSession(
             put("project", entityId(project))
             put("agent", agent)
             if (mode != null) put("mode", mode.wire)
+            if (contextTier != null) {
+                require(agent == "copilot" && validChoice(model, contextTier))
+                put("contextTier", contextTier)
+            }
+            if (copilotAgent != null) {
+                require(agent == "copilot" && Regex("[a-f0-9]{64}").matches(copilotAgent))
+                put("copilotAgent", copilotAgent)
+            }
             if (ultracode) put("ultracode", true)
-            if (worktree != null) putJsonObject("worktree") { put("base", worktree.json()) }
+            if (worktree != null)
+                putJsonObject("worktree") {
+                    put("base", worktree.json())
+                    preparation?.let { put("preparation", it) }
+                }
             if (from != null) {
                 require(from.number > 0)
                 putJsonObject("from") {
@@ -840,6 +952,39 @@ fun editQueuedMessage(
         },
     )
 
+class MessageSecret(val name: String, val value: String) {
+    init {
+        require(validEnvName(name) && validSecret(value) && '\r' !in value && '\n' !in value)
+    }
+}
+
+fun sendWithSecrets(
+    session: String,
+    text: String,
+    key: String,
+    attachments: List<String>?,
+    quotes: List<QuoteLink>,
+    secrets: List<MessageSecret>,
+): SessionCall<Unit> {
+    require(secrets.size in 1..8 && secrets.distinctBy { it.name }.size == secrets.size)
+    val plain = sendMessage(session, text, attachments = attachments, key = key, quotes = quotes)
+    return SessionCall(
+        SessionMethods.sendWithSecrets,
+        JsonObject(
+            plain.params +
+                ("secrets" to
+                    JsonArray(
+                        secrets.map { secret ->
+                            buildJsonObject {
+                                put("name", secret.name)
+                                put("value", secret.value)
+                            }
+                        }
+                    ))
+        ),
+    )
+}
+
 /**
  * It takes the place of the message [replaces] and of all after it, which leave the conversation.
  */
@@ -907,7 +1052,10 @@ fun answerSecret(session: String, request: String, details: RequestDetails, valu
         SessionMethods.answer,
         buildJsonObject {
             require(details is RequestDetails.Secret && requestId.matches(request))
-            require(value == null || validSecret(value))
+            require(
+                value == null ||
+                    (validSecret(value) && (details.mcp == null || validSecretValue(value)))
+            )
             put("session", entityId(session))
             put("request", request)
             put(

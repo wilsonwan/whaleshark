@@ -1,5 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { entityKinds } from "./directory.ts";
+import { settingsUpdateParamsSchema } from "./settings.ts";
 import {
   folderMarkColors,
   folderSymbolGroups,
@@ -159,4 +160,49 @@ test("initials count Unicode letters and decimal digits by code point", () => {
     expect(validFolderInitials(text)).toBe(true);
   for (const text of ["", "a b", "abc", "🦊", "A!", "²", "Ⅵ", "A\n", "١٢٣"])
     expect(validFolderInitials(text)).toBe(false);
+});
+
+test("only a folder update can use null to restore inherited browser access", () => {
+  const machine = { defaultPermissionMode: "ask", defaultProjectTrust: "ask" };
+  for (const agentBrowserAccess of [true, false, null, 0, "off"]) {
+    const update = { agentBrowserAccess };
+    const flag = typeof agentBrowserAccess === "boolean";
+    expect(settingsUpdateParamsSchema.safeParse(update).success).toBe(flag);
+    expect(choices.safeParse({ project: "shop", ...update }).success).toBe(
+      flag || agentBrowserAccess === null,
+    );
+    expect(entityKinds.project.data.safeParse({ ...project, ...update }).success).toBe(flag);
+    expect(entityKinds.settings.data.safeParse({ ...machine, ...update }).success).toBe(flag);
+  }
+});
+
+test("a folder changes one agent at a time, including reset, without changing older choices", () => {
+  for (const enabled of [true, false, null]) {
+    const sent = { project: "p", agentOverride: { agent: "agent1", enabled } };
+    expect(choices.parse(sent)).toStrictEqual(sent);
+  }
+  const older = { project: "p", startMode: "ask" };
+  expect(choices.parse(older)).toStrictEqual(older);
+  for (const agent of ["", "A", "a-b", "a".repeat(65)]) {
+    expect(choices.safeParse({ ...older, agentOverride: { agent, enabled: true } }).success).toBe(
+      false,
+    );
+    expect(
+      entityKinds.project.data.safeParse({ ...project, agentOverrides: { [agent]: true } }).success,
+    ).toBe(false);
+  }
+  const agentOverrides = Object.fromEntries(
+    Array.from({ length: 64 }, (_, i) => ["a" + i, i % 2 === 0]),
+  );
+  const data = { ...project, agentOverrides };
+  expect(entityKinds.project.data.parse(data)).toStrictEqual(data);
+  expect(
+    entityKinds.project.data.safeParse({
+      ...project,
+      agentOverrides: { ...agentOverrides, more: true },
+    }).success,
+  ).toBe(false);
+  expect(
+    entityKinds.project.data.safeParse({ ...project, agentOverrides: { a: null } }).success,
+  ).toBe(false);
 });

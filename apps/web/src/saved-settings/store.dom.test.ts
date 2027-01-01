@@ -4,6 +4,9 @@ import { createKept } from "./kept";
 import { openSettings, renderApp } from "../test/app";
 import {
   readSavedSetting,
+  readBindings,
+  writeBindings,
+  useBindings,
   resetSavedSettings,
   useSavedSetting,
   watchSavedSettings,
@@ -198,4 +201,52 @@ test("shortcuts survive a restart outside the keys earlier versions sync and fol
     window.dispatchEvent(new StorageEvent("storage", { key: name }));
   });
   expect(result.current[0]).toEqual({});
+});
+
+test("conditional slots stay local, survive restart and follow other windows until reassigned", () => {
+  const slot = "layout.tools/3";
+  const name = "whaleshark.keyboard.conditions";
+  const rule = { keys: "Ctrl+Alt+Y", when: "inComposer" };
+  const bindings = { "future.action": "Hyper+K", [slot]: rule, "layout.bottom": null };
+  writeBindings(bindings);
+  expect(localStorage.getItem(name)).toBe(JSON.stringify({ [slot]: rule }));
+  expect(localStorage.getItem(key("keyboard.conditions"))).toBeNull();
+  resetSavedSettings();
+  expect(readBindings()).toEqual(bindings);
+  const legacy = readSavedSetting("keyboard.shortcuts");
+  expect(legacy).toEqual({ ...bindings, [slot]: null });
+  expect(Object.keys(legacy)).toEqual(Object.keys(bindings));
+  const { result } = renderHook(() => useBindings());
+  const other = { ...rule, when: "inTerminal" };
+  localStorage.setItem(name, JSON.stringify({ [slot]: other }));
+  act(() => {
+    window.dispatchEvent(new StorageEvent("storage", { key: name }));
+  });
+  expect(result.current[0][slot]).toEqual(other);
+  act(() => writeSavedSetting("keyboard.shortcuts", { ...legacy, [slot]: "Alt+Q" }));
+  expect(result.current[0][slot]).toBe("Alt+Q");
+  act(() => writeSavedSetting("keyboard.shortcuts", legacy));
+  expect(result.current[0][slot]).toBeNull();
+  expect(readBindings()["future.action"]).toBe("Hyper+K");
+});
+
+test("reusing a removed slot leaves unfamiliar rules alone and cannot revive its old condition", () => {
+  const name = "whaleshark.keyboard.conditions";
+  const slot = "layout.bottom/2";
+  const later = { keys: "Hyper+9", when: "later", extra: 42 };
+  writeBindings({ [slot]: { keys: "Alt+Y", when: "inTerminal" } });
+  writeSavedSetting("keyboard.shortcuts", {});
+  writeSavedSetting("keyboard.shortcuts", { [slot]: null });
+  expect(readBindings()[slot]).toBeNull();
+  writeBindings({ [slot]: { keys: "Ctrl+Alt+Y", when: "inTerminal" }, future: later });
+  writeBindings({ future: readBindings().future! });
+  expect(localStorage.getItem(name)).toBe(JSON.stringify({ future: later }));
+  writeBindings({ ...readBindings(), [slot]: "Alt+9" });
+  expect(readBindings()[slot]).toBe("Alt+9");
+  writeSavedSetting("keyboard.shortcuts", { [slot]: null, future: null });
+  expect(readBindings()).toEqual({ [slot]: null, future: later });
+  for (const text of ["{", "[]", JSON.stringify({ [slot]: { keys: "Alt+Y" } })]) {
+    localStorage.setItem(name, text);
+    expect(readBindings()[slot]).toBeNull();
+  }
 });

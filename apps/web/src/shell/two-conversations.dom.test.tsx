@@ -4,6 +4,8 @@ import { commandById, commands, runCommand } from "../commands";
 import type { Microphone } from "../dictation";
 import type { DesktopNotifications } from "../desktop";
 import { requestCard } from "../requests";
+import { repositoryOf } from "../test/git";
+import { agentItem } from "../test/timeline";
 import { writeSavedSetting } from "../saved-settings";
 import {
   currentConversation,
@@ -15,6 +17,7 @@ import {
 } from "../sessions";
 import {
   createMockDictationSource,
+  createMockGitSource,
   currentView,
   getHistory,
   goBack,
@@ -96,6 +99,31 @@ const working = { state: "working", workingSince: 1 } as Partial<Session>;
 const hold = { reason: "building", until: Date.now() + 3_600_000 } as Session["hold"];
 
 describe("the conversation that a command acts on", () => {
+  test("a link uses the checkout of its own conversation and leaving cancels its result", async () => {
+    const git = createMockGitSource({ repositories: { laptop: repositoryOf() } });
+    const { source, user } = await open("laptop", { git });
+    await act(async () =>
+      source.write(
+        "laptop",
+        agentItem(1, "[Patch](https://github.com/sample/whaleshark/commit/aaaaaaa)"),
+      ),
+    );
+    use("chat");
+    git.setHold(["commits"]);
+    await user.click(await inside("laptop").findByRole("link", { name: "Patch" }));
+    await waitFor(() =>
+      expect(git.pending()[0]).toMatchObject({
+        session: "laptop",
+        action: "commits",
+        params: { lookup: "aaaaaaa" },
+      }),
+    );
+    act(() => showView({ kind: "session", id: "mine" }));
+    await act(async () => git.pending()[0]!.release());
+    expect(view()).toEqual({ kind: "session", id: "mine" });
+    expect(screen.queryByText("aaaaaaaa")).toBeNull();
+  });
+
   test("is the one used last, else the chat with the coordinator", async () => {
     await open();
     expect(current()).toBe("chat");
@@ -485,6 +513,22 @@ test("two unread conversations at their end are seen once the window has the foc
   Object.defineProperty(region, "scrollHeight", { configurable: true, value: 300 });
   showBeside({ session: null });
   expect(focus()).toEqual(["chat"]);
+});
+
+test("Find belongs to the focused conversation", async () => {
+  const { user, source } = await open();
+  const requests = vi.spyOn(source, "findTimeline");
+  use("laptop");
+  fireEvent.keyDown(box("laptop"), { key: "f", ctrlKey: true });
+  const query = inside("laptop").getByRole("textbox", { name: "Find in conversation" });
+  expect(inside("chat").queryByRole("search")).toBeNull();
+  await user.type(query, "port");
+  await waitFor(() => expect(requests).toHaveBeenCalledWith("laptop", "port", undefined));
+  expect(requests.mock.calls.every(([id]) => id === "laptop")).toBe(true);
+  await user.click(screen.getByRole("button", { name: "Second menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Find in conversation" }));
+  expect(document.activeElement).toBe(query);
+  expect((query as HTMLInputElement).selectionEnd).toBe(4);
 });
 
 test("the menu items of the second conversation stand in its own header", async () => {

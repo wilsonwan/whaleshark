@@ -1,6 +1,12 @@
 import { randomInt } from "node:crypto";
 import type { Readable } from "node:stream";
-import type { Device, EmulatorSettings } from "@whaleshark/protocol";
+import type {
+  DeviceConditions,
+  DeviceConditionChange,
+  Device,
+  EmulatorSettings,
+  DeviceSetup,
+} from "@whaleshark/protocol";
 import type { SessionClock } from "../timeline.ts";
 import { Adb, AdbRefused, AdbUnreachable, type TrackedDevice } from "./adb.ts";
 import { titleOf } from "./android-avds.ts";
@@ -13,7 +19,9 @@ import {
 import { detailsCommand, readDetails, type Details } from "./android-details.ts";
 import { AndroidPhones, describePhones } from "./android-phones.ts";
 import { AndroidPairing } from "./android-pairing.ts";
-import { adbPortOf, findAdb, startAdb, type Environment } from "./android-tools.ts";
+import { androidConditions, type ConditionTarget } from "./android-conditions.ts";
+import { emulatorCommand, sdkTool, videoTool } from "./android-helpers.ts";
+import { adbPortOf, findAdb, findEmulator, startAdb, type Environment } from "./android-tools.ts";
 import type { ToolPart } from "./android-catalogue.ts";
 import { AndroidSetup, ownSdk } from "./android-setup.ts";
 import type { DownloadSource } from "../dictation/download-source.ts";
@@ -96,6 +104,9 @@ export class Android implements DevicePlatform {
   readonly pairing: AndroidPairing;
   readonly setup: AndroidSetup;
   #hasAdb = false;
+  readonly #videos = new Set<VideoSink>();
+  readonly #locations = new Map<string, NonNullable<DeviceConditions["location"]>>();
+  readonly #changes = new Map<string, Promise<unknown>>();
   /** Where adb reaches each phone, or did the last time. */
   readonly #phones = new Map<string, string>();
 
@@ -127,16 +138,122 @@ export class Android implements DevicePlatform {
       installed: (isForEmulators, emulator) => this.#installed(isForEmulators, emulator),
     });
     if (videoProgram)
-      this.video = (device: string, quality: VideoQuality, sink: VideoSink) =>
-        scrcpyVideo({
+      this.video = (device: string, quality: VideoQuality, sink: VideoSink) => {
+        const video = scrcpyVideo({
           adb: this.#reached(),
           program: videoProgram,
           serial: this.#serialOf(device),
           quality,
-          sink,
+          sink: {
+            size: (size) => sink.size(size),
+            picture: (picture) => sink.picture(picture),
+            ended: (problem) => {
+              this.#videos.delete(sink);
+              sink.ended(problem);
+            },
+          },
           isPhone: this.#phones.has(device),
           turn: () => this.#turn(device),
         });
+        this.#videos.add(sink);
+        return {
+          ...video,
+          stop: () => {
+            this.#videos.delete(sink);
+            video.stop();
+          },
+        };
+      };
+  }
+
+  watchSetup(changed: (setup?: DeviceSetup) => void) {
+    const tell = () => changed(this.setup.state(this.#missing()));
+    const stop = this.setup.watch(tell);
+    tell();
+    return stop;
+  }
+
+  async helpers() {
+    const { home, ownTools, videoProgram } = this.#options;
+    const env = await this.#options.environment();
+    const sdk = ownSdk(ownTools);
+    const [adb, emulator, attached] = await Promise.all([
+      findAdb(env, home, sdk),
+      findEmulator(env, home, sdk),
+      new Adb(adbPortOf(env)).say("devices", 1000).then(
+        (r) => (r.isDone ? r.text : undefined),
+        () => undefined,
+      ),
+    ]);
+    return Promise.all([
+      sdkTool("adb", adb, env, attached !== undefined),
+      sdkTool(
+        "emulator",
+        emulator,
+        env,
+        /^emulator-\d+\s/m.test(attached ?? "") || this.emulators.own.length > 0,
+      ),
+      videoTool(videoProgram, this.#videos.size > 0),
+    ]);
+  }
+
+  async conditions(device: string, change: DeviceConditionChange | undefined, check: () => void) {
+    const serial = this.#serialOf(device);
+    const phone = this.#phones.has(device);
+    const work = async () => {
+      const { notes } = this.#options;
+      const verify = () => {
+        check();
+        if (this.#serialOf(device) !== serial)
+          throw new DeviceRefused("The device changed. Open the screen again.");
+      };
+      verify();
+      const target: ConditionTarget = {
+        run: (command) => {
+          verify();
+          return this.#say(device, command);
+        },
+        emulator: !phone,
+        check: verify,
+        location: this.#locations.get(device),
+      };
+      if (phone) {
+        target.remember = (change, current) => {
+          const display = notes.values.display ?? {};
+          const before = display[device] ?? {};
+          if (before[change.kind] === undefined)
+            notes.set({
+              display: { ...display, [device]: { ...before, [change.kind]: current[change.kind] } },
+            });
+        };
+      } else {
+        const env = await this.#options.environment();
+        const adb = await findAdb(env, this.#options.home, ownSdk(this.#options.ownTools));
+        if (adb)
+          target.console = (...args) => {
+            verify();
+            return emulatorCommand(adb, env, serial, args);
+          };
+      }
+      const result = await androidConditions(target, change);
+      if (result.location) this.#locations.set(device, result.location);
+      return result;
+    };
+    const task = phone
+      ? this.phones.duringDisplayChange(work)
+      : (this.#changes.get(device) ?? Promise.resolve()).then(work);
+    const settled = task.catch(() => {});
+    this.#changes.set(device, settled);
+    try {
+      return await task;
+    } catch (error) {
+      if (error instanceof DeviceRefused) throw error;
+      throw new DeviceRefused(
+        "Could not " + (change ? "change" : "read") + " this device’s settings. Try again.",
+      );
+    } finally {
+      if (this.#changes.get(device) === settled) this.#changes.delete(device);
+    }
   }
 
   async #findAdb(): Promise<string | undefined> {
@@ -310,14 +427,17 @@ export class Android implements DevicePlatform {
       );
       this.#phones.clear();
       for (const { device, serial } of phones) this.#phones.set(device.id, serial);
-      tellWith([
+      const android = [
         ...describeEmulators(
           list.filter(({ serial }) => emulator.test(serial)),
           known,
           emulators,
         ),
         ...phones.map(({ device }) => device).sort(inOrder),
-      ]);
+      ];
+      for (const id of this.#locations.keys())
+        if (!android.some((d) => d.id === id && d.state === "ready")) this.#locations.delete(id);
+      tellWith(android);
     };
     const release = () => {
       isHeldBack = false;
@@ -348,9 +468,11 @@ export class Android implements DevicePlatform {
       const env = await this.#options.environment();
       const adb = new Adb(adbPortOf(env));
       await emulators.look();
+      if (isStopped) return "ready";
       const follow = () =>
         adb.track(
           (next) => {
+            if (isStopped) return;
             tools = "ready";
             this.#hasAdb = true;
             list = next;
@@ -389,6 +511,7 @@ export class Android implements DevicePlatform {
         if (!program) return "missing";
         if (isStopped) return "ready";
         await startAdb(program, env);
+        if (isStopped) return "ready";
         stopTracking = await follow();
       }
       if (isStopped) stopTracking();

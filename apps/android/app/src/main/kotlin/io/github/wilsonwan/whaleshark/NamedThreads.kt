@@ -226,15 +226,16 @@ internal fun SentWords(
     val named = remember(text, names) { text.withNames(names, names.mapTo(HashSet()) { it.id }) }
     val linked = rememberLinkedThreads(named, threads)
     val accent = MaterialTheme.colorScheme.primary
+    val lock = secretColour()
     val shown =
-        remember(text, names, linked, threads, accent) {
+        remember(text, names, linked, threads, accent, lock) {
             val words = text.withNames(names, linked.keys).withSigns(linked.keys)
             val links =
                 words.getStringAnnotations(THREAD, 0, words.length).mapNotNull { link ->
                     val session = linked[link.item]?.session ?: return@mapNotNull null
                     link to { _: String -> threads?.open(session) ?: Unit }
                 }
-            words.withLinks(links, accent)
+            words.withLinks(links, accent).secretMarks(lock)
         }
     Text(
         shown,

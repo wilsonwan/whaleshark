@@ -1,12 +1,14 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { watch, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { errorCode, type SessionEntity } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { latestVersion, migrations } from "./migrations.ts";
-import { commitAll, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
+import { git, commitAll, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
 import {
   connect,
+  addProject as addFolder,
   dataDir,
   entityData,
   folder,
@@ -271,6 +273,85 @@ describe("automatic setup in a new worktree", () => {
         { text: expect.stringContaining("plan.txt 4") },
       ]);
       expect((await setup(back, session)).steps.at(-1)?.state).toBe("succeeded");
+    },
+  );
+
+  test.each([0, 3])(
+    "restores after cleanup and delivers once when setup exits %i",
+    async (code) => {
+      repository();
+      await start("worktree-cleanup", { ...serverEnvironment(), SHELL: "/bin/sh" });
+      const project = await addProject(await terminalClient(), folder);
+      const client = await connect();
+      const advance = async (ms: number) => {
+        writeFileSync(join(home, "advance"), String(ms));
+        await client.client.call("ping", {});
+      };
+      const runs = join(root, "setup-runs");
+      await approve(client, project, `pwd >> "${runs}"`);
+      const {
+        session: { id },
+      } = await startInWorktree(client, project);
+      const tree = await client.client.call("sessions.worktree", { session: id });
+      const first = await vi.waitFor(async () => {
+        await advance(50);
+        const attempt = await setup(client, id);
+        expect(attempt.state).toBe("succeeded");
+        return attempt.attempt;
+      }, wait);
+      await client.client.call("sessions.archive", { session: id, archived: true });
+      await advance(15 * 86_400_000);
+      const { plan, proposed } = await client.client.call("worktrees.cleanupPlan", {});
+      expect(proposed.map((row) => row.session)).toContain(id);
+      const { results } = await client.client.call("worktrees.cleanUp", {
+        plan,
+        remove: [id],
+        deleteBranches: [],
+      });
+      expect(results).toMatchObject([{ outcome: "removed" }]);
+      const archived = await client.client.call("sessions.get", { sessions: [id] });
+      expect(archived.sessions[0]?.data.worktree).toMatchObject({
+        state: "removed",
+        cleaned: true,
+      });
+      expect(existsSync(tree.folder)).toBe(false);
+      const line = `test -f .env || exit 9; pwd >> "${runs}"; exit ${code}`;
+      await approve(client, project, line);
+      const older = await connect(undefined, "worktree-restore");
+      expect(
+        (await refusal(older.client.call("sessions.send", { session: id, text: "folder" }))).code,
+      ).toBe(errorCode.worktreeRemoved);
+      expect(existsSync(tree.folder)).toBe(false);
+      expect(await turn(client, id, "folder")).toBe("done");
+      const second = await vi.waitFor(async () => {
+        await advance(50);
+        const attempt = await setup(client, id);
+        expect(attempt.attempt).not.toBe(first);
+        expect(attempt).toMatchObject({
+          state: code === 0 ? "succeeded" : "failed",
+          exitCode: code,
+          command: { line },
+        });
+        return attempt.attempt;
+      }, wait);
+      expect(readFileSync(runs, "utf8").trim().split("\n")).toEqual([
+        tree.sessionFolder,
+        tree.sessionFolder,
+      ]);
+      const back = await connect();
+      expect((await setup(back, id)).attempt).toBe(second);
+      const items = known(await timeline(back, id));
+      expect(items.filter((item) => item.kind === "user")).toHaveLength(1);
+      expect(items.flatMap((item) => (item.kind === "agent" ? [item.text] : []))).toEqual([
+        `Working in ${tree.sessionFolder}`,
+      ]);
+      const notices = items.filter(
+        (item) => item.kind === "notice" && item.text.startsWith("Restored the worktree"),
+      );
+      expect(notices).toHaveLength(1);
+      expect(items.indexOf(notices[0]!)).toBeLessThan(
+        items.findIndex((item) => item.kind === "agent"),
+      );
     },
   );
 
@@ -551,4 +632,88 @@ describe("automatic setup in a new worktree", () => {
       }
     },
   );
+});
+
+const choices = [
+  { agent: "fake", model: "fake-small" },
+  { agent: "other", model: "fake-small" },
+  { agent: "fake", model: "fake-large" },
+];
+test("comparison pins a moving branch, records each choice and survives retries and restart", async () => {
+  repository();
+  const env = testGitEnvironment(root);
+  const head = () => git(env, folder, "rev-parse", "HEAD").trim();
+  const commit = head();
+  git(env, folder, "branch", "source", commit);
+  write(folder, "a.txt", "two");
+  commitAll(env, folder, "next");
+  const server = await start("switch-agent", serverEnvironment());
+  const client = await connect();
+  const project = await addFolder(client);
+  const request = {
+    project,
+    key: randomUUID(),
+    base: { kind: "local" as const, branch: "source" },
+    choices,
+    text: "folder",
+  };
+  const heads = join(folder, ".git", "refs", "heads");
+  let moved = false;
+  const observer = watch(heads, () => {
+    if (moved || !existsSync(join(heads, "whaleshark"))) return;
+    moved = true;
+    git(env, folder, "branch", "-f", "source", head());
+  });
+  const compare = () => client.client.call("sessions.startComparison", request);
+  const result = await compare().finally(() => observer.close());
+  expect(moved).toBe(true);
+  expect(result.results).toHaveLength(3);
+  expect(await compare()).toEqual(result);
+  const branches = new Set(),
+    folders = new Set();
+  for (const [i, row] of result.results.entries()) {
+    if (row.state !== "started") throw new Error(row.error.message);
+    const details = await client.client.call("sessions.worktree", { session: row.session });
+    expect(details.base).toEqual({ given: request.base, commit });
+    branches.add(details.branch);
+    folders.add(details.folder);
+    expect(git(env, details.folder, "rev-parse", "HEAD").trim()).toBe(commit);
+    const users = known(await timeline(client, row.session)).filter((item) => item.kind === "user");
+    expect(users).toMatchObject([{ text: request.text }]);
+    expect((await entityData(client, "session", row.session)).comparison).toEqual({
+      id: request.key,
+      ...choices[i],
+    });
+  }
+  expect(branches.size).toBe(3);
+  expect(folders.size).toBe(3);
+  await stop(server);
+  await start("switch-agent", serverEnvironment());
+  const again = await connect();
+  expect(await again.client.call("sessions.startComparison", request)).toEqual(result);
+  for (const [i, row] of result.results.entries())
+    if (row.state === "started")
+      expect((await entityData(again, "session", row.session)).comparison).toEqual({
+        id: request.key,
+        ...choices[i],
+      });
+  const partial = await again.client.call("sessions.startComparison", {
+    ...request,
+    key: randomUUID(),
+    choices: [choices[0]!, { agent: "missing", model: "small" }, choices[2]!],
+  });
+  expect(partial.results.map((row) => row.state)).toEqual(["started", "not-started", "started"]);
+});
+test("a plain folder cannot start any comparison member", async () => {
+  await start("switch-agent", serverEnvironment());
+  const client = await connect();
+  const project = await addFolder(client);
+  const answer = await client.client.call("sessions.startComparison", {
+    key: randomUUID(),
+    project,
+    base: { kind: "current" },
+    text: "folder",
+    choices,
+  });
+  expect(answer.results.map((row) => row.state)).toEqual(choices.map(() => "not-started"));
 });

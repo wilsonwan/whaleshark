@@ -255,11 +255,22 @@ to change that. An agent there may then leave the computer open, and the server 
 computer with the most room, which can also be the one at home. This is off at first. When you name a
 computer, the work goes there, whatever the settings below say.
 
-In the desktop app, a new session then begins with **Automatic** as its computer. The app asks a computer
-that shares its work, and starts the session on the chosen one itself. So it chooses only among computers
-that the app is connected to and that have the folder. Pick a computer in the same list to decide
-yourself. A message with files, a worktree from a branch that is only on this computer, and work on an
-issue or a pull request stay on the computer that you see them on.
+On Android, open **Settings → Hub → Computers on the hub**. Connect to each computer to see its
+sharing settings below its switches. If they are missing, check that the computer knows this hub
+and has a server that supports sharing. Changing a setting leaves the switches and the confirmation
+on this phone alone.
+
+On the phone and in the desktop app, a new session begins with **Automatic** when a computer with
+the folder shares its work. The app asks that computer to choose among connected computers with
+an active copy of the folder. The conversation opens on the one it chooses. Tap **Automatic** and
+pick a name to decide for yourself, including the computer you started on. You can switch back
+to **Automatic** in the same list. On Android, a saved draft remembers the computer you picked
+even after the app restarts.
+
+On the phone, voice conversations, sessions without a folder, messages with files, work on an
+issue or pull request and sessions using ultracode stay on the original computer. A new worktree
+can run elsewhere only when it starts from a remote branch. If fetching that branch fails,
+**Start without fetching** retries on the computer already chosen while the request stays the same.
 
 - **A computer is left out** when it cannot be reached, does not have the folder, or the agent is not
   signed in there or is at its limit.
@@ -277,10 +288,34 @@ Each computer that takes work, or shares its own, has these settings:
   computer: one for every two processors and every 3 GB of memory, whichever is fewer.
 - **Permissions of that work**, on a computer that takes work: the most that the work of the others may do
   there. **The same as at home** means that the permission mode of the agent that asks counts. A
-  lower choice also counts for the work that already runs there.
+  lower choice also counts for the work that already runs there. On the phone, choose **Inherit**
+  to use the requesting agent’s permissions. A cap can only restrict them.
+
+On Android, **Never chosen automatically** still lets you name that computer. Set **Agents at once**
+from 1 to 100 or reset it to the size-based value. A full computer gets no more shared work.
 
 Choose with care which computers may use the others. An agent on a computer whose first switch is on
 can reach further than that computer. This counts most for the hub itself.
+
+### Compare shared work settings
+
+Open **Settings → Hub → Computers on the hub → Work on other computers**. Above the individual
+computers, open a value or **Values differ** to see which computers use each value. You can
+close the list without changing anything. When values differ, choose **Use this on all connected
+computers** under one of them to copy it once.
+
+- **Share the work** applies where agents may already use other computers.
+- **Gets shared work** applies where the computer takes work from others or shares its own work.
+- **Agents at once** applies to those same computers except the ones never chosen automatically.
+  Each name shows whether the limit comes from size or was chosen, with the size default beside
+  a chosen limit. Copying a number sets an explicit limit only where the number differs. A computer
+  already using that number by size keeps following its size.
+
+The list explains which computers are unavailable. Offline computers and older servers that lack
+the setting are skipped. Nothing waits to be sent on reconnect. A refusal leaves successful changes
+in place. Check an unconfirmed save before trying again. You can still change each computer below
+or reset its limit to the size default. Copying a setting never grants access, confirms a link
+or changes a permission cap.
 
 ## What the hub can see and do
 

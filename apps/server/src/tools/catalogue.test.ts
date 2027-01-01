@@ -56,8 +56,16 @@ describe("the catalogue check", () => {
     const catalogue = catalogueOf(firstTools());
     expect(catalogueProblem([...catalogue.entries.values()])).toBeUndefined();
     expect(catalogue.entries.has("browser_open")).toBe(true);
+    expect(catalogue.entries.has("browser_screenshot")).toBe(true);
     expect(catalogue.entries.has("browser_act")).toBe(true);
     expect(catalogue.entries.has("browser_read")).toBe(true);
+    expect(catalogue.entries.get("mcp_add_server")).toMatchObject({
+      area: "settings",
+      core: false,
+      needsTurn: true,
+      askFirst: true,
+      asksPerson: true,
+    });
     expect(catalogue.entries.has("mission_folder")).toBe(true);
     expect(catalogue.entries.has("mission_message")).toBe(true);
     expect(catalogue.entries.has("pull_request_watch")).toBe(true);
@@ -81,8 +89,10 @@ describe("the catalogue check", () => {
       "check_page",
       "show_proof",
     ]);
+    expect(catalogue.entries.has("session_propose_move")).toBe(true);
+    expect(catalogue.entries.has("browser_screenshot")).toBe(true);
     expect(catalogue.entries.size).toBe(
-      process.platform === "linux" && ["x64", "arm64"].includes(process.arch) ? 104 : 97,
+      process.platform === "linux" && ["x64", "arm64"].includes(process.arch) ? 107 : 100,
     );
   });
 

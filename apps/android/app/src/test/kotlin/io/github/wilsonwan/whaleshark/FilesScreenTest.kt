@@ -4,15 +4,18 @@ import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -28,7 +31,7 @@ class FilesScreenTest : ShellFixture() {
         compose.waitForIdle()
     }
 
-    /** Markdown is read on another thread, which takes real time. */
+    /** Markdown reads and draft writes run off the test scheduler. */
     private fun TestScope.waitForText(text: String, substring: Boolean = false) =
         compose.waitUntil(10_000) {
             testScheduler.runCurrent()
@@ -42,6 +45,149 @@ class FilesScreenTest : ShellFixture() {
         tap("session-files")
         settle()
         compose.awaitNodes(hasTestTag("entry-0"))
+    }
+
+    @Test
+    fun movingTheSessionOnAnotherDeviceReloadsTheOpenFolder() = runTest {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    FakeMachine.project("second", "Plants", "/work/plants"),
+                    FakeMachine.session("s1"),
+                ),
+            )
+        fake.files.list = { fake.files.listing("", listOf("before.txt")) }
+        openList(fake)
+        enter()
+        tag("entry-0").assertTextContains("before.txt")
+        fake.files.list = { fake.files.listing("", listOf("after.txt")) }
+        fake.change(FakeMachine.session("s1", "second"))
+        flush()
+        tag("entry-0").assertTextContains("after.txt")
+    }
+
+    @Test
+    fun unchangedCodeUsesTheNumberGutterForRangesAndQuotes() = runTest {
+        val fake = openList()
+        fake.files.list = { fake.files.listing("", listOf("fee.ts")) }
+        fake.files.read = { fake.files.page("1\n2\n3\n4\nfee\nrate", size = 16) }
+        enter()
+        tap("entry-0")
+        repeat(3) { settle() }
+        tag("file-lines").performScrollToIndex(4)
+        tag("line-number-5")
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        tag("line-number-5").assertIsSelected()
+        compose.onNodeWithText("Line 5 · Tap the other end").assertExists()
+        tap("back")
+        tag("range-clear").assertDoesNotExist()
+        tag("line-number-6").performTouchInput { longClick() }
+        tap("line-number-5")
+        compose.onNodeWithText("Lines 5–6 · 2 lines").assertExists()
+        tap("range-comment")
+        settle()
+        tag("comment-add").assertIsNotEnabled()
+        tag("comment-field").performTextInput("Use cents")
+        tap("comment-add")
+        settle()
+        tap("comments-list")
+        tap("waiting-1")
+        settle()
+        tag("comment-field").assert(hasText("Use cents"))
+        compose.onNodeWithText("5  fee\n6  rate").assertExists()
+        tap("comment-cancel")
+        tag("line-number-5").performSemanticsAction(SemanticsActions.OnLongClick)
+        tap("line-number-6")
+        tap("range-quote")
+        val quote = "fee.ts:5-6 · fee rate"
+        waitForText(quote)
+        tag("excerpt-0").assertTextEquals(quote)
+    }
+
+    @Test
+    fun checkingAnOpenFileOnResumeOnlyWarnsAfterAConfirmedChange() = runTest {
+        val fake = openList()
+        fake.files.list = { fake.files.listing("", listOf("fee.ts")) }
+        fake.files.read = { params ->
+            if ("known" in params) fake.files.page(null, kind = "unchanged", size = 8)
+            else fake.files.page("fee\nrate", size = 8)
+        }
+        enter()
+        tap("entry-0")
+        repeat(3) { settle() }
+        tap("line-number-2")
+        settle()
+        tag("comment-field").performTextInput("Check the rate")
+        tap("comment-add")
+        settle()
+        val warning = compose.onNodeWithText("Original lines unavailable", substring = true)
+        warning.assertDoesNotExist()
+
+        fun resume() {
+            compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+            settle()
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            repeat(3) { settle() }
+        }
+
+        val held = fake.hold("files.read")
+        resume()
+        tag("files-loading").assertExists()
+        tag("comments-list").assertExists()
+        warning.assertDoesNotExist()
+        held.complete(Unit)
+        repeat(3) { settle() }
+        tag("line-number-2").assertExists()
+        warning.assertDoesNotExist()
+
+        tag("line-number-1").performSemanticsAction(SemanticsActions.OnLongClick)
+        tap("line-number-2")
+        fake.failNext("files.read", "files_busy", "Busy")
+        resume()
+        tag("files-retry").assertExists()
+        warning.assertDoesNotExist()
+        tag("range-quote").assertExists()
+        tap("range-comment")
+        settle()
+        tag("range-quote").assertExists()
+        warning.assertDoesNotExist()
+        tap("comment-cancel")
+        settle()
+        fake.files.read = { fake.files.page("fee\ncost", version = "new", size = 8) }
+        tap("files-retry")
+        repeat(3) { settle() }
+        warning.assertExists()
+        tap("comments-list")
+        tap("waiting-1")
+        settle()
+        compose.onNodeWithText("2  rate").assertExists()
+        tag("comment-field").assert(hasText("Check the rate"))
+    }
+
+    @Test
+    fun anIncompleteReadCannotStartARange() = runTest {
+        val fake = openList()
+        fake.files.list = { fake.files.listing("", listOf("fee.ts")) }
+        lateinit var held: kotlinx.coroutines.CompletableDeferred<Unit>
+        fake.files.read = { params ->
+            if ("offset" in params) fake.files.page("rate", start = 4, size = 8)
+            else {
+                held = fake.hold("files.read")
+                fake.files.page("fee\n", next = 4, size = 8)
+            }
+        }
+        enter()
+        tap("entry-0")
+        repeat(3) { settle() }
+        tag("line-1").assertExists()
+        tag("line-number-1").assertDoesNotExist()
+        held.complete(Unit)
+        repeat(3) { settle() }
+        tag("line-number-1").assertExists()
     }
 
     @Test
@@ -63,6 +209,16 @@ class FilesScreenTest : ShellFixture() {
         tap("entry-0")
         settle()
         compose.onNodeWithText("Rose, red").assertExists()
+        fun clipboard() =
+            compose.activity
+                .getSystemService(ClipboardManager::class.java)
+                .primaryClip!!
+                .getItemAt(0)
+                .text
+                .toString()
+        tag("copy-file-cells").assertHeightIsAtLeast(48.dp).assertTextEquals(COPY_CELLS)
+        tap("copy-file-cells")
+        assertEquals("Name\tCount\nRose, red\t3", clipboard())
         tap("file-raw")
         tag("line-2").assertExists()
         tap("back")
@@ -70,6 +226,10 @@ class FilesScreenTest : ShellFixture() {
         settle()
         tag("file-shown").assertIsSelected()
         compose.onNodeWithText("More rows or columns are not shown.").assertExists()
+        tag("copy-file-cells")
+            .assertTextEquals("Copy displayed rows and columns as tab-separated cells")
+        tap("copy-file-cells")
+        assertEquals("Name\tCount" + "\nRose\t3".repeat(1999), clipboard())
         tag("file-table").performScrollToIndex(100)
         compose.onNodeWithText("Name").assertIsDisplayed()
         compose.onAllNodesWithText("Rose").onFirst().assertExists()
@@ -171,6 +331,7 @@ class FilesScreenTest : ShellFixture() {
     fun clippedMarkdownOffersNeitherAction() = runTest {
         markMarkdown("River path\nRiver path\n".padEnd(4 * 1024 * 1024 + 1, 'x'))
         compose.onNodeWithText("Large file: 4 MB. Only the first 4 MB are shown.").assertExists()
+        tag("line-number-1").assertDoesNotExist()
         tag("ask-selection").assertDoesNotExist()
         tag("ask-aside").assertDoesNotExist()
     }
@@ -194,6 +355,169 @@ class FilesScreenTest : ShellFixture() {
         compose
             .onNode(hasTestTag("excerpt-0") and hasAnyAncestor(hasTestTag("side-chat")))
             .assertTextEquals("Walk.md:2 · River")
+    }
+
+    @Test
+    fun anOlderConnectionLeavesThePdfNoticeAndMakesNoMediaRequests() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf(FILE_VIEWS)
+        fake.files.list = { fake.files.listing("", listOf("lake.pdf")) }
+        fake.files.read = { fake.files.page(null, kind = "binary") }
+        openList(fake)
+        enter()
+        tap("entry-0")
+        repeat(4) { settle() }
+        compose.onNodeWithText("Binary file").assertExists()
+        tag("pdf-save").assertDoesNotExist()
+        assertTrue(fake.params("media.read").isEmpty())
+    }
+
+    @Test
+    fun pdfInFilesUnlocksOnThePhoneSavesAndGoesBackToTheFolder() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.mediaReplies()
+        fake.files.list = { fake.files.listing("", listOf("lake.PDF")) }
+        fake.files.read = { fake.files.page(null, kind = "binary", size = 3) }
+        openList(fake)
+        var tries = 0
+        shell.machines.value!!.single().sessions!!.pdfSurface = { reader ->
+            LaunchedEffect(reader) {
+                reader.post = { message ->
+                    if (message.startsWith("unlock:")) {
+                        tries++
+                        backgroundScope.launch {
+                            if (tries == 1) reader.receive("wrong")
+                            else {
+                                reader.receive("pages:500")
+                                reader.receive("visible:1:1")
+                                reader.receive("ready")
+                            }
+                        }
+                    }
+                    if (message == "go:2") backgroundScope.launch { reader.receive("visible:2:2") }
+                }
+                reader.receive("password")
+            }
+        }
+        enter()
+        tap("entry-0")
+        repeat(5) { settle() }
+        val request = fake.params("media.read").single()
+        assertEquals(JsonPrimitive("v"), request["version"])
+        assertEquals(JsonPrimitive("lake.PDF"), request.getValue("source").jsonObject["path"])
+        tag("pdf-save").assertIsEnabled()
+        val password = tag("pdf-password")
+        assertTrue(password.fetchSemanticsNode().config.contains(SemanticsProperties.Password))
+        val wrong = "wrong-secret"
+        password.performTextInput(wrong)
+        val field = password.fetchSemanticsNode().config
+        assertEquals("•".repeat(wrong.length), field[SemanticsProperties.EditableText].text)
+        password.performImeAction()
+        repeat(3) { settle() }
+        compose.onNodeWithText("Incorrect password. Try again.").assertExists()
+        password.assertIsFocused()
+        assertEquals("", password.fetchSemanticsNode().config[SemanticsProperties.InputText].text)
+        password.performTextInput("right-secret")
+        tap("pdf-unlock")
+        repeat(3) { settle() }
+        assertFalse(fake.calls.toString().contains("-secret"))
+        tag("pdf-count").assertTextEquals("1 / 500")
+        tag("pdf-previous").assertIsNotEnabled()
+        tap("pdf-next")
+        repeat(3) { settle() }
+        tag("pdf-count").assertTextEquals("2 / 500")
+        tap("pdf-save")
+        val save = shadowOf(compose.activity).nextStartedActivityForResult
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, save.intent.action)
+        assertEquals("lake.PDF", save.intent.getStringExtra(Intent.EXTRA_TITLE))
+        val place = Uri.parse("content://files.example/lake")
+        val written = ByteArrayOutputStream()
+        shadowOf(compose.activity.contentResolver).registerOutputStream(place, written)
+        compose.runOnUiThread {
+            compose.activity.activityResultRegistry.dispatchResult(
+                save.requestCode,
+                Activity.RESULT_OK,
+                Intent().setData(place),
+            )
+        }
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            written.size() == 3
+        }
+        assertEquals("abc", written.toString())
+        tap("back")
+        settle()
+        tag("entry-0").assertExists()
+    }
+
+    @Test
+    fun anEarlierAttachmentOpensByIdAndAnAnswerOpensTheSessionCopy() = runTest {
+        val sent = buildJsonObject {
+            put("kind", "user")
+            put("id", "u1")
+            put("seq", 1)
+            put("rev", 1)
+            put("time", 1)
+            put("text", "Read this")
+            putJsonArray("attachments") {
+                addJsonObject {
+                    put("kind", "file")
+                    put("name", "lake.pdf")
+                    put("size", 3)
+                    put("id", "earlier")
+                    put("mediaType", JsonNull)
+                }
+            }
+        }
+        val answer = buildJsonObject {
+            put("kind", "agent")
+            put("id", "a2")
+            put("seq", 2)
+            put("rev", 2)
+            put("time", 2)
+            put("text", "See [the report](lake.pdf).")
+            put("author", "fake")
+            put("streaming", false)
+            put("model", JsonNull)
+        }
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.session("s1")),
+                mapOf("s1" to listOf(sent, answer)),
+            )
+        fake.mediaReplies()
+        fake.locatedFiles["lake.pdf"] = "lake.pdf"
+        fake.files.read = { fake.files.page(null, kind = "binary", size = 3) }
+        openList(fake)
+        shell.machines.value!!.single().sessions!!.pdfSurface = { reader ->
+            LaunchedEffect(reader) { reader.receive("broken") }
+        }
+        tap("session-s1")
+        waitForText("See the report.")
+        assertTrue(fake.params("media.read").isEmpty())
+        tap("open-pdf-earlier")
+        repeat(5) { settle() }
+        tag("pdf-upload").assertExists()
+        assertEquals(
+            JsonPrimitive("earlier"),
+            fake.params("media.read").single().getValue("source").jsonObject["attachment"],
+        )
+        tag("pdf-retry").assertExists()
+        tag("pdf-save").assertIsEnabled()
+        tap("back")
+        repeat(4) { settle() }
+        tag("open-pdf-earlier").assertExists()
+        compose.onNodeWithText("See the report.").performFirstLinkClick()
+        repeat(6) { settle() }
+        val file = fake.params("media.read").last().getValue("source").jsonObject
+        assertEquals(JsonPrimitive("s1"), file["session"])
+        assertEquals(JsonPrimitive("lake.pdf"), file["path"])
+        tap("back")
+        settle()
+        tag("open-pdf-earlier").assertExists()
     }
 
     @Test

@@ -39,7 +39,26 @@ internal fun UseWarning(machine: Machine) {
 internal fun InUseNow(machine: Machine, openSession: (String) -> Unit) {
     val sessions = machine.sessions ?: return
     val connection = machine.state() as? Connected ?: return
-    if (COMPUTER_USE !in connection.features) return
+    key(sessions, connection) {
+        val processes = COMPUTER_PROCESSES in connection.features
+        var selected by remember { mutableStateOf<String?>(null) }
+        if (COMPUTER_USE in connection.features)
+            Summary(machine, connection, openSession, processes) { selected = it }
+        if (processes) {
+            ProcessList(machine, connection, selected, openSession) { selected = null }
+        }
+    }
+}
+
+@Composable
+private fun Summary(
+    machine: Machine,
+    connection: Connected,
+    openSession: (String) -> Unit,
+    processes: Boolean,
+    show: (String) -> Unit,
+) {
+    val sessions = machine.sessions ?: return
     var reading by remember(sessions, connection) { mutableStateOf<ComputerUse?>(null) }
     val scope = rememberCoroutineScope()
     LifecycleResumeEffect(sessions, connection) {
@@ -116,6 +135,7 @@ internal fun InUseNow(machine: Machine, openSession: (String) -> Unit) {
             share,
             Modifier.clickable { openSession(id) },
         )
+        if (processes) TextButton(onClick = { show(id) }) { Text("View processes") }
     }
     if (use.other != ResourceShare(null, null)) line("Everything else", use.other)
 }

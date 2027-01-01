@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import { openSession, ready, sessionOn, useSource, useFromSource } from "../sessions";
+import { cut } from "../ui/cut";
 import { Revealed } from "../ui/Revealed";
 import type { SubagentItem } from "./model";
 import { StepIcon } from "./Step";
@@ -16,11 +17,12 @@ export function AwaySubagentLine({
 }) {
   const source = useSource();
   const machine = useFromSource((state) => sessionOn(state, on).machine);
-  const session = useFromSource((state) => sessionOn(state, on).session);
+  const session = useFromSource((state) => sessionOn(state, on).session || undefined);
   const place = useRef<HTMLElement>(null);
   const name = item.name ?? "Subagent";
   const runs = item.status === "running";
   const isAway = runs && machine !== undefined && !ready(machine.connection);
+  const preview = item.result || session?.line?.text || item.progress?.summary;
   const content = (
     <>
       <StepIcon kind="subagent" status={statusLooks[item.status].icon} />
@@ -62,6 +64,20 @@ export function AwaySubagentLine({
           stop={() => source.stop(session.id)}
           fallbackFocus={place}
         />
+      )}
+      {(session || preview) && (
+        <div className="col-span-full truncate px-1.5 text-small text-muted">
+          <Revealed
+            text={[
+              session?.agentName ?? item.description,
+              session?.model ?? item.model,
+              preview && cut(preview, 160),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            controls
+          />
+        </div>
       )}
       {item.error !== undefined && (
         <p className="col-span-full px-1.5 text-small whitespace-pre-wrap text-error wrap-anywhere">

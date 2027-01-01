@@ -4,6 +4,7 @@ import {
   agentModelSchema,
   agentModelsSchema,
   agentSchema,
+  agentsListParamsSchema,
   agentsListResultSchema,
   agentsModelsResultSchema,
   maxAgents,
@@ -15,6 +16,16 @@ import { encodeMessage } from "./messages.ts";
 const entry = { id: "fake", name: "Fake agent", state: "ready", version: null, message: null };
 
 describe("agents.list", () => {
+  test("a fresh check is opt-in and its result is independent of local health", () => {
+    expect(agentsListParamsSchema.parse({ checkUpdates: true })).toEqual({ checkUpdates: true });
+    expect(agentsListParamsSchema.safeParse({ checkUpdates: false }).success).toBe(false);
+    const release = { latestVersion: null, checkedAt: 1000, newer: false };
+    expect(agentSchema.parse({ ...entry, release })).toEqual({ ...entry, release });
+    expect(
+      agentSchema.safeParse({ ...entry, release: { ...release, checkedAt: -1 } }).success,
+    ).toBe(false);
+  });
+
   test("a state this version does not know is read as unknown", () => {
     expect(agentSchema.parse({ ...entry, state: "rate-limited" }).state).toBe("unknown");
   });
@@ -99,6 +110,25 @@ const accepts = (value: unknown) => agentModelSchema.safeParse(value).success;
 const modelsAccepted = (value: unknown) => agentModelsSchema.safeParse(value).success;
 
 describe("a model", () => {
+  test("context tiers need valid counts, pricing and unique ids and retirement uses a calendar date", () => {
+    const tier = { id: "standard", tokens: 200000, extraCost: null };
+    const full = model({
+      contextTiers: [tier],
+      defaultContextTier: "standard",
+      retirementDate: "2028-02-29",
+      retentionNote: "30 days",
+    });
+    expect(accepts(full)).toBe(true);
+    for (const fields of [
+      { contextTiers: [tier, tier] },
+      { defaultContextTier: "unknown" },
+      { retirementDate: "2027-02-29" },
+      { contextTiers: [{ ...tier, tokens: 0 }] },
+      { contextTiers: [{ ...tier, tokens: 1.1 }] },
+      { contextTiers: [{ ...tier, extraCost: 1 }] },
+    ])
+      expect(accepts({ ...full, ...fields })).toBe(false);
+  });
   test("level ids are unique within the model", () => {
     expect(accepts(model({ thinkingLevels: [level("low"), level("high")] }))).toBe(true);
     expect(accepts(model({ thinkingLevels: [level("low"), level("low", "Again")] }))).toBe(false);

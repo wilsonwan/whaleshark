@@ -16,6 +16,7 @@ export function session(
     data: {
       project: record.project,
       agent: record.agent,
+      ...(record.comparison && { comparison: record.comparison }),
       ...(record.earlierAgents && { earlierAgents: [...record.earlierAgents] }),
       title: record.title,
       startedBy: record.startedBy ?? null,
@@ -28,7 +29,12 @@ export function session(
       mode: record.mode,
       model: record.model,
       thinkingLevel: record.thinkingLevel,
-      ...(record.agent === "claudecode" && record.fast && { fast: true }),
+      ...((record.agent === "claudecode" || record.agent === "pi") &&
+        record.fast && { fast: true }),
+      ...(record.agent === "copilot" && {
+        contextTier: record.contextTier ?? null,
+        copilotAgent: record.copilotAgent ?? null,
+      }),
       ...(record.ultracode && { ultracode: true }),
       context: record.context,
       ...(record.plan && { plan: [...record.plan] }),
@@ -46,6 +52,7 @@ export function session(
       unread: record.unread !== null,
       ...(record.unread && { unreadRevision: record.unread.seq }),
       pinnedAt: record.archivedAt === null ? record.pinnedAt : null,
+      ...(record.neverAutoArchive && { neverAutoArchive: true }),
       snoozedUntil: record.snoozedUntil,
       ...(record.wokeAt !== undefined &&
         record.wokeAt >= record.lastActivity &&
@@ -59,7 +66,11 @@ export function session(
       worktree:
         record.worktree === null
           ? null
-          : { branch: record.worktree.branch, state: record.worktree.state },
+          : {
+              branch: record.worktree.branch,
+              state: record.worktree.state,
+              ...(record.worktree.cleaned && { cleaned: true as const }),
+            },
     },
   };
 }

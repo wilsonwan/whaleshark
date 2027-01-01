@@ -3,6 +3,8 @@ import { requireDurableWrite } from "./full-disk.ts";
 import { bestEffort } from "./best-effort.ts";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
+  hostPathKey,
+  hostPathKind,
   type SessionSearch,
   type PullSource,
   type LinksSummary,
@@ -46,6 +48,7 @@ import { LinkStore, linkColumns, pullSummaries } from "./link-store.ts";
 export type EarlierAgent = NonNullable<SessionEntity["data"]["earlierAgents"]>[number];
 
 export interface SessionRecord {
+  comparison?: { id: string; agent: string; model: string };
   schedule?: string;
   /** The person put it among their sessions, though a run of `schedule` started it. */
   kept?: boolean;
@@ -78,6 +81,8 @@ export interface SessionRecord {
   /** Grows by one at every change of the session's queue. */
   queueVersion: number;
   fast?: boolean;
+  contextTier?: string;
+  copilotAgent?: string;
   ultracode?: boolean;
   model: string | null;
   /** Null whenever `model` is. */
@@ -88,6 +93,7 @@ export interface SessionRecord {
   titleByUser: boolean;
   unread: Unread;
   pinnedAt: number | null;
+  neverAutoArchive?: boolean;
   snoozedUntil: number | null;
   /** When its snooze last ended by the clock. Absent from the next snooze on. */
   wokeAt?: number;
@@ -102,6 +108,7 @@ export interface SessionRecord {
 }
 
 export interface SessionWorktree {
+  cleaned?: true;
   id: string;
   branch: string;
   state: WorktreeState;
@@ -117,7 +124,7 @@ export interface SessionWorktree {
 
 /** The folders and branches of the worktree records not `removed`, whatever their state. */
 export function heldWorktreeNames(db: DatabaseSync): {
-  folder(folder: string): boolean;
+  folder(folder: string, except?: string): boolean;
   branch(repository: string, branch: string, except: string): boolean;
 } {
   const holds = (condition: string, ...values: string[]) =>
@@ -125,9 +132,22 @@ export function heldWorktreeNames(db: DatabaseSync): {
       .prepare(`SELECT 1 FROM worktrees WHERE state <> 'removed' AND ${condition}`)
       .get(...values) !== undefined;
   return {
-    folder: (folder) => holds("folder = ?", folder),
+    folder: (folder, except = "") =>
+      hostPathKind(folder) === "drive"
+        ? db
+            .prepare("SELECT folder FROM worktrees WHERE state <> 'removed' AND id <> ?")
+            .all(except)
+            .some((row) => hostPathKey(String(row.folder)) === hostPathKey(folder))
+        : holds("folder = ? AND id <> ?", folder, except),
     branch: (repository, branch, except) =>
-      holds("repository = ? AND branch = ? AND id <> ?", repository, branch, except),
+      hostPathKind(repository) === "drive"
+        ? db
+            .prepare(
+              "SELECT repository FROM worktrees WHERE state <> 'removed' AND branch = ? AND id <> ?",
+            )
+            .all(branch, except)
+            .some((row) => hostPathKey(String(row.repository)) === hostPathKey(repository))
+        : holds("repository = ? AND branch = ? AND id <> ?", repository, branch, except),
   };
 }
 
@@ -328,13 +348,14 @@ const sessionAndWorktreeColumns = `${sessionColumns
   .map((column) => `s.${column}`)
   .join(
     ", ",
-  )}, choices.fast, choices.ultracode, woken.at AS woke_at, CASE WHEN s.state = 'error' THEN
+  )}, compared.batch AS comparison_id, compared.agent AS comparison_agent,compared.model AS comparison_model, EXISTS(SELECT 1 FROM settings WHERE name='neverAutoArchive/'||s.id AND value='true') AS never_auto_archive, copilot.tier, copilot.agent_id, choices.fast, choices.ultracode, woken.at AS woke_at, CASE WHEN s.state = 'error' THEN
     (SELECT json_extract(body, '$.limit') FROM timeline_items WHERE session_id = s.id
       AND json_extract(body, '$.kind') IN ('turn-end','agent-switch') ORDER BY seq DESC LIMIT 1)
-    END AS last_limit, ${linkColumns}, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository, w.session_id AS worktree_owner`;
+    END AS last_limit, ${linkColumns}, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state,
+    (SELECT cleaned FROM worktree_restore WHERE worktree_id = w.id) AS worktree_cleaned, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository, w.session_id AS worktree_owner`;
 
 const sessionsAndWorktrees =
-  "sessions s LEFT JOIN session_model_choices choices ON choices.session_id = s.id LEFT JOIN session_wakes woken ON woken.session_id = s.id LEFT JOIN worktrees w ON w.id = s.worktree_id";
+  "sessions s LEFT JOIN model_comparisons compared ON compared.session = s.id LEFT JOIN session_copilot_options copilot ON copilot.session_id = s.id LEFT JOIN session_model_choices choices ON choices.session_id = s.id LEFT JOIN session_wakes woken ON woken.session_id = s.id LEFT JOIN worktrees w ON w.id = s.worktree_id";
 
 const worktreeColumns =
   "id, project_id, session_id, repository, folder, session_folder, branch, base, base_commit, state, created, removed, last_turn_end";
@@ -364,6 +385,13 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
   return {
     id: String(row.id),
     project: String(row.project_id),
+    ...(typeof row.comparison_id === "string" && {
+      comparison: {
+        id: row.comparison_id,
+        agent: String(row.comparison_agent),
+        model: String(row.comparison_model),
+      },
+    }),
     agent: String(row.agent),
     ...(typeof row.earlier_agents === "string" && {
       earlierAgents: JSON.parse(row.earlier_agents) as EarlierAgent[],
@@ -396,6 +424,9 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     mode: storedMode(row.mode),
     queueVersion: Number(row.queue_version),
     ...(row.fast === 1 && { fast: true }),
+    ...(row.agent === "copilot" && typeof row.tier === "string" && { contextTier: row.tier }),
+    ...(row.agent === "copilot" &&
+      typeof row.agent_id === "string" && { copilotAgent: row.agent_id }),
     ...(row.ultracode === 1 && { ultracode: true }),
     model: typeof row.model === "string" ? row.model : null,
     thinkingLevel:
@@ -410,6 +441,7 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     titleByUser: Number(row.title_by_user) === 1,
     unread: storedUnread(row.unread_by, row.unread_seq),
     pinnedAt: nullableNumber(row.pinned_at),
+    ...(row.never_auto_archive === 1 && { neverAutoArchive: true }),
     snoozedUntil: nullableNumber(row.snoozed_until),
     wokeAt: nullableNumber(row.woke_at) ?? undefined,
     limit:
@@ -425,6 +457,8 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
         ? {
             id: row.worktree_id,
             branch: String(row.worktree_branch),
+            ...(row.worktree_state === "removed" &&
+              row.worktree_cleaned === 1 && { cleaned: true as const }),
             state: worktreeStateSchema.parse(String(row.worktree_state)),
             folder: String(row.worktree_folder),
             sessionFolder: String(row.worktree_session_folder),
@@ -552,12 +586,28 @@ export class SessionStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     this.links = new LinkStore(db);
+    db.exec(`CREATE TABLE IF NOT EXISTS model_comparisons (
+      batch TEXT NOT NULL, position INTEGER NOT NULL, fingerprint TEXT NOT NULL,
+      agent TEXT NOT NULL, model TEXT NOT NULL, session TEXT UNIQUE, outcome TEXT,
+      PRIMARY KEY(batch,position)
+    ) STRICT`);
     db.exec(`CREATE TABLE IF NOT EXISTS quick_replies (
       session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
       message TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY(session,message)
     ) STRICT, WITHOUT ROWID`);
     db.exec(`CREATE INDEX IF NOT EXISTS timeline_commands ON timeline_items (session_id, seq)
       WHERE ${ranCommand}`);
+    db.exec(`CREATE TABLE IF NOT EXISTS session_copilot_options (
+      session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+      tier TEXT,
+      agent_id TEXT
+    ) STRICT`);
+    if (
+      db.prepare("PRAGMA foreign_key_list(session_copilot_options)").get()?.on_delete ===
+      "NO ACTION"
+    )
+      db.exec(`CREATE TRIGGER IF NOT EXISTS remove_copilot_options BEFORE DELETE ON sessions
+        BEGIN DELETE FROM session_copilot_options WHERE session_id = OLD.id; END`);
     db.exec(`CREATE TABLE IF NOT EXISTS session_model_choices (
       session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
       fast INTEGER NOT NULL,
@@ -573,6 +623,12 @@ export class SessionStore {
     ) STRICT`);
     db.exec(`CREATE TABLE IF NOT EXISTS delayed_queues (
       session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE
+    ) STRICT`);
+    db.exec(`CREATE TABLE IF NOT EXISTS worktree_restore (
+      worktree_id TEXT PRIMARY KEY REFERENCES worktrees(id) ON DELETE CASCADE,
+      repository_id TEXT,
+      tip TEXT,
+      cleaned INTEGER NOT NULL DEFAULT 0
     ) STRICT`);
     db.exec(`CREATE TABLE IF NOT EXISTS worktree_renames (
       worktree_id TEXT PRIMARY KEY REFERENCES worktrees(id) ON DELETE CASCADE,
@@ -813,6 +869,7 @@ export class SessionStore {
       session.parent ?? null,
       session.schedule ?? null,
     );
+    this.#saveCopilot(session);
     if (session.fast || session.ultracode) this.#setChoices(session.id, session);
   }
 
@@ -862,7 +919,7 @@ export class SessionStore {
     else this.#setWoken.run(session.id, session.wokeAt);
   }
 
-  insertWorktree(worktree: StoredWorktree): void {
+  insertWorktree(worktree: StoredWorktree, repositoryId?: string | null): void {
     this.db
       .prepare(
         `INSERT INTO worktrees (${worktreeColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -882,6 +939,28 @@ export class SessionStore {
         worktree.removed,
         worktree.lastTurnEnd,
       );
+    if (repositoryId)
+      this.db
+        .prepare("INSERT INTO worktree_restore (worktree_id,repository_id) VALUES (?,?)")
+        .run(worktree.id, repositoryId);
+  }
+
+  rememberTip(id: string, tip: string): void {
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tip)) return;
+    this.db
+      .prepare(`INSERT INTO worktree_restore (worktree_id,tip) VALUES (?,?)
+      ON CONFLICT(worktree_id) DO UPDATE SET tip = excluded.tip`)
+      .run(id, tip);
+  }
+
+  worktreeRecovery(id: string) {
+    const row = this.db
+      .prepare("SELECT tip,repository_id FROM worktree_restore WHERE worktree_id=?")
+      .get(id);
+    return {
+      tip: typeof row?.tip === "string" ? row.tip : undefined,
+      repositoryId: typeof row?.repository_id === "string" ? row.repository_id : undefined,
+    };
   }
 
   endWorktreeTurn(record: SessionRecord, time: number): void {
@@ -899,6 +978,8 @@ export class SessionStore {
 
   attachWorktree(sessionId: string, worktreeId: string): void {
     this.#clearRename(worktreeId);
+    const tree = this.worktree(worktreeId);
+    if (tree) this.rememberTip(worktreeId, tree.baseCommit);
     this.db
       .prepare("UPDATE sessions SET worktree_id = ?, checkout = NULL WHERE id = ?")
       .run(worktreeId, sessionId);
@@ -978,7 +1059,16 @@ export class SessionStore {
     this.db.prepare("UPDATE sessions SET checkout = NULL WHERE worktree_id = ?").run(id);
   }
 
-  setWorktreeState(id: string, state: WorktreeState, removed: number | null): void {
+  setWorktreeState(
+    id: string,
+    state: WorktreeState,
+    removed: number | null,
+    cleaned = false,
+  ): void {
+    this.db
+      .prepare(`INSERT INTO worktree_restore (worktree_id,cleaned) VALUES (?,?)
+      ON CONFLICT(worktree_id) DO UPDATE SET cleaned = excluded.cleaned`)
+      .run(id, Number(cleaned));
     this.db
       .prepare("UPDATE worktrees SET state = ?, removed = ? WHERE id = ?")
       .run(state, removed, id);
@@ -1034,6 +1124,14 @@ export class SessionStore {
     this.#setMode.run(mode, sessionId);
   }
 
+  #saveCopilot(record: Pick<SessionRecord, "id" | "agent" | "contextTier" | "copilotAgent">) {
+    if (record.agent !== "copilot") return;
+    this.db
+      .prepare(
+        "INSERT INTO session_copilot_options(session_id,tier,agent_id) VALUES(?,?,?) ON CONFLICT(session_id) DO UPDATE SET tier=excluded.tier,agent_id=excluded.agent_id",
+      )
+      .run(record.id, record.contextTier ?? null, record.copilotAgent ?? null);
+  }
   #setChoices(id: string, { fast, ultracode }: Pick<SessionRecord, "fast" | "ultracode">) {
     if (!fast && !ultracode) {
       this.db.prepare("DELETE FROM session_model_choices WHERE session_id = ?").run(id);
@@ -1060,6 +1158,7 @@ export class SessionStore {
     if (!inherited)
       this.db.prepare("DELETE FROM cli_model_choices WHERE session_id = ?").run(record.id);
     this.#setModel.run(record.model, record.thinkingLevel, record.id);
+    this.#saveCopilot(record);
     this.#setChoices(record.id, record);
   }
 
@@ -1401,6 +1500,8 @@ export class SessionStore {
       thinkingLevel,
       fast,
       ultracode,
+      contextTier,
+      copilotAgent,
       pendingHandover,
       mode,
       seq,
@@ -1412,6 +1513,8 @@ export class SessionStore {
       | "thinkingLevel"
       | "fast"
       | "ultracode"
+      | "contextTier"
+      | "copilotAgent"
       | "pendingHandover"
       | "mode"
       | "seq"
@@ -1419,6 +1522,7 @@ export class SessionStore {
   ) {
     this.#retainUsageReference.run(session);
     this.#setChoices(session, { fast, ultracode });
+    this.#saveCopilot({ id: session, agent, contextTier, copilotAgent });
     this.db
       .prepare(`UPDATE sessions SET agent = ?, earlier_agents = ?, mode = ?, pending_handover = ?, seq = ?,
       agent_reference = NULL, model = ?, thinking_level = ?, context_used = NULL,

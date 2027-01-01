@@ -71,7 +71,14 @@ internal fun ColumnScope.ModelPage(
                     selected = automatic.on,
                     detail = automatic.detail,
                 )
-            for (ref in rows) ShortRow(choices, running, ref, ref == current) { pick(ref) }
+            for (ref in rows) ShortRow(
+                choices,
+                running,
+                ref,
+                choices.comparison?.rows?.contains(ref) ?: (ref == current),
+            ) {
+                pick(ref)
+            }
             ListState(choices)
             SheetRow(
                 "All models",
@@ -109,11 +116,14 @@ private fun ShortRow(
     SheetRow(
         choices.nameOf(ref),
         listOfNotNull("short", ref.agent, ref.model).joinToString("-"),
-        chooses(runs, !gone, pick),
+        if (choices.comparison?.rows != null) toggles(runs, ref.model != null) { pick() }
+        else chooses(runs, !gone, pick),
         selected = runs,
         detail =
             if (gone) NO_LONGER_OFFERED
-            else listOfNotNull(choices.agentName(ref.agent), level?.oneLine()).joinToString(" · "),
+            else
+                listOfNotNull(choices.agentName(ref.agent), level?.oneLine(), model?.notes())
+                    .joinToString(" · "),
         icon = { AgentIcon(ref.agent, size = 24.dp) },
     )
 }
@@ -165,15 +175,26 @@ private fun ModelSettings(choices: AgentChoices, running: Running, permissions: 
     val agent = choices.agent?.id
     val thinks = model != null && running.levels.isNotEmpty() || running.level != null
     val speed =
-        choices.speed && model?.fast == true && (choices.starting || agent == SWITCHES_SPEED)
+        choices.speed &&
+            model?.fast == true &&
+            (choices.starting || agent == SWITCHES_SPEED || agent == "pi")
     val ultracode = choices.ultracode && agent == ULTRACODE_AGENT
     val mode = choices.mode.takeIf { choices.offers.isNotEmpty() }
-    if (!thinks && !speed && !ultracode && mode == null && !choices.modeMissing) return
+    if (
+        !thinks &&
+            !speed &&
+            !ultracode &&
+            mode == null &&
+            !choices.modeMissing &&
+            !choices.copilotOptions
+    )
+        return
     SheetGroup {
         if (thinks)
             ThinkingRow(running, !choices.busy) {
                 choices.chooseModel(choices.choice.copy(model = model?.id, level = it))
             }
+        if (choices.copilotOptions) CopilotOptions(choices, running)
         if (speed)
             SwitchSetting(
                 "Fast mode",

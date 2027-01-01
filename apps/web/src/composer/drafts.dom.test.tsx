@@ -1080,7 +1080,7 @@ describe("in the conversation", () => {
     expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Explain", "start", ["new"]);
   });
 
-  test("a file the server let go of says so, and the message goes without it", async () => {
+  test("a file the server let go of blocks sending until removed", async () => {
     const kept = { ...file, id: "two", name: "b.txt" };
     a().update({
       text: "Read them",
@@ -1098,6 +1098,9 @@ describe("in the conversation", () => {
     expect(within(lost).getByText(goneAttachmentText)).toBeTruthy();
     await user.click(field());
     await user.keyboard("{Enter}");
+    expect(source.send).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Remove a.txt" }));
+    await user.keyboard("{Enter}");
     expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Read them", "start", ["two"]);
   });
 
@@ -1107,7 +1110,7 @@ describe("in the conversation", () => {
     const { source, user } = start();
     await openSession();
     const send = screen.getByRole("button", { name: "Send" });
-    expect(send.getAttribute("aria-description")).toBe("Write a message");
+    expect(send.getAttribute("aria-description")).toBe("Reattach or remove the missing files.");
     await user.click(field());
     await user.keyboard("{Enter}");
     expect(source.send).not.toHaveBeenCalled();
@@ -1469,7 +1472,7 @@ test.each(["count", "size"])(
       text: "Before",
       attachments: sizes.map((size, i) => ({ ...file, size, id: String(i) })),
     });
-    expect(blockedBy(a().read().chips)).toMatch(limit === "count" ? /at most 10/ : /50 MiB/);
+    expect(blockedBy(a().read().chips)).toMatch(limit === "count" ? /at most 100/ : /100 MiB/);
     a().remove(extra);
     expect(blockedBy(a().read().chips)).toBeUndefined();
   },

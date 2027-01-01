@@ -1,7 +1,13 @@
+import { once } from "node:events";
+import { ConnectionPool } from "../connections.ts";
+import { BuiltInSsh, serverSsh } from "./built-in-ssh.ts";
+import { phoneAttach } from "./ssh-command.ts";
 import { appendFileSync, chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   androidAppName,
+  byeReason,
+  ClientConnection,
   deviceChange,
   maxPhones,
   pairingLifetimeMs,
@@ -14,13 +20,24 @@ import { setupConnection, setupHandlers } from "../test-connection.ts";
 import {
   computerLineText,
   encodedKey,
+  publicKeyOf,
   instanceOf,
   pairLineText,
   phoneLineText,
 } from "./key-lines.ts";
 import { phoneNumber } from "./code.ts";
 import { phoneName } from "./phone-name.ts";
-import { fakeSsh, hostKey, phoneKey, PhonesWorld, TestPeer } from "./test-phones.ts";
+import {
+  connectDevice,
+  deviceKey,
+  execute,
+  memorySsh,
+  fakeSsh,
+  hostKey,
+  phoneKey,
+  PhonesWorld,
+  TestPeer,
+} from "./test-phones.ts";
 
 let root: string;
 let remove: () => Promise<void>;
@@ -914,3 +931,104 @@ test("a pairing code cannot readmit a device removed by the hub", async () => {
   expect(phone.answers).toEqual(["failed"]);
   expect(world.phones.list().phones).toEqual([]);
 });
+
+test("only native Windows selects built-in SSH by default", () => {
+  const options = { dataDir: root, log: () => {} };
+  expect(serverSsh(options, undefined, { platform: "win32" })).toBeInstanceOf(BuiltInSsh);
+  expect(serverSsh(options, false, { platform: "win32" })).toBeUndefined();
+  for (const platform of ["linux", "darwin"] as const) {
+    expect(serverSsh(options, undefined, { platform })).toBeUndefined();
+    expect(serverSsh(options, true, { platform })).toBeInstanceOf(BuiltInSsh);
+  }
+});
+
+test.each(["loopback", "in memory"])(
+  "a Windows phone signs in through SSH and loses access on removal over %s",
+  async (transport) => {
+    const dataDir = join(root, "data");
+    const memory = transport === "in memory" ? memorySsh(dataDir) : undefined;
+    const server =
+      memory?.server ??
+      serverSsh({ dataDir, port: 0, log: () => {} }, undefined, { platform: "win32" })!;
+    const key = deviceKey();
+    const connect = () =>
+      memory
+        ? memory.connect({ privateKey: key.privateKey })
+        : connectDevice(server, { privateKey: key.privateKey });
+    const stops: (() => Promise<void>)[] = [];
+    await server.start();
+    try {
+      const handlers = setupHandlers({
+        home: world.home,
+        dataDir,
+        phones: {
+          home: world.home,
+          builtInSsh: server,
+          program: () => {
+            throw new Error("No key command");
+          },
+        },
+        onStop: (stop) => stops.push(stop),
+      });
+      const pool = new ConnectionPool({
+        app: { name: "server", version: "1" },
+        handlers,
+        log: () => {},
+      });
+      server.attach = (stream, id) => pool.accept(stream, id);
+      const local = setupConnection({ handlers });
+      local.hello(["phones", phoneSignOutFeature]);
+      local.request(1, "phones.pair", {});
+      expect(await local.reply(1)).toMatchObject({
+        result: {
+          state: "unavailable",
+          reason: "code-unavailable",
+          message: expect.stringContaining("by code"),
+        },
+      });
+      local.request(2, "phones.letIn", { name: "Desk", key: publicKeyOf(key.key) });
+      expect(await local.reply(2)).toMatchObject({ result: { state: "let-in" } });
+      const id = server.keys.read().own[0]!.id;
+      const signedIn = await connect();
+      const channel = await execute(signedIn, phoneAttach);
+      const client = new ClientConnection({
+        app: { name: androidAppName, version: "1" },
+        write: (bytes) => channel.write(bytes),
+        close: () => channel.end(),
+        onEvent: () => {},
+      });
+      const prefix = Buffer.from("WHALESHARK-ATTACH 1 ok\n");
+      let greeting = Buffer.alloc(0);
+      channel.on("data", (chunk: Buffer) => {
+        if (greeting.length === prefix.length) return client.receive(chunk);
+        const length = Math.min(prefix.length - greeting.length, chunk.length);
+        greeting = Buffer.concat([greeting, chunk.subarray(0, length)]);
+        if (chunk.length > length) client.receive(chunk.subarray(length));
+      });
+      channel.once("close", () => client.streamClosed());
+      client.open();
+      await client.ready;
+      expect(greeting).toEqual(prefix);
+      expect(await client.call("phones.subscribe", {})).toMatchObject({
+        currentId: id,
+        phones: [{ id, name: "Desk" }],
+      });
+      expect(pool.served).toBe(1);
+      const closed = once(signedIn, "close");
+      local.request(3, "phones.remove", { id });
+      expect(await local.reply(3)).toMatchObject({ result: { keyElsewhere: false } });
+      await closed;
+      expect(await client.ended).toMatchObject({
+        kind: "bye",
+        bye: { reason: byeReason.pairingEnded },
+      });
+      expect(pool.served).toBe(0);
+      await expect(connect()).rejects.toThrow();
+      expect(world.keys()).toBe(mine);
+      local.connection.closed();
+    } finally {
+      await server.stop();
+      await Promise.all(stops.map((stop) => stop()));
+    }
+  },
+);

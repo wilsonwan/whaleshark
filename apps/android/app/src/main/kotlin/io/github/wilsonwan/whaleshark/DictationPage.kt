@@ -16,15 +16,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import io.github.wilsonwan.whaleshark.protocol.CloudProvider
+import io.github.wilsonwan.whaleshark.protocol.TitleWriter
 import io.github.wilsonwan.whaleshark.protocol.cloudProviders
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 private val rowRoom = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
 
+private const val PHONE = "phone"
+
 private fun dictateWays(model: String?, cloud: String?) =
     listOf(
+        PickEntry(PHONE, "This phone", "Sound stays on this phone."),
         PickEntry(
             DictateWith.MODEL.word,
             "A model on a computer",
@@ -73,7 +80,6 @@ internal fun DictationPage(machine: Machine?, machines: List<Machine>, back: (()
             if (!phone.dictationEnabled) return@Column
             val several = able.size > 1
             val session = machines.find { it.entry.id == sessionId }
-            val speeches = able.associateWith { key(it.entry.id) { rememberSpeech(it) } }
             fun destination(cloud: Boolean): Machine? {
                 val wanted = voice.computer(cloud) ?: return session
                 return machines.forSpeech(wanted)
@@ -81,6 +87,21 @@ internal fun DictationPage(machine: Machine?, machines: List<Machine>, back: (()
             val model = destination(false)
             val cloud = destination(true)
             val chosen = voice.engine((cloud ?: session)?.computer.orEmpty())
+            fun description(cloud: Boolean) =
+                if (voice.computer(cloud) == null) "the computer of the session"
+                else destination(cloud)?.name
+            val wantsCloud = chosen != LOCAL_ENGINE
+            DictateWithRows(
+                able,
+                voice,
+                dictateWays(description(false), description(true)),
+                voice.computer(wantsCloud) != null && destination(wantsCloud)?.connected() == null,
+            )
+            if (phone.dictateOnPhone) {
+                PhoneStatus(phone.recognition)
+                return@Column
+            }
+            val speeches = able.associateWith { key(it.entry.id) { rememberSpeech(it) } }
             val service = speeches[cloud]
             val useModel =
                 chosen == LOCAL_ENGINE ||
@@ -111,16 +132,6 @@ internal fun DictationPage(machine: Machine?, machines: List<Machine>, back: (()
                     tried?.name?.takeIf { several },
                 )
             }
-            fun description(cloud: Boolean) =
-                if (voice.computer(cloud) == null) "the computer of the session"
-                else destination(cloud)?.name
-            val wantsCloud = chosen != LOCAL_ENGINE
-            DictateWithRows(
-                able,
-                voice,
-                dictateWays(description(false), description(true)),
-                voice.computer(wantsCloud) != null && destination(wantsCloud)?.connected() == null,
-            )
             fun reasons(forCloud: Boolean) = computers.associateWith { one ->
                 speeches[one].reason(forCloud, chosen)
             }
@@ -165,7 +176,14 @@ internal fun DictationPage(machine: Machine?, machines: List<Machine>, back: (()
                         else LOCAL_ENGINE
                     val fallback = if (perSession) one.name else model?.name
                     val showModel = if (perSession) null else useModel && one == model
-                    MachineDictation(one, it, engine, fallback, showModel)
+                    MachineDictation(
+                        one,
+                        it,
+                        engine,
+                        fallback,
+                        showModel,
+                        perSession || one == tried,
+                    )
                 }
             }
         }
@@ -183,23 +201,31 @@ private fun DictateWithRows(
     val used = machines.dictationEngines(voice)
     val engine = if (used.isEmpty()) voice.engine("") else used.singleOrNull()
     val service = voice.service ?: used.find { it in cloudProviders } ?: cloudProviders.first()
+    val phone = LocalPhoneSettings.current
     val way =
-        when (engine) {
-            null -> null
-            LOCAL_ENGINE -> DictateWith.MODEL.word
-            else -> DictateWith.CLOUD.word
-        }
+        if (phone.dictateOnPhone) PHONE
+        else
+            when (engine) {
+                null -> null
+                LOCAL_ENGINE -> DictateWith.MODEL.word
+                else -> DictateWith.CLOUD.word
+            }
     PickRow(
         "Dictate with",
         "dictate-with",
         dictateWays,
         way,
-        if (missing) null
+        if (missing || way == PHONE) null
         else
             dictateWays.find { it.id == way }?.detail
                 ?: "Until you choose, each computer keeps what was chosen for it before.",
     ) {
-        if (it == DictateWith.MODEL.word) voice.chooseModel() else voice.chooseCloud(service)
+        phone.dictateOnPhone(it == PHONE)
+        when (it) {
+            DictateWith.MODEL.word -> voice.chooseModel()
+            DictateWith.CLOUD.word ->
+                if (voice.kind != DictateWith.CLOUD) voice.chooseCloud(service)
+        }
     }
     if (way == DictateWith.CLOUD.word)
         PickRow(
@@ -212,12 +238,39 @@ private fun DictateWithRows(
 }
 
 @Composable
+private fun PhoneStatus(recognition: PhoneRecognition) {
+    val access = rememberMicrophoneAccess()
+    val state by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    var status by remember(recognition) { mutableStateOf("Checking offline speech…") }
+    var allowed by remember { mutableStateOf(access.allowed()) }
+    LaunchedEffect(recognition, state, access.asking) {
+        if (state != Lifecycle.State.RESUMED || access.asking) return@LaunchedEffect
+        allowed = access.allowed()
+        status =
+            if (!recognition.available()) NO_RECOGNITION
+            else if (!allowed) "Microphone access is needed to dictate." else recognition.status()
+    }
+    Caption(
+        "Sound stays on this phone. The words go to the session’s computer when you press Send, or when it reconnects after you send.",
+        rowRoom,
+    )
+    Caption(status, rowRoom.testTag("phone-recognition"))
+    if (!allowed && status != NO_RECOGNITION)
+        Box(rowRoom) {
+            Action("Allow microphone access", "allow-microphone", enabled = !access.asking) {
+                access.given()
+            }
+        }
+}
+
+@Composable
 private fun MachineDictation(
     machine: Machine,
     speech: SpeechOn,
     chosen: String,
     fallback: String?,
     showModel: Boolean?,
+    showOptions: Boolean,
 ) {
     val state = speech.state
     val failure = speech.failure
@@ -247,9 +300,9 @@ private fun MachineDictation(
     if (note != null) Caption(note, rowRoom.testTag("dictates-${machine.entry.id}"))
     if (!engines) UpdateHere({ it.entry.id == machine.entry.id }, rowRoom)
     if (engines && provider != null) key(provider.id) { ServiceSetup(speech, provider, name) }
-    if (
+    val local =
         showModel ?: ((dictationEngine(chosen, state, engines) ?: state.provider) == LOCAL_ENGINE)
-    ) {
+    if (local) {
         var choosing by remember { mutableStateOf(false) }
         val model = state.models.find { it.id == state.model }
         NavRow(
@@ -262,12 +315,29 @@ private fun MachineDictation(
         }
         if (choosing) SpeechModelSheet(speech) { choosing = false }
     }
+    if (showOptions) RecognitionRows(speech, state, local)
     state.cleanUp?.let { on ->
+        val settings = machine.settings()
+        val choice =
+            settings?.dictationWriter?.takeIf { "short-text-writers" in speech.connection.features }
+        val writer =
+            when (val selected = choice?.writer ?: settings?.titleWriter) {
+                TitleWriter.Api -> choice?.model ?: settings?.titleApi?.model ?: "Model API"
+                is TitleWriter.Chosen ->
+                    listOfNotNull(selected.agent, selected.model).joinToString(" · ")
+                TitleWriter.Unknown -> "Selected writer"
+                else -> "Session agent"
+            }.oneLine()
+        val text =
+            if ("dictation-corrections" in speech.connection.features)
+                "dictated text and nearby draft text"
+            else "dictated text"
+        val source = if (choice == null) "Follows Written by · $writer" else writer
         SwitchRow(
             "Clean-up by model",
             "clean-up-${machine.entry.id}",
             on,
-            "The model that writes titles puts words from your word list right. It gets the text you dictate, and costs a little usage.",
+            "$source. This writer receives $text, never audio, and may charge for usage.",
         ) { next ->
             speech.change { cleanUp(it, next) }
         }

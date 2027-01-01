@@ -13,6 +13,7 @@ export function BranchSearch({
   disabled,
   choose,
   switching,
+  review,
   notice,
 }: {
   items: SelectItem<string>[];
@@ -20,6 +21,7 @@ export function BranchSearch({
   selected: string;
   disabled?: boolean;
   choose: (key: string) => void;
+  review?: { label: string; toggle: (open: boolean) => void };
   switching?: {
     canCreate: boolean;
     disabled: boolean;
@@ -64,7 +66,7 @@ export function BranchSearch({
     <Combobox.Root
       open={switching?.open}
       onOpenChange={(open, details) => {
-        if (!switching) return;
+        if (!switching) return review?.toggle(open);
         if (details.reason === "item-press") details.cancel();
         else switching.toggle(open);
       }}
@@ -82,17 +84,18 @@ export function BranchSearch({
     >
       <Combobox.Trigger
         aria-label={switching ? "Switch branch" : "Base"}
+        title={review?.label}
         className="flex h-7 max-w-full min-w-0 items-center gap-1 rounded-row px-1.5 text-small hover:bg-hover disabled:opacity-45"
       >
         <GitBranch className="size-3.5 shrink-0 text-muted" />
         <span className="truncate">
-          <PathText text={switching?.label ?? selectedItem?.label ?? ""} />
+          <PathText text={review?.label ?? switching?.label ?? selectedItem?.label ?? ""} />
         </span>
         <ChevronDown className="size-3.5 shrink-0 text-muted" />
       </Combobox.Trigger>
       <Combobox.Portal>
         <Combobox.Positioner
-          side={switching ? "bottom" : "top"}
+          side={switching || review ? "bottom" : "top"}
           align="start"
           sideOffset={4}
           className="z-50"

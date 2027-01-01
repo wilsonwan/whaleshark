@@ -1,3 +1,4 @@
+import { showSummaryRows } from "../test/summary";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { quotePlacesFeature } from "@whaleshark/protocol";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
@@ -312,6 +313,7 @@ test("a removed label closes its field for good", async () => {
 });
 
 test("the plan beside the conversation takes a comment", async () => {
+  showSummaryRows("plan");
   const { user, source } = await start({ plan: [{ text: "Map the route", state: "doing" }] });
   const card = within(screen.getByRole("complementary", { name: "Session summary" }));
   markWords(await card.findByText("Map the route"));

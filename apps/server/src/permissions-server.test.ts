@@ -99,12 +99,17 @@ const defaultSettings = {
   gitTextRules: "",
   pullRequestTemplate: true,
   dropAgentCredit: false,
+  gitAutoPull: false,
   subagentDepth: 4,
   subagentsRunning: 4,
   subagentFailures: 3,
   continueAfterLimit: false,
   snoozeUntilLimit: false,
   archiveAfterMerge: "off",
+  archiveInactive: false,
+  archiveIdleDays: 7,
+  archiveKeepPullRequests: false,
+  archiveOnClose: false,
   worktreeSweep: false,
   worktreeIdleDays: 14,
   allowPortForwardStreams: true,
@@ -122,6 +127,8 @@ const defaultSettings = {
   keepRecord: true,
   updateByItself: true,
   updateAgents: false,
+  checkAgentUpdates: true,
+  agentBrowserAccess: true,
 };
 
 const sessionCount = async (client: ProtocolClient) =>

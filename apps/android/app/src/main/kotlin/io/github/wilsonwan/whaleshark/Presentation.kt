@@ -183,6 +183,7 @@ internal data class SessionRow(
                 } ?: "") +
             (if (session.back) ", back from snooze" else if (session.unread) ", unread" else "") +
             (if (session.pinnedAt != null) ", pinned" else "") +
+            (if (session.neverAutoArchive) ", never archive automatically" else "") +
             (session.hold?.let { ", working in the background: ${revealHidden(it.reason).text}" }
                 ?: "")
 

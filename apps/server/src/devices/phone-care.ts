@@ -64,6 +64,19 @@ export class PhoneCare {
     if (this.#cared.size && !this.#isLooking && this.#timer === undefined) void this.#look();
   }
 
+  async release() {
+    this.#options.clock.clearTimeout(this.#timer);
+    this.#timer = undefined;
+    const phones = [...this.#cared.keys()];
+    this.#cared.clear();
+    this.#ready = new Set();
+    const results = await Promise.allSettled(
+      phones.map((phone) => this.#options.phones.putBack(phone)),
+    );
+    if (results.some((result) => result.status === "rejected"))
+      throw new Error("A phone could not be restored.");
+  }
+
   /** Puts the phones back that are still in use. */
   async stop(): Promise<void> {
     this.#isStopped = true;

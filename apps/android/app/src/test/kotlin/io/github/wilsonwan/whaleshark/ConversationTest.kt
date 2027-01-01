@@ -137,6 +137,119 @@ class MinimalConversationTest : ReaderFixture() {
         closeSteps()
     }
 
+    private fun watch(index: Int) =
+        newTurn(index).changed {
+            put("automatic", "watch")
+            put("automaticId", "31")
+        }
+
+    @Test
+    fun pagingAnOpenReportGroupKeepsTheAnswerInPlaceAndFetchesOnlyOnePage() = runTest {
+        reading.foldReports(true)
+        val machine =
+            open(
+                120,
+                rowAt = {
+                    when {
+                        it > 100 -> newTurn(it)
+                        it % 2 == 1 -> watch(it)
+                        else -> update(it, "Answer $it")
+                    }
+                },
+            )
+        await(hasText("message 120"))
+        val gate = machine.hold("timeline.fetch")
+        timeline.performScrollToIndex(1)
+        val pixels = with(compose.density) { 32.dp.toPx() }
+        timeline.performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, -pixels)) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("14 earlier reports").performClick()
+        settle()
+        text("Answer 72").assertIsDisplayed()
+        assertTrue(machine.params("timeline.fetch").isEmpty())
+
+        timeline.performScrollToIndex(0)
+        settle()
+        await(hasTestTag("timeline-loading"))
+        fun answerTop() =
+            text("Answer 72").assertIsDisplayed().getUnclippedBoundsInRoot().top -
+                timeline.getUnclippedBoundsInRoot().top
+        val before = answerTop()
+        gate.complete(Unit)
+        repeat(3) { settle() }
+        compose.awaitNodes(hasTestTag("timeline-loading"), count = 0)
+        assertEquals(before, answerTop())
+        assertEquals(21L, sessions.timeline.value!!.snapshot.value.pageBoundary)
+        assertEquals(1, machine.params("timeline.fetch").size)
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1400dp-mdpi")
+    fun foldingReportsReactsToSettingsAndAQuoteOpensTheRightAnswer() = runTest {
+        val report =
+            newTurn(3).changed {
+                putJsonObject("from") { put("session", "child") }
+                put("text", "Subagent \"Build\" (child) ended its turn: done.")
+            }
+        val question =
+            newTurn(7).changed {
+                put("text", "> First\n\nWhich one?")
+                putJsonArray("quotes") {
+                    addJsonObject {
+                        put("item", "a2")
+                        put("seq", 2)
+                        put("start", 0)
+                        put("end", 5)
+                    }
+                }
+            }
+        open(1, { watch(it) }) {
+            drop()
+            features = listOf(QUOTE_PLACES)
+            connect()
+            publish(
+                "s",
+                update(2, "First report"),
+                report,
+                update(4, "Second report"),
+                watch(5),
+                update(6, "Third report"),
+                question,
+            )
+        }
+        settle()
+        await(hasText("First report"))
+        compose.runOnIdle { reading.foldReports(true) }
+        await(hasContentDescription("2 earlier reports"))
+        val line = compose.onNodeWithContentDescription("2 earlier reports")
+        line.assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        line.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+        text("First report").assertDoesNotExist()
+        text("Second report").assertDoesNotExist()
+        text("Third report").assertIsDisplayed()
+        line.performClick()
+        settle()
+        text("First report").assertIsDisplayed()
+        text("Second report").assertIsDisplayed()
+        line.performClick()
+        compose.runOnIdle { reading.mode(ReaderMode.MINIMAL) }
+        settle()
+        text("First report").assertDoesNotExist()
+        compose.onNodeWithTag("sent-quote-0").performClick()
+        settle()
+        await(hasText("First report"))
+        compose.onNodeWithTag("marked-answer").assertExists()
+        line.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+        line.performClick()
+        settle()
+        compose.runOnIdle { reading.foldReports(false) }
+        await(hasText("Second report"))
+        line.assertDoesNotExist()
+        text("First report").assertIsDisplayed()
+        text("Second report").assertIsDisplayed()
+        text("Third report").assertIsDisplayed()
+    }
+
     @Test
     fun followingAQuoteRevealsTheUpdateAndLeavesItsTurnClosed() = runTest {
         reading.mode(ReaderMode.MINIMAL)
@@ -1349,6 +1462,92 @@ class ConversationTest : ConversationFixture() {
                     }
             }
         }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-mdpi", fontScale = 1.5f)
+    fun aWideFormulaHasItsOwnScrollAndItsOriginalWords() {
+        val source = "\\[\n" + "x+".repeat(160) + "\\sqrt{y}\n\\]"
+        render(examples.first().copy(content = ItemContent.Agent("A", null, source, false)))
+        await(hasText(source))
+        val axis =
+            compose
+                .onNodeWithTag("formula", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.HorizontalScrollAxisRange]
+        assertTrue(axis.maxValue() > 0)
+    }
+
+    @Test
+    fun inlineFractionsFitBetweenTheSurroundingLines() {
+        val source = "Above\nSee \\(\\frac{1}{2}\\) and \\(\\frac{\\frac{a}{b}}{c}\\)\nBelow"
+        render(examples.first().copy(content = ItemContent.Agent("A", null, source, false)))
+        await(hasText(source))
+        val results = mutableListOf<TextLayoutResult>()
+        text(source).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            assertTrue(it(results))
+        }
+        val layout = results.single()
+        assertEquals(3, layout.lineCount)
+        assertEquals(2, layout.placeholderRects.size)
+        for (rect in layout.placeholderRects) {
+            val bounds = checkNotNull(rect)
+            assertTrue(bounds.top >= layout.getLineBottom(0))
+            assertTrue(bounds.bottom <= layout.getLineTop(2))
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h900dp-xhdpi", fontScale = 1.5f)
+    fun aFractionOnlyEnlargesItsOwnWrappedLine() {
+        val source =
+            "Above\nNormal line\nSee \\(\\frac{\\frac{a}{b}}{c}\\)" +
+                " followed by words that wrap onto several lines.".repeat(3)
+        render(examples.first().copy(content = ItemContent.Agent("A", null, source, false)))
+        await(hasText(source))
+        val results = mutableListOf<TextLayoutResult>()
+        text(source).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            assertTrue(it(results))
+        }
+        val layout = results.single()
+        val line = layout.getLineForOffset(source.indexOf("\\("))
+        assertEquals(2, line)
+        assertTrue(line + 2 < layout.lineCount)
+        fun height(index: Int) = layout.getLineBottom(index) - layout.getLineTop(index)
+        val normal = height(1)
+        val fraction = checkNotNull(layout.placeholderRects.single())
+        assertTrue(fraction.height > normal)
+        assertTrue(fraction.top >= layout.getLineBottom(line - 1))
+        assertTrue(fraction.bottom <= layout.getLineTop(line + 1))
+        for (i in line + 1 until layout.lineCount - 1) {
+            assertEquals("Line $i", normal, height(i), 1f)
+        }
+    }
+
+    @Test
+    fun aFenceColoursTheWordsAndCopiesUnchangedCode() {
+        val code = "  const n = 12"
+        val source = "```javascript\n$code\n```"
+        render(examples.first().copy(content = ItemContent.Agent("A", null, source, false)))
+        await(hasText(code))
+        text("javascript").assertExists()
+        val words = text(code).fetchSemanticsNode().config[SemanticsProperties.Text].single()
+        assertTrue(words.spanStyles.any { it.start == 2 && it.end == 7 })
+        tag("copy-code").performClick()
+        assertEquals(code, copied())
+    }
+
+    @Test
+    @Config(qualifiers = "w480dp-h900dp-mdpi")
+    fun widthsAreSharedAndFitTheWidestCellIncludingTheHeading() {
+        val heading = "Long heading ".repeat(6).trim()
+        val body = "ID | $heading | Unit\n--- | --- | ---\n1 | 2 | Longer body cell"
+        render(examples.first().copy(content = ItemContent.Agent("A", null, body, false)))
+        await(hasTestTag("markdown-table"))
+        fun left(value: String) = text(value).getUnclippedBoundsInRoot().left
+        assertEquals(left(heading), left("2"))
+        assertEquals(left("Unit"), left("Longer body cell"))
+        assertTrue(left("Unit") - left(heading) > left(heading) - left("ID"))
     }
 
     @Test

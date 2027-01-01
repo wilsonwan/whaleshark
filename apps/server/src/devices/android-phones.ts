@@ -5,6 +5,14 @@ import type { Details } from "./android-details.ts";
 import { isOnItsSide, sizeCommand } from "./android-screen.ts";
 import type { DeviceNotes } from "./device-notes.ts";
 import { DeviceRefused, type PlatformPhones } from "./platform.ts";
+import {
+  appearanceOf,
+  nightCommand,
+  nightMode,
+  fontCommand,
+  fontScaleOf,
+  fontSize,
+} from "./android-conditions.ts";
 import { wakeKey } from "./scrcpy-control.ts";
 
 /** Android's `KEYCODE_UNKNOWN`. For Android it is a sign of life, and apps do nothing with it. */
@@ -119,7 +127,7 @@ export class AndroidPhones implements PlatformPhones {
 
   /** Holds the screen the other way round, and notes how it was. */
   turn(phone: string): Promise<void> {
-    return this.#oneByOne(async () => {
+    return this.duringDisplayChange(async () => {
       const { notes, run } = this.#options;
       const printed = await run(phone, `${turnsItself}; ${turned}; ${sizeCommand}`);
       const [itself, sideways] = printed.split("\n").map((line) => line.trim());
@@ -138,17 +146,43 @@ export class AndroidPhones implements PlatformPhones {
   }
 
   putBack(phone: string): Promise<void> {
-    return this.#oneByOne(async () => {
+    return this.duringDisplayChange(async () => {
       const { notes, run } = this.#options;
+      const { [phone]: display, ...remaining } = notes.values.display ?? {};
       const { [phone]: before, ...others } = notes.values.turned;
-      if (!before) return;
-      const back = turnTo(before.itself ? "1" : "0", String(before.sideways));
-      await run(phone, `[ "$(${turnsItself})" = 1 ] || { ${back}; }`);
-      notes.set({ turned: others });
+      const pending = { ...display };
+      const failures: string[] = [];
+      const restore = async (command: string, read: string) => {
+        try {
+          await run(phone, command);
+          return await run(phone, read);
+        } catch {
+          return "";
+        }
+      };
+      if (display?.appearance !== undefined) {
+        const night = await restore(nightMode(display.appearance), nightCommand);
+        if (appearanceOf(night) === display.appearance) delete pending.appearance;
+        else failures.push("appearance");
+      }
+      if (display?.fontScale !== undefined) {
+        const scale = await restore(fontSize(display.fontScale), fontCommand);
+        if (fontScaleOf(scale) === display.fontScale) delete pending.fontScale;
+        else failures.push("text size");
+      }
+      if (display)
+        notes.set({ display: failures.length ? { ...remaining, [phone]: pending } : remaining });
+      if (before) {
+        const back = turnTo(before.itself ? "1" : "0", String(before.sideways));
+        await run(phone, `[ "$(${turnsItself})" = 1 ] || { ${back}; }`);
+        notes.set({ turned: others });
+      }
+      if (failures.length)
+        throw new DeviceRefused("Could not restore the phone’s " + failures.join(" and ") + ".");
     });
   }
 
-  #oneByOne(work: () => Promise<void>): Promise<void> {
+  duringDisplayChange<T>(work: () => Promise<T>): Promise<T> {
     const done = this.#turning.then(work);
     this.#turning = done.catch(() => {});
     return done;

@@ -1,8 +1,12 @@
 import {
   connectLocalServer,
+  endpointPath,
+  listenWindows,
+  type LocalSystem,
   localSystem,
 } from "../../../packages/local-server/src/local-server.ts";
 import { sessionMoveFeature } from "@whaleshark/protocol";
+import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import {
   chmodSync,
@@ -15,9 +19,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer, type Server, type Socket } from "node:net";
+import type { Server, Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, win32, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   CallError,
@@ -37,7 +41,12 @@ import {
 } from "@whaleshark/protocol";
 import { killProcessGroup } from "./agent-process.ts";
 import { serverArgs, socketPathFor } from "./paths.ts";
-import { endProcessesWith } from "./test-processes.ts";
+import { acquireLock } from "./lock.ts";
+import { prepareDataDir } from "./data-dir.ts";
+import { programs, type Programs } from "./program.ts";
+import { startTree, type ProgramTree } from "./program-tree.ts";
+import { WindowsChild } from "./windows-child.ts";
+import { endProcessesWith, trackProcess } from "./test-processes.ts";
 import { noteServer } from "./test-record.ts";
 
 const refusingProgram = `#!/bin/sh
@@ -45,7 +54,7 @@ echo "$(basename "$0") is a test fake and does not reach the service manager" >&
 exit 1
 `;
 
-let isolated: { root: string; env: NodeJS.ProcessEnv } | undefined;
+let isolated: { root: string; env: Record<string, string> } | undefined;
 
 function makeWritable(path: string): void {
   try {
@@ -62,7 +71,11 @@ function makeWritable(path: string): void {
   }
 }
 
-function removeTree(path: string): void {
+function removeTree(path: string, system = programs): void {
+  if (system.windows) {
+    rmSync(path, { recursive: true, force: true, maxRetries: 5 });
+    return;
+  }
   try {
     rmSync(path, { recursive: true, force: true });
   } catch {
@@ -75,8 +88,12 @@ function removeTree(path: string): void {
   }
 }
 
+function onExit(): void {
+  cleanIsolation(false);
+}
+
 function onTerminate(signal: NodeJS.Signals): void {
-  removeIsolatedEnvironment();
+  onExit();
   try {
     process.kill(process.pid, signal);
   } catch {
@@ -84,39 +101,73 @@ function onTerminate(signal: NodeJS.Signals): void {
   }
 }
 
-/**
- * The environment every process a test starts runs in: a temporary home and configuration folder,
- * no session variables, and fake service manager commands first on the PATH. The default data
- * folder is therefore inside the temporary home.
- */
-function childCoverage(): NodeJS.ProcessEnv {
-  const folder = process.env.WHALESHARK_CHILD_COVERAGE;
-  return folder ? { NODE_V8_COVERAGE: folder } : {};
+export function fakeProgram(folder: string, source: string, args: readonly string[] = []) {
+  const script = join(folder, randomUUID() + ".mjs");
+  writeFileSync(script, source, { flag: "wx" });
+  return { command: process.execPath, args: [script, ...args] };
 }
 
-export function isolatedEnvironment(): NodeJS.ProcessEnv {
-  if (!isolated) {
-    const root = mkdtempSync(join(tmpdir(), "ws-env-"));
+export function testEnvironment(
+  root: string,
+  system: Programs,
+  parent: NodeJS.ProcessEnv,
+): Record<string, string> {
+  const paths = system.windows ? win32 : posix;
+  const home = paths.join(root, "home");
+  const bin = paths.join(root, "bin");
+  const path = system.variable(parent, "PATH") ?? (system.windows ? "" : "/usr/bin:/bin");
+  const env: Record<string, string> = {
+    PATH: [bin, path].filter(Boolean).join(paths.delimiter),
+    HOME: home,
+    XDG_CONFIG_HOME: paths.join(root, "config"),
+    NODE_COMPILE_CACHE: parent.WHALESHARK_COMPILE_CACHE || paths.join(root, "compile-cache"),
+  };
+  if (parent.WHALESHARK_CHILD_COVERAGE) env.NODE_V8_COVERAGE = parent.WHALESHARK_CHILD_COVERAGE;
+  if (system.windows) {
+    for (const key of ["SystemRoot", "SystemDrive", "ComSpec", "PATHEXT", "WINDIR"]) {
+      const value = system.variable(parent, key);
+      if (value !== undefined) env[key] = value;
+    }
+    const drive = win32.parse(home).root.slice(0, -1);
+    Object.assign(env, {
+      USERPROFILE: home,
+      HOMEDRIVE: drive,
+      HOMEPATH: home.slice(drive.length),
+      APPDATA: win32.join(home, "AppData", "Roaming"),
+      LOCALAPPDATA: win32.join(home, "AppData", "Local"),
+      TEMP: root,
+      TMP: root,
+    });
+  }
+  return env;
+}
+
+function createIsolation(system: Programs, parent: NodeJS.ProcessEnv) {
+  const root = mkdtempSync(join(tmpdir(), "ws-env-"));
+  try {
+    const env = testEnvironment(root, system, parent);
     const bin = join(root, "bin");
     mkdirSync(bin);
-    for (const name of ["systemctl", "loginctl"]) {
-      writeFileSync(join(bin, name), refusingProgram, { mode: 0o755 });
+    for (const name of ["systemctl", "loginctl", "launchctl"]) {
+      if (system.windows) writeFileSync(join(bin, name + ".cmd"), "@exit /b 1\r\n");
+      else writeFileSync(join(bin, name), refusingProgram, { mode: 0o755 });
     }
-    mkdirSync(join(root, "home"), { mode: 0o700 });
-    const sharedCache = process.env.WHALESHARK_COMPILE_CACHE;
-    const compileCache = sharedCache || join(root, "compile-cache");
-    if (!sharedCache) mkdirSync(compileCache);
-    isolated = {
-      root,
-      env: {
-        PATH: `${bin}${delimiter}${process.env.PATH ?? "/usr/bin:/bin"}`,
-        HOME: join(root, "home"),
-        XDG_CONFIG_HOME: join(root, "config"),
-        NODE_COMPILE_CACHE: compileCache,
-        ...childCoverage(),
-      },
-    };
-    process.once("exit", removeIsolatedEnvironment);
+    if (system.windows) {
+      mkdirSync(env.APPDATA!, { recursive: true });
+      mkdirSync(env.LOCALAPPDATA!, { recursive: true });
+    } else mkdirSync(env.HOME!, { mode: 0o700 });
+    if (!parent.WHALESHARK_COMPILE_CACHE) mkdirSync(env.NODE_COMPILE_CACHE!);
+    return { root, env };
+  } catch (error) {
+    removeTree(root, system);
+    throw error;
+  }
+}
+
+export function isolatedEnvironment(): Record<string, string> {
+  if (!isolated) {
+    isolated = createIsolation(programs, process.env);
+    process.once("exit", onExit);
     process.once("SIGTERM", onTerminate);
     process.once("SIGINT", onTerminate);
   }
@@ -125,18 +176,39 @@ export function isolatedEnvironment(): NodeJS.ProcessEnv {
 
 /** Removes the temporary folder behind `isolatedEnvironment`. Call it after a file's tests. */
 export function removeIsolatedEnvironment(): void {
-  if (!isolated) return;
-  process.off("exit", removeIsolatedEnvironment);
-  process.off("SIGTERM", onTerminate);
-  process.off("SIGINT", onTerminate);
-  for (const child of started) forceStop(child);
-  for (const child of stopping.keys()) forceStop(child);
-  removeTree(isolated.root);
-  isolated = undefined;
+  cleanIsolation(programs.windows);
 }
 
+function cleanIsolation(waitForClose: boolean): void {
+  if (!isolated) return;
+  process.off("exit", onExit);
+  process.off("SIGTERM", onTerminate);
+  process.off("SIGINT", onTerminate);
+  const { root } = isolated;
+  isolated = undefined;
+  const children = new Set([...started, ...stopping.keys()]);
+  if (!waitForClose || children.size === 0) {
+    for (const child of children) forceStop(child);
+    return removeTree(root);
+  }
+  function finish() {
+    process.off("exit", finish);
+    removeTree(root);
+  }
+  process.once("exit", finish);
+  for (const child of children) {
+    child.once("close", () => {
+      children.delete(child);
+      if (children.size === 0) finish();
+    });
+    forceStop(child);
+  }
+}
+
+type TestChild = ProgramTree["child"] & Pick<ChildProcess, "kill">;
+
 export interface ServerProcess {
-  child: ChildProcess;
+  child: TestChild;
   /** Everything it has written to stdout so far. */
   stdout(): string;
   /** Everything it has written to stderr so far. */
@@ -148,17 +220,17 @@ export interface ServerProcess {
 }
 
 const servers = new Map<string, ServerProcess>();
-const started = new Set<ChildProcess>();
-const stopping = new Map<ChildProcess, Promise<void>>();
+const started = new Set<TestChild>();
+const stopping = new Map<TestChild, Promise<void>>();
 const shutdownGraceMs = 4000;
 
-export function isStopping(child: ChildProcess): boolean {
+export function isStopping(child: TestChild): boolean {
   return stopping.has(child);
 }
 
-function forceStop(child: ChildProcess): void {
+function forceStop(child: TestChild): void {
   if (child.exitCode !== null || child.signalCode !== null) return;
-  if (process.platform === "win32") child.kill("SIGKILL");
+  if (child instanceof WindowsChild || programs.windows) child.kill("SIGKILL");
   else if (child.pid !== undefined) killProcessGroup(child.pid);
 }
 
@@ -189,16 +261,37 @@ export function startTestServer(
 export function startProcess(
   nodeArgs: readonly string[],
   options: StartOptions = {},
+  system = programs,
 ): ServerProcess {
   const args = options.measureMemory
     ? ["--expose-gc", "--import", new URL("./test-memory.ts", import.meta.url).href, ...nodeArgs]
     : nodeArgs;
-  const child = spawn(process.execPath, args, {
-    cwd: options.cwd,
-    detached: process.platform !== "win32",
-    env: { ...isolatedEnvironment(), ...options.env },
-    stdio: options.measureMemory ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
-  });
+  const env = system.environment(isolatedEnvironment(), options.env ?? {});
+  const { cwd } = options;
+  const stdio = ["ignore", "pipe", "pipe"] as const;
+  let child: TestChild;
+  if (system.windows && !options.measureMemory) {
+    const tree = startTree(
+      system,
+      { command: process.execPath, args, options: { windowsHide: true } },
+      { cwd, env, stdio: [...stdio] },
+      { onExit: "force" },
+    );
+    if (!(tree.child instanceof WindowsChild)) throw new Error("Expected a Windows job");
+    child = Object.assign(tree.child, {
+      kill() {
+        tree.force();
+        return true;
+      },
+    });
+  } else {
+    child = spawn(process.execPath, args, {
+      cwd,
+      detached: !system.windows,
+      env,
+      stdio: options.measureMemory ? [...stdio, "ipc"] : [...stdio],
+    });
+  }
   started.add(child);
   let closed = false;
   let stdout = "";
@@ -213,14 +306,20 @@ export function startProcess(
   });
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
     child.once("exit", () => {
-      if (process.platform !== "win32" && child.pid !== undefined) killProcessGroup(child.pid);
+      if (!system.windows && child.pid !== undefined) killProcessGroup(child.pid);
     });
-    child.once("close", (code, signal) => {
+    child.once("close", (code: number | null, signal: NodeJS.Signals | null) => {
       closed = true;
       started.delete(child);
       resolve({ code, signal });
       for (const listener of listeners) listener();
     });
+  });
+  trackProcess({
+    pid: child.pid,
+    values: [cwd, ...args, ...Object.values(env)],
+    closed: exited,
+    stop: () => forceStop(child),
   });
   const server: ServerProcess = {
     child,
@@ -330,20 +429,42 @@ export function storedFiles(...folders: string[]): { path: string; bytes: Buffer
   );
 }
 
+function dataFolder(path: string, system: LocalSystem) {
+  return (system.platform === "win32" ? win32 : posix).dirname(path);
+}
+
 /** A connected client. Rejects when the connection fails. */
-export function connectClient(path: string): Promise<Socket> {
-  return connectLocalServer(dirname(path), localSystem(process.platform));
+export function connectClient(
+  path: string,
+  system = localSystem(process.platform),
+): Promise<Socket> {
+  return connectLocalServer(dataFolder(path, system), system);
+}
+
+async function privateDataFolder(path: string) {
+  return (await prepareDataDir(path)).path;
 }
 
 /** A temporary folder with a short path, so socket paths stay within Linux's limit. */
-export async function temporaryFolder(): Promise<{ path: string; remove: () => Promise<void> }> {
-  const path = await mkdtemp(join(tmpdir(), "ws-"));
+export async function temporaryFolder(
+  platform = process.platform,
+  prepare = privateDataFolder,
+): Promise<{ path: string; remove: () => Promise<void> }> {
+  const root = await mkdtemp(join(tmpdir(), "ws-"));
+  const discard = () => rm(root, { recursive: true, force: true, maxRetries: 5 });
+  let path = root;
+  try {
+    if (platform === "win32") path = await prepare(join(root, "d"));
+  } catch (error) {
+    await discard();
+    throw error;
+  }
   return {
     path,
     async remove() {
       await Promise.all(stopping.values());
-      await endProcessesWith(path);
-      await rm(path, { recursive: true, force: true });
+      await endProcessesWith(path, platform);
+      await discard();
     },
   };
 }
@@ -473,10 +594,60 @@ export async function listenFakeServer(
     method: string,
   ) => Record<string, unknown> | Promise<Record<string, unknown>> = () => ({}),
   features: string[] = [],
+  system = localSystem(process.platform),
+  privateFolder = privateDataFolder,
 ): Promise<Server> {
-  const server = createServer(fakeServer(protocol, version, answer, features));
-  await new Promise<void>((resolve) => server.listen(path, resolve));
-  return server;
+  const folder = dataFolder(path, system);
+  const accept = fakeServer(protocol, version, answer, features);
+  if (system.platform !== "win32")
+    return system.listen(endpointPath(folder, system.platform), accept);
+
+  const real = await privateFolder(folder);
+  const lock = await acquireLock(undefined, real, system);
+  const release = lock.close.bind(lock);
+  let drained = Promise.resolve();
+  async function unlock() {
+    await drained;
+    await new Promise<void>((resolve) => release(() => resolve()));
+  }
+  try {
+    const listener = await listenWindows(
+      real,
+      {
+        ...system,
+        async listen(pipe, authenticate) {
+          const server = await system.listen(pipe, authenticate);
+          drained = new Promise<void>((resolve) => server.once("close", resolve));
+          return server;
+        },
+      },
+      accept,
+    );
+    let closing: Promise<void> | undefined;
+    async function close() {
+      try {
+        listener.close();
+      } finally {
+        await unlock();
+      }
+    }
+    lock.close = (done) => {
+      closing ??= close();
+      void closing.then(
+        () => done?.(),
+        (reason: unknown) => {
+          const error = reason instanceof Error ? reason : new Error(String(reason));
+          if (done) done(error);
+          else lock.emit("error", error);
+        },
+      );
+      return lock;
+    };
+    return lock;
+  } catch (error) {
+    await unlock();
+    throw error;
+  }
 }
 
 export function fakeServer(

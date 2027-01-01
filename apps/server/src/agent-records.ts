@@ -1,5 +1,5 @@
+import { folderMode, fileMode, tightenFolder } from "./private-files.ts";
 import {
-  chmodSync,
   closeSync,
   constants,
   lstatSync,
@@ -40,8 +40,8 @@ export function prepareRecordsFolder(dataDir: string, system = defaultSystem): s
   const folder = join(dataDir, agentRecordsFolder);
   if (system.windows) return folder;
   try {
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
-    chmodSync(folder, 0o700);
+    mkdirSync(folder, { recursive: true, mode: folderMode(folder) });
+    tightenFolder(folder);
   } catch (error) {
     throw unusable(`Cannot use the folder ${folder} for the records of agent processes`, error);
   }
@@ -82,7 +82,7 @@ export class AgentRecords implements AgentProcessRecorder {
     if (found === undefined) throw new Error(`the process ${pid} has no start time`);
     const record: AgentRecord = { pid, group: pid, start: found.start, mark };
     writeFileSync(join(this.#options.folder, String(pid)), JSON.stringify(record), {
-      mode: 0o600,
+      mode: fileMode(join(this.#options.folder, String(pid))),
     });
   }
 

@@ -1,11 +1,30 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { createGunzip } from "node:zlib";
+import {
+  createReadStream,
+  existsSync,
+  linkSync,
+  readlinkSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { systemFiles } from "./files-system.ts";
 import { commitAll, git, pathWith, write, writeGitWrapper } from "./git-test-support.ts";
+import { readTarMember } from "./read-aloud/tar.ts";
 import { TestClock } from "./test-sessions.ts";
 import { waitForStep } from "./worktree-test-support.ts";
 import {
   branches,
+  dataDir,
   env,
   failure,
   head,
@@ -35,6 +54,231 @@ describe("reviewing worktree cleanup", () => {
   const end = (scene: Scene, session: string) =>
     scene.db.prepare("SELECT last_turn_end FROM worktrees WHERE session_id=?").get(session)
       ?.last_turn_end;
+
+  test("only ignored packages and tagged caches leave a changed worktree and the archive restores both", async () => {
+    const clock = new TestClock();
+    const scene = await open({ clock });
+    const session = await scene.start({ branch: "keep-me" });
+    const { folder } = await scene.details(session);
+    write(
+      folder,
+      ".gitignore",
+      "/node_modules/\nprotected/node_modules/\nstaged/node_modules/\nconfig/node_modules/\nlinked/node_modules/\ninvalid/\nbuild/\nother/\n.env\npartial/node_modules/*\n",
+    );
+    write(folder, "a.txt", "local");
+    write(folder, "notes", "untracked");
+    write(folder, ".env", "private");
+    write(folder, "node_modules/one", Buffer.alloc(30000000, 12));
+    const marker = "Signature: 8a477f597d28d172789f06886806bc55\ncache";
+    write(folder, "build/CACHEDIR.TAG", marker);
+    write(folder, "build/node_modules/two", Buffer.alloc(21000000, 34));
+    const kept = [
+      "invalid/CACHEDIR.TAG",
+      "other/node_modules/pkg",
+      "protected/node_modules/.env.local",
+      "staged/node_modules/tracked",
+      "partial/node_modules/pkg",
+      "config/node_modules/local",
+    ];
+    for (const path of kept) write(folder, path, "keep");
+    git(env, folder, "add", "-f", "staged/node_modules/tracked");
+    await scene.call("projects.setWorktreeSettings", {
+      project: scene.project,
+      copyIgnored: ["config/node_modules/local"],
+    });
+    write(root, "outside/file", "safe");
+    mkdirSync(join(folder, "linked"));
+    symlinkSync(join(root, "outside"), join(folder, "linked/node_modules"));
+    await scene.call("sessions.archive", { session, archived: true });
+    clock.advance(15 * day);
+    const review = await plan(scene);
+    expect(review.proposed).toEqual([]);
+    const bytes = 51000000 + marker.length;
+    const paths = ["build", "node_modules"];
+    expect(review.skipped).toMatchObject([
+      { session, reason: "changes", caches: { paths, bytes } },
+    ]);
+    await expect(batch(scene, review.plan, [session])).rejects.toThrow();
+    const clean = () =>
+      scene.call("worktrees.cleanCaches", { plan: review.plan, sessions: [session] });
+    const result = await clean();
+    await expect(clean()).rejects.toThrow();
+    const archive = join(
+      dataDir,
+      readdirSync(dataDir).find((name) => name.endsWith(".tar.gz"))!,
+    );
+    expect(result.results).toEqual([
+      { session, outcome: "cleaned", paths, bytes: bytes - statSync(archive).size },
+    ]);
+    expect(statSync(archive).mode & 0o077).toBe(0);
+    for (const path of paths) expect(existsSync(join(folder, path))).toBe(false);
+    for (const path of kept) expect(readFileSync(join(folder, path), "utf8")).toBe("keep");
+    expect(readFileSync(join(folder, "a.txt"), "utf8")).toBe("local");
+    expect(readFileSync(join(folder, "notes"), "utf8")).toBe("untracked");
+    expect(readFileSync(join(folder, ".env"), "utf8")).toBe("private");
+    expect(readFileSync(join(root, "outside/file"), "utf8")).toBe("safe");
+    expect(git(env, folder, "branch", "--show-current").trim()).toBe("keep-me");
+    expect((await scene.details(session)).state).toBe("ready");
+    const { pendingCleanup } = await scene.call("sessions.worktreeSetup", { session });
+    expect(pendingCleanup).toBeTruthy();
+    expect((await scene.call("timeline.fetch", { session })).items).toMatchObject([
+      { kind: "notice", cacheCleanup: pendingCleanup, text: expect.stringContaining(archive) },
+    ]);
+    await scene.call("sessions.archive", { session, archived: false });
+    await expect(
+      scene.call("sessions.setupAfterCleanup", { session, cacheCleanup: pendingCleanup! }),
+    ).rejects.toMatchObject({ code: "not_allowed" });
+    const restore = join(root, "restored");
+    mkdirSync(restore);
+    for (const name of ["node_modules/one", "build/node_modules/two", "build/CACHEDIR.TAG"]) {
+      const chunks: Buffer[] = [];
+      const found = await readTarMember(
+        createReadStream(archive).pipe(createGunzip()),
+        name,
+        async (chunk) => {
+          chunks.push(chunk);
+        },
+      );
+      expect(found).toBe(true);
+      write(restore, name, Buffer.concat(chunks));
+    }
+    expect(readFileSync(join(restore, "build/CACHEDIR.TAG"), "utf8")).toBe(marker);
+    expect(readFileSync(join(restore, "node_modules/one")).equals(Buffer.alloc(30000000, 12))).toBe(
+      true,
+    );
+    expect(
+      readFileSync(join(restore, "build/node_modules/two")).equals(Buffer.alloc(21000000, 34)),
+    ).toBe(true);
+  });
+
+  test("package links restore as links and only the last hard link frees space", async () => {
+    const clock = new TestClock();
+    const scene = await open({ clock });
+    const session = await scene.start({ branch: "packages" });
+    const { folder } = await scene.details(session);
+    write(folder, ".gitignore", "node_modules/\n");
+    const packages = join(folder, "node_modules");
+    const other = join(folder, "app/node_modules");
+    const tool = "package/" + "x".repeat(110);
+    write(packages, tool, Buffer.alloc(26_000_000, 1));
+    mkdirSync(join(packages, ".bin"));
+    symlinkSync("../" + tool, join(packages, ".bin/tool"));
+    write(root, "outside/local", "untouched");
+    symlinkSync(join(root, "outside"), join(packages, "outside"));
+    write(other, "shared", Buffer.alloc(26_000_000, 2));
+    linkSync(join(other, "shared"), join(other, "alias"));
+    linkSync(join(root, "outside/local"), join(other, "external"));
+    clock.advance(15 * day);
+    const review = await plan(scene);
+    const paths = ["app/node_modules", "node_modules"];
+    expect(review.skipped[0]?.caches).toEqual({ paths, bytes: 52_000_000 });
+    const { results } = await scene.call("worktrees.cleanCaches", {
+      plan: review.plan,
+      sessions: [session],
+    });
+    const archive = join(
+      dataDir,
+      readdirSync(dataDir).find((name) => name.endsWith(".tar.gz"))!,
+    );
+    expect(results).toEqual([
+      { session, outcome: "cleaned", paths, bytes: 52_000_000 - statSync(archive).size },
+    ]);
+    expect(existsSync(packages)).toBe(false);
+    expect(existsSync(other)).toBe(false);
+    expect(readFileSync(join(root, "outside/local"), "utf8")).toBe("untouched");
+    const restored = join(root, "unpacked");
+    mkdirSync(restored);
+    await promisify(execFile)("tar", ["-xzf", archive, "-C", restored]);
+    expect(readlinkSync(join(restored, "node_modules/.bin/tool"))).toBe("../" + tool);
+    expect(readlinkSync(join(restored, "node_modules/outside"))).toBe(join(root, "outside"));
+    const restoredOther = join(restored, "app/node_modules");
+    expect(statSync(join(restoredOther, "shared")).ino).toBe(
+      statSync(join(restoredOther, "alias")).ino,
+    );
+    expect(readFileSync(join(restoredOther, "external"), "utf8")).toBe("untouched");
+  });
+
+  test("cache review checks the threshold, net savings and directory identity", async () => {
+    const clock = new TestClock();
+    const scene = await open({ clock });
+    const session = await scene.start({ branch: "keep" });
+    const { folder } = await scene.details(session);
+    write(folder, ".gitignore", "node_modules/\n");
+    const packages = join(folder, "node_modules");
+    write(packages, "data", Buffer.alloc(49999999));
+    clock.advance(15 * day);
+    expect((await plan(scene)).skipped[0]?.caches).toBeUndefined();
+    write(packages, "one", "x");
+    const clean = (id: string) =>
+      scene.call("worktrees.cleanCaches", { plan: id, sessions: [session] });
+    const boundary = await plan(scene);
+    expect(boundary.skipped[0]?.caches?.bytes).toBe(50000000);
+    expect((await clean(boundary.plan)).results[0]?.outcome).toBe("refused");
+    write(packages, "more", Buffer.alloc(1000000));
+    const edited = await plan(scene);
+    write(packages, "one", "y");
+    expect((await clean(edited.plan)).results[0]?.outcome).toBe("changed");
+    write(packages, "one", "x");
+    const locked = await plan(scene);
+    git(env, repo, "worktree", "lock", folder);
+    expect((await clean(locked.plan)).results[0]?.outcome).toBe("changed");
+    expect((await plan(scene)).skipped[0]?.caches).toBeUndefined();
+    git(env, repo, "worktree", "unlock", folder);
+    const reviewed = await plan(scene);
+    renameSync(packages, join(folder, "saved"));
+    symlinkSync(join(folder, "saved"), packages);
+    expect((await clean(reviewed.plan)).results[0]?.outcome).toBe("changed");
+    expect(readFileSync(join(packages, "one"), "utf8")).toBe("x");
+    rmSync(packages);
+    renameSync(join(folder, "saved"), packages);
+    const late = await plan(scene);
+    await scene.call("sessions.send", { session, text: "go" });
+    await vi.waitFor(() => expect(scene.agent.opened).toHaveLength(1));
+    expect((await clean(late.plan)).results[0]?.outcome).toBe("refused");
+    expect(readFileSync(join(packages, "one"), "utf8")).toBe("x");
+    expect(readdirSync(dataDir).filter((name) => name.endsWith(".tar.gz"))).toEqual([]);
+  });
+
+  test("a late file stays in place and the notice and saving reflect only what was cleaned", async () => {
+    const clock = new TestClock();
+    const scene = await open({ clock });
+    const session = await scene.start({ branch: "partial" });
+    const { folder } = await scene.details(session);
+    write(folder, ".gitignore", "node_modules/\n");
+    write(folder, "node_modules/pkg", Buffer.alloc(51000000));
+    clock.advance(15 * day);
+    const review = await plan(scene);
+    const openFolder = systemFiles.openFolder.bind(systemFiles);
+    const spy = vi.spyOn(systemFiles, "openFolder").mockImplementation(async (path) => {
+      const parent = await openFolder(path);
+      if (path.toString() === join(folder, "node_modules"))
+        write(folder, "node_modules/local", "new");
+      return parent;
+    });
+    try {
+      const { results } = await scene.call("worktrees.cleanCaches", {
+        plan: review.plan,
+        sessions: [session],
+      });
+      const archive = readdirSync(dataDir).find((name) => name.endsWith(".tar.gz"))!;
+      expect(results).toEqual([
+        {
+          session,
+          outcome: "cleaned",
+          paths: ["node_modules"],
+          bytes: 51000000 - statSync(join(dataDir, archive)).size,
+          message: expect.stringContaining("partly cleaned"),
+        },
+      ]);
+      expect(readFileSync(join(folder, "node_modules/local"), "utf8")).toBe("new");
+      expect(existsSync(join(folder, "node_modules/pkg"))).toBe(false);
+      expect((await scene.call("timeline.fetch", { session })).items).toMatchObject([
+        { kind: "notice", text: expect.stringContaining("partly cleaned") },
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 
   test("only attached worktrees are reviewed, checking local ancestry against the remote default", async () => {
     remoteWithClone();

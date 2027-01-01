@@ -657,6 +657,49 @@ test("a paused or archived project takes no answer", async () => {
   expect(known(h, tea)).toBeUndefined();
 });
 
+test.each(["win32", "linux", "darwin"] as const)(
+  "saved folder choices reopen on %s",
+  async (platform) => {
+    const h = setup();
+    const { id, chief } = await begin(h);
+    const { ask } = await h.result<{ ask: string }>(
+      "mission_ask",
+      { text: "Which folder?" },
+      chief,
+    );
+    const windows = platform === "win32";
+    const paths = windows
+      ? ["C:\\Code", "d:/Code", "\\\\?\\C:\\Code"]
+      : ["/home/sam/code", "//home/tea", "/home/a\\b"];
+    const longest = paths[0]!.padEnd(4095, "x") + "🐋";
+    const places = [...paths, longest].map((path, i) => ({ path, git: i !== 1 }));
+    const row = { title: "One", text: "Do One", starts: true, worktree: true, places };
+    new FolderStore(h.db, platform).want(id, ask, row);
+    const save = h.db.prepare("UPDATE mission_folder_asks SET wanted=?");
+    const reopen = () => new FolderStore(h.db, platform).wanted(id).get(ask);
+    expect(reopen()).toEqual(row);
+    for (const starts of [true, false]) {
+      const saved = { ...row, starts, worktree: false };
+      save.run(JSON.stringify(saved));
+      expect(reopen()).toEqual(saved);
+    }
+    for (const path of [
+      windows ? "/home/sam" : "C:\\Code",
+      "work",
+      "C:Code",
+      "\\Code",
+      "~/Code",
+      "~\\Code",
+      "\\\\host\\share",
+      "\\\\.\\C:\\Code",
+      longest + "x",
+    ]) {
+      save.run(JSON.stringify({ ...row, places: [places[0], { path, git: false }] }));
+      expect(reopen()).toBeUndefined();
+    }
+  },
+);
+
 test("an ask whose row is broken or missing is a question that never gives a yes", async () => {
   const { h, tea } = open();
   const { id, chief } = await begin(h);
@@ -671,6 +714,7 @@ test("an ask whose row is broken or missing is a question that never gives a yes
     "{",
     "null",
     JSON.stringify({ ...row, places: [] }),
+    JSON.stringify({ ...row, places: [...row.places, { path: "~\\Code", git: true }] }),
     JSON.stringify({ ...row, places: [{ path: "work", git: false }] }),
     JSON.stringify({ ...row, text: " " }),
     JSON.stringify({ ...row, starts: false }),

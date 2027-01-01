@@ -2,7 +2,9 @@ import {
   useDeliveryChoice,
   useMergeArchive,
   useServerDiscovery,
+  useAutoPullAvailable,
   useTitleInstructionsAvailable,
+  useWindowsShellTarget,
 } from "./scope";
 import { useSavedSetting } from "../saved-settings";
 import { ArrowLeft, ChevronDown, Search, X } from "lucide-react";
@@ -54,7 +56,10 @@ function SettingsPageView({ shown, inUse }: { shown: SettingsPage; inUse: string
   const source = useSource();
   const hub = useHubNow();
   const inner = innerPages.find((entry) => entry.id === shown);
-  const pages = pagesOn(useDesktop().platform);
+  const { platform, browser } = useDesktop();
+  const pages = pagesOn(platform).filter(
+    (entry) => entry.id !== "browser" || typeof browser?.pane?.website === "function",
+  );
   const page = inner ?? pages.find((entry) => entry.id === shown) ?? pages[0]!;
   const parent = inner?.parent ?? pages.find((item) => item.id === settingsParents?.at(-1));
   const root = useRef<HTMLDivElement>(null);
@@ -255,11 +260,13 @@ function SettingsSidebar({
     openSetting(item);
     onItem();
   };
-  const { platform } = useDesktop();
+  const { platform, browser } = useDesktop();
   const deliveryChoice = useDeliveryChoice();
   const mergeArchive = useMergeArchive();
   const serverDiscovery = useServerDiscovery();
   const titleInstructions = useTitleInstructionsAvailable();
+  const windowsShell = useWindowsShellTarget();
+  const autoPull = useAutoPullAvailable();
   const update = useWaitingUpdate();
   const terms = query.trim().toLowerCase().split(/\s+/);
   const items = [
@@ -270,6 +277,8 @@ function SettingsSidebar({
       mergeArchive,
       serverDiscovery,
       titleInstructions,
+      !!windowsShell,
+      autoPull,
     ),
     ...findShortcuts(query),
   ];
@@ -277,6 +286,7 @@ function SettingsSidebar({
     .map((category) => ({
       ...category,
       pages: category.pages.filter((entry) => {
+        if (entry.id === "browser" && !browser?.pane?.website) return false;
         if (!query.trim() && speechPages.some((child) => child.id === entry.id)) return false;
         const text = [category.title, entry.title, entry.terms].join(" ").toLowerCase();
         return (

@@ -376,10 +376,17 @@ test.each([
     response: { confirmed: false },
   },
   {
-    fields: { method: "input", placeholder: "Ignored" },
+    fields: { method: "input", placeholder: "Hint" },
     text: "Name",
-    labels: [],
+    labels: ["Send empty answer"],
     response: { value: "blue" },
+  },
+  {
+    fields: { method: "input" },
+    text: "Name",
+    labels: ["Send empty answer"],
+    chosen: "Send empty answer",
+    response: { value: "" },
   },
   {
     fields: { method: "editor", prefill: "Old text", timeout: undefined },
@@ -401,10 +408,15 @@ test.each([
         questions: [
           {
             text,
+            piDialog: {
+              method: fields.method,
+              titleLength: 4,
+              ...(fields.placeholder && { placeholder: "Hint" }),
+            },
             header: null,
             options: labels.map((label) => ({ label, description: null })),
             multiple: false,
-            written: !chosen,
+            written: fields.method === "input" || fields.method === "editor",
           },
         ],
       },
@@ -423,6 +435,31 @@ test.each([
     expect(f.clock.pending).toBe(0);
   },
 );
+
+test("a Pi editor preserves tabs and line endings in the supplied file and the reply", () => {
+  const f = running();
+  const prefill = "all:\n\tgo build\r\n";
+  const request = ask(f, { method: "editor", prefill });
+  expect(request.details.questions).toMatchObject([
+    { text: "Name\n" + prefill, piDialog: { titleLength: 4 } },
+  ]);
+  const value = prefill.replace("build", "test");
+  f.pi.answer(request.key, { kind: "question", answers: [{ chosen: [], written: value }] });
+  expect(f.commands.at(-1)).toEqual({ type: "extension_ui_response", id: "q", value });
+});
+
+test("a prefill too long for the whole question cancels the editor with a notice", () => {
+  const f = running();
+  f.send({ ...input, method: "editor", prefill: "x".repeat(3996) });
+  expect(f.commands.slice(3)).toEqual([cancellation]);
+  expect(f.events.at(-1)).toMatchObject({
+    content: { kind: "notice", text: expect.stringMatching(/too long/i) },
+  });
+  expect(f.events.some((e) => e.type === "request")).toBe(false);
+  expect(ask(f, { method: "editor", prefill: "🐋".repeat(3995) }).details.questions).toMatchObject([
+    { text: "Name\n" + "🐋".repeat(3995) },
+  ]);
+});
 
 test("cuts count code points and a selected label goes back intact", () => {
   const f = running();

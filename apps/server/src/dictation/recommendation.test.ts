@@ -32,3 +32,18 @@ test("a computer that is too small or too slow is offered less, and then nothing
   expect(recommendModel(slowFirst, ["en"], laptop)).toBe("cohere-2");
   expect(recommendModel(slowFirst, ["en"], { ...laptop, memory: 2.4e9 })).toBe("qwen3-asr-0.6b");
 });
+
+test("Whisper Small is a pinned, manually selected translation model", () => {
+  const model = models.find(({ id }) => id === "whisper-small");
+  expect(model).toMatchObject({
+    repository: "handy-computer/whisper-small-gguf",
+    file: "whisper-small-Q5_K_M.gguf",
+    revision: "4afdc7942ecf1997f359deae48a63506b062eac4",
+    sha256: "326cd00c3e7217c751667c7c1600eaf7e0de174e186ca2c16b4bf590251c3c3b",
+    bytes: 193_749_056,
+    licence: "Apache-2.0",
+    canTranslateToEnglish: true,
+  });
+  expect(model?.languageCodes).toContain("fr");
+  expect(recommendModel([model!], ["fr"], laptop)).toBeNull();
+});

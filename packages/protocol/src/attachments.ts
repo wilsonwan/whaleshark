@@ -12,6 +12,13 @@ import {
 } from "./attachment-limits.ts";
 
 export {
+  attachmentLimits,
+  largeAttachmentLimits,
+  legacyAttachmentLimits,
+  uploadLimit,
+} from "./attachment-limits.ts";
+
+export {
   maxAudioBytes,
   maxFileBytes,
   maxImageBytes,

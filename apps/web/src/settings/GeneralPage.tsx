@@ -1,6 +1,8 @@
+import { SummaryChoices } from "../session-summary";
 import { ChangeSettings } from "./ChangeSettings";
 import { ColourThemes } from "./ColourThemes";
 import { savedSettings } from "@whaleshark/protocol";
+import { useBackground, useSetBackground } from "../desktop";
 import { useDesktop } from "../connection";
 import { useSavedSetting } from "../saved-settings";
 import { codeFontLabels, codeFonts, fontPresetLabels, fontPresets, modeLabels } from "../theme";
@@ -89,6 +91,11 @@ export function GeneralPage() {
         <PixelSetting setting="messageTextSize" name="Message size" />
         <PixelSetting setting="codeTextSize" name="Code size" />
         <PanelMovement />
+        <SettingsRow
+          name="Session summary"
+          description="Right-click the card to choose details, or drag its handles to arrange them."
+          control={(id) => <SummaryChoices labelledBy={id} />}
+        />
       </SettingsGroup>
       <ChangeSettings />
       <ConversationSettings />
@@ -97,6 +104,7 @@ export function GeneralPage() {
       </SettingsGroup>
       <SettingsGroup title="Your devices">
         <SameEverywhereSetting />
+        <LinuxBackgroundSetting />
       </SettingsGroup>
       <SettingsGroup title="Ask first">
         {(Object.keys(confirmations) as Confirmation[]).map((confirmation) => (
@@ -108,10 +116,39 @@ export function GeneralPage() {
   );
 }
 
+function LinuxBackgroundSetting() {
+  const { platform, background } = useDesktop();
+  const state = useBackground(background);
+  const { busy, failure, set } = useSetBackground(background);
+  if (platform !== "linux") return null;
+  const available = !!background && state.trayAvailable === true;
+  return (
+    <SettingsRow
+      name="Keep running in the background"
+      description={
+        available
+          ? "Closing hides the window and notifications continue. Use the system tray icon to reopen or quit Whaleshark."
+          : "This desktop has no usable system tray. Closing the window quits Whaleshark."
+      }
+      failure={failure}
+      control={(id) => (
+        <Switch
+          aria-labelledby={id}
+          checked={available && state.on}
+          disabled={!available || busy}
+          onCheckedChange={(on) => void set(on)}
+        />
+      )}
+    />
+  );
+}
+
 function ConversationSettings() {
   const [mode, setMode] = useSavedSetting("reader.mode");
+  const [reports, setReports] = useSavedSetting("reader.foldReports");
   const [expand, setExpand] = useSavedSetting("reader.expandReasoning");
   const [fileLinks, setFileLinks] = useSavedSetting("reader.fileLinks");
+  const [gitLinks, setGitLinks] = useSavedSetting("reader.gitLinks");
   return (
     <SettingsGroup title="Conversations" caption="Only in this app">
       <SettingsRow
@@ -124,6 +161,13 @@ function ConversationSettings() {
             value={mode}
             onValueChange={setMode}
           />
+        )}
+      />
+      <SettingsRow
+        name="Fold earlier reports"
+        description="In Balanced and Minimal, open earlier short updates from subagents and watched pull requests whenever you need them."
+        control={(id) => (
+          <Switch aria-labelledby={id} checked={reports} onCheckedChange={setReports} />
         )}
       />
       <SettingsRow
@@ -154,6 +198,21 @@ function ConversationSettings() {
             ]}
             value={fileLinks}
             onValueChange={setFileLinks}
+          />
+        )}
+      />
+      <SettingsRow
+        name="Open commit and pull request links in"
+        description="For links to this conversation’s GitHub repository"
+        control={(id) => (
+          <SegmentedControl
+            aria-labelledby={id}
+            options={[
+              { label: "Whaleshark", value: "app" },
+              { label: "Browser", value: "browser" },
+            ]}
+            value={gitLinks}
+            onValueChange={setGitLinks}
           />
         )}
       />

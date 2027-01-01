@@ -21,6 +21,7 @@ import {
   gitMessage,
   gitOptions,
   gitRunner,
+  GitWrites,
   maxRunningGit,
   maxWaitingGit,
   minimumGitVersion,
@@ -31,6 +32,8 @@ import {
   type RunGit,
 } from "./git-run.ts";
 import { MethodError } from "./method-error.ts";
+import { Programs } from "./program.ts";
+import { TestJobs } from "./test-jobs.ts";
 import { endProcessesWith } from "./test-processes.ts";
 import { TestClock } from "./test-sessions.ts";
 
@@ -693,6 +696,51 @@ describe("with the real Git", () => {
   });
 });
 
+test("shutdown refuses queued writes without waiting for reads", async () => {
+  const writes = new GitWrites();
+  run = writes.track(run);
+  fakeGit(hold);
+  const reads = Array.from({ length: maxRunningGit }, (_, id) => call(["status", String(id)]));
+  try {
+    await vi.waitFor(() => expect(started()).toHaveLength(maxRunningGit));
+    const waiting = failure(call(["add", "99"]));
+    expect(await outcome(writes.close(clock, 5000))).toEqual({ value: undefined });
+    release(0);
+    expect((await waiting).code).toBe("git_interrupted");
+    expect(started()).not.toContain(99);
+  } finally {
+    for (let id = 0; id < maxRunningGit; id++) release(id);
+    release(99);
+    await Promise.all(reads);
+  }
+});
+
+test("shutdown waits for every write and asks a long-running Git to exit cleanly", async () => {
+  const writes = new GitWrites();
+  run = writes.track(run);
+  fakeGit(`trap 'echo stopped > "$dir/stopped"; exit 1' TERM
+${hold}`);
+  const first = call(["add", "1"]);
+  const second = call(["commit", "2"]);
+  try {
+    await vi.waitFor(() => expect(started()).toEqual([1, 2]));
+    const closing = writes.close(clock, 5000);
+    release(1);
+    expect((await first).code).toBe(0);
+    clock.advance(4999);
+    expect(await outcome(closing)).toBe("pending");
+    expect(existsSync(join(programs, "stopped"))).toBe(false);
+    clock.advance(1);
+    await closing;
+    expect(readFileSync(join(programs, "stopped"), "utf8").trim()).toBe("stopped");
+    expect((await second).code).toBe(1);
+  } finally {
+    release(1);
+    release(2);
+    await Promise.allSettled([first, second]);
+  }
+});
+
 test("Git writes keep a process record until exit and reads need none", async () => {
   const records: number[] = [];
   run = gitRunner({
@@ -706,6 +754,8 @@ test("Git writes keep a process record until exit and reads need none", async ()
     ["remote", "get-url", "origin"],
     ["worktree", "list"],
     ["config", "--get", "user.name"],
+    ["config", "--bool", "--get", "core.sparseCheckout"],
+    ["symbolic-ref", "--quiet", "HEAD"],
   ])
     await call(args);
   expect(records).toEqual([]);
@@ -713,8 +763,15 @@ test("Git writes keep a process record until exit and reads need none", async ()
     ["-c", "remote.origin.mirror=false", "push"],
     ["--no-literal-pathspecs", "add"],
     ["remote", "add", "origin"],
+    ["merge", "--ff-only", "FETCH_HEAD"],
+    ["apply", "--whitespace=nowarn"],
+    ["symbolic-ref", "HEAD", "refs/heads/trunk"],
     ["worktree", "add"],
+    ["hook", "run", "--ignore-missing", "post-checkout"],
     ["config", "--remove-section", "branch.old"],
+    ["config", "branch.trunk.remote", "origin"],
+    ["config", "--replace-all", "branch.trunk.merge", "refs/heads/trunk"],
+    ["config", "--add", "remote.origin.fetch", "refs/heads/trunk"],
   ]) {
     const pid = Number((await call(args)).stdout.toString());
     expect(records.splice(0)).toEqual([pid, -pid]);
@@ -780,4 +837,48 @@ test("a move's temporary index belongs only to its Git command", async () => {
   expect(move.stdout.toString()).toBe(indexFile);
   expect(ordinary.stdout.length).toBe(0);
   expect((await call(["ls-files"])).stdout.length).toBe(0);
+});
+
+test.each([
+  "\\\\server\\share",
+  "//server/share",
+  "\\\\?\\UNC\\server\\share",
+  "//?/UNC/server/share",
+])("Windows Git refuses %s before looking up Git or reading its version", async (cwd) => {
+  const files = { isFile: vi.fn(), readLauncher: vi.fn(), checkExecute: vi.fn() };
+  const prepare = vi.fn(async () => environment);
+  run = gitRunner({ clock, system: new Programs(true, files), environment: prepare });
+  await expect(call(["status"], { cwd })).rejects.toThrow(
+    /Windows network paths are not supported.*local drive/,
+  );
+  expect(prepare).not.toHaveBeenCalled();
+  expect(files.isFile).not.toHaveBeenCalled();
+});
+
+test("the Windows probe, clone and worktree commands get the same process-local options", async () => {
+  const jobs = new TestJobs();
+  const system = jobs.system(clock);
+  jobs.onResume = (pid) => {
+    const { args, pipes } = jobs.starts.at(-1)!;
+    pipes[1]!.end(args.at(-1) === "--version" ? "git version 2.45.1" : "");
+    pipes[2]?.end();
+    jobs.exit(pid);
+  };
+  const starts = vi
+    .spyOn(system, "start")
+    .mockImplementation((command, args) => ({ command, args, options: {} }));
+  run = gitRunner({ clock, system, environment: async () => environment });
+  const clone = ["clone", "--", "https://example.test/project", "two words"];
+  const write = ["worktree", "add", "--end-of-options", "two words", "branch"];
+  const cleanup = ["worktree", "unlock", "--end-of-options", "two words"];
+  await call(clone, { clone: { processes: { add: vi.fn(), remove: vi.fn() }, onStderr: vi.fn() } });
+  await call(write);
+  await call(cleanup);
+  expect(starts.mock.calls.map(([name, args, , cwd]) => [name, args, cwd])).toEqual(
+    [["--version"], clone, write, cleanup].map((args, i) => [
+      "git",
+      [...gitOptions, "-c", "core.longpaths=true", ...args],
+      i === 0 ? "/" : work,
+    ]),
+  );
 });

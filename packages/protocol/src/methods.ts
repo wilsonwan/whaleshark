@@ -1,3 +1,5 @@
+import { folderApprovalMethods } from "./folder-approvals.ts";
+import { acpAuthentication, acpOptionsSchema } from "./custom-acp.ts";
 import { customAcpMethods } from "./custom-acp.ts";
 import { webhookMethods } from "./webhooks.ts";
 import { sessionMoveMethods } from "./session-move-methods.ts";
@@ -16,6 +18,7 @@ import { deviceEvents, deviceMethods } from "./devices.ts";
 import { computerUseMethods } from "./computer-use.ts";
 import { diagnosticsMethods } from "./diagnostics.ts";
 import { recordMethods } from "./record.ts";
+import { customLimitMethods } from "./custom-limits.ts";
 import { recordReceiverMethods } from "./record-receiver.ts";
 import { linkMethods } from "./links.ts";
 import { pullRequestMethods } from "./pull-requests.ts";
@@ -23,7 +26,8 @@ import { forgeMethods } from "./forge.ts";
 import { favoritesMethods } from "./favorites.ts";
 import { readAloudEvents, readAloudMethods } from "./read-aloud.ts";
 import { speechRecommendationMethods } from "./speech-recommendation.ts";
-import { mcpMethods } from "./mcp.ts";
+import { envNameSchema, mcpMethods } from "./mcp.ts";
+import { launchMethods } from "./agent-launch.ts";
 import { agentVariableMethods } from "./agent-variables.ts";
 import { accessEvents, accessMethods } from "./access.ts";
 import { computersEvents, computersMethods } from "./computers.ts";
@@ -42,7 +46,7 @@ import { sideChatEvents, sideChatMethods } from "./side-chats.ts";
 import { serverActivityMethods } from "./server-activity.ts";
 import { missionMethods } from "./missions.ts";
 import { scheduleMethods } from "./schedules.ts";
-import { agentIdSchema, entityIdSchema } from "./directory.ts";
+import { agentIdSchema, entityIdSchema, modelIdSchema } from "./directory.ts";
 import { realPathSchema } from "./paths.ts";
 import { z } from "zod";
 import {
@@ -50,6 +54,7 @@ import {
   agentsListResultSchema,
   agentsModelsParamsSchema,
   agentsModelsResultSchema,
+  copilotAgentsResultSchema,
 } from "./agents.ts";
 import {
   attachmentsReadParamsSchema,
@@ -91,7 +96,9 @@ import {
   dictationFinishResultSchema,
   dictationPreviewSchema,
   dictationResetGpuParamsSchema,
+  dictationUnloadParamsSchema,
   dictationResetGpuResultSchema,
+  dictationUnloadResultSchema,
   dictationSubscribeParamsSchema,
   dictationSubscribeResultSchema,
   dictationTextSchema,
@@ -111,6 +118,7 @@ import {
   filesReadResultSchema,
   filesFindParamsSchema,
   filesFindResultSchema,
+  filesReadLinkedParamsSchema,
   filesLocateParamsSchema,
   filesLocateResultSchema,
   filesSearchParamsSchema,
@@ -134,11 +142,13 @@ import {
   gitPushResultSchema,
   gitStatusParamsSchema,
   gitStatusResultSchema,
+  gitBranchesParamsSchema,
   gitBranchesResultSchema,
   gitSwitchBranchParamsSchema,
   gitCreateBranchParamsSchema,
   gitStartBranchParamsSchema,
   gitStartBranchResultSchema,
+  gitTargetSchema,
   gitTargetParamsSchema,
   gitStopParamsSchema,
   gitWriteMessageParamsSchema,
@@ -196,6 +206,9 @@ import {
   sessionsMarkUnreadResultSchema,
   sessionsUnsentParamsSchema,
   sessionsUnsentResultSchema,
+  sessionsSetAutoArchiveParamsSchema,
+  sessionsPreviewArchiveParamsSchema,
+  sessionsPreviewArchiveResultSchema,
   sessionsPinParamsSchema,
   sessionsPinResultSchema,
   sessionsKeepParamsSchema,
@@ -207,6 +220,7 @@ import {
   sessionsRenameParamsSchema,
   sessionsRenameResultSchema,
   sessionsSendParamsSchema,
+  sessionsSendWithSecretsParamsSchema,
   sessionsSendResultSchema,
   moveToWorktreeResultSchema,
   sessionsSwitchAgentParamsSchema,
@@ -220,6 +234,8 @@ import {
   sessionsSnoozeParamsSchema,
   sessionsSnoozeResultSchema,
   sessionTitleSchema,
+  startComparisonSchema,
+  comparisonResultSchema,
   sessionsStartParamsSchema,
   sessionsStartResultSchema,
   sessionsStopParamsSchema,
@@ -232,6 +248,8 @@ import {
   sessionsUnqueueResultSchema,
   timelineEditsParamsSchema,
   timelineEditsResultSchema,
+  timelineFindParamsSchema,
+  timelineFindResultSchema,
   timelineFetchParamsSchema,
   timelineFetchResultSchema,
 } from "./sessions.ts";
@@ -260,7 +278,13 @@ import {
   sessionsWorktreeParamsSchema,
   sessionsWorktreeResultSchema,
   sessionsWorktreeSetupResultSchema,
+  setupAfterCleanupSchema,
+  worktreesCleanCachesParamsSchema,
+  worktreesCleanCachesResultSchema,
   worktreeSetupActionSchema,
+  worktreesPrepareParamsSchema,
+  worktreesPrepareResultSchema,
+  worktreesReleaseParamsSchema,
   worktreesBasesParamsSchema,
   worktreesBasesResultSchema,
   moveToWorktreeParamsSchema,
@@ -292,6 +316,7 @@ import {
   terminalsResizeParamsSchema,
   terminalsResizeResultSchema,
   terminalsResyncSchema,
+  terminalsOpenPageSchema,
 } from "./terminals.ts";
 import {
   timelineChangedSchema,
@@ -314,8 +339,39 @@ export const methods = {
   "browser.announce": browserAnnounce,
   "browser.filmEnded": browserFilmEnded,
   ...mcpMethods,
+  ...launchMethods,
   ...agentVariableMethods,
+  ...folderApprovalMethods,
   ...customAcpMethods,
+  "agents.acpOffers": {
+    params: z.strictObject({
+      agent: agentIdSchema,
+      target: gitTargetSchema.optional(),
+      model: modelIdSchema.nullable().optional(),
+    }),
+    result: sessionsCommandsResultSchema.extend({
+      options: z.array(
+        acpAuthentication.extend({
+          description: z.string().optional(),
+          currentValue: acpOptionsSchema.element.shape.value,
+          choices: z.array(
+            z.object({
+              value: acpOptionsSchema.element.shape.value,
+              name: z.string(),
+              description: z.string().optional(),
+              group: z.string().optional(),
+            }),
+          ),
+        }),
+      ),
+      auth: z.array(
+        acpAuthentication.extend({
+          kind: z.enum(["agent", "terminal", "environment"]),
+          variables: z.array(envNameSchema).optional(),
+        }),
+      ),
+    }),
+  },
   ...projectVariableMethods,
   ...projectRemovalMethods,
   ...favoritesMethods,
@@ -343,6 +399,10 @@ export const methods = {
   ...deviceToolsMethods,
   /** Lists the agents the server offers, and whether each can start a session now. */
   "agents.list": { params: agentsListParamsSchema, result: agentsListResultSchema },
+  "copilot.agents": {
+    params: z.strictObject({ target: gitTargetSchema }),
+    result: copilotAgentsResultSchema,
+  },
   "agents.models": { params: agentsModelsParamsSchema, result: agentsModelsResultSchema },
   /**
    * Gives a snapshot of the directory, or what changed since the client's cursor, and starts
@@ -366,9 +426,11 @@ export const methods = {
     params: projectsSetTrustParamsSchema,
     result: projectsSetTrustResultSchema,
   },
+  "settings.checkWindowsShells": { params: z.strictObject({}), result: z.object({}) },
   "settings.update": { params: settingsUpdateParamsSchema, result: settingsUpdateResultSchema },
   /** Answered by a server whose settings have `onlyHere`. */
   "settings.follow": { params: settingsFollowParamsSchema, result: settingsUpdateResultSchema },
+  ...customLimitMethods,
   "usage.limits": { params: usageLimitsParamsSchema, result: usageLimitsResultSchema },
   "usage.spendReset": { params: usageSpendResetParamsSchema, result: agentLimitsSchema },
   "usage.report": { params: usageReportParamsSchema, result: usageReportResultSchema },
@@ -401,9 +463,15 @@ export const methods = {
     params: z.object({ id: z.string().uuid(), confirmed: z.boolean().optional() }),
     result: z.object({ session: entityIdSchema }),
   },
+  /** Resolves one base and returns each model’s start and delivery result in request order. */
+  "sessions.startComparison": { params: startComparisonSchema, result: comparisonResultSchema },
   /** Starts a session in a project, with an agent. It starts no process. */
   "sessions.start": { params: sessionsStartParamsSchema, result: sessionsStartResultSchema },
   /** Sends a message to a session, which starts a turn. */
+  "sessions.sendWithSecrets": {
+    params: sessionsSendWithSecretsParamsSchema,
+    result: sessionsSendResultSchema,
+  },
   "sessions.send": { params: sessionsSendParamsSchema, result: sessionsSendResultSchema },
   "sessions.switchAgent": {
     params: sessionsSwitchAgentParamsSchema,
@@ -472,6 +540,11 @@ export const methods = {
   /** Sets a session's title, as the user's own. */
   "sessions.rename": { params: sessionsRenameParamsSchema, result: sessionsRenameResultSchema },
   "sessions.unsent": { params: sessionsUnsentParamsSchema, result: sessionsUnsentResultSchema },
+  "sessions.setAutoArchive": { params: sessionsSetAutoArchiveParamsSchema, result: z.object({}) },
+  "sessions.previewArchive": {
+    params: sessionsPreviewArchiveParamsSchema,
+    result: sessionsPreviewArchiveResultSchema,
+  },
   "sessions.pin": { params: sessionsPinParamsSchema, result: sessionsPinResultSchema },
   "sessions.keep": { params: sessionsKeepParamsSchema, result: sessionsKeepResultSchema },
   /** Snoozes a session until a time, or wakes it. */
@@ -510,6 +583,7 @@ export const methods = {
   ...goingBackMethods,
   /** Reads sessions by id, archived or not. */
   "sessions.get": { params: sessionsGetParamsSchema, result: sessionsGetResultSchema },
+  "timeline.find": { params: timelineFindParamsSchema, result: timelineFindResultSchema },
   "timeline.fetch": { params: timelineFetchParamsSchema, result: timelineFetchResultSchema },
   /** Only the edits of a session's timeline. For servers with the feature `timeline-edits`. */
   "timeline.edits": { params: timelineEditsParamsSchema, result: timelineEditsResultSchema },
@@ -553,7 +627,7 @@ export const methods = {
   "git.push": { params: gitPushParamsSchema, result: gitPushResultSchema },
   /** Writes the text of a commit from the changes, with the model that writes titles. */
   "git.writeMessage": { params: gitWriteMessageParamsSchema, result: gitWriteMessageResultSchema },
-  "git.branches": { params: gitTargetParamsSchema, result: gitBranchesResultSchema },
+  "git.branches": { params: gitBranchesParamsSchema, result: gitBranchesResultSchema },
   "git.switchBranch": { params: gitSwitchBranchParamsSchema, result: gitWriteResultSchema },
   "git.createBranch": { params: gitCreateBranchParamsSchema, result: gitWriteResultSchema },
   /** Makes a branch where the HEAD is and moves to it, with the changes. */
@@ -584,6 +658,7 @@ export const methods = {
     ]),
   },
   "files.list": { params: filesListParamsSchema, result: filesListResultSchema },
+  "files.readLinked": { params: filesReadLinkedParamsSchema, result: filesReadResultSchema },
   "files.read": { params: filesReadParamsSchema, result: filesReadResultSchema },
   /**
    * Searches the text of the files below a folder of a project's or a session's working folder.
@@ -616,9 +691,13 @@ export const methods = {
   "titleApi.check": {
     params: z.strictObject({
       endpoint: titleEndpointSchema.optional(),
+      model: titleModelSchema.optional(),
       key: cloudKeySchema.nullable().optional(),
     }),
-    result: z.object({ models: z.array(titleModelSchema) }),
+    result: z.object({
+      models: z.array(titleModelSchema),
+      respondingModel: titleModelSchema.optional(),
+    }),
   },
   "dictation.setKey": { params: dictationSetKeyParamsSchema, result: z.object({}) },
   "dictation.removeKey": { params: dictationRemoveKeyParamsSchema, result: z.object({}) },
@@ -642,6 +721,7 @@ export const methods = {
     params: dictationResetGpuParamsSchema,
     result: dictationResetGpuResultSchema,
   },
+  "dictation.unload": { params: dictationUnloadParamsSchema, result: dictationUnloadResultSchema },
   /**
    * Begins a dictation, at most one on the machine, and gives its id at once, before the model
    * is loaded. Its events go to this connection only.
@@ -655,6 +735,10 @@ export const methods = {
     params: dictationAudioParamsSchema,
     result: dictationAudioResultSchema,
   },
+  "dictation.skipCleanUp": {
+    params: dictationFinishParamsSchema,
+    result: dictationFinishResultSchema,
+  },
   /** Takes no more audio. The last text and `dictation.ended` follow as events. */
   "dictation.finish": {
     params: dictationFinishParamsSchema,
@@ -665,6 +749,11 @@ export const methods = {
     params: dictationCancelParamsSchema,
     result: dictationCancelResultSchema,
   },
+  "worktrees.prepare": {
+    params: worktreesPrepareParamsSchema,
+    result: worktreesPrepareResultSchema,
+  },
+  "worktrees.release": { params: worktreesReleaseParamsSchema, result: z.object({}) },
   /** Lists the bases a project's new worktree can start from, and the project's worktree defaults. */
   "worktrees.bases": { params: worktreesBasesParamsSchema, result: worktreesBasesResultSchema },
   "projects.setWorktreeSettings": {
@@ -678,6 +767,14 @@ export const methods = {
   "sessions.worktree": {
     params: sessionsWorktreeParamsSchema,
     result: sessionsWorktreeResultSchema,
+  },
+  "sessions.setupAfterCleanup": {
+    params: setupAfterCleanupSchema,
+    result: sessionsWorktreeSetupResultSchema,
+  },
+  "worktrees.cleanCaches": {
+    params: worktreesCleanCachesParamsSchema,
+    result: worktreesCleanCachesResultSchema,
   },
   "sessions.worktreeSetup": {
     params: sessionsWorktreeParamsSchema,
@@ -785,6 +882,7 @@ export const events = {
   ...readAloudEvents,
   /** The text of one piece of a dictation, sent to the connection that began it, in piece order. */
   "dictation.text": { data: dictationTextSchema },
+  "dictation.cleaning": { data: dictationFinishParamsSchema },
   "dictation.revised": { data: dictationTextSchema },
   /** Live text of the piece being recorded. It is never inserted, and the piece's text replaces it. */
   "dictation.preview": { data: dictationPreviewSchema },
@@ -796,6 +894,7 @@ export const events = {
   /** A terminal's id after it was closed, sent to a connection that listed with `watch`. */
   "terminals.removed": { data: terminalsRemovedSchema },
   /** A transfer fell behind: a new snapshot and the output after it follow. */
+  "terminals.openPage": { data: terminalsOpenPageSchema },
   "terminals.resync": { data: terminalsResyncSchema },
 } as const satisfies Record<string, EventSpec>;
 

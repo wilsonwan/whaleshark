@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.AGENT_BROWSER_ACCESS
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
@@ -26,6 +27,7 @@ import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Project
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
+import io.github.wilsonwan.whaleshark.protocol.REPOSITORY_DEFAULTS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
@@ -84,6 +86,19 @@ internal fun ProjectStart(
     val close = { sheet.choosing = null }
     val failed: (String) -> Unit = { sheet.error = it }
     Group("New sessions here")
+    if (REPOSITORY_DEFAULTS in first.connection.features) {
+        fun picture(value: String?) = value?.ifEmpty { "Folder letter" }?.marked()
+        DefaultSource(
+            "Icon",
+            "icon-source",
+            if (data.folderMark != null) "Custom mark" else picture(data.icon),
+            picture(data.repositoryDefaults?.icon),
+            "Automatic",
+            enabled,
+        ) {
+            projects.setIcon(sheet, keeping, FolderIconChoice())
+        }
+    }
     if (keeping.isNotEmpty()) AgentStart(sheet, keeping, several, enabled, failed)
     val mode = first.machine.startMode(data)
     if (!several && mode != null)
@@ -91,7 +106,7 @@ internal fun ProjectStart(
             sheet.choosing = StartPart.PERMISSIONS
         }
     val offers = remember(first.sessions) { WorktreeChoice(first.sessions) }
-    LaunchedEffect(first.connection, first.project.id) {
+    LaunchedEffect(first.connection, first.project.id, data.repositoryDefaults?.worktreeByDefault) {
         offers.observe(first.connection, first.project.id)
     }
     PlaceStart(sheet, places, offers, enabled, failed)
@@ -100,11 +115,40 @@ internal fun ProjectStart(
         StartRow(OWN_SETTINGS, "project-trust", trust.words, LineIcons.settings, enabled) {
             sheet.choosing = StartPart.TRUST
         }
+    val browsers = places.filter { AGENT_BROWSER_ACCESS in it.connection.features }
+    if (browsers.isNotEmpty()) Group("Browser")
+    for (place in browsers) {
+        val choice = place.project.data.agentBrowserAccess
+        val computer = place.machine.settings()?.agentBrowserAccess ?: true
+        val allowed = choice ?: computer
+        val origin = if (choice == null) "Using the computer setting" else "Chosen for this folder"
+        val where = if (several) " on ${place.sessions.name.marked()}" else ""
+        val id = place.project.id
+        SwitchRow(
+            "Agent browser access$where",
+            "project-browser-access-$id",
+            allowed,
+            "${onOff(allowed)} · $origin. Changes apply when the agent next starts.",
+            enabled = enabled,
+        ) { on ->
+            place.projects.setBrowserAccess(id, on, failed)
+        }
+        if (choice != null)
+            NavRow(
+                "Use computer setting",
+                "project-browser-reset-$id",
+                value = onOff(computer),
+                enabled = enabled,
+            ) {
+                place.projects.setBrowserAccess(id, null, failed)
+            }
+    }
     val titles = places.filter { SESSION_TITLE_INSTRUCTIONS in it.connection.features }
     if (titles.isNotEmpty()) ProjectTitleInstructions(titles, several, enabled)
     val writing = places.filter { GIT_TEXT_RULES in it.connection.features }
     if (writing.isNotEmpty() && offers.bases != null)
         GitTextStart(sheet, projects, writing, several, enabled)
+    ProjectAutoPull(sheet, places, several)
     if (sheet.choosing == StartPart.PERMISSIONS)
         Sheet("Permissions", close) {
             ModeOptions(first.machine, data, enabled) {
@@ -160,20 +204,30 @@ private fun AgentStart(
 ) {
     val lead = places.first()
     val own = lead.project.data.startAgent
+    val (off, on) =
+        places.partition {
+            own != null &&
+                !it.sessions.agentPreferences.removed(own.agent) &&
+                it.sessions.folderPreferences(it.project.data).off(own.agent)
+        }
     val without =
         if (own == null) emptyList()
-        else places.filter { key(it.machine.entry.id) { it.lacks(own) } }.map { it.machine.name }
+        else on.filter { key(it.machine.entry.id) { it.lacks(own) } }.map { it.machine.name }
+    val disabledOn = off.joinToString(" and ") { it.machine.name }
+    val offNote = "The preferred agent is turned off for this folder on $disabledOn."
+    val missing =
+        when (without.size) {
+            0 -> null
+            1 -> "${without.single()} does not have it and starts with its default"
+            else -> "${without.joinToString(" and ")} do not have it and start with their default"
+        }
     StartRow(
         "Agent and model",
         "project-agent",
         presetText(lead.sessions, own ?: lead.machine.settings()?.newSessionAgent),
         LineIcons.bot,
         enabled,
-        when (without.size) {
-            0 -> null
-            1 -> "${without.single()} does not have it and starts with its default"
-            else -> "${without.joinToString(" and ")} do not have it and start with their default"
-        },
+        if (off.isEmpty()) missing else listOfNotNull(offNote, missing).joinToString(" "),
     ) {
         sheet.agents.show()
     }
@@ -182,6 +236,7 @@ private fun AgentStart(
             lead.sessions,
             own,
             sheet.agents,
+            folder = lead.project.data,
             automatic =
                 if (several) "The default of each computer" else "The default of this computer",
             save = { change ->
@@ -239,6 +294,24 @@ private fun PlaceStart(
         enabled,
     ) {
         sheet.choosing = StartPart.PLACE
+    }
+    if (REPOSITORY_DEFAULTS in lead.connection.features) {
+        DefaultSource(
+            "Work in",
+            "place-source",
+            placeNames.getValue(worktree).takeIf { bases.worktreeByDefaultSource == "personal" },
+            lead.project.data.repositoryDefaults?.worktreeByDefault?.let {
+                placeNames.getValue(it)
+            },
+            placeNames.getValue(false),
+            enabled,
+        ) {
+            sheet.error = null
+            for (place in places) if (REPOSITORY_DEFAULTS in place.connection.features)
+                place.projects.setPlace(place.project.id, null, failed) {
+                    if (place === lead) offers.load(lead.connection, lead.project.id)
+                }
+        }
     }
     if (sheet.choosing != StartPart.PLACE) return
     val close = { sheet.choosing = null }

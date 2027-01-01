@@ -1,9 +1,9 @@
 import { colourThemeSchema, savedSettings } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
-import { readSavedSetting, watchSavedSettings } from "../saved-settings/store";
+import { readSavedSetting, useSavedSetting, watchSavedSettings } from "../saved-settings/store";
 import type { DesktopZoom } from "../desktop";
 import { ownKept } from "../saved-settings";
-import { showsDark, systemDark } from "./scheme";
+import { showsDark, subscribeSystem, systemDark } from "./scheme";
 import {
   applyColours,
   chosen,
@@ -11,6 +11,8 @@ import {
   markColour,
   presets,
   terminalColours,
+  syntaxKinds,
+  type Syntax,
   type ColourTheme,
 } from "./colours";
 import { followWindowZoom, windowZooms, zoomWindow } from "./zoom";
@@ -56,14 +58,29 @@ export const codeFontLabels: Record<CodeFont, string> = {
 
 const themePrefix = "colourTheme/";
 
+function savedSyntax(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const entries = value as Record<string, unknown>;
+  const syntax: Syntax = {};
+  for (const kind of syntaxKinds) {
+    const colour = entries[kind];
+    if (typeof colour === "string" && /^#[a-f0-9]{6}$/i.test(colour)) syntax[kind] = colour;
+  }
+  if (typeof entries.italicComments === "boolean") syntax.italicComments = entries.italicComments;
+  if (Object.keys(syntax).length) return syntax;
+}
+
 export function customThemes() {
   const own = new Map<string, ColourTheme>();
   for (const key of ownKept.names()) {
-    if (!key.startsWith(themePrefix)) continue;
+    if (!key.startsWith(themePrefix) || key.includes("/", themePrefix.length)) continue;
     const theme = colourThemeSchema.safeParse(ownKept.get(key)?.value);
     if (!theme.success) continue;
     const terminal = ownKept.get(key + "/terminal")?.value;
     const item: ColourTheme = theme.data;
+    const selection = ownKept.get(key + "/selection")?.value;
+    if (typeof selection === "string" && /^#[\da-f]{6}$/i.test(selection))
+      item.selection = selection;
     if (
       Array.isArray(terminal) &&
       terminal.length === 16 &&
@@ -73,6 +90,8 @@ export function customThemes() {
       )
     )
       item.terminal = terminal;
+    const syntax = savedSyntax(ownKept.get(key + "/syntax")?.value);
+    if (syntax) item.syntax = syntax;
     own.set(key.slice(themePrefix.length), item);
   }
   return own;
@@ -80,7 +99,10 @@ export function customThemes() {
 
 export function saveCustomTheme(id: string, theme: ColourTheme | null) {
   const key = themePrefix + id;
-  const { terminal, ...base } = theme ?? {};
+  const { terminal, selection, syntax, ...base } = theme ?? {};
+  if (selection || ownKept.get(key + "/selection"))
+    ownKept.change(key + "/selection", selection ?? null);
+  if (syntax || ownKept.get(key + "/syntax")) ownKept.change(key + "/syntax", syntax ?? null);
   if (terminal || ownKept.get(key + "/terminal"))
     ownKept.change(key + "/terminal", terminal ?? null);
   ownKept.change(key, theme ? base : null);
@@ -116,12 +138,19 @@ function applyPanelMovement() {
   document.documentElement.style.setProperty("--motion-panel", `${duration}ms`);
 }
 
+let preview: ColourTheme | undefined;
+
 function selectedThemes() {
-  return {
+  const themes = {
     light: readSavedSetting("theme.light"),
     dark: readSavedSetting("theme.dark"),
     own: customThemes(),
   };
+  if (preview) {
+    themes[preview.scheme] = "/preview";
+    themes.own.set("/preview", preview);
+  }
+  return themes;
 }
 
 /** `colour` as a mark in it is drawn in the light and in the dark theme now chosen. */
@@ -143,9 +172,19 @@ let stopWatching: (() => void) | undefined;
 const listeners = new Set<() => void>();
 
 function refresh() {
+  zoomWindow(readSavedSetting("interfaceSize"));
+  display();
+}
+
+export function previewTheme(theme?: ColourTheme) {
+  preview = theme;
+  display();
+}
+
+function display() {
   current = readAppearance();
+  if (preview) current.mode = preview.scheme;
   themes = selectedThemes();
-  zoomWindow(current.zoom);
   applyAppearance(current);
   for (const listener of listeners) listener();
 }
@@ -196,4 +235,12 @@ export function subscribeAppearance(listener: () => void) {
 
 export function useAppearance(): Appearance {
   return useSyncExternalStore(subscribeAppearance, getAppearance, getAppearance);
+}
+
+/** Follows the colour scheme on screen, including changes of the system's scheme. */
+export function useShowsDark(): boolean {
+  useAppearance();
+  const [mode] = useSavedSetting("theme");
+  const systemIsDark = useSyncExternalStore(subscribeSystem, systemDark, () => false);
+  return showsDark(preview?.scheme ?? mode, systemIsDark);
 }

@@ -73,7 +73,7 @@ export function listenToPerson(
     const used = new Set(Array.from(fingers.values(), (touch) => touch.finger));
     return Array.from({ length: maxDeviceFingers }, (_, n) => n).find((n) => !used.has(n));
   };
-  const listening = new AbortController();
+  const listening = new (screen.ownerDocument.defaultView?.AbortController ?? AbortController)();
   const { signal } = listening;
   screen.addEventListener(
     "pointerdown",

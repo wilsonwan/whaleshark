@@ -71,6 +71,7 @@
   --color-appr-border: var(--status-appr-border);
   --color-appr-badge: var(--status-appr-badge-bg);
   --color-appr-badge-fg: var(--status-appr-badge-fg);
+  --color-find-yellow: var(--find-yellow);
   --color-mark: var(--mark);
   --color-mark-fg: var(--mark-fg);
   --color-highlight-icon: var(--highlight-icon);
@@ -94,6 +95,7 @@
   --color-syn-str: var(--syn-str);
   --color-syn-type: var(--syn-type);
   --color-syn-num: var(--syn-num);
+  --color-syn-comment: var(--syn-comment);
 
   --font-ui: var(--font-sans);
   --font-code: var(--font-mono);
@@ -434,6 +436,15 @@
   -webkit-app-region: drag;
 }
 
+::highlight(spoken-word) {
+  color: var(--text-primary);
+  background-color: color-mix(in srgb, var(--accent) 32%, var(--accent-soft));
+}
+
+::highlight(reading-pointer) {
+  text-decoration: underline;
+}
+
 [data-reading] {
   border-radius: var(--radius-mark);
   background-color: var(--accent-soft);
@@ -577,4 +588,22 @@
 ::highlight(asked-words) {
   background-color: Highlight;
   color: HighlightText;
+}
+
+:root[data-inspect-theme] body :not([data-theme-editor], [data-theme-editor] *) {
+  cursor: crosshair !important;
+}
+
+.text-syn-comment {
+  font-style: var(--comment-light, normal);
+}
+
+:root[data-mode="dark"] .text-syn-comment {
+  font-style: var(--comment-dark, normal);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-mode="system"] .text-syn-comment {
+    font-style: var(--comment-dark, normal);
+  }
 }

@@ -51,7 +51,36 @@ function check(text: string, secrets: GivenSecrets) {
 
 type NameOf = (agent: string) => string | undefined;
 
-function entry(item: TimelineItem, secrets: GivenSecrets, usualName: NameOf) {
+function shortenExcerpts(text: string) {
+  if (characters(text) <= 4000) return text;
+  const lines = text.split("\n");
+  let fence: string | undefined;
+  let excerpt = 0;
+  return lines
+    .flatMap((line) => {
+      if (fence && line === fence) {
+        fence = undefined;
+        return [line];
+      }
+      if (!fence && /^`{3,}$/.test(line)) {
+        fence = line;
+        excerpt = 0;
+        return [line];
+      }
+      if (!fence && !line.startsWith("> ")) {
+        excerpt = 0;
+        return [line];
+      }
+      const room = 500 - excerpt;
+      excerpt += characters(line) + 1;
+      if (room <= 0) return [];
+      if (excerpt <= 500) return [line];
+      return [Array.from(line).slice(0, room).join("") + "…"];
+    })
+    .join("\n");
+}
+
+function entry(item: TimelineItem, secrets: GivenSecrets, usualName: NameOf, moving: boolean) {
   function message(text: string) {
     const points = Array.from(check(text, secrets));
     if (points.length <= 4000) return text;
@@ -81,7 +110,7 @@ function entry(item: TimelineItem, secrets: GivenSecrets, usualName: NameOf) {
       return quoted([
         "Message",
         item.from ? "session" : item.automatic ? "automatic" : "user",
-        message(item.text),
+        message(moving ? shortenExcerpts(check(item.text, secrets)) : item.text),
         short(item.attachments?.map((file) => file.name).join(", ") ?? ""),
       ]);
     case "agent":
@@ -133,9 +162,10 @@ export function buildHandover(
   session: string,
   secrets: GivenSecrets,
   usualName: NameOf = () => undefined,
+  moving = false,
 ) {
   const first = store.firstMessage(session);
-  const reserved = first && entry(first, secrets, usualName);
+  const reserved = first && entry(first, secrets, usualName, moving);
   const kept: { seq: number; line: string; size: number }[] = [];
   let room =
     maxHandoverLength - header.length - end.length - 1 - (reserved ? characters(reserved) + 1 : 0);
@@ -145,7 +175,7 @@ export function buildHandover(
   for (const { seq, item } of store.recentItems(session)) {
     before = seq;
     if (!item || seq === first?.seq) continue;
-    const line = entry(item, secrets, usualName);
+    const line = entry(item, secrets, usualName, moving);
     if (!line) continue;
     const size = characters(line) + 1;
     if (leftOut || size > room) {

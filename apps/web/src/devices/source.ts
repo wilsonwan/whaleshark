@@ -6,6 +6,9 @@ import {
   type DeviceAnswer,
   type DeviceEnding,
   type DeviceInput,
+  type DeviceConditionChange,
+  type DeviceConditions,
+  type DeviceHelperStatus,
   type DeviceList,
   type DeviceQuality,
   type DeviceToolsOffer,
@@ -24,6 +27,7 @@ import { appFailures, failed, ok, type Outcome } from "../sessions";
 export type ScreenMessage = Uint8Array | { ended: DeviceEnding } | null;
 
 export interface ShownScreen {
+  conditions(change?: DeviceConditionChange): Promise<Outcome<DeviceConditions>>;
   reply: Promise<Outcome<unknown>>;
   answer(answer: DeviceAnswer): void;
   act(input: DeviceInput | DesktopInput): void;
@@ -70,6 +74,7 @@ export interface DevicePort {
   offerTools(version?: string): Promise<Outcome<DeviceToolsOffer>>;
   /** Accepts the terms of the offer and begins. At the end the server makes `emulator`. */
   installTools(offer: string, emulator?: EmulatorSettings): Promise<Outcome<unknown>>;
+  helpers(enabled?: boolean): Promise<Outcome<DeviceHelperStatus>>;
   cancelTools(): Promise<Outcome<unknown>>;
 }
 
@@ -128,6 +133,10 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
       offerTools: (version) => call("devices.toolsOffer", { ...(version && { version }) }),
       installTools: (offer, emulator) =>
         call("devices.installTools", { offer, ...(emulator && { emulator }) }),
+      helpers: (enabled) =>
+        enabled === undefined
+          ? call("devices.helperStatus", {})
+          : call("devices.setHelpers", { enabled }),
       cancelTools: () => call("devices.cancelTools", {}),
       connect: (address) => call("devices.connect", { address }),
       setAtOnce: (count) => call("devices.setAtOnce", { count }),
@@ -148,6 +157,10 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
             receive({ ended: event.data.reason });
         });
         return {
+          conditions: (change) =>
+            change
+              ? call("devices.setCondition", { transfer, change })
+              : call("devices.conditions", { transfer }),
           reply: call("devices.attach", { device, transfer, quality }),
           answer: (answer) => server.sendData?.(transfer, encodeDeviceAnswer(answer), connection),
           control: (action) =>

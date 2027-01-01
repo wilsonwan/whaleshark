@@ -1,6 +1,6 @@
 export { AttachmentChips } from "./AttachmentChips";
 export type { BoxAnswer } from "./box-answer";
-export { sizeText, blockedBy, sendFile, withUploadSlot } from "./attachments";
+export { attachmentLimit, sizeText, blockedBy, sendFile, withUploadSlot } from "./attachments";
 export { Composer } from "./Composer";
 export { EndButton, sendHints, sendWaits } from "./EndButton";
 export { activeRecording, finishBeforeSend, waitForComment } from "./dictate";
@@ -9,6 +9,7 @@ export { ExcerptChips } from "./ExcerptChips";
 export {
   Draft,
   draftFor,
+  isCurrentDraft,
   resetDrafts,
   closeMachineDrafts,
   unsentMessageCount,
@@ -48,7 +49,7 @@ export { askInSideChat, sideChatDraft } from "./side-chat";
 export { cancelRecordingIn, stopRecording } from "./recording";
 export { Suggestion } from "./Suggestion";
 export type { NamedByTitle, ThreadsToName } from "./thread-offers";
-export { worktreeBlock } from "./worktree-block";
+export { canRestoreWorktree, worktreeBlock } from "./worktree-block";
 export { tooLong } from "./length";
 export {
   arrivedAs,

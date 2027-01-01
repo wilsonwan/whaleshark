@@ -28,6 +28,7 @@ internal enum class StartPart {
 
 /** The open page of a project. [alone] tells that it was not opened from the list of projects. */
 internal class ProjectEditor(val id: String, val epoch: String, val alone: Boolean = false) {
+    var focusAgent by mutableStateOf<String?>(null)
     var rename by mutableStateOf<Draft?>(null)
     var error by mutableStateOf<String?>(null)
 
@@ -393,6 +394,20 @@ internal class MachineProjects(private val machine: MachineSessions) {
     fun setAgent(id: String, agent: NewSessionAgent?, failed: (String) -> Unit) =
         send(id, setProjectAgent(id, agent), failed)
 
+    fun reviewCommand(
+        id: String,
+        command: FolderCommand,
+        allow: Boolean,
+        failed: (String) -> Unit,
+    ) = send(id, reviewRepositoryCommand(id, command, allow), failed)
+
+    fun setAgentOverride(id: String, agent: String, enabled: Boolean?, failed: (String) -> Unit) {
+        if (machine.connection?.features?.contains(FOLDER_AGENTS) != true) return
+        change("$id/$agent", failed) { connection ->
+            writeChoice(id, connection, setFolderAgent(id, agent, enabled))
+        }
+    }
+
     fun setCommands(
         id: String,
         commands: List<FolderCommand>,
@@ -409,6 +424,7 @@ internal class MachineProjects(private val machine: MachineSessions) {
                 COMMAND_PAGES in features,
                 WORKTREE_SETUP in features,
                 WORKTREE_SETUP_WAIT in features,
+                WORKTREE_ARCHIVE_COMMAND in features,
             )
         send(id, change, failed, done)
     }
@@ -416,8 +432,20 @@ internal class MachineProjects(private val machine: MachineSessions) {
     fun setMode(id: String, mode: PermissionMode?, failed: (String) -> Unit) =
         send(id, setProjectMode(id, mode), failed)
 
+    fun setAutoPull(id: String, choice: Boolean?, failed: (String) -> Unit) {
+        if (GIT_AUTO_PULL !in machine.connection?.features.orEmpty())
+            return failed("Update the server to keep the default branch up to date.")
+        send(id, setProjectAutoPull(id, choice), failed)
+    }
+
     fun setGitText(id: String, text: ProjectGitText, failed: (String) -> Unit) =
         send(id, setProjectGitText(id, text), failed)
+
+    fun setBrowserAccess(id: String, allowed: Boolean?, failed: (String) -> Unit) {
+        if (AGENT_BROWSER_ACCESS !in machine.connection?.features.orEmpty())
+            return failed("Update the server to change Agent browser access.")
+        send(id, setProjectBrowserAccess(id, allowed), failed)
+    }
 
     fun setTitleInstructions(id: String, text: String, failed: (String) -> Unit) {
         if (SESSION_TITLE_INSTRUCTIONS !in machine.connection?.features.orEmpty())
@@ -485,7 +513,7 @@ internal class MachineProjects(private val machine: MachineSessions) {
         }
     }
 
-    fun setPlace(id: String, worktree: Boolean, failed: (String) -> Unit, done: () -> Unit) =
+    fun setPlace(id: String, worktree: Boolean?, failed: (String) -> Unit, done: () -> Unit) =
         send(id, setWorktreeByDefault(id, worktree), failed, done)
 
     private fun send(

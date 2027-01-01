@@ -13,7 +13,12 @@ import { encodeMessage, type Message } from "./messages.ts";
 import { MessageReader } from "./reader.ts";
 import { concat } from "./test-random.ts";
 import { supportedFeatures } from "./version.ts";
-import { visualCheckDeadlineMs, type VisualCheckResult } from "./visual-check.ts";
+import {
+  maxPictureBytes,
+  maxVisualReplyBytes,
+  visualCheckDeadlineMs,
+  type VisualCheckResult,
+} from "./visual-check.ts";
 
 function deferredPage<T = BrowserReadResult>() {
   let resolve!: (value: T) => void;
@@ -754,4 +759,45 @@ test("a browser preview needs support from both peers", () => {
   expect(setup(filmHandlers, false, features).client.features).not.toContain("browserPreview");
   expect(setup(options, false, ["clientRequests"]).client.features).not.toContain("browserPreview");
   expect(setup(options, false, features).client.features).toContain("browserPreview");
+});
+
+test("only a negotiated agent page capture can return a large JPEG and late pictures are dropped", async () => {
+  const features = ["clientRequests", "browserActions", "browserOpen", "browserScreenshot"];
+  const handlers = { ...filmHandlers, browserOpen: { open: vi.fn(), release: vi.fn() } };
+  const input = clientMethodExamples["browser.screenshot"].params[0]!;
+  const request = { type: "request", id: 1, method: "browser.screenshot", params: input } as const;
+  const picture = "/9j/" + "A".repeat((maxPictureBytes / 3) * 4 - 4);
+  const result = { width: 800, height: 600, picture };
+  const spec = clientMethods["browser.screenshot"];
+  expect(spec.params.safeParse({ ...input, extra: true }).success).toBe(false);
+  for (const patch of [
+    { width: 0 },
+    { height: 1.5 },
+    { picture: "AAAA" },
+    { picture: "/9j/!" },
+    { picture: picture + "AAAA" },
+  ])
+    expect(spec.result.safeParse({ ...result, ...patch }).success).toBe(false);
+  expect(maxVisualReplyBytes).toBe(512 * 1024);
+  expect(maxPictureBytes).toBe(300 * 1024);
+  expect(setup(handlers, false, features).client.hello.features).not.toContain("browserScreenshot");
+  const browserScreenshot = vi.fn(async (_params: unknown, _signal: AbortSignal) => result);
+  const capable = { ...handlers, browserScreenshot };
+  const old = setup(capable, false, features.slice(0, -1));
+  old.send(request);
+  expect(old.messages.at(-1)).toMatchObject({ error: { code: "unsupported" } });
+  expect(browserScreenshot).not.toHaveBeenCalled();
+  const both = setup(capable, false, features);
+  both.send(request);
+  await vi.waitFor(() => expect(both.messages.at(-1)).toEqual({ type: "reply", id: 1, result }));
+  const late = deferredPage<typeof result>();
+  browserScreenshot.mockReturnValueOnce(late.promise);
+  both.send({ ...request, id: 2 });
+  await vi.waitFor(() => expect(browserScreenshot).toHaveBeenCalledTimes(2));
+  both.send(cancel(2));
+  expect(browserScreenshot.mock.calls[1]![1].aborted).toBe(true);
+  late.resolve(result);
+  await late.promise;
+  await Promise.resolve();
+  expect(both.messages.at(-1)).toMatchObject({ id: 1 });
 });

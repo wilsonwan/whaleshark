@@ -1,8 +1,7 @@
-import { mediaTypeFor, missionIdSchema, type NamedThreads } from "@whaleshark/protocol";
-import MarkdownIt from "markdown-it";
+import { missionIdSchema, type NamedThreads } from "@whaleshark/protocol";
+import { createAnswerMarkdown, fileDestination } from "@whaleshark/protocol/answer-markdown";
 import type { Token } from "markdown-it";
-import { type FileName, linkedFile } from "./file-names";
-import { displayFormula, inlineFormula } from "./formulas";
+import type { FileName } from "./file-names";
 import { namedIn, namedThread, notePlaces } from "./named-threads";
 import { picturePath } from "./picture-path";
 import { lengthAfterScheme, linkedProject, projectAddress } from "./project-link";
@@ -18,7 +17,7 @@ export type Inline =
   | { type: "break" }
   /** A line ending inside a paragraph. */
   | { type: "softbreak" }
-  | { type: "emphasis" | "strong" | "delete"; children: Inline[] }
+  | { type: "emphasis" | "strong" | "delete" | "caption"; children: Inline[] }
   | { type: "code"; value: string }
   | { type: "link"; href: string; children: Inline[] }
   /** A link to a file on the computer of the session. */
@@ -28,7 +27,7 @@ export type Inline =
   /** A link to a project. `isBare` when the words are only its address. */
   | { type: "project"; id: string; isBare: boolean; children: Inline[] }
   /** An image, which is never loaded. Its text is the alt text, or else its address. */
-  | { type: "image"; href: string | null; text: string }
+  | { type: "image"; href: string; text: string }
   /** A picture file by itself in a paragraph. Its `address` is as the source gives it. */
   | { type: "picture"; address: string; name: string; text: string };
 
@@ -51,18 +50,10 @@ export type Block =
   /** `closed` is false for a fenced block whose closing fence has not arrived yet. */
   | { type: "code"; lang: string | null; text: string; closed: boolean };
 
-const parser = new MarkdownIt("default", { html: false, linkify: true, typographer: false });
-parser.inline.ruler.before("escape", "formula", inlineFormula);
+const { parser, normalizeLink } = createAnswerMarkdown();
 parser.inline.ruler.before("escape", "named_thread", namedThread);
 parser.core.ruler.before("inline", "named_places", notePlaces);
-parser.block.ruler.before("fence", "display_formula", displayFormula, { alt: ["paragraph"] });
-// GitHub links bare `www.` addresses.
-parser.linkify.set({ fuzzyLink: true, fuzzyEmail: true });
 parser.linkify.add("whaleshark:", { validate: lengthAfterScheme });
-parser.validateLink = () => true;
-const normalizeLink = parser.normalizeLink.bind(parser);
-// `images.read` takes the address of a picture as the source gives it.
-parser.normalizeLink = (address) => address;
 
 const allowedProtocols = new Set(["http:", "https:", "mailto:"]);
 
@@ -133,8 +124,7 @@ function inlines(tokens: readonly Token[], paragraph = false): Inline[] {
     const frame = stack.pop();
     frame?.done(frame.children);
   };
-  for (let index = 0; index < tokens.length; index++) {
-    const token = tokens[index]!;
+  for (const token of tokens) {
     switch (token.type) {
       case "text":
       case "html_inline":
@@ -171,14 +161,8 @@ function inlines(tokens: readonly Token[], paragraph = false): Inline[] {
         break;
       case "link_open": {
         const href = normalizeLink(attr(token, "href"));
-        // GitHub links only `www.` and addresses.
-        const text = tokens[index + 1]?.content ?? "";
-        const bare =
-          token.markup === "linkify" &&
-          !href.startsWith("mailto:") &&
-          !/^(?:[a-z][a-z0-9+.-]*:|www\.)/i.test(text);
-        const target = bare ? null : linkTarget(href);
-        const file = bare || target ? null : linkedFile(attr(token, "href"));
+        const target = linkTarget(href);
+        const file = target ? null : fileDestination(token);
         const thread = linkedThread(attr(token, "href"));
         const project = linkedProject(attr(token, "href"));
         open((children) => {
@@ -186,7 +170,7 @@ function inlines(tokens: readonly Token[], paragraph = false): Inline[] {
           else if (project !== null) push(projectNode(project, children));
           else if (target) push({ type: "link", href: target, children });
           else if (file) push({ type: "file", file, children });
-          else children.forEach(push);
+          else push({ type: "caption", children });
         });
         break;
       }
@@ -194,8 +178,8 @@ function inlines(tokens: readonly Token[], paragraph = false): Inline[] {
         const address = attr(token, "src");
         const href = normalizeLink(address);
         const alt = plainText(token.children);
-        const media = linkedFile(address);
-        if (media && mediaTypeFor(media.name)) {
+        const media = fileDestination(token);
+        if (media) {
           push({
             type: "file",
             file: media,
@@ -210,11 +194,9 @@ function inlines(tokens: readonly Token[], paragraph = false): Inline[] {
           break;
         }
         const target = linkTarget(href);
-        push(
-          target
-            ? { type: "image", href: target, text: alt || href }
-            : { type: "text", value: alt || href },
-        );
+        const text = alt || href;
+        if (target) push({ type: "image", href: target, text });
+        else push({ type: "caption", children: [{ type: "text", value: text }] });
         break;
       }
       default:

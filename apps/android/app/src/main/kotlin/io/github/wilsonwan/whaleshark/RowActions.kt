@@ -123,6 +123,7 @@ internal class JustDone(
     val snoozed: List<SessionRow>,
     val until: Long?,
     val connection: Connected? = null,
+    val cancelWaiting: (() -> Unit)? = null,
 ) {
     val order = nextDone()
 }
@@ -147,6 +148,7 @@ internal val JustDone.text: String
                 RowAction.PIN -> "pinned"
                 RowAction.UNPIN -> "unpinned"
                 RowAction.SNOOZE -> "snoozed"
+                RowAction.WAKE -> "woken"
                 else -> "archived"
             }
         return if (row.coordinates) "Project $done" else "Session $done"
@@ -158,7 +160,7 @@ internal class RowActions(
 ) {
     private val pending = mutableStateMapOf<String, Unit>()
 
-    fun busy(id: String) = id in pending
+    fun busy(id: String) = id in pending || machine.listChanges.busy(id)
 
     var fileNotice by mutableStateOf<String?>(null)
 
@@ -176,9 +178,31 @@ internal class RowActions(
     var done by mutableStateOf<JustDone?>(null)
         private set
 
+    fun problem(message: String) {
+        val previous = failure.takeIf { failedAction == null }
+        failedAction = null
+        failure = if (previous == null || previous == message) message else "$previous\n$message"
+    }
+
+    fun saved(
+        row: SessionRow,
+        epoch: String,
+        action: RowAction,
+        inside: Boolean,
+        until: Long?,
+        cancel: () -> Unit,
+    ) {
+        done =
+            JustDone(row, epoch, action, inside, null, emptyList(), until, cancelWaiting = cancel)
+    }
+
+    fun dismissWaiting(session: String) {
+        if (done?.cancelWaiting != null && done?.row?.id == session) dismissDone()
+    }
+
     fun dismissReplacedSnooze(directory: DirectorySnapshot) {
         val last = done ?: return
-        if (last.action != RowAction.SNOOZE) return
+        if (last.action != RowAction.SNOOZE || last.cancelWaiting != null) return
         val session = directory.session(last.row.id)?.data as? EntityData.Session
         if (session?.snoozedUntil != last.until) dismissDone()
     }
@@ -189,6 +213,11 @@ internal class RowActions(
 
     fun undo() {
         val last = done ?: return
+        last.cancelWaiting?.let {
+            done = null
+            it()
+            return
+        }
         val back = last.action.undo ?: return
         val connection = last.connection ?: return
         done = null
@@ -272,11 +301,12 @@ internal class RowActions(
         expected: String? = null,
         deleteFiles: Boolean = false,
         removeWorktree: String? = null,
+        stillValid: () -> Boolean = { true },
         finished: (succeeded: Boolean) -> Unit = {},
     ) {
         val id = target.row.id
         fun eligible(): Boolean {
-            if (target.machine !== machine) return false
+            if (target.machine !== machine || !stillValid()) return false
             val directory = target.directory() ?: return false
             val row = directory.session(id)?.let(directory::sessionRow) ?: return false
             if (undoing != null && !target.row.sameSession(row)) return false

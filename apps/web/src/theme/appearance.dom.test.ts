@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import {
   customThemes,
+  previewTheme,
   saveCustomTheme,
   terminalTheme,
   getAppearance,
@@ -33,6 +34,7 @@ const sizes = { zoom: 100, messageSize: 15, codeSize: 13, codeFont: "match" };
 
 afterEach(() => {
   vi.restoreAllMocks();
+  previewTheme();
   vi.unstubAllGlobals();
 });
 
@@ -184,6 +186,45 @@ describe("the colours of changes", () => {
   });
 });
 
+test.each(["light", "dark"] as const)(
+  "a %s preview is local and restores the latest choice",
+  (scheme) => {
+    writeSavedSetting("theme", scheme === "light" ? "dark" : "light");
+    initAppearance();
+    const write = vi.spyOn(Storage.prototype, "setItem");
+    const theme = { ...presets[scheme][1]!, selection: "#777777" };
+    previewTheme(theme);
+    expect(root.dataset.mode).toBe(scheme);
+    expect(getAppearance().mode).toBe(scheme);
+    expect(root.style.getPropertyValue("--bg-window")).toContain(theme.background);
+    expect(write).not.toHaveBeenCalled();
+    writeSavedSetting("theme", "system");
+    writeSavedSetting("theme.dark", "Ember");
+    expect(root.dataset.mode).toBe(scheme);
+    previewTheme();
+    expect(root.dataset.mode).toBe("system");
+    expect(root.style.getPropertyValue("--bg-window")).toContain(presets.dark[3]!.background);
+  },
+);
+
+test("selection and terminal overrides round-trip beside the unchanged base", () => {
+  const base = presets.dark[1]!;
+  const terminal = Array<string | null>(16).fill("#123456");
+  const value = { ...base, terminal, selection: "#abcdef" };
+  saveCustomTheme("night", value);
+  expect(customThemes().get("night")).toEqual(value);
+  expect(ownKept.get("colourTheme/night")?.value).toEqual(base);
+  expect(ownKept.get("colourTheme/night/selection")?.value).toBe(value.selection);
+  for (const invalid of ["#abc", "#abcdef44", 123, null]) {
+    ownKept.change("colourTheme/night/selection", invalid);
+    expect(customThemes().get("night")).toEqual({ ...base, terminal });
+  }
+  saveCustomTheme("night", value);
+  saveCustomTheme("night", { ...base, terminal });
+  expect(ownKept.get("colourTheme/night/selection")?.value).toBeNull();
+  expect(ownKept.get("colourTheme/night/terminal")?.value).toEqual(terminal);
+});
+
 test("terminal colours travel separately so earlier apps can still read the theme", () => {
   const theme = importTheme(
     JSON.stringify({
@@ -245,4 +286,46 @@ describe("how fast panels move", () => {
     expect(stylesheet).toContain(`--motion-panel: ${initial}ms;`);
     expect(movement()).toBe(`${initial}ms`);
   });
+});
+
+test("syntax follows both theme choices and remote updates independently of the base and terminal", () => {
+  const base = { ...presets.light[1]!, name: "Fern" };
+  const syntax = { keyword: "#182935", comment: "#102340", italicComments: true };
+  const key = "colourTheme/fern";
+  const value = (token: string) => root.style.getPropertyValue(token);
+  const terminal = Array.from({ length: 16 }, (_, i) => (i === 2 ? "#428144" : null));
+  saveCustomTheme("fern", { ...base, terminal, syntax });
+  expect(ownKept.get(key)?.value).toEqual(colourThemeSchema.parse(base));
+  expect(ownKept.get(key + "/syntax")?.value).toEqual(syntax);
+  expect(ownKept.get(key + "/terminal")?.value).toEqual(terminal);
+  initAppearance();
+  writeSavedSetting("theme.light", "fern");
+  const muted = value("--text-muted");
+  expect(value("--syn-kw")).toBe("light-dark(#182935, #c4b5fd)");
+  expect(value("--syn-comment")).toBe("light-dark(#102340, #97a1b1)");
+  expect(value("--comment-light")).toBe("italic");
+  expect(value("--comment-dark")).toBe("");
+  const remote = "whaleshark.setting." + key + "/syntax";
+  localStorage.setItem(
+    remote,
+    JSON.stringify({ value: { comment: "#342204", keyword: "red", italicComments: "true" } }),
+  );
+  window.dispatchEvent(new StorageEvent("storage", { key: remote }));
+  expect(customThemes().get("fern")?.syntax).toEqual({ comment: "#342204" });
+  expect(value("--syn-comment")).toContain("#342204");
+  expect(value("--syn-kw")).not.toContain("#182935");
+  expect(value("--comment-light")).toBe("");
+  expect(value("--text-muted")).toBe(muted);
+  ownKept.change(key + "/syntax", ["invalid"]);
+  expect(customThemes().get("fern")).toEqual({ ...base, terminal });
+  expect(value("--syn-comment")).not.toContain("#342204");
+  saveCustomTheme("fern", null);
+  expect(ownKept.get(key + "/syntax")?.value).toBeNull();
+  expect(value("--syn-comment")).toBe("");
+});
+
+test("a malformed extra cannot masquerade as a saved theme", () => {
+  saveCustomTheme("sky", presets.dark[1]!);
+  ownKept.change("colourTheme/sky/syntax", presets.light[2]!);
+  expect([...customThemes()]).toEqual([["sky", presets.dark[1]]]);
 });

@@ -1,6 +1,11 @@
 import { callable } from "../desktop/callable";
 import {
   browserPreview,
+  websiteAddress,
+  pageMarkCommand,
+  pageMarkResult,
+  type PageMarkCommand,
+  type PageMarkResult,
   type BrowserPreview,
   agentIdSchema,
   entityIdSchema,
@@ -154,12 +159,12 @@ function snapshot(value: unknown, target: Target): value is Snapshot {
   );
 }
 
-export function readBrowser(value: unknown): DesktopBrowser | undefined {
+export function readBrowser(value: unknown, websites = false): DesktopBrowser | undefined {
   if (!value || typeof value !== "object") return;
   const { request, onChange, onView } = value as Record<string, unknown>;
   if (!callable(request) || !callable(onChange)) return;
   return {
-    pane: callable(onView) ? readPane(request, onView) : undefined,
+    pane: callable(onView) ? readPane(request, onView, websites) : undefined,
     async list(target) {
       try {
         if (!valid(target)) return;
@@ -214,6 +219,9 @@ export const messages = {
   timeout: "The server did not load within 30 seconds.",
 };
 export interface View extends Target {
+  website?: true;
+  original?: string;
+  refused?: true;
   agentPage?: string;
   preview?: BrowserPreview;
   scale?: number;
@@ -233,6 +241,7 @@ export interface View extends Target {
   /** The agent films the page. */
   filming?: true;
   pointing?: true;
+  liveMarks?: true;
 }
 type Control = "stopFilm" | "focus" | "dismiss" | "reload" | "back" | "forward";
 type Rect = Pick<DOMRect, "x" | "y" | "width" | "height">;
@@ -250,6 +259,12 @@ interface Pane {
   find?: (view: View, text: string, direction: Direction) => Promise<Hits | undefined>;
   closeTab(target: Target): void;
   preview(view: View, preview: BrowserPreview, app: "light" | "dark"): void;
+  mark?(
+    this: void,
+    view: View,
+    token: string,
+    command: PageMarkCommand,
+  ): Promise<PageMarkResult | undefined>;
   picture?(this: void, view: View): Promise<string | undefined>;
   point?(
     this: void,
@@ -263,8 +278,15 @@ interface Pane {
     bindings: unknown[] | undefined,
     listener: (view: View) => void,
     agent?: boolean,
+    onSnapshot?: () => void,
   ): () => void;
-  load(target: Target, connection: number, text: string): Promise<boolean>;
+  website?(target: Target, connection: number, url: string): Promise<boolean>;
+  load(
+    target: Target,
+    connection: number,
+    text: string,
+    personalOnly?: boolean,
+  ): Promise<boolean | "limit_reached">;
   control(view: View, action: Control): void;
   place(view: View, rect: Rect | null): void;
 }
@@ -291,6 +313,9 @@ function isView(value: unknown, target: Target): value is View {
     positive(v.load) &&
     typeof v.state === "string" &&
     Object.hasOwn(messages, v.state) &&
+    (v.website === undefined || (v.website === true && !v.agentPage && !v.sharing)) &&
+    (v.original === undefined || validAddress(v.original)) &&
+    (v.refused === undefined || v.refused === true) &&
     validAddress(v.address) &&
     (v.attempted === undefined || validAddress(v.attempted)) &&
     typeof v.title === "string" &&
@@ -298,6 +323,7 @@ function isView(value: unknown, target: Target): value is View {
     Array.from(v.title).length <= 120 &&
     (v.find === undefined || v.find === true) &&
     (v.actions === undefined || v.actions === true) &&
+    (v.liveMarks === undefined || v.liveMarks === true) &&
     (v.pointing === undefined || v.pointing === true) &&
     (v.filming === undefined || v.filming === true) &&
     (v.sharing === undefined || ["starting", "shared", "failed", "stopped"].includes(v.sharing)) &&
@@ -311,6 +337,7 @@ function isView(value: unknown, target: Target): value is View {
 function readPane(
   request: (value: unknown) => unknown,
   listen: (fn: (value: unknown) => void) => unknown,
+  websites: boolean,
 ): Pane {
   async function send(value: unknown) {
     try {
@@ -372,6 +399,29 @@ function readPane(
       if (target && isView(v, target) && v.preview && browserPreview.safeParse(preview).success)
         void send({ ...target, action: "preview", view: v.view, load: v.load, preview, app });
     },
+    async mark(v, token, command) {
+      const target = scope(v);
+      if (
+        !target ||
+        !isView(v, target) ||
+        !v.pointing ||
+        !v.liveMarks ||
+        v.state !== "loaded" ||
+        !/^[a-f0-9-]{36}$/.test(token) ||
+        !pageMarkCommand.safeParse(command).success
+      )
+        return;
+      const answer = await send({
+        ...target,
+        view: v.view,
+        load: v.load,
+        action: "mark",
+        token,
+        command,
+      });
+      const result = pageMarkResult.safeParse(answer);
+      if (result.success) return result.data;
+    },
     async picture(v) {
       const target = scope(v);
       if (!target || !v.pointing || v.state !== "loaded") return;
@@ -415,6 +465,7 @@ function readPane(
       if (
         !target ||
         !isView(v, target) ||
+        v.website ||
         (agent !== null && (v.agentPage !== undefined || !agentIdSchema.safeParse(agent).success))
       )
         return;
@@ -427,7 +478,7 @@ function readPane(
           : { action: "share", agent, ...(actions && { actions: true }) }),
       });
     },
-    watch(target, bindings, listener, agent = false) {
+    watch(target, bindings, listener, agent = false, onSnapshot) {
       let active = true;
       const latest = new Map<string | undefined, number>();
       const address = scope(target);
@@ -462,6 +513,7 @@ function readPane(
         if (agent && Array.isArray(value)) {
           for (const page of value) deliver(page, true);
         } else deliver(value, true);
+        if (active) onSnapshot?.();
       });
       return () => {
         active = false;
@@ -469,9 +521,22 @@ function readPane(
         if (!subscribers.size && callable(off)) off();
       };
     },
-    async load(target, connection, text) {
+    website: websites
+      ? async (target, connection, url) => {
+          if (!scope(target) || !positive(connection) || !websiteAddress(url)) return false;
+          return (await send({ ...scope(target), action: "website", connection, url })) === true;
+        }
+      : undefined,
+    async load(target, connection, text, personalOnly) {
       if (!scope(target) || !positive(connection) || !validAddress(text)) return false;
-      return (await send({ ...scope(target), action: "load", connection, text })) === true;
+      const result = await send({
+        ...scope(target),
+        action: personalOnly ? "loadPersonal" : "load",
+        connection,
+        text,
+      });
+      if (personalOnly && result === "limit_reached") return "limit_reached";
+      return result === true;
     },
     control,
     place(v, rect) {

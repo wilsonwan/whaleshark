@@ -28,6 +28,7 @@ internal fun compareTerminal(raw: JsonObject, read: TerminalRecord) {
     assertEquals(raw["command"]?.jsonObject?.get("line")?.jsonPrimitive?.content, read.commandLine)
     assertEquals(text("title"), read.title)
     assertEquals(text("foreground"), read.foreground)
+    assertEquals(text("shellWarning"), read.shellWarning)
     assertEquals(text("job"), read.job)
     assertEquals(text("startedBy") == "agent", read.byAgent)
     assertEquals(number("cols"), read.size.cols.toLong())
@@ -87,6 +88,41 @@ class TerminalsTest {
         }
     }
 
+    @Test
+    fun cleanupGoesToNewServersOnlyAndNeverToTheTerminal() {
+        val command = FolderCommand("Down", "make down", cleanup = true)
+        val manual = command.copy(cleanup = false)
+        fun save(supported: Boolean) =
+            setFolderCommands(
+                    "p",
+                    listOf(command),
+                    listOf(manual),
+                    pages = false,
+                    cleanupSupported = supported,
+                )
+                .params
+        assertEquals(
+            """[{"name":"Down","line":"make down","cleanup":true}]""",
+            save(true)["commands"].toString(),
+        )
+        assertEquals(
+            """[{"name":"Down","line":"make down","cleanup":false}]""",
+            save(true)["expectedCommands"].toString(),
+        )
+        assertEquals(save(false)["commands"], save(false)["expectedCommands"])
+        val started = createTerminal(FileTarget.Session("s"), TerminalSize(80, 24), command)
+        assertEquals(manual.json(), started.params["command"])
+        assertThrows(IllegalArgumentException::class.java) {
+            setFolderCommands(
+                "p",
+                listOf(command, command.copy(name = "Other")),
+                emptyList(),
+                pages = false,
+                cleanupSupported = true,
+            )
+        }
+    }
+
     private val page = "http://localhost:5173/admin"
 
     @Test
@@ -108,6 +144,9 @@ class TerminalsTest {
             listOf(FolderCommand("Build", "make", setup = true), FolderCommand("Dev", "make dev")),
             read("$build,$dev"),
         )
+        val clean = """{"name":"Down","line":"make down","cleanup":true}"""
+        assertEquals(true, read(clean)?.single()?.cleanup)
+        assertThrows(JsonReadException::class.java) { read("$clean,$clean") }
         val waiting = """{"name":"Build","line":"make","setup":true,"waitForSetup":true}"""
         assertEquals(true, read(waiting)?.single()?.waitForSetup)
         assertThrows(JsonReadException::class.java) {
@@ -261,6 +300,58 @@ class TerminalsTest {
     }
 
     @Test
+    fun terminalPagesKeepTheirTransferAndAddress() {
+        val name = "terminals.openPage"
+        val data = events.objects(name).single()
+        fun read(row: JsonObject) = readTerminalPage(Event(name, row))
+        assertNull(readTerminalChange(Event(name, data)))
+        assertEquals(
+            TerminalPage("t-4f2a9c1e", 1, "http://localhost:4321/sign-in?from=terminal#continue"),
+            read(data),
+        )
+        for (url in
+            listOf(
+                "http://localhost:4321/?q=a|b",
+                "http://localhost:4321/#/x?y={z}",
+                "http://localhost:4321/#a#b",
+                "http://dev_box:3000/",
+                "http://%6cocalhost:4321/",
+                "https://münchen.de/",
+            )) assertEquals(url, read(data.with("url", url))?.url)
+        val prefix = "https://[::1]/"
+        val full = prefix + "🐋".repeat(2048 - prefix.length)
+        assertEquals(full, read(data.with("url", full))?.url)
+        val invalid =
+            listOf(
+                full + "a",
+                "file:///a",
+                "https://me@host",
+                "http://host:0",
+                "http://dev_box:abc/",
+                "https://münchen.de:65536/",
+                "http://[bad]/",
+                "http://bad|host/",
+                "http://bad%40host/",
+                "https://user@dev_box/",
+                "http://host:80:90/",
+                "https://host:65536",
+                "http://host:",
+                "http:///a",
+                "http://host/a b",
+                "http://host/\u0085",
+                "http://host/%GG",
+                "http://host/\\a",
+            )
+        for (url in invalid) assertThrows(JsonReadException::class.java) {
+            read(data.with("url", url))
+        }
+        assertThrows(JsonReadException::class.java) {
+            read(data.with("transfer", JsonPrimitive(0)))
+        }
+        assertThrows(JsonReadException::class.java) { read(data.with("terminal", "a/b")) }
+    }
+
+    @Test
     fun eventsTellWhatChanged() {
         for (data in events.objects("terminals.changed")) {
             val change = readTerminalChange(Event("terminals.changed", data))
@@ -277,6 +368,16 @@ class TerminalsTest {
             readTerminalChange(Event("terminals.resync", data))
         )
         assertNull(readTerminalChange(Event("later", JsonObject(emptyMap()))))
+    }
+
+    @Test
+    fun aShellWarningSurvivesTerminalChanges() {
+        val original = events.objects("terminals.changed").first().getValue("terminal").jsonObject
+        val warning = "Git Bash is no longer installed. Using Automatic (PowerShell 7)."
+        val terminal = JsonObject(original + ("shellWarning" to JsonPrimitive(warning)))
+        val data = JsonObject(mapOf("terminal" to terminal))
+        val change = readTerminalChange(Event("terminals.changed", data))
+        compareTerminal(terminal, (change as TerminalChange.Changed).terminal)
     }
 
     @Test

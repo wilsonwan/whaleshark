@@ -94,7 +94,7 @@ const surfaces = [
 ];
 const restingSurfaces = ["--bg-window", "--bg-sheet", "--bg-fill", "--bg-float"];
 const looks = missionColors.map((colour) => `--look-${colour}`);
-const syntax = ["--syn-kw", "--syn-fn", "--syn-str", "--syn-type", "--syn-num"];
+const syntax = ["--syn-kw", "--syn-fn", "--syn-str", "--syn-type", "--syn-num", "--syn-comment"];
 const ultracode = Array.from({ length: 6 }, (_, i) => `--ultracode-${i + 1}`);
 const pairs: Array<readonly [foreground: string, background: string]> = [
   ...["--text-primary", "--text-muted", "--text-subtle"].flatMap((text) =>
@@ -252,6 +252,31 @@ describe.each(["light", "dark"] as const)("derived %s themes", (scheme) => {
     expect(presets[scheme]).toHaveLength(4);
     for (const theme of presets[scheme].slice(1)) check(theme);
   });
+  test("imported code colours are readable without recolouring muted text or word fills", () => {
+    const original = presets[scheme][1]!;
+    const faint = original.surface;
+    const theme = {
+      ...original,
+      syntax: {
+        keyword: faint,
+        function: faint,
+        type: faint,
+        string: faint,
+        number: faint,
+        comment: faint,
+      },
+    };
+    check(theme);
+    for (const pair of chosenColours) {
+      const before = derive(original, pair).tokens;
+      const { tokens, adjusted, syntaxAdjusted } = derive(theme, pair);
+      expect(syntaxAdjusted).toBe(true);
+      expect(adjusted.syntax).toEqual(theme.syntax);
+      for (const name of syntax) expect(tokens[name]).not.toBe(faint);
+      for (const name of ["--text-muted", "--diff-add-word", "--diff-del-word"])
+        expect(tokens[name]).toEqual(before[name]);
+    }
+  });
   test("the sidebar selection stands out when the editor supplies both backgrounds", () => {
     const theme = importTheme(
       JSON.stringify({
@@ -279,6 +304,22 @@ describe.each(["light", "dark"] as const)("derived %s themes", (scheme) => {
   test("linked pull request states and Ultracode stay readable on grey", () => {
     check({ ...presets[scheme][0]!, background: "#aaaaaa", surface: "#aaaaaa", accent: "#000000" });
   });
+  test("sidebar selections stand out without changing the window or hiding text", () => {
+    for (const theme of presets[scheme]) {
+      const normal = derive(theme).tokens["--bg-window"]!;
+      for (const selection of [normal, "#000000", "#ffffff", "#ff00ff", "#109a42"]) {
+        const { tokens, adjusted } = derive({ ...theme, selection });
+        expect(tokens["--bg-window"]).toBe(normal);
+        const chosen = hexChannels(tokens["--bg-window-chosen"]!);
+        expect(contrast(chosen, hexChannels(normal))).toBeGreaterThanOrEqual(1.15);
+        for (const key of ["--text-primary", "--text-muted", "--text-subtle", "--accent"])
+          expect(contrast(chosen, hexChannels(tokens[key]!))).toBeGreaterThanOrEqual(4.5);
+        expect(adjusted.selection).toBe(tokens["--bg-window-chosen"]);
+        expect(derive(adjusted).changed).toBe(false);
+      }
+    }
+  });
+
   test("five arbitrary colours work even when the two grounds are opposites", () => {
     let seed = 123;
     const next = () => {
@@ -342,5 +383,30 @@ test("terminal palettes keep the sixteen names in order and blue independent of 
       const [red, green, blue] = hexChannels(palette.blue!);
       expect(blue).toBeGreaterThan(Math.max(red, green));
     }
+  }
+});
+
+test("each imported colour reaches its own code token", () => {
+  const theme = {
+    ...presets.dark[1]!,
+    syntax: {
+      keyword: "#faacde",
+      function: "#91edca",
+      string: "#cbadfa",
+      type: "#fcdeac",
+      number: "#febacd",
+      comment: "#bae9fe",
+    },
+  };
+  for (const pair of chosenColours) {
+    const { tokens } = derive(theme, pair);
+    expect(tokens).toMatchObject({
+      "--syn-kw": "#faacde",
+      "--syn-fn": "#91edca",
+      "--syn-str": "#cbadfa",
+      "--syn-type": "#fcdeac",
+      "--syn-num": "#febacd",
+      "--syn-comment": "#bae9fe",
+    });
   }
 });

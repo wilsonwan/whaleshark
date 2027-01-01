@@ -1,5 +1,7 @@
 import {
   maxNoticeLength,
+  legacyAttachmentLimits,
+  maxMessageLength,
   mcpAppsFeature,
   missionThreadItemsFeature,
   maxThreadTitleLength,
@@ -129,6 +131,7 @@ export function forFeatures<T>(value: T, features: readonly string[]): T {
     ...(features.includes(proofsFeature) ? [] : [proofAsNotice]),
     ...(features.includes(missionThreadItemsFeature) ? [] : [threadsAsNotice]),
   ];
+  if (!features.includes("large-attachments")) value = replaced(value, limitedSelection);
   if (!ways.length) return value;
   return replaced(value, (fields) => {
     for (const way of ways) {
@@ -137,4 +140,28 @@ export function forFeatures<T>(value: T, features: readonly string[]): T {
     }
     return undefined;
   });
+}
+
+function limitedSelection(fields: Fields): Fields | undefined {
+  const { attachments, text, reused } = fields;
+  const { count } = legacyAttachmentLimits;
+  if (!Array.isArray(attachments) || attachments.length <= count || typeof text !== "string")
+    return;
+  const remaining = attachments.length - count;
+  const note = `[${remaining} more attachment${remaining === 1 ? "" : "s"}. Update the app to see all files.]`;
+  const visible = attachments.slice(0, count) as { id: string }[];
+  const shown = new Set(visible.map((file) => file.id));
+  return {
+    ...fields,
+    text: [
+      Array.from(text)
+        .slice(0, maxMessageLength - note.length - 2)
+        .join(""),
+      note,
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+    attachments: visible,
+    ...(Array.isArray(reused) && { reused: reused.filter((id: string) => shown.has(id)) }),
+  };
 }

@@ -4,16 +4,23 @@ import {
   saveProjectIdentity,
 } from "./project-records.ts";
 import { bestEffort } from "./best-effort.ts";
+import { repositoryFile, readRepository, sameDefinition } from "./repository-defaults.ts";
+import { watchFile, unwatchFile } from "node:fs";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
+  agentOverridesSchema,
   agentVariablesSchema,
   savedCommandsSchema,
+  runnableCommands,
+  type RepositoryDefaults,
   type CommandChoice,
   type SavedCommand,
   type AgentVariable,
   copyIgnoredSchema,
+  type GitAutoPullStatus,
   type ProjectGitText,
   projectGitTextSchema,
   titleInstructionsSchema,
@@ -85,12 +92,15 @@ export interface SharedAs {
 
 /** What a person chose for one project. Each is absent while it follows this server. */
 export interface ProjectChoices {
+  agentOverrides?: Record<string, boolean>;
   commands?: SavedCommand[];
   startAgent?: NewSessionAgent;
   startMode?: PermissionMode;
   icon?: string;
   folderMark?: FolderMark;
+  agentBrowserAccess?: boolean;
   gitText?: ProjectGitText;
+  gitAutoPull?: boolean;
   titleInstructions?: string;
 }
 
@@ -100,7 +110,12 @@ export type StoredProject = Pick<Project, "id" | "name" | "path"> & {
   withoutFolder?: true;
   archived?: true;
   choices?: ProjectChoices;
+  repositoryDefaults?: RepositoryDefaults;
   shared?: SharedAs | undefined;
+};
+
+type Binding = ParsedParams<"sessions.continueWithoutFolder"> & {
+  worktree?: { id: string; sessionFolder: string } | null;
 };
 
 /**
@@ -111,10 +126,86 @@ export class Projects {
   #options: ProjectsOptions;
   #byId = new Map<string, StoredProject>();
   #byPath = new Map<string, StoredProject>();
+  #pullResults = new Map<string, GitAutoPullStatus>();
+  onPullChange?: () => void;
   #listChanged: (() => void) | undefined;
 
+  #watching = false;
+  #listeners = new Map<string, () => void>();
+
   constructor(options: ProjectsOptions) {
+    options.db.exec(`CREATE TABLE IF NOT EXISTS repository_reviews (
+      project TEXT NOT NULL, name TEXT NOT NULL, definition TEXT NOT NULL, allowed INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS repository_reviews_by_name ON repository_reviews(project,name)`);
     this.#options = options;
+  }
+
+  watchRepositories() {
+    this.#watching = true;
+    for (const project of this.#byId.values()) this.#watch(project);
+  }
+
+  stop() {
+    this.#watching = false;
+    for (const stop of this.#listeners.values()) stop();
+    this.#listeners.clear();
+  }
+
+  #watch(project: StoredProject) {
+    const { id, path } = project;
+    this.#listeners.get(id)?.();
+    if (!this.#watching || project.withoutFolder) return;
+    const file = join(path, repositoryFile);
+    const changed = () => this.refreshRepository(id);
+    watchFile(file, { persistent: false, interval: 750 }, changed);
+    this.#listeners.set(id, () => unwatchFile(file, changed));
+  }
+
+  refreshRepository(id: string) {
+    const current = this.get(id);
+    if (!current) return;
+    const defaults = readRepository(this.#options.db, current);
+    if (isDeepStrictEqual(defaults, current.repositoryDefaults)) return current;
+    const project = { ...current };
+    if (defaults) project.repositoryDefaults = defaults;
+    else delete project.repositoryDefaults;
+    this.#remember(project);
+    const { directory } = this.#options;
+    const missing = directory.get("project", id)?.data.folderMissing;
+    directory.put({
+      kind: "project",
+      id,
+      data: { ...projectData(project), ...(missing && { folderMissing: true }) },
+    });
+    return project;
+  }
+
+  commands(id: string) {
+    const project = this.refreshRepository(id);
+    return runnableCommands({
+      ...project?.choices,
+      repositoryDefaults: project?.repositoryDefaults,
+    });
+  }
+
+  review({ project, command, allow }: ParsedParams<"projects.reviewRepositoryCommand">) {
+    const current = this.refreshRepository(project);
+    if (!current) throw new MethodError(errorCode.notFound, "This folder is gone.");
+    const entry = current.repositoryDefaults?.commands.find((row) =>
+      sameDefinition(row.command, command),
+    );
+    if (!entry || (allow && entry.state === "blocked"))
+      throw new MethodError(
+        errorCode.conflict,
+        "Repository commands changed. Review whaleshark.json again.",
+      );
+    this.#transaction((db) =>
+      db
+        .prepare("INSERT INTO repository_reviews(project,name,definition,allowed) VALUES(?,?,?,?)")
+        .run(project, entry.command.name, JSON.stringify(entry.command), allow ? 1 : 0),
+    );
+    this.refreshRepository(project);
   }
 
   get size(): number {
@@ -126,9 +217,12 @@ export class Projects {
     const rows = this.#options.db
       .prepare(
         `SELECT id, name, path, trust, env, start_agent, start_mode, icon,
+          (SELECT value FROM settings WHERE name = 'folder-agents:' || projects.id) AS agent_overrides,
           (SELECT value FROM settings WHERE name = 'folder-archived:' || projects.id) AS archived,
           (SELECT value FROM settings WHERE name = 'folder-commands:' || projects.id) AS commands,
           (SELECT value FROM settings WHERE name = 'folder-mark:' || projects.id) AS folder_mark,
+          (SELECT value FROM settings WHERE name = 'git-auto-pull:' || projects.id) AS git_auto_pull,
+          (SELECT value FROM settings WHERE name = 'agent-browser-access:' || projects.id) AS agent_browser_access,
           (SELECT value FROM settings WHERE name = 'git-text:' || projects.id) AS git_text,
           (SELECT value FROM settings WHERE name = 'title-instructions:' || projects.id) AS title_instructions
           FROM projects WHERE removed_at IS NULL ORDER BY rowid`,
@@ -210,13 +304,22 @@ export class Projects {
       throw new MethodError(errorCode.notFound, `No folder has the id ${quote(id, 200)}`);
     }
     const row = this.#options.db
-      .prepare("SELECT copy_ignored, worktree_by_default, default_base FROM projects WHERE id = ?")
+      .prepare(
+        "SELECT copy_ignored, worktree_by_default, default_base, (SELECT value FROM settings WHERE name='worktree-choice:' || projects.id) AS chosen FROM projects WHERE id = ?",
+      )
       .get(id);
+    const personal = row?.worktree_by_default === 1 || row?.chosen === "true";
+    const fromFile = this.get(id)?.repositoryDefaults?.worktreeByDefault;
     const copyIgnored = copyIgnoredSchema.safeParse(parseJson(row?.copy_ignored));
     const defaultBase = worktreeBaseSchema.safeParse(parseJson(row?.default_base));
     return {
       copyIgnored: copyIgnored.success ? copyIgnored.data : [...defaultCopyIgnored],
-      worktreeByDefault: row?.worktree_by_default === 1,
+      worktreeByDefault: personal ? row?.worktree_by_default === 1 : (fromFile ?? false),
+      worktreeByDefaultSource: personal
+        ? "personal"
+        : fromFile === undefined
+          ? "default"
+          : "repository",
       defaultBase: defaultBase.success ? defaultBase.data : null,
     };
   }
@@ -235,6 +338,7 @@ export class Projects {
         );
       }
       if (worktreeByDefault !== undefined) {
+        keepValue(db, "worktree-choice:" + id, worktreeByDefault !== null);
         db.prepare("UPDATE projects SET worktree_by_default = ? WHERE id = ?").run(
           worktreeByDefault ? 1 : 0,
           id,
@@ -287,7 +391,7 @@ export class Projects {
     realPath: string,
     trust: ProjectTrust = this.#options.defaultTrust(),
     privateId?: string,
-    recovery?: ParsedParams<"sessions.continueWithoutFolder">,
+    recovery?: Binding,
   ): StoredProject {
     this.checkAdd(realPath, privateId !== undefined);
     const project = {
@@ -305,26 +409,39 @@ export class Projects {
         project.path,
         project.trust,
       );
-      if (recovery) {
-        const previous = this.get(recovery.project);
-        const changed = db
-          .prepare(`UPDATE sessions SET project_id = ?
-          WHERE id = ? AND project_id = ? AND archived_at IS NULL
-          AND worktree_id IS NULL AND parent_id IS NULL`)
-          .run(project.id, recovery.session, recovery.project);
-        if (!previous || changed.changes !== 1)
-          throw new MethodError(
-            errorCode.notAllowed,
-            "The session's folder changed. Check it again.",
-          );
-        inheritPreviousFolders(db, project.id, previous);
-      }
+      if (recovery) this.#bindSession(db, project.id, recovery);
     });
     this.#remember(project);
     this.#put(project);
     this.#options.log(`Added the project ${project.id} at ${quote(realPath, maxPathLength)}`);
     this.#listChanged?.();
     return project;
+  }
+
+  bindSession(destination: string, binding: Binding) {
+    this.#transaction((db) => this.#bindSession(db, destination, binding));
+  }
+
+  #bindSession(db: DatabaseSync, destination: string, { session, project, worktree }: Binding) {
+    const previous = this.get(project);
+    const changed = db
+      .prepare(`UPDATE sessions SET project_id = ?, checkout = NULL, worktree_id = NULL
+      WHERE id = ? AND project_id = ? AND archived_at IS NULL
+      AND worktree_id IS ? AND parent_id IS NULL`)
+      .run(destination, session, project, worktree?.id ?? null);
+    if (!previous || changed.changes !== 1)
+      throw new MethodError(errorCode.notAllowed, "The session's folder changed. Check it again.");
+    const history = worktree === undefined ? destination : "session/" + session;
+    inheritPreviousFolders(db, history, previous);
+    if (worktree) {
+      const detached = db
+        .prepare(`UPDATE worktrees SET session_id = NULL
+        WHERE id = ? AND session_id = ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE worktree_id = ?)`)
+        .run(worktree.id, session, worktree.id);
+      if (detached.changes !== 1)
+        throw new MethodError(errorCode.notAllowed, "Another session uses this worktree.");
+      rememberPreviousFolder(db, history, worktree.sessionFolder);
+    }
   }
 
   /**
@@ -423,6 +540,7 @@ export class Projects {
   /** Changes what was chosen for the project. Null lets it follow this server again. */
   setChoices({
     project: id,
+    agentOverride,
     expectedCommands,
     commands,
     ...sent
@@ -435,17 +553,31 @@ export class Projects {
     if (commands && expectedCommands && !sameCommands(saved, expectedCommands)) {
       throw new MethodError(errorCode.conflict, "Commands changed. Check the list and try again.");
     }
+    const agentOverrides = { ...current.choices?.agentOverrides };
+    if (agentOverride) {
+      const { agent, enabled } = agentOverride;
+      if (enabled === null) delete agentOverrides[agent];
+      else agentOverrides[agent] = enabled;
+      if (!agentOverridesSchema.safeParse(agentOverrides).success)
+        throw new MethodError(errorCode.invalidParams, "Reset another folder agent first.");
+    }
     const choices = withoutNull({
       ...current.choices,
+      agentOverrides,
       ...sent,
       ...(sent.icon !== undefined && { folderMark: sent.folderMark }),
       ...(commands && { commands: savedChoices(commands, saved) }),
     });
     if (isDeepStrictEqual(choices, current.choices ?? {})) return current;
     this.#transaction((db) => {
+      if (agentOverride) keepValue(db, "folder-agents:" + id, choices.agentOverrides);
       if (commands !== undefined) keepValue(db, "folder-commands:" + id, choices.commands);
       if (sent.icon !== undefined || sent.folderMark !== undefined)
         keepValue(db, "folder-mark:" + id, choices.folderMark);
+      if (sent.gitAutoPull !== undefined)
+        keepValue(db, "git-auto-pull:" + id, choices.gitAutoPull ?? null);
+      if (sent.agentBrowserAccess !== undefined)
+        keepValue(db, "agent-browser-access:" + id, choices.agentBrowserAccess);
       if (sent.gitText !== undefined) keepValue(db, "git-text:" + id, choices.gitText);
       if (sent.titleInstructions !== undefined)
         keepValue(db, "title-instructions:" + id, choices.titleInstructions ?? "");
@@ -476,12 +608,33 @@ export class Projects {
   forget(id: string): boolean {
     const project = this.#byId.get(id);
     if (!project) return false;
+    this.#listeners.get(id)?.();
+    this.#listeners.delete(id);
     this.#byId.delete(id);
+    this.#pullResults.delete(id);
+    this.onPullChange?.();
     this.#byPath.delete(project.path);
     this.#options.directory.put({ kind: "project", id, data: { removed: true } });
     this.#options.log(`Removed the project ${id}`);
     this.#listChanged?.();
     return true;
+  }
+
+  pullStatus(id: string) {
+    return this.#pullResults.get(id);
+  }
+
+  setPullStatus(id: string, status?: GitAutoPullStatus) {
+    if (isDeepStrictEqual(this.pullStatus(id), status)) return;
+    if (status) this.#pullResults.set(id, status);
+    else this.#pullResults.delete(id);
+    const { directory } = this.#options;
+    const current = directory.get("project", id);
+    if (!current || !this.get(id)) return;
+    const data = { ...current.data };
+    if (status) data.gitAutoPullStatus = status;
+    else delete data.gitAutoPullStatus;
+    directory.put({ kind: "project", id, data });
   }
 
   checkedFolder(id: string, missing: boolean) {
@@ -534,12 +687,33 @@ export class Projects {
   }
 
   #remember(project: StoredProject): void {
+    const before = this.get(project.id);
+    const moved = before?.path !== project.path;
+    if (moved || before?.choices?.commands !== project.choices?.commands) {
+      const defaults = readRepository(this.#options.db, project);
+      if (defaults) project.repositoryDefaults = defaults;
+      else delete project.repositoryDefaults;
+      if (moved) this.#watch(project);
+    }
     this.#byId.set(project.id, project);
+    const changed = !before || before.path !== project.path || before.trust !== project.trust;
+    if (changed) this.#pullResults.delete(project.id);
+    if (
+      changed ||
+      before.archived !== project.archived ||
+      before.choices?.gitAutoPull !== project.choices?.gitAutoPull
+    )
+      this.onPullChange?.();
     this.#byPath.set(project.path, project);
   }
 
   #put(project: StoredProject): void {
-    this.#options.directory.put({ kind: "project", id: project.id, data: projectData(project) });
+    const gitAutoPullStatus = this.pullStatus(project.id);
+    this.#options.directory.put({
+      kind: "project",
+      id: project.id,
+      data: { ...projectData(project), ...(gitAutoPullStatus && { gitAutoPullStatus }) },
+    });
   }
 }
 
@@ -550,6 +724,7 @@ function projectData({
   env,
   shared,
   choices,
+  repositoryDefaults,
   withoutFolder,
   archived,
 }: StoredProject) {
@@ -564,11 +739,16 @@ function projectData({
     ...(shared?.address !== undefined && { address: shared.address }),
     ...(shared?.apart && { apart: shared.apart }),
     ...choices,
+    ...(repositoryDefaults && { repositoryDefaults }),
   };
 }
 
 /** A row of the settings with this name, or none for a value that is not there. */
-function keepValue(db: DatabaseSync, name: string, value: object | string | true | undefined) {
+function keepValue(
+  db: DatabaseSync,
+  name: string,
+  value: object | string | boolean | null | undefined,
+) {
   if (value !== undefined)
     db.prepare("INSERT OR REPLACE INTO settings(name, value) VALUES (?, ?)").run(
       name,
@@ -580,22 +760,28 @@ function keepValue(db: DatabaseSync, name: string, value: object | string | true
 const isNoGitText = ({ style, rules }: ProjectGitText) => style === "inherit" && rules === "";
 
 function withoutNull({
+  agentOverrides,
   commands,
   startAgent,
   startMode,
   icon,
   folderMark,
+  agentBrowserAccess,
   gitText,
+  gitAutoPull,
   titleInstructions,
 }: {
   [Name in keyof ProjectChoices]?: ProjectChoices[Name] | null | undefined;
 }): ProjectChoices {
   return {
+    ...(agentOverrides && Object.keys(agentOverrides).length && { agentOverrides }),
     ...(commands?.length && { commands }),
     ...(startAgent && { startAgent }),
     ...(startMode && { startMode }),
     ...(typeof icon === "string" && { icon }),
     ...(icon === letterIcon && folderMark && { folderMark }),
+    ...(typeof gitAutoPull === "boolean" && { gitAutoPull }),
+    ...(typeof agentBrowserAccess === "boolean" && { agentBrowserAccess }),
     ...(gitText && !isNoGitText(gitText) && { gitText }),
     ...(titleInstructions?.trim() && { titleInstructions }),
   };
@@ -604,16 +790,19 @@ function withoutNull({
 function sameCommands(saved: readonly SavedCommand[], expected: readonly CommandChoice[]) {
   return (
     saved.length === expected.length &&
-    saved.every(({ name, line, page = null, setup = false, waitForSetup = false }, i) => {
-      const other = expected[i]!;
-      return (
-        name === other.name &&
-        line === other.line &&
-        (other.page === undefined || other.page === page) &&
-        (other.setup === undefined || other.setup === setup) &&
-        (other.waitForSetup === undefined || other.waitForSetup === waitForSetup)
-      );
-    })
+    saved.every(
+      ({ name, line, page = null, setup = false, waitForSetup = false, cleanup = false }, i) => {
+        const other = expected[i]!;
+        return (
+          name === other.name &&
+          line === other.line &&
+          (other.page === undefined || other.page === page) &&
+          (other.cleanup === undefined || other.cleanup === cleanup) &&
+          (other.setup === undefined || other.setup === setup) &&
+          (other.waitForSetup === undefined || other.waitForSetup === waitForSetup)
+        );
+      },
+    )
   );
 }
 
@@ -623,11 +812,15 @@ function savedChoices(sent: readonly CommandChoice[], saved: readonly SavedComma
   const approved = sent.some((command) => command.setup)
     ? undefined
     : saved.find((command) => command.setup);
-  return sent.map(({ name, line, page, setup, waitForSetup }): SavedCommand => {
+  const previousCleanup = sent.some((command) => command.cleanup)
+    ? undefined
+    : saved.find((command) => command.cleanup);
+  return sent.map(({ name, line, page, setup, waitForSetup, cleanup }): SavedCommand => {
     const before =
       saved.find((command) => command.name === name) ??
       saved.find((command) => command.line === line && !names.has(command.name));
     const kept = page === undefined ? before?.page : page;
+    const clean = cleanup ?? (previousCleanup?.name === name && previousCleanup.line === line);
     const run = setup ?? (approved?.name === name && approved.line === line);
     const wait =
       waitForSetup ?? (before?.name === name && before.line === line && before.waitForSetup);
@@ -635,6 +828,7 @@ function savedChoices(sent: readonly CommandChoice[], saved: readonly SavedComma
       name,
       line,
       ...(kept && { page: kept }),
+      ...(clean && { cleanup: true }),
       ...(run && { setup: true }),
       ...(run && wait && { waitForSetup: true }),
     };
@@ -644,11 +838,16 @@ function savedChoices(sent: readonly CommandChoice[], saved: readonly SavedComma
 /** What a row holds of `ProjectChoices`, without a value that this server cannot read. */
 function storedChoices(row: Record<string, unknown>): ProjectChoices {
   return withoutNull({
+    agentOverrides: agentOverridesSchema.safeParse(parseJson(row.agent_overrides)).data,
     commands: savedCommandsSchema.safeParse(parseJson(row.commands)).data,
     startAgent: newSessionAgentUpdateSchema.safeParse(parseJson(row.start_agent)).data,
     startMode: permissionModeSchema.safeParse(row.start_mode).data,
     icon: projectIconSchema.safeParse(row.icon).data,
     folderMark: folderMarkSchema.safeParse(parseJson(row.folder_mark)).data,
+    gitAutoPull:
+      row.git_auto_pull === "true" ? true : row.git_auto_pull === "false" ? false : undefined,
+    agentBrowserAccess:
+      row.agent_browser_access == null ? undefined : row.agent_browser_access === "true",
     gitText: projectGitTextSchema.safeParse(parseJson(row.git_text)).data,
     titleInstructions: titleInstructionsSchema.safeParse(parseJson(row.title_instructions)).data,
   });

@@ -1,17 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { BrowserPreview } from "@whaleshark/protocol";
-import type { Draft } from "../composer";
-import type { PageElement } from "./desktop";
-
-export interface BrowserMark {
-  frame: string;
-  address: string;
-  size: BrowserPreview["size"] | undefined;
-  place: { x: number; y: number };
-  element: PageElement;
-  comment: Draft;
-  adding: boolean;
-}
+import type { BrowserMark } from "./page-note";
 
 const marks = new Map<string, ReadonlyMap<string | undefined, BrowserMark>>();
 const listeners = new Set<() => void>();
@@ -25,6 +13,28 @@ function subscribe(listener: () => void) {
 
 function changed() {
   for (const listener of listeners) listener();
+}
+
+export function pendingMarks(session: string) {
+  return [...(marks.get(session) ?? [])].flatMap(([page, mark]) => {
+    const text = mark.comment.read().text.trim();
+    if (!text || mark.adding) return [];
+    return [
+      {
+        mark,
+        text,
+        finish() {
+          const current = marks.get(session);
+          if (current?.get(page) !== mark || mark.comment.read().text.trim() !== text) return;
+          const next = new Map(current);
+          next.delete(page);
+          if (next.size) marks.set(session, next);
+          else marks.delete(session);
+          changed();
+        },
+      },
+    ];
+  });
 }
 
 export function useBrowserMarks(session: string) {

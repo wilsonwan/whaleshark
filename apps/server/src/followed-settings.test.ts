@@ -281,6 +281,7 @@ test("what decides what an agent may do is never taken from elsewhere", () => {
     "defaultProjectTrust",
     "agentSettingsAccess",
     "agentAnswerScope",
+    "agentBrowserAccess",
     "allowPortForwardStreams",
     "discoverSessionPorts",
     "titleApi",
@@ -297,6 +298,7 @@ test("what decides what an agent may do is never taken from elsewhere", () => {
     "trusted",
     "widened",
     "any",
+    false,
     true,
     false,
     null,
@@ -456,4 +458,31 @@ test("kept filters reach subscribed sessions and another computer, including a r
   carry(one, two);
   expect(restored(one.sent)).toEqual([]);
   expect(restored(one.kept())).toEqual([]);
+});
+
+test("model names share by source, reject a merged cycle atomically and can stay local", () => {
+  const one = computer(),
+    two = computer();
+  const first = { agent: null, model: "First", countAs: "Second" };
+  const second = { agent: "fake", model: "second", countAs: "Last" };
+  one.settings.update("person", { modelAliases: [first], priceOverrides: [price("Last")] });
+  two.settings.update("person", { modelAliases: [second] });
+  carry(one, two);
+  expect(one.values().modelAliases).toEqual(expect.arrayContaining([first, second]));
+  const old = one.values();
+  expect(() =>
+    one.settings.update("person", {
+      priceOverrides: [],
+      modelAliases: [{ ...second, countAs: "first" }],
+      changed: { modelAliases: ["fake/second"] },
+    }),
+  ).toThrow();
+  expect(one.values()).toEqual(old);
+  one.settings.update("person", { scope: "here", modelAliases: [], priceOverrides: [] });
+  carry(one, two);
+  expect(two.values().modelAliases).toHaveLength(2);
+  expect(one.values().modelAliases).toEqual([]);
+  one.settings.follow(["priceOverrides", "modelAliases"]);
+  expect(one.values().modelAliases).toHaveLength(2);
+  expect(one.values().priceOverrides).toEqual([price("Last")]);
 });

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { AgentReleases, day, newerVersion, type ReleaseSource } from "./releases.ts";
 import { DailyUpdates } from "./daily.ts";
 import { randomUUID } from "node:crypto";
 import { basename, dirname } from "node:path";
@@ -31,13 +32,17 @@ import { SetupSteps } from "./steps.ts";
 
 type Peer = Pick<Call, "transfers" | "sendEvent">;
 type Start = ParsedParams<"agents.setupStart">;
+type AcpSetup = Awaited<ReturnType<import("../custom-acp.ts").CustomAcp["setup"]>>;
 interface Options {
+  acp?: (agent: string, id: string) => Promise<AcpSetup>;
   db: DatabaseSync;
   adapters: readonly AgentAdapter[];
   enabled: () => boolean;
+  checksEnabled: () => boolean;
+  releaseSource?: ReleaseSource;
   removed: (agent: string) => boolean;
-  sessions: Pick<Sessions, "adapter" | "hasRunningTurn" | "reopenAgents">;
-  checks: Pick<AgentChecks, "get" | "forget" | "saw">;
+  sessions: Pick<Sessions, "adapter" | "hasAgentWork" | "hasRunningTurn" | "reopenAgents">;
+  checks: Pick<AgentChecks, "refresh" | "get" | "forget" | "saw">;
   signInEnvironment: SignInEnvironment;
   environments: Pick<AgentEnvironments, "get" | "afterInstall">;
   log: (line: string) => void;
@@ -51,6 +56,9 @@ interface Options {
 type Program = ReturnType<typeof setupProgram>;
 
 interface Active {
+  acp?: AcpSetup;
+  controller?: AbortController;
+  timedOut?: boolean;
   run: SetupRun;
   adapter: AgentAdapter;
   program: Program;
@@ -59,6 +67,8 @@ interface Active {
   update: boolean;
   previous: CheckedAgent;
   automatic: boolean;
+  release?: string;
+  confirming?: boolean;
   /** Whether its starter has the reply. */
   admitted?: boolean;
   ending?: boolean;
@@ -114,15 +124,23 @@ export class AgentSetups {
   #closed = false;
 
   readonly daily: DailyUpdates;
+  readonly releases: AgentReleases;
 
   constructor(options: Options) {
     this.#options = options;
+    this.releases = new AgentReleases({
+      ...options,
+      enabled: options.checksEnabled,
+      source: options.releaseSource,
+      check: (adapter) => options.checks.get(adapter),
+    });
     this.daily = new DailyUpdates({
       ...options,
-      busy: () =>
-        this.busy ||
+      enabled: () => options.enabled() && options.checksEnabled(),
+      busy: (except) =>
+        [...this.#active.keys()].some((id) => id !== except) ||
         this.#managing.size > 0 ||
-        options.adapters.some(({ id }) => options.sessions.hasRunningTurn(id)),
+        options.adapters.some(({ id }) => options.sessions.hasAgentWork(id)),
       attempt: async (agent) => !!(await this.#start({ agent, action: "install" })),
     });
     this.daily.schedule();
@@ -136,7 +154,10 @@ export class AgentSetups {
         if (active.owner !== peer.transfers) continue;
         active.owner = undefined;
         if (!active.admitted) this.#active.delete(active.run.id);
-        else if (active.run.action === "signIn") active.process?.stop();
+        else if (active.run.action === "signIn") {
+          active.process?.stop();
+          active.controller?.abort();
+        }
       }
       this.#installNext();
     };
@@ -192,16 +213,37 @@ export class AgentSetups {
     const { agent, action } = params;
     const adapter = sessions.adapter(agent);
     const install = action === "install";
-    if (install ? !adapter.setup?.install?.command : !adapter.setup?.signIn)
-      throw unsupported(action);
-    const [previous, environment] = await Promise.all([checks.get(adapter), environments.get()]);
-    const { state } = previous;
+    const acp = params.acpMethod ? await this.#options.acp?.(agent, params.acpMethod) : undefined;
     if (
-      !call &&
-      (state !== "outdated" || this.daily.failed(agent, previous.version) || !this.daily.idle)
+      params.acpMethod ? !acp : install ? !adapter.setup?.install?.command : !adapter.setup?.signIn
     )
-      return;
-    if (install && (state === "ready" || state === "signed-out"))
+      throw unsupported(action);
+    if (!call || (install && this.releases.hasResult(agent)))
+      await this.releases.lookup(adapter, false);
+    const [previous, environment] = await Promise.all([
+      install && this.releases.supports(agent) ? checks.refresh(adapter) : checks.get(adapter),
+      environments.get(),
+    ]);
+    const { state } = previous;
+    const update = install ? this.releases.update(agent, previous, !call) : undefined;
+    const release = update?.version;
+    const working = state === "ready" || state === "signed-out";
+    if (!call) {
+      if (!this.daily.idle || this.#options.removed(agent)) return;
+      if (update) {
+        if (
+          (!working && state !== "outdated") ||
+          !this.daily.eligible(agent, update.version, update.firstSeen + day)
+        )
+          return;
+      } else if (
+        state !== "outdated" ||
+        this.releases.result(agent, previous)?.latestVersion ||
+        this.daily.failed(agent, previous.version)
+      )
+        return;
+    }
+    if (install && working && !release)
       throw new MethodError(
         errorCode.invalidParams,
         setupMessage(adapter.name, "", " is already installed."),
@@ -212,7 +254,9 @@ export class AgentSetups {
         setupMessage(adapter.name, "Install ", " first."),
       );
     const signIn = this.#options.signInEnvironment(agent, environment);
-    const program = setupProgram(adapter, params, signIn.lookup, state, previous.program);
+    const program: Program = acp
+      ? { command: acp.command, args: acp.args }
+      : setupProgram(adapter, params, signIn.lookup, state, previous.program);
     const env = install ? installEnvironment(environment, home, program.env) : signIn.env;
     if (this.#closed || (call && !this.#peers.has(call.transfers)))
       throw new MethodError(errorCode.notAllowed, "The connection has closed.");
@@ -242,12 +286,14 @@ export class AgentSetups {
       run,
       adapter,
       program,
-      env,
+      acp,
+      env: acp?.env ?? env,
       update: state !== "missing",
       previous,
       privateInput: params.apiKey,
       owner: call?.transfers,
       automatic: !call,
+      release,
     };
     this.#active.set(run.id, active);
     const admit = () => {
@@ -266,14 +312,23 @@ export class AgentSetups {
   #installNext() {
     const next = [...this.#active.values()].find(({ run }) => run.action === "install");
     if (this.#closed || !next?.admitted || next.output || next.ending) return;
+    if (next.confirming) return;
     if (next.run.waiting) {
-      const { waiting: _waiting, ...run } = next.run;
-      next.run = { ...run, started: this.#options.clock.now() };
+      next.confirming = true;
+      void this.#options.checks.refresh(next.adapter).then((check) => {
+        if (next.ending || this.#closed) return;
+        this.#launch(next, check);
+      });
+      return;
     }
     this.#launch(next);
   }
 
-  #launch(active: Active) {
+  #launch(active: Active, check = active.previous) {
+    if (active.run.waiting) {
+      const { waiting: _waiting, ...run } = active.run;
+      active.run = { ...run, started: this.#options.clock.now() };
+    }
     const { run, env, program } = active;
     const { home, log, clock, sessions } = this.#options;
     log(`Started setup ${run.id} ${run.agent} ${run.action}`);
@@ -293,9 +348,42 @@ export class AgentSetups {
         },
       });
     this.#changed(run);
+    if (active.automatic && !this.daily.canLaunch(run.id)) {
+      this.daily.postpone(run.agent);
+      active.output = undefined;
+      void this.#finish(active, null);
+      return;
+    }
     if (active.update && run.action === "install" && sessions.hasRunningTurn(run.agent)) {
       void this.#finish(active, null, sessionWorking(active.adapter));
       return;
+    }
+    if (
+      run.action === "install" &&
+      !active.release &&
+      (check.state === "ready" || check.state === "signed-out")
+    ) {
+      void this.#finish(
+        active,
+        null,
+        "This agent is already installed. Check again before updating.",
+      );
+      return;
+    }
+    if (active.release) {
+      const update = this.releases.update(run.agent, check, active.automatic);
+      if (
+        update?.version !== active.release ||
+        check.program?.command !== active.previous.program?.command ||
+        check.version !== active.previous.version
+      ) {
+        void this.#finish(
+          active,
+          null,
+          "The available update changed. Check again before updating.",
+        );
+        return;
+      }
     }
     const options = {
       args: program.args,
@@ -309,8 +397,28 @@ export class AgentSetups {
       onEnd: (code: number | null) => void this.#finish(active, code),
     };
     try {
-      const command =
-        run.action === "install"
+      if (active.acp?.authenticate) {
+        const controller = new AbortController();
+        active.controller = controller;
+        const timer = clock.setTimeout(() => {
+          active.timedOut = true;
+          controller.abort();
+        }, 90_000);
+        void active.acp.authenticate(controller.signal, options.onText).then(
+          () => {
+            clock.clearTimeout(timer);
+            options.onEnd(0);
+          },
+          () => {
+            clock.clearTimeout(timer);
+            options.onEnd(1);
+          },
+        );
+        return;
+      }
+      const command = active.acp
+        ? program.command
+        : run.action === "install"
           ? findOnPath("bash", env)
           : programs.windows
             ? findOnPath(program.command, env)
@@ -370,6 +478,10 @@ export class AgentSetups {
   stop(id: string, call: Call) {
     const { active, ended } = this.#find(id);
     if ((active ?? ended)?.run.action !== "install") {
+      if (active?.controller && active.owner === call.transfers) {
+        active.controller.abort();
+        return {};
+      }
       this.#owned(id, call).process.stop();
       return {};
     }
@@ -387,12 +499,18 @@ export class AgentSetups {
     const { adapter, output, update } = active;
     const { waiting: _waiting, ...run } = active.run;
     const install = run.action === "install";
-    const outcome = active.install?.outcome ?? active.process?.outcome;
+    const outcome = active.timedOut
+      ? "timed-out"
+      : active.controller?.signal.aborted
+        ? "stopped"
+        : (active.install?.outcome ?? active.process?.outcome);
     active.install = active.process = undefined;
     output?.end();
     await active.steps?.end(exitCode !== 0 && !outcome && !active.muted);
     if (install) await this.#options.environments.afterInstall();
-    const signedIn = !install && exitCode === 0 && !outcome;
+    const verified =
+      !active.acp || (exitCode === 0 && !outcome && (await active.acp.verify().catch(() => false)));
+    const signedIn = !install && exitCode === 0 && !outcome && verified;
     const check = await this.#checkAgain(adapter, install && !outcome && !refusal, signedIn);
     this.#options.models.forget(adapter.id);
     if (signedIn) this.#options.limits.forget(adapter.id);
@@ -403,10 +521,19 @@ export class AgentSetups {
       active.previous.program.command === check.program?.command &&
       active.previous.version !== null &&
       check.version !== active.previous.version;
+    const unchanged = active.release && !newerVersion(check.version, active.previous.version);
     const succeeded = install
-      ? installed(check) && !refusal && !outcome && (!update || exitCode === 0 || changedVersion)
-      : exitCode === 0;
-    if (succeeded && !outcome)
+      ? !unchanged &&
+        installed(check) &&
+        !refusal &&
+        !outcome &&
+        (!update || exitCode === 0 || changedVersion)
+      : exitCode === 0 && verified;
+    if (
+      succeeded &&
+      !outcome &&
+      (!active.automatic || !this.#options.sessions.hasAgentWork(adapter.id))
+    )
       this.#reopen(adapter.id, install ? "its agent was updated" : "its agent was signed in");
     const state = stopped
       ? "stopped"
@@ -425,14 +552,16 @@ export class AgentSetups {
       ...(failed && {
         reason:
           refusal ??
-          installFailure({
-            name: adapter.name,
-            update,
-            outcome: outcome === "stopped" ? undefined : outcome,
-            exitCode,
-            log: text,
-            check,
-          }),
+          (unchanged && exitCode === 0 && !outcome && installed(check)
+            ? "The installer finished without updating the installed version. Open Details and try again."
+            : installFailure({
+                name: adapter.name,
+                update,
+                outcome: outcome === "stopped" ? undefined : outcome,
+                exitCode,
+                log: text,
+                check,
+              })),
       }),
       ended: clock.now(),
       exitCode,
@@ -454,7 +583,8 @@ export class AgentSetups {
       timer,
     });
     log(`Ended setup ${run.id} ${summary.state} exit ${exitCode} check ${summary.check}`);
-    if (install) this.daily.ended(listed, active.previous.version, active.automatic);
+    if (install)
+      this.daily.ended(listed, active.previous.version, active.automatic, active.release);
     this.#changed(summary);
     this.#installNext();
   }
@@ -501,7 +631,9 @@ export class AgentSetups {
   shutdown() {
     this.#closed = true;
     this.daily.close();
+    this.releases.close();
     for (const active of this.#active.values()) {
+      active.controller?.abort();
       active.process?.close();
       active.install?.close();
       void active.steps?.end(false);

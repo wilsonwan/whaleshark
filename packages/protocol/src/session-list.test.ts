@@ -1,12 +1,17 @@
 import { describe, expect, test } from "vite-plus/test";
+import { settingsUpdateParamsSchema } from "./settings.ts";
 import { entityKinds, entityListSchema } from "./directory.ts";
 import {
   isTitle,
   maxGetSessions,
   maxTitleLength,
   sessionsGetParamsSchema,
+  sessionsPreviewArchiveParamsSchema,
+  sessionsSetAutoArchiveParamsSchema,
   sessionsRenameParamsSchema,
   sessionsSnoozeParamsSchema,
+  sessionsPinParamsSchema,
+  sessionsArchiveParamsSchema,
   untilWoken,
 } from "./sessions.ts";
 
@@ -24,6 +29,21 @@ const accepts = (schema: { safeParse(value: unknown): { success: boolean } }, va
   schema.safeParse(value).success;
 
 describe("a session's list fields", () => {
+  test("list writes keep optional session revisions and validate their counts", () => {
+    for (const [schema, params] of [
+      [sessionsPinParamsSchema, { session, pinned: true }],
+      [sessionsArchiveParamsSchema, { session, archived: true }],
+      [sessionsSnoozeParamsSchema, { session, until: null, expected: 42 }],
+    ] as const) {
+      expect(schema.parse(params)).toEqual(params);
+      const guarded = { ...params, ifUnchanged: { epoch: "today", seq: 4 } };
+      expect(schema.parse(guarded)).toEqual(guarded);
+      for (const seq of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1])
+        expect(accepts(schema, { ...params, ifUnchanged: { epoch: "today", seq } })).toBe(false);
+      expect(accepts(schema, { ...params, ifUnchanged: { epoch: 7, seq: 1 } })).toBe(false);
+    }
+  });
+
   test("a session without them parses, and a reader takes it as read, not pinned, not snoozed and not archived", () => {
     const data = entityKinds.session.data.parse(sessionData);
     expect(data).toEqual(sessionData);
@@ -115,4 +135,26 @@ describe("the params of the session list's methods", () => {
     expect(accepts(sessionsGetParamsSchema, { sessions: [] })).toBe(false);
     expect(accepts(sessionsGetParamsSchema, { sessions: [session, session] })).toBe(false);
   });
+});
+
+test("automatic archive has bounded whole days and an optional archived session exemption", () => {
+  for (const days of [0, 1, 1.5, 7, 365, 366, "7", null]) {
+    const valid = days === 1 || days === 7 || days === 365;
+    const update = { archiveIdleDays: days };
+    expect(accepts(settingsUpdateParamsSchema, update)).toBe(valid);
+    expect(
+      accepts(sessionsPreviewArchiveParamsSchema, {
+        ...update,
+        archiveInactive: true,
+        archiveKeepPullRequests: false,
+      }),
+    ).toBe(valid);
+  }
+  for (const neverAutoArchive of [true, false]) {
+    const change = { session, neverAutoArchive };
+    expect(sessionsSetAutoArchiveParamsSchema.parse(change)).toEqual(change);
+    const data = { ...sessionData, archivedAt: 2, neverAutoArchive };
+    expect(entityKinds.session.data.parse(data)).toEqual(data);
+  }
+  expect(accepts(sessionsSetAutoArchiveParamsSchema, { session })).toBe(false);
 });

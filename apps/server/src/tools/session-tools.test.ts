@@ -53,6 +53,7 @@ test("all session tools load through find_tools and have strict bounded schemas"
     "session_queue",
     "session_unqueue",
     "session_answer",
+    "session_propose_move",
     "session_move_to_worktree",
     "worktree_list",
   ]);
@@ -60,7 +61,7 @@ test("all session tools load through find_tools and have strict bounded schemas"
     expect(entry).toMatchObject({
       area: "sessions",
       core: false,
-      needsTurn: entry.name === "session_move_to_worktree",
+      needsTurn: entry.name === "session_move_to_worktree" || entry.name === "session_propose_move",
       askFirst: [
         "session_start",
         "session_send",
@@ -457,6 +458,34 @@ describe("starting through the caller's token", () => {
     expect((await launch()).sent).toBe(true);
     expect(await attempt()).toEqual({ error: expect.stringMatching(/^limit_reached: /) });
     expect(logs.join(" ")).toContain("10 sessions");
+  });
+});
+
+test("agent_list checks the destination folder for agents and models", async () => {
+  const { peer, call, result } = setup();
+  for (const [folder, agent] of [
+    [project, "limited"],
+    ["other", "test"],
+  ] as const) {
+    const id = peer.sent.length;
+    peer.request(id, "projects.setChoices", {
+      project: folder,
+      agentOverride: { agent, enabled: false },
+    });
+    await vi.waitFor(() => expect(peer.sent.at(-1)).toMatchObject({ id, result: {} }));
+  }
+  const ids = async (input: object) =>
+    (await result<{ agents: { id: string }[] }>("agent_list", input)).agents.map((a) => a.id);
+  expect(await ids({})).toEqual(["test", "high", "missing"]);
+  expect(await ids({ project: "other" })).toEqual(["limited", "high", "missing"]);
+  expect(await result("agent_list", { project: "other", agent: "limited" })).toHaveProperty(
+    "models",
+  );
+  expect(await call("agent_list", { project: "other", agent: "test" })).toEqual({
+    error: expect.stringMatching(/^agent_unavailable: .*folder/),
+  });
+  expect(await call("agent_list", { project: "unknown" })).toEqual({
+    error: expect.stringMatching(/^not_found:/),
   });
 });
 
@@ -1372,4 +1401,26 @@ test("a session of a project reaches no session of another project", async () =>
   await h.ask("sessions.archive", { session: other, archived: true });
   expect(await found("Secret page", shop.chief)).toEqual([]);
   expect(await found("Secret page", h.caller)).toMatchObject([{ id: other }]);
+});
+
+test("a proposal belongs to this turn and gives no authority to move", async () => {
+  const { running, data, result, call } = setup();
+  const session = await running();
+  for (const args of [
+    { reason: " " },
+    { reason: "x".repeat(501) },
+    { reason: "ok", session },
+    { reason: "ok", computer: "Desk" },
+    { reason: "ok", approve: true },
+  ])
+    expect(await call("session_propose_move", args, session)).toHaveProperty("error");
+  expect(
+    await result("session_propose_move", { reason: "  Run the build there  " }, session),
+  ).toEqual({ pending: true });
+  expect(data(session).moveProposal).toMatchObject({
+    reason: "Run the build there",
+    state: "offered",
+  });
+  expect(data(session).move).toBeUndefined();
+  expect(data(session).state).toBe("working");
 });

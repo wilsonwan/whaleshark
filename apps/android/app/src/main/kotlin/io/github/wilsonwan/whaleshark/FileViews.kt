@@ -7,7 +7,11 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
@@ -54,6 +58,16 @@ internal fun fileViewChoice(book: FileBook, view: FileView): Boolean {
     }
     return raw
 }
+
+internal const val COPY_CELLS = "Copy table as tab-separated cells"
+
+internal fun tabSeparated(rows: List<List<CharSequence>>) =
+    rows.joinToString("\n") { row ->
+        row.joinToString("\t") { cell ->
+            if (cell.any { it in "\t\r\n\"" }) "\"" + cell.toString().replace("\"", "\"\"") + "\""
+            else cell
+        }
+    }
 
 internal class FileTable(
     val rows: List<List<String>>,
@@ -125,12 +139,29 @@ internal fun ShownText(files: FileReading, book: FileBook, view: FileView) {
                 )
             }
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            SelectionContainer { Markdown(source, remember { MarkdownCache() }) {} }
+            Selectable { Markdown(source, remember { MarkdownCache() }) {} }
         }
         return
     }
-    if (table.more || book.clipped)
-        Caption("More rows or columns are not shown.", Modifier.padding(8.dp))
+    val incomplete = table.more || book.clipped
+    val context = LocalContext.current
+    var feedback by remember(table) { mutableStateOf<String?>(null) }
+    Action(
+        if (incomplete) "Copy displayed rows and columns as tab-separated cells" else COPY_CELLS,
+        "copy-file-cells",
+    ) {
+        feedback =
+            if (context.copyText(tabSeparated(table.rows))) "Table copied"
+            else "Could not copy table"
+    }
+    feedback?.let {
+        Caption(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        LaunchedEffect(it) {
+            kotlinx.coroutines.delay(2000)
+            feedback = null
+        }
+    }
+    if (incomplete) Caption("More rows or columns are not shown.", Modifier.padding(8.dp))
     SelectionContainer {
         LazyColumn(Modifier.testTag("file-table").horizontalScroll(rememberScrollState())) {
             if (table.rows.isNotEmpty()) stickyHeader { TableLine(table.rows.first(), true) }

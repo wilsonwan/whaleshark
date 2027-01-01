@@ -3,8 +3,11 @@ package io.github.wilsonwan.whaleshark
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.SearchLink
+import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.SessionSearch
 import io.github.wilsonwan.whaleshark.protocol.SessionState.*
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -12,6 +15,74 @@ internal fun DirectorySnapshot.home(now: Long = 0) =
     homeList(sessions().map { HomeRow("m", it) }, now)
 
 class SessionListTest {
+    @Test
+    fun reloadedRowsKeepTheirOriginalModelsAndTitlesSeparate() {
+        fun reload(id: String, agent: String, title: String, model: String) =
+            SessionMethods.start
+                .result(
+                    buildJsonObject {
+                        put(
+                            "session",
+                            FakeMachine.session(id).sessionData {
+                                put("title", title)
+                                put("model", model)
+                                putJsonObject("comparison") {
+                                    put("id", "01324567-89ab-4123-9123-456789abcdef")
+                                    put("agent", agent)
+                                    put("model", "small")
+                                }
+                            },
+                        )
+                    }
+                )
+                .data
+        val first = reload("a", "fake", "Read the file", "small")
+        val second = reload("b", "other", "Trace the call", "small")
+        val before = snapshot("a" to first, "b" to second).sessions().associateBy { it.id }
+        val after =
+            snapshot("a" to reload("a", "fake", "Revised", "large"), "b" to second)
+                .sessions()
+                .associateBy { it.id }
+        assertEquals("Compare 01324567 · fake / small", after.getValue("a").comparisonLabel)
+        assertEquals("Compare 01324567 · other / small", after.getValue("b").comparisonLabel)
+        assertEquals(before.getValue("a").comparisonLabel, after.getValue("a").comparisonLabel)
+        assertEquals("Revised", after.getValue("a").title)
+    }
+
+    @Test
+    fun pinsUseServerIdentityAndKeepHiddenSlotsThroughMovesUnpinAndUndo() {
+        val desk = "10000000-0000-4000-8000-000000000001"
+        val away = "20000000-0000-4000-8000-000000000002"
+        val computers = mapOf("m" to desk, "n" to away)
+        fun row(machine: String, id: String, time: Long?, last: Long = 1) =
+            HomeRow(machine, SessionRow(id, session(DONE, last).copy(pinnedAt = time), "Notes"))
+        val a = row("m", "same/id", 30)
+        val b = row("m", "b", 20)
+        val c = row("n", "same/id", 10)
+        val all = listOf(b, c, a)
+        val original = SessionPinOrder(computers)
+        assertEquals(listOf(a, b, c), homeList(all, 100, pins = original).recent)
+        val moved = original.move(all, listOf(a, b, c), c, 1)!!
+        assertEquals(listOf("$desk/30/same/id", "$away/10/same/id", "$desk/20/b"), moved)
+        val saved = listOf(moved[0], "$away/1/hidden", moved[1], moved[2])
+        val order = SessionPinOrder(computers, saved)
+        val busy = row("m", "b", 20, 98)
+        fun shown(middle: HomeRow) = homeList(listOf(busy, middle, a), 100, pins = order).recent
+        val unpinned = row("n", "same/id", null)
+        assertEquals(listOf(a, busy, unpinned), shown(unpinned))
+        assertEquals(listOf(a, c, busy), shown(c))
+        val fresh = row("n", "same/id", 40)
+        assertEquals(listOf(fresh, a, busy), shown(fresh))
+        assertEquals(
+            listOf(moved[2], saved[1], moved[1], moved[0]),
+            order.move(all, listOf(a, b), b, 0),
+        )
+        assertEquals(
+            listOf(moved[0], "$away/40/same/id", "$away/1/hidden", moved[2]),
+            order.move(listOf(a, b, fresh), listOf(fresh, a, b), fresh, 1),
+        )
+    }
+
     @Test
     fun selectionKeepsMatchingIdsOnDifferentComputersSeparate() {
         val selection = SessionSelection()

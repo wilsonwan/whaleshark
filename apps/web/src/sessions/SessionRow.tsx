@@ -11,7 +11,7 @@ import { Revealed } from "../ui/Revealed";
 import type { SourceMachine } from "./data";
 import { useFolderRecovery } from "./folder-recovery";
 import { useIssueLink } from "./issue-link";
-import { rowSentence, stateText, TitleText, type Sentence } from "./look";
+import { ArchiveExemption, rowSentence, stateText, TitleText, type Sentence } from "./look";
 import { TitleField } from "./TitleField";
 import { isBack, type Section, type Session } from "./model";
 import { useOrigin } from "./Origin";
@@ -22,15 +22,26 @@ import { requestText, rowTime, StateMark, type Waiting, waitingText } from "./St
 import { newSessionTitle } from "./title";
 import { terminalWorking } from "./terminal-activity";
 
+function comparisonLabel({ comparison }: Session) {
+  return (
+    comparison &&
+    ["Compare " + comparison.id.slice(0, 8), comparison.agent + " / " + comparison.model].join(
+      " · ",
+    )
+  );
+}
+
 export function rowName(session: Session, project: string): string {
   return [
     session.title || newSessionTitle,
     project,
     session.agentName,
+    comparisonLabel(session),
     stateText(session),
     session.hold && `working in the background: ${session.hold.reason}`,
     session.unread && (isBack(session) ? "back from snooze" : "unread"),
     session.pinnedAt !== null && "pinned",
+    session.neverAutoArchive && "never archive automatically",
   ]
     .filter(Boolean)
     .join(", ");
@@ -153,6 +164,7 @@ function TitleLine(props: RowLookProps & { children: ReactNode }) {
     <span className="flex h-5 w-full items-center gap-1.5">
       {children}
       {!props.sidebar && session.pinnedAt !== null && <PinMark />}
+      {session.neverAutoArchive && <ArchiveExemption />}
       {computer !== undefined && <Computer name={computer} away={away !== null} />}
       <span className="row-marks flex shrink-0 items-center gap-1.5 empty:hidden">
         {!away && session.terminals?.some(terminalWorking) && (
@@ -256,6 +268,8 @@ export interface SessionRowProps {
   selected?: boolean;
   preview?: boolean;
   dragging?: boolean;
+  startPinDrag?: React.DragEventHandler<HTMLButtonElement>;
+  draggable?: boolean;
   /** The one row of the lists in the tab order. */
   tabbable: boolean;
   onOpen: () => void;
@@ -335,6 +349,8 @@ export function SessionRow({
   selected = false,
   preview = false,
   dragging = false,
+  startPinDrag,
+  draggable,
   tabbable,
   onOpen,
   onRequest,
@@ -422,6 +438,8 @@ export function SessionRow({
       <button
         type="button"
         data-row-id={session.id}
+        draggable={draggable || startPinDrag ? true : undefined}
+        onDragStart={startPinDrag}
         aria-label={
           rowName(session, project) +
           (missing ? ", Folder missing" : "") +
@@ -458,6 +476,11 @@ export function SessionRow({
             </span>
           </span>
         </TitleLine>
+        {session.comparison && (
+          <span className="text-meta wrap-anywhere text-muted">
+            <Revealed text={comparisonLabel(session)!} />
+          </span>
+        )}
         {missing ? (
           <span data-sentence className="truncate text-small text-error">
             Folder missing
@@ -534,6 +557,11 @@ export function RenamingRow({
       <TitleLine {...look}>
         <TitleField id={session.id} title={session.title} onSave={onSave} onClose={onCancel} />
       </TitleLine>
+      {session.comparison && (
+        <span className="text-meta wrap-anywhere text-muted">
+          <Revealed text={comparisonLabel(session)!} />
+        </span>
+      )}
       {((!compact && !waiting) || session.request) && <SentenceLine {...look} />}
       {waiting && (
         <span className="flex h-5 w-full items-center gap-1 text-small text-appr-badge-fg">

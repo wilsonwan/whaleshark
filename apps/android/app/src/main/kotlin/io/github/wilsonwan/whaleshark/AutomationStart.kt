@@ -15,19 +15,6 @@ import io.github.wilsonwan.whaleshark.theme.automationTemplates
 /** The message to an agent that makes an automation, before the person chose its project. */
 internal class AutomationStart(val message: String, val form: AutomationKey? = null)
 
-/** Why a new session on [machine] cannot take a message now, or null. */
-internal fun blocked(machine: MachineSessions): String? {
-    val form = machine.newSession
-    val key = DraftKey(machine.machineId, null)
-    return when {
-        form.pending != null || machine.drafts.protected(key) ->
-            "Finish starting the pending session first."
-        machine.drafts[key].chips.isNotEmpty() ->
-            "Finish or remove the attachments in New session first."
-        else -> null
-    }
-}
-
 @Composable
 internal fun TemplateRow(template: AutomationTemplate, words: TimeWords, choose: () -> Unit) =
     NavRow(

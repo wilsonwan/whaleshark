@@ -228,6 +228,7 @@ private val FollowedSetting.words
             FollowedSetting.WORKTREE_IDLE_DAYS -> "days until a worktree is proposed"
             FollowedSetting.UPDATE_BY_ITSELF -> "updating by itself"
             FollowedSetting.PRICE_OVERRIDES -> "prices"
+            FollowedSetting.MODEL_ALIASES -> "model names"
             FollowedSetting.ONLY_MODELS -> "models shown"
             FollowedSetting.AGENT_PREFERENCES -> "models shown"
             FollowedSetting.AGENT_DETAILS -> "names and colours of agents"

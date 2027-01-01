@@ -7,8 +7,10 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.connection.*
+import io.github.wilsonwan.whaleshark.protocol.CUSTOM_LIMITS
 import io.github.wilsonwan.whaleshark.protocol.RESET_ID
 import io.github.wilsonwan.whaleshark.protocol.USAGE_CHOICE
+import io.github.wilsonwan.whaleshark.protocol.USAGE_PRICING
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -425,6 +427,103 @@ class UsageScreenTest : ShellFixture() {
         }
     }
 
+    @Test
+    fun pricesCombineTwoNamesAndResetRestoresBothRows() = runTest {
+        val fake = usage {
+            features = listOf(USAGE_PRICING)
+            change(
+                FakeMachine.settings(
+                    "priceOverrides" to
+                        Json.parseToJsonElement(
+                            """[{"agent":null,"model":"reef","input":1,"output":1,"cacheRead":1,"cacheWrite":1}]"""
+                        )
+                )
+            )
+            usage.report = {
+                val update = params("settings.update").lastOrNull()
+                val mapped = update?.get("modelAliases")?.jsonArray?.isNotEmpty() == true
+                fun row(name: String, input: Long, cost: Long) =
+                    JsonObject(
+                        usage.figures(input = input, cost = cost) +
+                            buildJsonObject {
+                                put("model", name)
+                                put("agent", "codex")
+                                put("customPrice", true)
+                            }
+                    )
+                usage.report(
+                    usage.figures(input = 1680000, cost = if (mapped) 3360000 else 2520000),
+                    null,
+                    if (mapped) listOf(row("bay", 1680000, 3360000))
+                    else listOf(row("reef", 840000, 840000), row("bay", 840000, 1680000)),
+                )
+            }
+        }
+        fun field(name: String, text: String) {
+            tag("price-list").performScrollToNode(hasTestTag(name))
+            tag(name).performTextReplacement(text)
+        }
+        fun action(name: String) {
+            tag("price-list").performScrollToNode(hasTestTag(name))
+            tap(name)
+            settle()
+        }
+        tap("usage-prices")
+        settle()
+        field("price-0-target", "bay")
+        action("price-add")
+        field("price-1-model", "bay")
+        field("price-1-rate-0", "2")
+        field("price-1-rate-1", "1")
+        action("price-save")
+        val saved = fake.params("settings.update").last()
+        assertEquals(
+            "bay",
+            saved
+                .getValue("modelAliases")
+                .jsonArray
+                .single()
+                .jsonObject
+                .getValue("countAs")
+                .jsonPrimitive
+                .content,
+        )
+        assertEquals(2, saved.getValue("priceOverrides").jsonArray.size)
+        tap("back")
+        settle()
+        total("$3.36")
+        tap("place-SESSIONS")
+        settle()
+        tap("place-USAGE")
+        settle()
+        total("$3.36")
+        tag("usage-main").performScrollToNode(hasTestTag("usage-row-0"))
+        holds("usage-row-0", "Personal price")
+        tap("usage-row-0")
+        text("1.68M tokens").assertExists()
+        tap("usage-edit-price")
+        settle()
+        tag("price-list").performScrollToNode(hasTestTag("price-save"))
+        tag("price-save").assertIsNotEnabled()
+        tag("price-discard").assertDoesNotExist()
+        tap("back")
+        settle()
+        tap("usage-prices")
+        settle()
+        action("price-0-reset")
+        action("price-undo")
+        action("price-0-reset")
+        action("price-save")
+        assertTrue(
+            fake.params("settings.update").last().getValue("modelAliases").jsonArray.isEmpty()
+        )
+        tap("back")
+        settle()
+        tag("usage-main").performScrollToNode(hasTestTag("usage-row-1"))
+        holds("usage-row-1", "reef")
+        holds("usage-row-0", "bay")
+    }
+
     private fun FakeMachine.lastReport() = params("usage.report").last()
 
     private fun text(value: String) = compose.onNodeWithText(value, substring = true)
@@ -599,6 +698,147 @@ class UsageScreenTest : ShellFixture() {
         settle()
         assertEquals(3, fake.params("usage.limits").size)
         text("0% left").assertDoesNotExist()
+    }
+
+    private fun allowance(failed: Boolean = false) = buildJsonObject {
+        putJsonObject("source") {
+            put("name", "Company")
+            put("state", if (failed) "failed" else "ok")
+            put("readAt", System.currentTimeMillis() - 300_000L)
+            put("message", if (failed) JsonPrimitive("Try later.") else JsonNull)
+            putJsonArray("accounts") {
+                addJsonObject {
+                    put("id", "eng")
+                    put("label", "Engineering")
+                    putJsonArray("windows") {
+                        addJsonObject {
+                            put("id", "week")
+                            put("label", "Allowance")
+                            put("percentUsed", 34.5)
+                            put("resetsAt", JsonNull)
+                        }
+                        addJsonObject {
+                            put("id", "day")
+                            put("label", "Daily")
+                            put("percentUsed", 90.0)
+                            put("resetsAt", System.currentTimeMillis() + 7_200_000L)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun customLimitsLoadSeparatelyKeepFiguresOnFailureAndRecover() = runTest {
+        var result = allowance()
+        val fake = usage {
+            features += CUSTOM_LIMITS
+            val now = System.currentTimeMillis()
+            val window = usage.window("five", "5h", 18_000_000, 40.0, 1_800_000, from = now)
+            usage.limits = buildJsonObject {
+                putJsonArray("agents") { add(usage.agentLimits("claudecode", "max", window)) }
+            }
+            answers("usage.customLimits") { result }
+        }
+        val held = fake.hold("usage.customLimits")
+        tap("usage-limits")
+        settle()
+        holds("usage-plan-claudecode", "60% left")
+        held.complete(Unit)
+        settle()
+        val card = "usage-custom-m-eng"
+        tag("usage-plans").performScrollToNode(hasTestTag(card))
+        holds(card, "Company · Engineering")
+        holds(card, "65.5% left")
+        holds(card, "10% left")
+        holds(card, "Resets in")
+        holds(card, "office")
+        fake.usage.limits = buildJsonObject { putJsonArray("agents") {} }
+        result = allowance(failed = true)
+        tap("usage-refresh")
+        settle()
+        assertEquals(JsonPrimitive(true), fake.params("usage.customLimits").last()["refresh"])
+        holds(card, "Try later. Last read")
+        holds(card, "65.5% left")
+        text("No plan limits reported").assertDoesNotExist()
+        result = allowance()
+        tap("usage-refresh")
+        settle()
+        compose.onNodeWithText("Try later.", substring = true).assertDoesNotExist()
+        holds(card, "65.5% left")
+        tap("usage-filter")
+        tap("usage-agent-codex")
+        settle()
+        dismissSheet("Show usage for")
+        tag(card).assertDoesNotExist()
+    }
+
+    @Test
+    fun customLimitsStayVisibleWhileOfflineAndUntilTheSameServerReplies() = runTest {
+        val fake = usage {
+            features += CUSTOM_LIMITS
+            answers("usage.customLimits") { allowance() }
+        }
+        tap("usage-limits")
+        settle()
+        val card = "usage-custom-m-eng"
+        tag("usage-plans").performScrollToNode(hasTestTag(card))
+        holds(card, "65.5% left")
+        fake.drop()
+        settle()
+        holds(card, "65.5% left")
+
+        val held = fake.hold("usage.customLimits")
+        fake.answers("usage.customLimits") { allowance(failed = true) }
+        fake.connect()
+        settle()
+        assertEquals(2, fake.params("usage.customLimits").size)
+        holds(card, "65.5% left")
+        text("Reading custom limits").assertDoesNotExist()
+        held.complete(Unit)
+        settle()
+        holds(card, "Try later. Last read")
+        holds(card, "65.5% left")
+
+        val replacement = fake.hold("usage.customLimits")
+        fake.answers("usage.customLimits") { allowance() }
+        fake.restart()
+        settle()
+        tag(card).assertDoesNotExist()
+        replacement.complete(Unit)
+        settle()
+        tag("usage-plans").performScrollToNode(hasTestTag(card))
+        holds(card, "65.5% left")
+        text("Try later.").assertDoesNotExist()
+    }
+
+    @Test
+    fun customLimitsFollowTheComputerFilterAndSkipOlderServers() = runTest {
+        val office =
+            FakeMachine(backgroundScope).apply {
+                features += CUSTOM_LIMITS
+                answers("usage.customLimits") { allowance() }
+                usage.limits = buildJsonObject { putJsonArray("agents") {} }
+                connect()
+            }
+        val laptop = FakeMachine(backgroundScope).apply { connect() }
+        openBoth(mapOf("m" to office, "n" to laptop))
+        tap("usage-limits")
+        settle()
+        tap("usage-filter")
+        tap("usage-connection-m")
+        settle()
+        dismissSheet("Show usage for")
+        holds("usage-custom-m-eng", "65.5% left")
+        text("No plan limits reported").assertDoesNotExist()
+        tap("usage-filter")
+        tap("usage-connection-n")
+        settle()
+        dismissSheet("Show usage for")
+        tag("usage-custom-m-eng").assertDoesNotExist()
+        assertTrue(laptop.params("usage.customLimits").isEmpty())
+        tag("usage-plan-claudecode").assertExists()
     }
 
     @Test

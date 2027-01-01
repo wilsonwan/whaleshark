@@ -30,11 +30,11 @@ const key = { id: hook.id, ifUpdatedAt: hook.updatedAt };
 const history = webhookMethods["webhooks.deliveries"].result;
 const started = history.parse(methodExamples["webhooks.deliveries"].result[0]).deliveries[0]!;
 
-test("the nine calls have examples and dispatch and are announced in both hellos", () => {
+test("the eleven calls have examples and dispatch and are announced in both hellos", () => {
   expect(webhooksFeature).toBe("webhooks");
   expect(serverFeatures).toContain(webhooksFeature);
   expect(supportedFeatures).toContain(webhooksFeature);
-  expect(Object.keys(webhookMethods)).toHaveLength(9);
+  expect(Object.keys(webhookMethods)).toHaveLength(11);
   for (const name of Object.keys(webhookMethods) as (keyof typeof webhookMethods)[]) {
     expect(isMethodName(name)).toBe(true);
     const examples = methodExamples[name];
@@ -254,4 +254,52 @@ test("history contains at most a hundred outcomes and only small bodies can be k
     webhookSkewSeconds,
     webhookPort,
   ]).toEqual([262144, 16384, 65536, 32768, 30, 10000, 300, 8443]);
+});
+
+test("grouping is optional, explicitly clearable and negotiated separately", () => {
+  const grouping = { path: "issue.id", seconds: 120 };
+  const update = webhookMethods["webhooks.update"].params;
+  for (const schema of [create.params, update]) {
+    const base = schema === create.params ? plan : { ...key, enabled: true };
+    expect(schema.parse(base)).not.toHaveProperty("coalesce");
+    for (const coalesce of [
+      null,
+      grouping,
+      { ...grouping, seconds: 10 },
+      { ...grouping, seconds: 3600 },
+    ])
+      expect(schema.parse({ ...base, coalesce })).toMatchObject({ coalesce });
+    for (const coalesce of [
+      { ...grouping, path: "a..b" },
+      ...[9, 10.5, 3601].map((seconds) => ({ ...grouping, seconds })),
+    ])
+      expect(schema.safeParse({ ...base, coalesce }).success).toBe(false);
+  }
+  const hub = { features: [...serverFeatures] },
+    app = { features: [...supportedFeatures] },
+    old = { features: ["webhooks"] };
+  expect(featuresInUse(app, hub)).toContain("webhook-deliveries");
+  expect(featuresInUse(old, hub)).not.toContain("webhook-deliveries");
+  expect(featuresInUse(app, old)).not.toContain("webhook-deliveries");
+});
+
+test("delivery detail bounds headers and bodies and grouped outcomes require their own data", () => {
+  const detail = webhookMethods["webhooks.delivery"].result;
+  const data = { delivery: started, headers: null, prompt: null, body: null };
+  expect(detail.parse(data)).toEqual(data);
+  expect(detail.safeParse({ ...data, headers: { authorization: "no" } }).success).toBe(false);
+  expect(detail.safeParse({ ...data, body: "a".repeat(65537) }).success).toBe(false);
+  const sample = webhookMethods["webhooks.preview"].params;
+  expect(sample.safeParse({ id: hook.id, event: null, body: "🐳".repeat(65536) }).success).toBe(
+    true,
+  );
+  expect(sample.safeParse({ id: hook.id, event: null, body: "🐳".repeat(65537) }).success).toBe(
+    false,
+  );
+  const base = { id: started.id, at: 0, deliveryId: null, event: null, bytes: 1, kept: true };
+  for (const outcome of ["waiting", "superseded"])
+    expect(deliverySchema.safeParse({ ...base, outcome }).success).toBe(false);
+  expect(
+    deliverySchema.parse({ ...base, outcome: "filtered", reason: "Missing issue.id" }),
+  ).toMatchObject({ reason: "Missing issue.id" });
 });

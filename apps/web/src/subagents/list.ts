@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { identity, useHidden } from "./hidden";
 import { agentRunning } from "../sessions/current";
 import {
   ready,
@@ -109,8 +110,16 @@ function runningFirst<Entry>(entries: readonly Entry[], running: (entry: Entry) 
 }
 
 export function independentTasks(children: readonly Session[], tasks: readonly SubagentItem[]) {
-  const ids = new Set(children.map((child) => child.id));
-  return tasks.filter((task) => task.child === undefined || !ids.has(task.child));
+  const ids = new Set(children.map(identity));
+  return tasks
+    .toReversed()
+    .filter((task) => {
+      const key = identity(task);
+      if (ids.has(key)) return false;
+      ids.add(key);
+      return true;
+    })
+    .reverse();
 }
 
 const none: readonly Session[] = [];
@@ -161,9 +170,15 @@ export function useSubagents(session: Session) {
     (item) => item.status === "running",
   );
   useRemoteSubagent(session, tasks);
+  const { hidden, setHidden } = useHidden(session, [
+    ...children.filter(activeSubagent).map(identity),
+    ...tasks.filter((task) => task.status === "running").map(identity),
+  ]);
   return {
-    children,
-    tasks,
+    children: children.filter((child) => !hidden(child)),
+    tasks: tasks.filter((task) => !hidden(task)),
+    hidden: [...children, ...tasks].filter(hidden),
+    setHidden,
     items: timeline.items,
     feed: current?.shared.feed,
     reloads: view.reloads,

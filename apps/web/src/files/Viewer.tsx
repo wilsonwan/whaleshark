@@ -1,5 +1,5 @@
 import { mediaTypeFor } from "@whaleshark/protocol";
-import { MediaFile } from "../sessions";
+import { MediaFile, useConnection, useFileActions } from "../sessions";
 import { Clock } from "lucide-react";
 import { Copy } from "lucide-react";
 import {
@@ -10,7 +10,9 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
+import type { FileReview, LinePlace } from "../changes";
 import { languageForPath } from "../diff";
 import { hiddenDiffText } from "../git/model";
 import { plainText } from "../git/paths";
@@ -26,18 +28,77 @@ import { readingArea } from "./reading-area";
 import { Shown, useFileView } from "./Shown";
 import { FileText } from "./FileText";
 import type { FilesStore } from "./store";
+import { Pdf } from "./PdfReader";
+import { isPdf, pdfConnection } from "./pdf";
 import { LoadBar } from "./LoadBar";
 import { boxHeight, endsEarly, placeAfter, placeOf } from "./scrolling";
 import { UpdateAfter } from "../connection";
 
-/** Whether words of the file can go into a message: a Markdown file that is here in full. */
-const isQuotable = (file: OpenFile) =>
-  /\.(?:md|markdown|mdown|mkd)$/i.test(file.path) &&
+export const complete = (file: OpenFile) =>
+  file.kind === "text" &&
+  file.version !== undefined &&
   file.next === null &&
   !file.loading &&
   !file.failure &&
   !file.changed &&
   !file.truncated;
+
+const isQuotable = (file: OpenFile) =>
+  /\.(?:md|markdown|mdown|mkd)$/i.test(file.path) && complete(file);
+
+export function filePassage(file: OpenFile, first: number, last: number): LinePlace | null {
+  const start = Math.min(first, last);
+  const line = Math.max(first, last);
+  if (!complete(file) || start < 1 || line > file.lines) return null;
+  return {
+    origin: "file",
+    side: "new",
+    at: String(line),
+    line,
+    startLine: start === line ? undefined : start,
+    code: Array.from({ length: line - start + 1 }, (_, i) => file.visibleLine(start + i)).join(
+      "\n",
+    ),
+  };
+}
+
+function NumberedFile({
+  review: { comments, finish },
+  ...props
+}: React.ComponentProps<typeof Lines> & { review: FileReview }) {
+  const { file } = props;
+  const open = useSyncExternalStore(comments.subscribe, comments.draft);
+  const selected =
+    open?.origin &&
+    open.path === file.path &&
+    open.line !== null &&
+    filePassage(file, open.startLine ?? open.line, open.line)?.code === open.code
+      ? open
+      : null;
+  return (
+    <Lines
+      {...props}
+      selected={selected}
+      choose={
+        complete(file)
+          ? (number, extend) =>
+              finish(() => {
+                const place = filePassage(file, number, number);
+                if (!place) return;
+                comments.choose(file.path, place, extend, (anchor) =>
+                  selected &&
+                  anchor.line &&
+                  anchor.line <= file.lines &&
+                  file.visibleLine(anchor.line) === anchor.code
+                    ? filePassage(file, anchor.line, number)
+                    : null,
+                );
+              })
+          : undefined
+      }
+    />
+  );
+}
 
 /** How long the box rests before it is moved to where the file is. */
 const restAfter = 150;
@@ -47,12 +108,16 @@ export function Lines({
   file,
   store,
   quotable,
+  selected,
+  choose,
   inDialog = false,
   onEnd,
 }: {
   file: OpenFile;
   store: Pick<FilesStore, "more">;
   quotable: boolean;
+  selected?: LinePlace | null;
+  choose?: (number: number, extend: boolean) => void;
   inDialog?: boolean;
   /** Says whether the last line is in sight. */
   onEnd?: (isInSight: boolean) => void;
@@ -145,20 +210,39 @@ export function Lines({
         {lines.map((line, index) => {
           const number = first + index + 1;
           const hit = file.match(number);
+          const marked =
+            selected?.line &&
+            number >= (selected.startLine ?? selected.line) &&
+            number <= selected.line;
+          const gutter =
+            "sticky left-0 mr-3 inline-block min-w-14 bg-fill pr-2 text-right text-subtle select-none before:content-[attr(data-number)]";
           const colour = tokens?.[index];
           return (
             <div
               key={number}
               data-line={number}
               aria-current={file.marked === number ? "location" : undefined}
-              className="pr-4 aria-[current=location]:bg-accent-soft"
+              data-selected={marked || undefined}
+              className="pr-4 aria-[current=location]:bg-accent-soft data-selected:bg-accent-soft"
               style={{ height: lineHeight }}
             >
-              <span
-                aria-hidden
-                data-number={number}
-                className="sticky left-0 mr-3 inline-block min-w-14 bg-fill pr-2 text-right text-subtle select-none before:content-[attr(data-number)]"
-              />
+              {choose ? (
+                <button
+                  type="button"
+                  aria-label={`Select line ${number}`}
+                  data-number={number}
+                  className={cx(gutter, "cursor-pointer hover:bg-hover hover:text-primary")}
+                  onClick={(event) => choose(number, event.shiftKey)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" && event.key !== " ") return;
+                    event.preventDefault();
+                    if (!event.repeat && !event.nativeEvent.isComposing)
+                      choose(number, event.shiftKey);
+                  }}
+                />
+              ) : (
+                <span aria-hidden data-number={number} className={gutter} />
+              )}
               {colour && !hit && colour.map((t) => t.content).join("") === line ? (
                 colour.map((token, i) => (
                   <span key={i} className={token.className}>
@@ -210,19 +294,33 @@ export function Viewer({
   store,
   session,
   Picture,
+  review,
   inDialog = false,
 }: {
   file: OpenFile;
   store: FilesStore;
   session: string;
   Picture: ComponentType<FilePictureProps>;
+  review?: FileReview;
   inDialog?: boolean;
 }) {
+  const actions = useFileActions(
+    file.linkedItem
+      ? undefined
+      : {
+          source: { session, path: file.path },
+          name: file.path.split("/").at(-1)!,
+          version: file.version,
+        },
+  );
   const [copyFailed, setCopyFailed] = useState(false);
   const [isEndInSight, setEndInSight] = useState(false);
   const { control, shown } = useFileView(file, store, !inDialog);
   const contents = useCopyContents(file, store);
-  const isLines = file.kind === "text" && file.version !== undefined && !shown;
+  const connection = useConnection();
+  const pdf =
+    !file.linkedItem && isPdf(file.path) && file.version !== undefined && pdfConnection(connection);
+  const isLines = !pdf && file.kind === "text" && file.version !== undefined && !shown;
   const hasBar = isLines && !file.fitsInMemory;
   const isOldPage = shown === "html" && file.changed;
   useLayoutEffect(() => {
@@ -231,7 +329,7 @@ export function Viewer({
   const hidden =
     file.kind === "text" ? null : (
       <p className="px-2">
-        {inDialog && file.kind === "binary"
+        {(inDialog || file.linkedItem) && file.kind === "binary"
           ? "This binary file has no preview."
           : hiddenDiffText[file.kind]}
       </p>
@@ -246,7 +344,10 @@ export function Viewer({
   };
   const content =
     file.kind !== "text" ? (
-      file.kind === "binary" && file.version !== undefined && isPictureName(file.path) ? (
+      file.kind === "binary" &&
+      !file.linkedItem &&
+      file.version !== undefined &&
+      isPictureName(file.path) ? (
         <Picture
           key={file.version}
           session={session}
@@ -277,21 +378,33 @@ export function Viewer({
       <>
         {file.large ? <p className="px-2 text-muted">Too large to highlight</p> : null}
         {hasBar ? <LoadBar file={file} store={store} isEndInSight={isEndInSight} /> : null}
-        <Lines
-          file={file}
-          store={store}
-          quotable={isQuotable(file)}
-          inDialog={inDialog}
-          onEnd={setEndInSight}
-        />
+        {review ? (
+          <NumberedFile
+            review={review}
+            file={file}
+            store={store}
+            quotable={isQuotable(file)}
+            onEnd={setEndInSight}
+          />
+        ) : (
+          <Lines
+            file={file}
+            store={store}
+            quotable={isQuotable(file)}
+            inDialog={inDialog}
+            onEnd={setEndInSight}
+          />
+        )}
       </>
     );
   return (
     <section
       aria-label={plainText(file.path)}
+      onContextMenu={actions.events.onContextMenu}
       data-file-viewer={inDialog ? undefined : ""}
       tabIndex={0}
       onKeyDown={(event) => {
+        actions.events.onKeyDown?.(event);
         const to = isLines && !event.defaultPrevented && endKey(event);
         if (!to) return;
         event.preventDefault();
@@ -303,17 +416,20 @@ export function Viewer({
         inDialog ? "min-h-48" : "min-h-0",
       )}
     >
+      {file.linkedItem && (
+        <p className="px-2 py-1 font-medium">Read only · Outside the session folder</p>
+      )}
       <div
         className={cx(
           "action-row flex items-center gap-2 rounded-card bg-fill px-2 py-1",
-          inDialog && "flex-wrap",
+          (inDialog || file.linkedItem) && "flex-wrap",
         )}
       >
         <strong
           title={plainText(file.path)}
           className={cx(
             "min-w-0 flex-1",
-            inDialog
+            inDialog || file.linkedItem
               ? "max-h-24 overflow-auto select-text wrap-anywhere @max-[28rem]:basis-full"
               : "truncate",
           )}
@@ -334,9 +450,14 @@ export function Viewer({
           icon={<Copy />}
           onClick={() => void copy()}
         />
-        {contents.button}
+        {!pdf && contents.button}
+        {actions.button}
+        {actions.controls}
       </div>
       <div role="status" className="px-2">
+        {file.linkedItem && file.version !== undefined && file.size === 0 && (
+          <p>This file is empty.</p>
+        )}
         {file.loading && file.rest !== "loading" ? (
           <Clock aria-label="Loading" className="size-3.5 text-muted" />
         ) : null}
@@ -356,7 +477,17 @@ export function Viewer({
           <p>Line {file.awaited.toLocaleString("en-GB")} is not loaded yet.</p>
         ) : null}
       </div>
-      {file.version !== undefined && mediaTypeFor(file.path) ? (
+      {pdf ? (
+        file.changed ? null : (
+          <Pdf
+            source={{ session, path: file.path }}
+            name={file.path.split("/").at(-1)!}
+            version={file.version}
+            reload={() => store.reload()}
+            connection={pdf}
+          />
+        )
+      ) : !file.linkedItem && file.version !== undefined && mediaTypeFor(file.path) ? (
         <div className="min-h-0 overflow-auto p-2">
           <MediaFile
             session={session}

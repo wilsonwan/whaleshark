@@ -254,15 +254,56 @@ export class McpList {
     return server;
   }
 
-  /** Publishes nothing until refresh, so a batch produces one directory change. */
-  insert(definition: McpDefinition, values?: Record<string, string>) {
+  #checkSwitchRoom() {
+    const db = this.#db;
+    if (
+      Number(db.prepare("SELECT count(*) AS count FROM mcp_switches").get()?.count) >=
+      maxMcpSwitches
+    )
+      throw new MethodError(
+        errorCode.limitReached,
+        "This connection already has 1,000 MCP switches.",
+      );
+  }
+
+  #prepare(definition: McpDefinition, project?: string) {
+    if (project !== undefined) this.#checkSwitchRoom();
     this.#checkName(definition.name);
     if (this.#servers.size >= maxMcpServers)
       throw new MethodError(errorCode.limitReached, "This connection already has 50 MCP servers.");
-    const server = newServer({
+    return newServer({
       ...definition,
       transport: hostTransport(definition.transport, this.#platform),
     });
+  }
+
+  checkAddition(definition: McpDefinition, project?: string) {
+    this.#prepare(definition, project);
+  }
+
+  addFromSession(
+    definition: McpDefinition,
+    project: string | undefined,
+    values?: Record<string, string>,
+    commit: (write: () => void) => void = (write) => inTransaction(this.#db, write),
+  ) {
+    const server = this.#insert(definition, values, project, commit);
+    this.refresh();
+    return server;
+  }
+
+  /** Publishes nothing until refresh, so a batch produces one directory change. */
+  insert(definition: McpDefinition, values?: Record<string, string>) {
+    return this.#insert(definition, values, undefined, (write) => write());
+  }
+
+  #insert(
+    definition: McpDefinition,
+    values: Record<string, string> | undefined,
+    project: string | undefined,
+    commit: (write: () => void) => void,
+  ) {
+    const server = this.#prepare(definition, project);
     const { id, name, enabled, transport, createdAt, updatedAt } = server;
     try {
       if (values) {
@@ -270,11 +311,19 @@ export class McpList {
         for (const key of names)
           if (Object.hasOwn(values, key)) this.#secrets.set(id, kind, key, values[key]!);
       }
-      this.#db
-        .prepare(
-          "INSERT INTO mcp_servers (id,name,enabled,transport,created_at,updated_at) VALUES (?,?,?,?,?,?)",
-        )
-        .run(id, name, Number(enabled), JSON.stringify(transport), createdAt, updatedAt);
+      commit(() => {
+        this.#db
+          .prepare(
+            "INSERT INTO mcp_servers (id,name,enabled,transport,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+          )
+          .run(id, name, Number(enabled), JSON.stringify(transport), createdAt, updatedAt);
+        if (project !== undefined)
+          this.#db
+            .prepare(
+              "INSERT INTO mcp_switches (server,scope,id,switched_on) VALUES (?, 'project', ?, 1)",
+            )
+            .run(id, project);
+      });
     } catch (error) {
       if (values) this.#secrets.remove(id);
       throw error;
@@ -394,14 +443,7 @@ export class McpList {
         .prepare("UPDATE mcp_switches SET switched_on=? WHERE server=? AND scope=? AND id=?")
         .run(Number(on), server, scope, id);
       if (!changed.changes) {
-        if (
-          Number(db.prepare("SELECT count(*) AS count FROM mcp_switches").get()?.count) >=
-          maxMcpSwitches
-        )
-          throw new MethodError(
-            errorCode.limitReached,
-            "This connection already has 1,000 MCP switches.",
-          );
+        this.#checkSwitchRoom();
         db.prepare("INSERT INTO mcp_switches (server,scope,id,switched_on) VALUES (?,?,?,?)").run(
           server,
           scope,

@@ -17,6 +17,15 @@ const examples = itemExamples
   .filter((item) => item.kind !== "compaction" && !secretRequest(item));
 
 describe("the UI's items for the server's", () => {
+  test("a cleanup notice keeps the setup action ID", () => {
+    const item = read({
+      ...examples.find((row) => row.kind === "notice"),
+      text: "Cleaned packages",
+      cacheCleanup: "cleanup-1",
+    });
+    expect(timelineItem(item)).toStrictEqual(item);
+  });
+
   test("a notice can lead to an agent page on this app", () => {
     const item = read({
       ...examples.find((row) => row.kind === "notice"),
@@ -76,6 +85,31 @@ describe("the UI's items for the server's", () => {
     for (const item of requests) expect(timelineItem(item)).toMatchObject({ kind: "request" });
     const declined = examples.find((item) => item.kind === "tool" && item.status === "declined");
     expect(timelineItem(declined!)).toMatchObject({ kind: "tool", status: "declined" });
+  });
+
+  test("a failed private save retains the variable and destination", () => {
+    const mcp = { name: "notes", scope: "all", variable: "NOTES_KEY" };
+    const item = read({
+      ...itemExamples.map(read).find(secretRequest),
+      outcome: "cancelled",
+      details: {
+        kind: "secret",
+        label: "Key for notes",
+        reason: "For notes-reader",
+        mcp,
+        mcpSaveFailed: true,
+      },
+    });
+    expect(timelineItem(item)).toMatchObject({
+      outcome: "cancelled",
+      details: {
+        kind: "secret",
+        what: "Key for notes",
+        why: "For notes-reader",
+        mcp,
+        mcpSaveFailed: true,
+      },
+    });
   });
 
   test("only a dismissed secret maps to declined, with its label and optional reason", () => {

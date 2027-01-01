@@ -1,3 +1,4 @@
+import { windowsFiles } from "./private-files.ts";
 import {
   agentIdSchema,
   errorCode,
@@ -86,6 +87,7 @@ export function scrubbedError(error: unknown, scrub: (text: string) => string): 
 export interface VariableOwners {
   /** The folders under the data folder that hold one private folder of values per owner. */
   root: readonly string[];
+  retired?: readonly string[];
   /** The error message when a folder or file is not private. It names no value. */
   refusal: string;
   /** Whether a folder under `root` is named like an owner, and so is the owners' to clean up. */
@@ -128,6 +130,7 @@ export function projectVariableOwners(
 ): VariableOwners {
   return {
     root: ["projects", "secrets"],
+    retired: ["projects", "retired-secrets"],
     refusal: "Cannot use the private file of a folder's secret variable.",
     isOwner: (folder) => uuid.test(folder),
     check: (project) => {
@@ -154,7 +157,7 @@ export class Variables {
 
   constructor(options: {
     dataDir: string;
-    uid: number;
+    uid: number | undefined;
     log: (line: string) => void;
     owners: VariableOwners;
   }) {
@@ -162,11 +165,33 @@ export class Variables {
     this.#secrets = new Secrets(options.dataDir, options.uid, options.log, options.owners);
   }
 
+  retired(owner: string) {
+    this.#owners.check(owner);
+    return this.#secrets.retired(owner);
+  }
+
+  restore(owner: string, id: string) {
+    const saved = this.retired(owner).find((row) => row.id === id);
+    if (!saved) throw new MethodError(errorCode.notFound, "That saved secret is unavailable.");
+    const rows = this.#owners.rows(owner);
+    if (rows.some((row) => row.name === saved.name))
+      throw new MethodError(errorCode.alreadyExists, "Withdraw the current variable first.");
+    const undo = this.#secrets.restore(owner, id, saved.name);
+    try {
+      this.#owners.save(owner, [...rows, { name: saved.name, secret: true }]);
+    } catch (error) {
+      undo();
+      throw error;
+    }
+  }
+
   /**
    * Saves a secret value and lists its name as secret, in place of a plain variable of that name.
-   * A null value deletes the saved value and unlists it.
+   * A null value withdraws the variable. Retired folder values can be restored.
    */
   setSecret(owner: string, name: string, value: string | null, replace?: string) {
+    if (windowsFiles())
+      throw new MethodError(errorCode.unsupported, "Secret variables are unavailable on Windows.");
     this.#owners.check(owner);
     const rows = this.#owners.rows(owner);
     const at = rows.findIndex((row) => row.name === (replace ?? name));
@@ -242,13 +267,13 @@ export class Variables {
     if (this.#owners.isOwner(owner)) this.#secrets.checkRemoval(owner);
   }
 
-  /** Deletes every saved value of an owner that is gone. */
+  /** Withdraws the saved values of an owner that is gone. */
   remove(owner: string) {
     if (!this.#owners.isOwner(owner)) return;
     this.#secrets.remove(owner);
   }
 
-  /** Deletes saved values that no owner lists as secret any more, and the folders of owners that are gone. */
+  /** Withdraws values no longer listed and removes the active folders of owners that are gone. */
   prune() {
     const kept = new Map(
       [...this.#owners.all()].map(([owner, rows]) => [

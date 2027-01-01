@@ -311,7 +311,8 @@ describe("a repository", () => {
     expect(form().getByRole("heading", { name: "Clone into ~/projects" })).toBeTruthy();
     await click(row(/ada\/engine/));
     expect(start).toHaveBeenCalledExactlyOnceWith({ url: "https://github.com/ada/engine.git" });
-    expect(form().getByRole("region", { name: "Clone of ada/engine" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByLabelText("Incoming folder").textContent).toBe("engine");
     await wait(4000);
     const added = source.getState()!.projects[0]!;
     expect(added.path).toBe("/home/u/projects/engine");
@@ -319,13 +320,49 @@ describe("a repository", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  test("Enter while downloading sends once in the listed checkout", async () => {
+    const { source } = await open({ repositories: { others } });
+    const start = vi.spyOn(source, "startSession");
+    type("ada/engine");
+    await act(async () => enter());
+    await wait(800);
+    const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "Explain this checkout" } });
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
+    expect(screen.getByText(/Will send when/)).toBeTruthy();
+    expect(start).not.toHaveBeenCalled();
+    await wait(4000);
+    expect(start).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        project: source.getState()!.projects[0]!.id,
+        text: "Explain this checkout",
+        key: expect.any(String),
+      }),
+    );
+    expect(start.mock.calls[0]![0].worktree).toBeUndefined();
+  });
+
   test("that holds something to trust asks once it is cloned", async () => {
     const { source } = await open({ repositories: { others } });
     vi.spyOn(source, "holdsSomethingToTrust").mockResolvedValue({ ok: true, value: true });
+    const starts = vi.spyOn(source, "startSession");
     type("ada/engine");
     await act(async () => enter());
+    await wait(800);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "Read the files" } });
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "Enter" });
+    });
     await wait(4000);
-    expect(screen.getByRole("dialog", { name: "Trust this folder?" })).toBeTruthy();
+    const trust = screen.getByRole("dialog", { name: "Trust this folder?" });
+    expect(starts).not.toHaveBeenCalled();
+    await click(within(trust).getByRole("button", { name: "Don't trust" }));
+    await wait(50);
+    expect(starts).toHaveBeenCalledTimes(1);
   });
 
   test("that GitHub does not show still offers a clone attempt before the reason", async () => {
@@ -542,7 +579,7 @@ describe("GitHub", () => {
     await act(async () => enter());
     await wait(1000);
     restoreRealTimers();
-    const region = () => form().getByRole("region", { name: "Clone of ada/restricted" });
+    const region = () => document.querySelector<HTMLElement>("[data-clone-strip]")!;
     expect(within(region()).getByRole("button", { name: "Try again" })).toBeTruthy();
     fireEvent.click(within(region()).getByRole("button", { name: "Sign in to GitHub" }));
     await click(screen.getByRole("button", { name: "Get a code" }));

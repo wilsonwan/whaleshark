@@ -46,6 +46,8 @@ internal class PickedFile(
     val waitOn: (String) -> Unit = {},
     val finishShare: (discard: Boolean) -> Unit = {},
     val pasted: String? = null,
+    val pageNote: String? = null,
+    val pagePicture: ByteArray? = null,
     private val source: () -> InputStream,
 ) {
     fun open(retry: Boolean = false): InputStream {
@@ -69,7 +71,7 @@ internal class Selection(
 
     fun read(context: Context): Pair<List<PickedFile>, List<String>> {
         val errors = mutableListOf<String>()
-        if (excess) errors.add("Only the first 10 attachments were selected.")
+        if (excess) errors.add("Only the first 100 attachments were selected.")
         val files = picks.mapNotNull { uri -> readOne(context, uri, errors) }
         return files to errors
     }

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Writable } from "node:stream";
 import { parseExactly } from "../hub/exact-json.ts";
+import { ProgramRefusal } from "../program.ts";
 import type { SessionClock } from "../timeline.ts";
 import {
   type CatalogueKey,
@@ -209,7 +210,13 @@ export class CommandConnection {
         if (!signal.aborted) read(chunk);
       },
       ended,
-    }).catch(() => ended("The MCP server " + name + " could not be started."));
+    }).catch((error: unknown) =>
+      ended(
+        error instanceof ProgramRefusal
+          ? error.message
+          : "The MCP server " + name + " could not be started.",
+      ),
+    );
   }
 
   #cached(key: CatalogueKey) {

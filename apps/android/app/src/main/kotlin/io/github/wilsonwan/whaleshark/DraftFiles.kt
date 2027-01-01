@@ -15,7 +15,11 @@ import kotlinx.serialization.json.*
 /**
  * The project of a draft's session, or the one a new session starts in, and the item it is from.
  */
-internal data class Origin(val project: String, val from: StartedFrom? = null)
+internal data class Origin(
+    val project: String,
+    val from: StartedFrom? = null,
+    val namedComputer: Boolean = false,
+)
 
 /**
  * [since] is when the server had the file, in milliseconds since the epoch. The file of a message
@@ -26,7 +30,15 @@ internal data class SavedFile(
     val since: Long,
     val again: Boolean = false,
     val pasted: String? = null,
-)
+    val local: String? = null,
+    val pageNote: String? = null,
+) {
+    val onPhone
+        get() = local != null && since < 0
+
+    fun pending() =
+        copy(attachment = attachment.copy(id = "phone-" + local?.takeLast(36)), since = -1)
+}
 
 internal data class InterruptedFile(val name: String, val kind: AttachmentKind, val size: Long)
 
@@ -50,7 +62,8 @@ internal data class SavedText(
     fun draft(queued: Boolean = false): Draft {
         val chips =
             files.map {
-                if (queued) UploadChip(it.copy(since = System.currentTimeMillis()))
+                if (queued && it.local == null)
+                    UploadChip(it.copy(since = System.currentTimeMillis()))
                 else UploadChip(it)
             } + pending.map(::UploadChip) + interrupted.map(::UploadChip)
         val added =
@@ -82,7 +95,13 @@ internal data class SavedText(
         copy(
             text = hideKeys(text),
             pending = pending.map(::hideKeys),
-            files = files.map { it.copy(pasted = it.pasted?.let(::hideKeys)) },
+            files =
+                files.map {
+                    it.copy(
+                        pasted = it.pasted?.let(::hideKeys),
+                        pageNote = it.pageNote?.let(::hideKeys),
+                    )
+                },
             excerpts =
                 excerpts.map {
                     it.copy(text = hideKeys(it.text), comment = it.comment?.let(::hideKeys))
@@ -143,6 +162,8 @@ internal fun File.draftFiles() =
 /** The unsent messages on this phone, one file for each. */
 internal class DraftFiles(folder: () -> File) {
     private val folder by lazy { folder().resolve("drafts") }
+
+    val copies = PhoneCopies { folder().resolve("attachments") }
 
     fun proofs(machine: String) =
         folder.resolve("proofs").resolve(draftFileName(DraftKey(machine, null)))
@@ -256,6 +277,7 @@ internal class DraftFiles(folder: () -> File) {
         if (draft.unchangedEdit) put("unchangedEdit", true)
         draft.origin?.let { origin ->
             put("project", origin.project)
+            if (origin.namedComputer) put("namedComputer", true)
             origin.from?.let {
                 put("pull", it.pull)
                 put("number", it.number)
@@ -300,7 +322,13 @@ internal class DraftFiles(folder: () -> File) {
             SavedDraft(
                 DraftKey(row.needed("machine"), row.text("session")),
                 row.needed("text"),
-                row["project"]?.let { Origin(it.jsonPrimitive.content, from) },
+                row["project"]?.let {
+                    Origin(
+                        it.jsonPrimitive.content,
+                        from,
+                        namedComputer = row["namedComputer"]?.jsonPrimitive?.booleanOrNull == true,
+                    )
+                },
                 files(row),
                 row.needed("hidden").toBooleanStrict(),
                 row["edits"]?.jsonPrimitive?.contentOrNull,
@@ -353,7 +381,7 @@ private fun encodeExcerpts(excerpts: List<Excerpt>) = buildJsonArray {
 }
 
 private fun encodeFiles(files: List<SavedFile>) = buildJsonArray {
-    for ((attachment, since, again, pasted) in files) addJsonObject {
+    for ((attachment, since, again, pasted, local, pageNote) in files) addJsonObject {
         put("id", attachment.id)
         put("kind", attachment.kind.name)
         put("name", attachment.name)
@@ -363,6 +391,8 @@ private fun encodeFiles(files: List<SavedFile>) = buildJsonArray {
         put("since", since)
         put("again", again)
         pasted?.let { put("pasted", it) }
+        local?.let { put("local", it) }
+        pageNote?.let { put("pageNote", it) }
     }
 }
 
@@ -387,6 +417,8 @@ private fun files(row: JsonObject) =
             file.needed("since").toLong(),
             file["again"]?.jsonPrimitive?.booleanOrNull == true,
             file.text("pasted"),
+            file.text("local"),
+            file.text("pageNote"),
         )
     }
 

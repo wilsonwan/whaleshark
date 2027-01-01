@@ -15,11 +15,13 @@ import {
   inTransaction,
   SessionStore,
   type StoredWorktree,
+  type SessionWorktree,
 } from "./session-store.ts";
 import { scheduled } from "./schedules/delivery.ts";
 import { activeSender, type Sessions } from "./sessions.ts";
 import type { SessionClock } from "./timeline.ts";
 import type { WorktreeSetups } from "./worktree-setups.ts";
+import type { WorktreeClaim, WorktreePreparations } from "./worktree-preparation.ts";
 import type { CreatedWorktree, RemovalOptions, Worktrees } from "./worktrees.ts";
 
 export const maxWorktreeStarts = 4;
@@ -32,17 +34,22 @@ export const fingerprintKeptMs = 10 * 60_000;
 export const uncheckedRemovalMessage = "Check the worktree again before removing it";
 
 export interface SessionWorktreesOptions {
+  checkAgent?: (params: StartParams) => void;
   db: DatabaseSync;
   sessions: Pick<
     Sessions,
     "reserve" | "start" | "branchName" | "worktreeOf" | "removeWorktree" | "checkWorktrees"
   >;
-  worktrees: Pick<Worktrees, "create" | "rename" | "rollBack" | "check" | "remove">;
+  worktrees: Pick<
+    Worktrees,
+    "restore" | "remember" | "create" | "rename" | "rollBack" | "check" | "remove"
+  >;
   files: Pick<Files, "forget">;
   clock: SessionClock;
   log: (line: string) => void;
   fail: (error: unknown) => void;
   settings: () => BranchNamingSettings;
+  preparations?: WorktreePreparations;
   moves?: import("./git-move.ts").SessionMoves;
   recovered?: () => void;
   setups?: Pick<WorktreeSetups, "permission" | "start">;
@@ -53,7 +60,9 @@ interface AskedName {
   cancel: () => void;
 }
 
-type StartParams = ParsedParams<"sessions.start">;
+type StartParams = ParsedParams<"sessions.start"> & {
+  comparison?: { id: string; commit: string; position: number };
+};
 type WantedWorktree = NonNullable<StartParams["worktree"]>;
 
 /** The fingerprints given with the latest 100 checks, each for one session and for 10 minutes. */
@@ -91,6 +100,7 @@ export class KeptFingerprints {
 export class SessionWorktrees {
   #options: SessionWorktreesOptions;
   #store: SessionStore;
+  #remembering = new Set<Promise<void>>();
   #starting = new Set<string>();
   #rolledBack: Promise<unknown> = Promise.resolve();
   #fingerprints: KeptFingerprints;
@@ -109,18 +119,79 @@ export class SessionWorktrees {
    */
   async start(
     params: StartParams & { worktree: WantedWorktree },
+    owner?: object,
   ): Promise<Result<"sessions.start">> {
     if (this.#starting.size >= maxWorktreeStarts) {
       throw new MethodError(errorCode.gitBusy, worktreeStartsBusyMessage);
     }
     const release = this.#options.sessions.reserve();
-    const id = randomUUID();
+    const claim =
+      owner && params.worktree.preparation
+        ? this.#options.preparations?.claim(
+            owner,
+            params.project,
+            params.worktree.base,
+            params.worktree.preparation,
+          )
+        : undefined;
+    const id = claim?.id ?? randomUUID();
     this.#starting.add(id);
     try {
-      return await this.#start(params, params.worktree, release, id);
+      return await this.#start(params, params.worktree, release, id, claim);
     } finally {
+      claim?.finish();
       this.#starting.delete(id);
       release();
+    }
+  }
+
+  remember(tree: SessionWorktree) {
+    const saving = this.#options.worktrees
+      .remember(tree, (tip) => {
+        if (this.#store.worktree(tree.id)?.branch === tree.branch)
+          this.#store.rememberTip(tree.id, tip);
+      })
+      .catch(() => this.#options.log(`Could not read the branch tip of worktree ${tree.id}.`));
+    this.#remembering.add(saving);
+    void saving.finally(() => this.#remembering.delete(saving));
+  }
+
+  async finish() {
+    await Promise.all(this.#remembering);
+  }
+
+  async restore(session: string, project: string, tree: SessionWorktree) {
+    if (this.#starting.size >= maxWorktreeStarts)
+      throw new MethodError(errorCode.gitBusy, worktreeStartsBusyMessage);
+    const { id, branch } = tree;
+    this.#starting.add(id);
+    try {
+      await this.#rolledBack;
+      const started = this.#options.clock.now();
+      const steps: WorktreeSetupStep[] = [];
+      const restored = await this.#options.worktrees.restore(
+        project,
+        tree,
+        () => this.#store.worktreeRecovery(id),
+        (step) => steps.push(step),
+      );
+      if (!restored) return;
+      this.#options.files.forget(tree.folder);
+      this.#store.rememberTip(id, restored.commit);
+      return {
+        notice: restored.recreated
+          ? `Restored the worktree and recreated \`${branch}\` from its last known commit \`${restored.commit.slice(0, 7)}\`.`
+          : `Restored the worktree on \`${branch}\`.`,
+        setup: () => {
+          try {
+            this.#options.setups?.start(session, id, project, undefined, started, steps, true);
+          } catch {
+            this.#options.log(`Could not record setup for worktree ${id}.`);
+          }
+        },
+      };
+    } finally {
+      this.#starting.delete(id);
     }
   }
 
@@ -152,6 +223,7 @@ export class SessionWorktrees {
     }
     this.#rolledBack = Promise.all([
       moves?.recover(),
+      this.#options.preparations?.recover(),
       Promise.all(
         [...left.values()].map(async (records) => {
           for (const stored of records) {
@@ -221,7 +293,11 @@ export class SessionWorktrees {
     const result = await this.#options.sessions.removeWorktree(
       session,
       (project, current, close) =>
-        this.#options.worktrees.remove(project, current, { ...options, close }),
+        this.#options.worktrees.remove(project, current, {
+          ...options,
+          close,
+          remember: (tip) => this.#store.rememberTip(id, tip),
+        }),
       options.cleanup ? "preserve" : "close",
     );
     if (result.removed) this.#options.files.forget(worktree.folder);
@@ -233,9 +309,11 @@ export class SessionWorktrees {
     wanted: WantedWorktree,
     release: () => void,
     id: string,
+    claim?: WorktreeClaim,
   ): Promise<Result<"sessions.start">> {
     const { db, worktrees, sessions, clock, log } = this.#options;
     await this.#rolledBack;
+    this.#options.checkAgent?.(params);
     const source = activeSender(params);
     const permission = this.#options.setups?.permission(source);
     const started = clock.now();
@@ -243,32 +321,40 @@ export class SessionWorktrees {
     const naming =
       wanted.branch === undefined && this.#askName(params.agent, params.project, wanted.hint ?? "");
     const creation = worktrees.create({
+      claim,
       id,
-      check: () => activeSender(params),
+      check: () => {
+        this.#options.checkAgent?.(params);
+        return activeSender(params);
+      },
       measured: (step) => steps.push(step),
       project: params.project,
       base: wanted.base,
+      pinnedCommit: params.comparison?.commit,
       comparison: params.from?.source,
       ...(wanted.branch === undefined ? {} : { branch: wanted.branch }),
       ...(wanted.hint === undefined ? {} : { hint: wanted.hint }),
-      planned: (plan) => {
+      planned: (plan, repositoryId) => {
         activeSender(params);
         inDurableTransaction(db, () => {
-          this.#store.insertWorktree({
-            id,
-            project: params.project,
-            session: null,
-            repository: plan.repository,
-            folder: plan.folder,
-            sessionFolder: plan.sessionFolder,
-            branch: plan.branch,
-            base: wanted.base,
-            baseCommit: plan.commit,
-            state: "creating",
-            created: clock.now(),
-            removed: null,
-            lastTurnEnd: null,
-          });
+          this.#store.insertWorktree(
+            {
+              id,
+              project: params.project,
+              session: null,
+              repository: plan.repository,
+              folder: plan.folder,
+              sessionFolder: plan.sessionFolder,
+              branch: plan.branch,
+              base: wanted.base,
+              baseCommit: plan.commit,
+              state: "creating",
+              created: clock.now(),
+              removed: null,
+              lastTurnEnd: null,
+            },
+            repositoryId,
+          );
         });
       },
       undone: () => this.#forget(id),

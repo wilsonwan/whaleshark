@@ -4,6 +4,7 @@ import { machineOf } from "../composer/drafts";
 import { useSource, useConnection, type Base, type Bases } from "../sessions";
 import { startFailure } from "../sessions/worktree-actions";
 import { Button } from "../ui/Button";
+import { Switch } from "../ui/Switch";
 import { Select } from "../ui/Select";
 import { firstCommit } from "../git";
 import { BasePicker, BasesStatus, needsFirstCommit, useBases } from "../worktrees/Bases";
@@ -34,6 +35,7 @@ export function useWorktreeChoice(
   project: string | null,
   starting: boolean,
   proposed?: Base | null,
+  comparing = false,
 ) {
   const source = useSource();
   const connection = useConnection();
@@ -69,7 +71,8 @@ export function useWorktreeChoice(
       remember({ choice: undefined });
     }
   }, [byDefault, choice, source, machine, project]);
-  const checked = !needsCommit && (choice?.checked ?? byDefault ?? false);
+  const normal = !needsCommit && (choice?.checked ?? byDefault ?? false);
+  const checked = comparing || normal;
   const requested = choice?.base;
   const fromPull =
     proposed?.kind === "remote" &&
@@ -78,19 +81,22 @@ export function useWorktreeChoice(
     requested.branch === proposed.branch;
   const selected =
     requested && bases && (fromPull || offered(bases, requested)) ? requested : bases?.default;
-  const [fetchBeforeWorktree] = useSavedSetting("newSession.fetchFirst");
-  const base = selected?.kind === "remote" ? { ...selected, fetch: fetchBeforeWorktree } : selected;
+  const [fetchBeforeWorktree, setFetchBeforeWorktree] = useSavedSetting("newSession.fetchFirst");
+  const base = useMemo(
+    () => (selected?.kind === "remote" ? { ...selected, fetch: fetchBeforeWorktree } : selected),
+    [selected, fetchBeforeWorktree],
+  );
   const worktree = checked && base ? { base } : undefined;
   const error = worktree && startFailure(worktree);
   const usable = bases && base && (base.kind !== "current" || bases.current.commit !== null);
-  const ready = checked ? !!usable && !error : !!(bases || failure);
+  const ready = checked ? !needsCommit && !!usable && !error : !!(bases || failure);
   const update = (change: Partial<WorktreeChoice>) =>
     remember({
       choice: {
         source,
         project,
         machine,
-        checked,
+        checked: normal,
         base: choice?.base ?? null,
         ...change,
       },
@@ -98,21 +104,25 @@ export function useWorktreeChoice(
   const controls = project !== null && (
     <>
       <div className="@container w-56 max-w-full min-w-0">
-        <Select
-          aria-label="Folder or worktree"
-          items={places}
-          icon={checked ? <GitBranch /> : <Folder />}
-          value={checked ? "worktree" : "folder"}
-          disabled={starting || !bases || needsCommit}
-          onValueChange={(place) => update({ checked: place === "worktree" })}
-        />
+        {comparing ? (
+          <span className="text-small">New worktree for each model</span>
+        ) : (
+          <Select
+            aria-label="Folder or worktree"
+            items={places}
+            icon={checked ? <GitBranch /> : <Folder />}
+            value={checked ? "worktree" : "folder"}
+            disabled={starting || !bases || needsCommit}
+            onValueChange={(place) => update({ checked: place === "worktree" })}
+          />
+        )}
       </div>
       {needsCommit ? (
         <span className="text-small text-muted">{firstCommit}</span>
       ) : !bases ? (
         <>
           <BasesStatus failure={failure} reload={reload} />
-          {checked && failure && (
+          {!comparing && checked && failure && (
             <Button onClick={() => update({ checked: false })}>Use the folder</Button>
           )}
         </>
@@ -125,6 +135,13 @@ export function useWorktreeChoice(
             disabled={starting}
             onChange={(base) => update({ base })}
           />
+          {comparing && base.kind === "remote" && (
+            <Switch
+              label="Fetch first"
+              checked={fetchBeforeWorktree}
+              onCheckedChange={(checked) => setFetchBeforeWorktree(checked)}
+            />
+          )}
           {error && (
             <span role="alert" className="text-small text-error">
               {error.message}

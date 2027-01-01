@@ -30,7 +30,7 @@ internal fun picturePath(address: String): String? =
     localPath(address)?.takeIf { isPictureName(it) || isSvgName(it) }
 
 /** A file, and the line of it that a link points at. */
-internal data class FilePlace(val path: String, val line: Long? = null)
+internal data class FilePlace(val path: String, val line: Long? = null, val item: String? = null)
 
 private val lineAfterColon = Regex(":([1-9][0-9]{0,8})(?:[:-][0-9]+)*$")
 private val lineAfterHash = Regex("#L([1-9][0-9]{0,8})(?:[-C][^/]*)?$")

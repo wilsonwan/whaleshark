@@ -24,15 +24,19 @@ interface Draft {
   editing: AgentVariable | null;
 }
 
-const blank: Draft = { name: "", value: "", secret: false, editing: null };
+const blank: Draft = { name: "", value: "", secret: true, editing: null };
 
-function draftError(draft: Draft, rows: readonly AgentVariable[]): string | null {
+function nameError(draft: Draft, rows: readonly AgentVariable[]): string | null {
   if (draft.editing && !rows.some((row) => row.name === draft.editing?.name))
     return `${draft.editing.name} was removed. Your changes were not saved.`;
   if (!envNameSchema.safeParse(draft.name).success)
-    return "A name starts with a letter or _ and holds only letters, digits and _.";
+    return "Use up to 128 letters, digits or underscores. Start with a letter or underscore.";
   if (rows.some((row) => row.name === draft.name && row.name !== draft.editing?.name))
     return `${draft.name} is already set.`;
+  return null;
+}
+
+function valueError(draft: Draft): string | null {
   if (!draft.secret)
     return plainValueSchema.safeParse(draft.value).success
       ? null
@@ -82,7 +86,8 @@ export function EnvironmentVariables({
   const [checked, setChecked] = useState(false);
   const headingId = useId();
   const disabled = locked || busy;
-  const error = draft && draftError(draft, rows);
+  const invalidName = draft && nameError(draft, rows);
+  const error = draft && (invalidName ?? valueError(draft));
 
   async function run(action: () => Promise<boolean>) {
     setBusy(true);
@@ -125,6 +130,10 @@ export function EnvironmentVariables({
     setChecked(true);
     if (error || disabled) return;
     const { name, value, editing } = draft;
+    if (draft.secret) {
+      setDraft({ ...draft, value: "" });
+      setChecked(false);
+    }
     const taken = draft.secret
       ? await run(async () => {
           const replace = editing && editing.name !== name ? editing.name : undefined;
@@ -132,7 +141,11 @@ export function EnvironmentVariables({
             ? await setSecret(name, value, replace)
             : await setSecret(name, value);
           if (!outcome.ok) {
-            setFailure(plainText(outcome.failure.message));
+            setFailure(
+              outcome.failure.message.includes(value)
+                ? "The secret could not be saved."
+                : plainText(outcome.failure.message),
+            );
             return false;
           }
           if (replace && outcome.value !== "replaced") {
@@ -161,8 +174,8 @@ export function EnvironmentVariables({
         Environment variables
       </h4>
       <p className="text-small text-muted">
-        {description} A secret value is kept in a private file on the server and is never shown
-        again.
+        {description} Folder values override agent values, which override inherited values. A secret
+        value is kept in a private file on the server and is never shown again.
       </p>
       {rows.length > 0 && (
         <ul className="flex flex-col gap-1">
@@ -249,10 +262,12 @@ export function EnvironmentVariables({
               label="Secret"
               checked={draft.secret}
               disabled={disabled || (draft.editing !== null && "secret" in draft.editing)}
-              onCheckedChange={(on) => setDraft({ ...draft, secret: on })}
+              onCheckedChange={(on) =>
+                setDraft({ ...draft, secret: on, value: on ? draft.value : "" })
+              }
             />
           </div>
-          {checked && error && (
+          {(checked || (draft.name && invalidName)) && error && (
             <p role="alert" className="text-small text-error">
               {error}
             </p>

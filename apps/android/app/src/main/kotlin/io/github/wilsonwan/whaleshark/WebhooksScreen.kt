@@ -1,9 +1,12 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -29,6 +32,7 @@ private const val OFFLINE = "Without a connection to the hub, nothing can be cha
 internal fun WebhooksScreen(
     sources: List<HomeSource>,
     openSession: (String, String) -> Unit,
+    refresh: Refresh?,
     leave: () -> Unit,
 ) {
     val hub = LocalHub.current?.choice?.state?.collectAsState()?.value?.used
@@ -63,9 +67,14 @@ internal fun WebhooksScreen(
         val made = book.made
         val hook = book.hook
         val enabled = connection != null && !book.busy
+        val extended = Webhooks.DELIVERIES in connection?.features.orEmpty()
+        val list = key(book.selected) { rememberLazyListState() }
+        val now = clock(60_000)
+        val open: (String) -> Unit = { openSession(source.id, it) }
         fun back() {
             if (book.busy) return
             when {
+                book.inspecting != null || book.sampling -> book.inspect()
                 made != null || book.editing -> book.open(book.selected)
                 book.selected != null -> book.open(null)
                 else -> leave()
@@ -74,6 +83,8 @@ internal fun WebhooksScreen(
         BackHandler(onBack = ::back)
         val title =
             when {
+                book.inspecting != null -> "Delivery"
+                book.sampling -> "Try sample"
                 made != null -> "Address and secret"
                 book.editing -> if (hook == null) "New webhook" else "Edit webhook"
                 else -> hook?.plan?.name ?: "Webhooks"
@@ -89,10 +100,19 @@ internal fun WebhooksScreen(
         Page(title, ::back, actions = actions) {
             if (connection == null) HubWords(OFFLINE, "webhook-offline")
             (book.failure ?: book.readFailure)?.let { HubProblem(it, "webhook-error") }
+            if (connection == null || book.readFailure != null) {
+                Action("Retry", "webhook-read-retry", edge, !book.busy && refresh?.going != true) {
+                    if (connection == null) refresh?.start?.invoke()
+                    book.refresh()
+                }
+            }
             when {
                 made != null -> Secret(made, ::back)
                 book.editing -> WebhookForm(source, sessions, hook, enabled, book::save)
-                hook != null -> WebhookPage(book, hook, enabled) { openSession(source.id, it) }
+                hook != null && book.sampling -> WebhookSample(book, hook, enabled && extended)
+                hook != null && book.inspecting != null ->
+                    WebhookInspection(book, hook, enabled && extended, now, open)
+                hook != null -> WebhookPage(book, hook, enabled, extended, now, list, open)
                 book.selected != null -> HubWords("This webhook was removed.")
                 else -> WebhookList(source, book, enabled)
             }
@@ -175,13 +195,16 @@ private fun WebhookPage(
     book: WebhookBook,
     hook: Webhook,
     enabled: Boolean,
+    extended: Boolean,
+    now: Long,
+    list: LazyListState,
     open: (String) -> Unit,
 ) {
     val plan = hook.plan
-    val words = rememberTimeWords()
     var rotate by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
     LazyColumn(
+        state = list,
         contentPadding = PaddingValues(bottom = 20.dp),
         modifier = Modifier.testTag("webhook-page"),
     ) {
@@ -204,6 +227,10 @@ private fun WebhookPage(
             )
             FlowRow(edge, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Action("Edit", "webhook-edit", enabled = enabled) { book.edit() }
+                if (extended)
+                    Action("Try sample", "webhook-try", enabled = enabled) {
+                        book.inspect(sample = true)
+                    }
                 Action("New secret", "webhook-rotate", enabled = enabled) { rotate = true }
                 Action("Delete", "webhook-delete", enabled = enabled, look = Look.DANGER) {
                     delete = true
@@ -216,30 +243,16 @@ private fun WebhookPage(
         }
         items(book.deliveries.orEmpty().sortedByDescending { it.at }, { it.id }) { delivery ->
             HorizontalDivider(edge)
-            Column(
-                edge.padding(vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(delivery.event ?: "Delivery", style = MaterialTheme.typography.titleMedium)
-                Caption("${words.dated(delivery.at)} · ${delivery.bytes} bytes")
-                delivery.deliveryId?.let { Caption(it) }
-                Text(delivery.result(), style = MaterialTheme.typography.bodyMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    delivery.session?.let {
-                        Action(
-                            "Open session",
-                            "webhook-session-${delivery.id}",
-                            look = Look.TONAL,
-                        ) {
-                            open(it)
-                        }
+            val row =
+                if (extended)
+                    Modifier.testTag("webhook-delivery-${delivery.id}").clickable(
+                        enabled = enabled,
+                        onClickLabel = "Inspect delivery",
+                    ) {
+                        book.inspect(delivery.id)
                     }
-                    if (delivery.kept)
-                        Action("Start again", "webhook-again-${delivery.id}", enabled = enabled) {
-                            book.again(hook, delivery)
-                        }
-                }
-            }
+                else Modifier
+            DeliverySummary(book, hook, delivery, enabled, now, row, open)
         }
     }
     if (enabled && rotate)
@@ -258,11 +271,69 @@ private fun WebhookPage(
         }
 }
 
+@Composable
+internal fun DeliverySummary(
+    book: WebhookBook,
+    hook: Webhook,
+    delivery: WebhookDelivery,
+    enabled: Boolean,
+    now: Long,
+    modifier: Modifier,
+    open: (String) -> Unit,
+) {
+    val words = rememberTimeWords()
+    val received = if (now - delivery.at < 60000) "Just received" else words.dated(delivery.at)
+    val color =
+        when (delivery.outcome) {
+            DeliveryOutcome.STARTED -> MaterialTheme.colorScheme.primary
+            DeliveryOutcome.FAILED -> MaterialTheme.colorScheme.error
+            DeliveryOutcome.WAITING -> MaterialTheme.colorScheme.tertiary
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    Column(
+        modifier.fillMaxWidth().then(edge).padding(vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(delivery.event ?: "Delivery", style = MaterialTheme.typography.titleMedium)
+        Caption("$received · ${delivery.bytes} bytes")
+        delivery.deliveryId?.let { Caption(it) }
+        Text(delivery.result(), color = color, style = MaterialTheme.typography.bodyMedium)
+        delivery.dueAt?.let {
+            val end = java.time.Instant.ofEpochMilli(it).atZone(words.zone)
+            Caption(
+                "Window closes " +
+                    end.format(
+                        java.time.format.DateTimeFormatter.ofLocalizedDateTime(
+                            java.time.format.FormatStyle.MEDIUM
+                        )
+                    )
+            )
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            delivery.session?.let {
+                Action(
+                    "Open session",
+                    "webhook-session-${delivery.id}",
+                    look = Look.TONAL,
+                ) {
+                    open(it)
+                }
+            }
+            if (delivery.kept && delivery.outcome != DeliveryOutcome.WAITING)
+                Action("Start again", "webhook-again-${delivery.id}", enabled = enabled) {
+                    book.again(hook, delivery)
+                }
+        }
+    }
+}
+
 internal fun WebhookDelivery.result() =
     when (outcome) {
         DeliveryOutcome.STARTED -> "Started"
         DeliveryOutcome.FAILED -> "Could not start. $reason"
-        DeliveryOutcome.FILTERED -> "Filtered out"
+        DeliveryOutcome.FILTERED -> reason?.let { "Filtered out. $it" } ?: "Filtered out"
+        DeliveryOutcome.WAITING -> "Waiting"
+        DeliveryOutcome.SUPERSEDED -> "A newer update took its place."
         DeliveryOutcome.TOO_OLD -> "Too old"
         DeliveryOutcome.SEEN -> "Seen before"
         DeliveryOutcome.OVER_LIMIT -> "Over the limit"

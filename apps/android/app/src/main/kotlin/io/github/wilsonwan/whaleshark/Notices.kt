@@ -101,6 +101,7 @@ private fun SessionNotice.changeTitle(hidden: Boolean) =
         ?: when (cause) {
             "device-let-in" -> "A device was let in"
             "hub-changed" -> "The hub was changed"
+            "worktree-cleanup-failed" -> "Worktree cleanup failed"
             "mcp-shared" -> "An MCP server was shared"
             else -> "Something changed"
         }

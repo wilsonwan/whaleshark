@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,8 +24,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -65,17 +68,24 @@ internal fun ChangesPage(
 ) {
     val list = rememberLazyListState()
     val commits = rememberLazyListState()
+    var jumping by remember(changes, changes.reads) { mutableStateOf(false) }
+    val comments = changes.comments
     val history = changes.history
     val selected = changes.selected
     val back = {
         when {
+            comments.selection != null -> comments.clearSelection()
             selected != null -> changes.browse()
             history -> changes.leaveHistory()
             else -> close(null)
         }
     }
-    BackHandler(history, onBack = back)
-    LaunchedEffect(selected) { if (selected != null) list.scrollToItem(0) }
+    BackHandler(history || comments.selection != null, onBack = back)
+    LaunchedEffect(selected, changes.againstBase, changes.comparison) {
+        if (selected != null || changes.againstBase) list.scrollToItem(0)
+    }
+    LaunchedEffect(changes.comparison) { commits.scrollToItem(0) }
+    if (jumping) JumpToFile(changes, list) { jumping = false }
     DisposableEffect(changes, list) {
         changes.place = {
             ReviewPlace(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
@@ -94,21 +104,39 @@ internal fun ChangesPage(
         snapshotFlow { list.isScrollInProgress }.first { it }
         changes.returning = null
     }
-    val comments = changes.comments
-    val draft = comments.open?.takeIf { it.changes == null }
     val page = rememberCoroutineScope()
     val done = { if (page.isActive) close(null) }
     ForgetsRemoved(comments)
     Page(
         selected?.id?.take(8)
-            ?: if (history) "Commits" else changes.status?.repository?.title() ?: "Changes",
+            ?: when {
+                changes.againstBase -> "Against base branch"
+                history -> "Commits"
+                else -> changes.status?.repository?.title() ?: "Changes"
+            },
         back,
         Modifier.testTag("changes-page"),
         menu =
             reviewMenu(changes, list, done) +
                 comparisonMenu(changes) +
                 if (history) emptyList() else gitMenu(machine, changes),
-        actions = listOfNotNull(links),
+        actions =
+            buildList {
+                if (changes.entries.isNotEmpty())
+                    add(
+                        HeaderAction("jump-to-file") { shape ->
+                            RoundAction(
+                                LineIcons.file,
+                                "Jump to file",
+                                "jump-to-file",
+                                shape = shape,
+                            ) {
+                                jumping = true
+                            }
+                        }
+                    )
+                if (links != null) add(links)
+            },
         detail = {
             val total = changes.total
             if (total?.said() != null) ChangedLines(total)
@@ -123,23 +151,22 @@ internal fun ChangesPage(
                 )
         },
         bottom =
-            if (comments.open != null || history && selected == null && !comments.unsaved) null
+            if (history && selected == null && !comments.unsaved && comments.open == null) null
             else
                 ({ room ->
                     Column {
-                        CommentPanel(comments, done)
-                        if (!history && comments.waiting.isEmpty())
+                        ReviewPanel(comments, room, done, changes::matches)
+                        if (
+                            !history &&
+                                comments.waiting.isEmpty() &&
+                                comments.selection == null &&
+                                comments.open == null
+                        )
                             GitPanel(machine, changes, room, openLinks, close)
                     }
                 }),
     ) {
-        if (
-            draft != null &&
-                changes.files[draft.path]?.items.orEmpty().none {
-                    it is ReviewLine && it.place == draft.place
-                }
-        )
-            CommentField(comments, draft)
+        if (history && selected == null && changes.offersReview) ReviewBase(machine, changes)
         if (history) CommitList(changes, commits, list) else ChangesList(machine, changes, list)
     }
 }
@@ -147,7 +174,12 @@ internal fun ChangesPage(
 private fun comparisonMenu(changes: SessionChanges): List<MenuEntry> {
     if (!changes.offersCommits || changes.status?.repository == null) return emptyList()
     return listOfNotNull(
-        if (changes.selected == null && changes.history) null
+        if (!changes.offersReview || changes.againstBase) null
+        else
+            MenuEntry("Against base branch", LineIcons.gitBranch, tag = "changes-base") {
+                changes.browse(base = true)
+            },
+        if (changes.selected == null && changes.history && !changes.againstBase) null
         else MenuEntry("Commits", LineIcons.history, tag = "changes-commits") { changes.browse() },
         if (!changes.history) null
         else
@@ -169,25 +201,50 @@ private fun ColumnScope.CommitList(
     val now = remember(page) { System.currentTimeMillis() }
     LazyColumn(
         Modifier.weight(1f).fillMaxWidth(),
-        if (selected == null) commits else files,
+        if (selected == null && !changes.againstBase) commits else files,
         contentPadding = PaddingValues(top = cornerRoom()),
     ) {
-        if (selected != null) {
+        if (selected != null || changes.againstBase) {
             item {
-                Caption(
-                    fileLabel(selected.subject).text,
-                    Modifier.padding(horizontal = reviewSide, vertical = 8.dp),
-                )
+                Column(Modifier.padding(horizontal = reviewSide, vertical = 8.dp)) {
+                    val details = changes.details
+                    when {
+                        details != null -> {
+                            Text(details.message)
+                            Caption("${details.author} · ${time.dated(details.authoredAt)}")
+                        }
+                        selected != null -> Caption(fileLabel(selected.subject).text)
+                        changes.unborn -> Caption("No commits yet. Showing uncommitted changes.")
+                        changes.resolved == "HEAD" ->
+                            Caption(
+                                "Showing open changes against HEAD. Choose a base branch to compare."
+                            )
+                        changes.commitFiles != null ->
+                            Caption("Includes committed changes, open edits and new files.")
+                    }
+                }
             }
             review(changes, changes.entries, false, files)
             if (changes.commitFiles?.isEmpty() == true) item { Caption("No changes") }
             else if (changes.commitFiles != null && changes.moreFiles)
                 item { Caption("More changes are not listed here.") }
         } else if (page != null) {
+            if (page.scope != null)
+                item {
+                    val label =
+                        when {
+                            page.scope == "branch" -> "Commits outside ${page.base}"
+                            page.base == null && page.commits.isNotEmpty() ->
+                                "Recent HEAD history · Choose a base branch to compare."
+                            else -> "Recent HEAD history"
+                        }
+                    Caption(label, Modifier.padding(horizontal = reviewSide))
+                }
             items(page.commits) { commit ->
                 Column(
                     Modifier.fillMaxWidth()
                         .clickable { changes.browse(commit) }
+                        .heightIn(min = touchTarget)
                         .padding(horizontal = reviewSide, vertical = 8.dp)
                 ) {
                     Text(
@@ -208,7 +265,8 @@ private fun ColumnScope.CommitList(
             if (page.commits.isEmpty())
                 item {
                     Caption(
-                        if (page.base == null) "This repository names no default branch."
+                        if (page.scope == "history") "No commits yet"
+                        else if (page.base == null) "This repository names no default branch."
                         else "No commits on this branch",
                         Modifier.padding(horizontal = reviewSide),
                     )
@@ -299,7 +357,10 @@ private fun ColumnScope.ChangesList(
                 AgentWorking(machine, changes.session)
             }
             Quiet(LineIcons.circleCheck, "No changes")
-            LostComments(changes.comments, changes.comments.waiting)
+            LostComments(
+                changes.comments,
+                changes.comments.waiting.filter { it.place.origin == null },
+            )
             Refresh(changes)
         }
         else ->

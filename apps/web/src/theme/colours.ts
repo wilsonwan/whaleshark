@@ -1,7 +1,22 @@
 import type { ColourTheme as SavedTheme, SavedSettingValue } from "@whaleshark/protocol";
 import css from "./tokens.css?raw";
 
-export type ColourTheme = SavedTheme & { terminal?: (string | null)[] };
+const syntaxTokens = {
+  keyword: "--syn-kw",
+  function: "--syn-fn",
+  string: "--syn-str",
+  type: "--syn-type",
+  number: "--syn-num",
+  comment: "--syn-comment",
+} as const;
+export type SyntaxKind = keyof typeof syntaxTokens;
+export const syntaxKinds = Object.keys(syntaxTokens) as SyntaxKind[];
+export type Syntax = Partial<Record<SyntaxKind, string>> & { italicComments?: boolean };
+export type ColourTheme = SavedTheme & {
+  terminal?: (string | null)[];
+  selection?: string;
+  syntax?: Syntax;
+};
 export type ChangeColours = SavedSettingValue<"changes.colours">;
 type Scheme = ColourTheme["scheme"];
 type Themes = Record<Scheme, string> & { own: Map<string, ColourTheme> };
@@ -80,6 +95,17 @@ function mix(from: string, to: string, amount: number) {
   );
 }
 
+export function simpleBackground(theme: ColourTheme, background: string): ColourTheme {
+  const base = presets[theme.scheme][0]!;
+  return {
+    ...theme,
+    background,
+    surface: mix(background, base.surface, 0.6),
+    text: base.text,
+    border: mix(background, base.text, 0.18),
+  };
+}
+
 function readable(value: string, towards: string, ground: number, minimum = 4.5) {
   const passes = (hex: string) => {
     const level = luminance(hex);
@@ -145,6 +171,10 @@ export function derive(theme: ColourTheme, colours: ChangeColours = "red-green")
   const { scheme, border } = theme;
   const changes = changeTokens(scheme, colours);
   const base = { ...originals[scheme], ...changes };
+  for (const kind of syntaxKinds) {
+    const value = theme.syntax?.[kind];
+    if (value) base[syntaxTokens[kind]] = value;
+  }
   const dark = scheme === "dark";
   const ink = dark ? white : black;
   const paper = dark ? black : white;
@@ -177,12 +207,21 @@ export function derive(theme: ColourTheme, colours: ChangeColours = "red-green")
     controlsReadable(surface, ink, windowHover(value)),
   );
   const sidebar = windowHover(background);
+  function selectionColour() {
+    if (!theme.selection) return ground(readable(sidebar, ink, luminance(sidebar), 1.08));
+    const requested = ground(theme.selection);
+    const windowLevel = luminance(background);
+    const level = luminance(requested);
+    const contrast = (Math.max(windowLevel, level) + 0.05) / (Math.min(windowLevel, level) + 0.05);
+    return contrast >= 1.15 ? requested : ground(readable(requested, ink, windowLevel, 1.15));
+  }
+  const selection = selectionColour();
   const fills: Tokens = {
     "--bg-window": background,
     "--bg-sheet": surface,
     "--bg-float": surface,
     "--bg-window-hover": sidebar,
-    "--bg-window-chosen": ground(readable(sidebar, ink, luminance(sidebar), 1.08)),
+    "--bg-window-chosen": selection,
     "--bg-fill": fill(surface),
     "--bg-fill-strong": strong(surface),
   };
@@ -236,7 +275,14 @@ export function derive(theme: ColourTheme, colours: ChangeColours = "red-green")
     if (/^--look-\w+-soft$/.test(key)) tokens[key] = tint(0.15, base[key.slice(0, -5)]);
   }
   const adjusted = { ...theme, background, surface, text, accent };
-  return { tokens, adjusted, changed: fields.some((key) => adjusted[key] !== theme[key]) };
+  if (theme.selection) adjusted.selection = selection;
+  const syntaxAdjusted = syntaxKinds.some((kind) => {
+    const value = theme.syntax?.[kind];
+    return value !== undefined && value !== tokens[syntaxTokens[kind]];
+  });
+  const changed =
+    adjusted.selection !== theme.selection || fields.some((key) => adjusted[key] !== theme[key]);
+  return { tokens, adjusted, syntaxAdjusted, changed };
 }
 
 const grounds = [
@@ -255,7 +301,7 @@ const groundLevels = new Map<string, number>();
 /** How light the ground is that a mark stands out from least, in one theme. */
 function groundLevel(theme: ColourTheme) {
   const { scheme, background, surface, text, accent, border } = theme;
-  const key = JSON.stringify([scheme, background, surface, text, accent, border]);
+  const key = JSON.stringify([scheme, background, surface, text, accent, border, theme.selection]);
   let level = groundLevels.get(key);
   if (level === undefined) {
     const tokens = theme === presets[scheme][0] ? originals[scheme] : derive(theme).tokens;
@@ -289,6 +335,9 @@ export function applyColours(
 ) {
   const values = (scheme: Scheme) => {
     const theme = chosen(themes, scheme);
+    const style = "--comment-" + scheme;
+    if (theme.syntax?.italicComments) root.style.setProperty(style, "italic");
+    else root.style.removeProperty(style);
     return theme === presets[scheme][0]
       ? changeTokens(scheme, colours)
       : derive(theme, colours).tokens;

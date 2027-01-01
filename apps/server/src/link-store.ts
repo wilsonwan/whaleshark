@@ -337,7 +337,10 @@ export class LinkStore {
           `UPDATE session_pull_requests SET (${names}) = (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) WHERE id = ?`,
         )
         .run(...values, old.id);
-      if (pull.state === "merged" && old.pullRequest.state !== "merged")
+      if (
+        (pull.state === "merged" || pull.state === "closed") &&
+        old.pullRequest.state !== pull.state
+      )
         clearManualRestore(this.#db, session);
       return old.id;
     }
@@ -348,7 +351,8 @@ export class LinkStore {
       )
       .get(...keyValues(session, key), ...values);
     const id = Number(row!.id);
-    if (pull.state === "merged") clearManualRestore(this.#db, session, id);
+    if (pull.state === "merged" || pull.state === "closed")
+      clearManualRestore(this.#db, session, id);
     return id;
   }
 

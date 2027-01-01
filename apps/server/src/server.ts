@@ -1,3 +1,4 @@
+import { withPrivateFiles } from "./private-files.ts";
 import { unlinkSync } from "node:fs";
 import type { Socket } from "node:net";
 import { homedir } from "node:os";
@@ -13,18 +14,19 @@ import { ToolsEndpoint } from "./tools/endpoint.ts";
 import { ConnectionPool, type PoolOptions } from "./connections.ts";
 import { recoverCommitIndexes } from "./git-commit-index.ts";
 import { recoverClones } from "./clone.ts";
-import { programs } from "./program.ts";
+import { programsFor } from "./program.ts";
 import { AgentRecords, endLeftoverAgents, prepareRecordsFolder } from "./agent-records.ts";
 import { removeEmptyTitleFolders } from "./title-queue.ts";
 import { prepareDataDir, type DataDirSystem, type DataDir } from "./data-dir.ts";
 import { ExitError, exitCode, unusable } from "./exit.ts";
 import { freeSpace as diskSpace, refuseWhenFull } from "./full-disk.ts";
 import { acquireLock } from "./lock.ts";
+import { serverSsh } from "./phones/built-in-ssh.ts";
 import { log } from "./log.ts";
 import { isDamageError, isStorageError } from "./database.ts";
 import { Directory } from "./directory.ts";
 import { Machine, type HostNameSetup } from "./machine.ts";
-import type { Handlers, ServerParts } from "./methods.ts";
+import type { Handlers, ServerParts, StopWork } from "./methods.ts";
 import type { Migration } from "./migrations.ts";
 import { known, record, type Attributes } from "./record/index.ts";
 import { startPulse } from "./record/pulse.ts";
@@ -50,6 +52,7 @@ const socketCheckMs = 1000;
 const stopWorkMs = 3500;
 
 export interface ServerSetup {
+  builtInSsh?: boolean;
   migrations: readonly Migration[];
   handlers: (parts: ServerParts) => Handlers;
   hostName: HostNameSetup;
@@ -64,14 +67,19 @@ export interface ServerSetup {
 const stopSignals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
 type StopSignal = (typeof stopSignals)[number];
 
+export function signalsFor(platform: NodeJS.Platform): readonly StopSignal[] {
+  return platform === "win32" ? ["SIGINT"] : stopSignals;
+}
+
 /**
  * Runs the server in the foreground until a signal stops it. It never returns: the process exits
  * with code 0 after a clean stop, or with the code of the failure that ended it.
  */
 export async function runServer(dataDir: string, setup: ServerSetup): Promise<never> {
+  const platform = process.platform;
   let running: Running | undefined;
   let pendingSignal: StopSignal | undefined;
-  for (const signal of stopSignals) {
+  for (const signal of signalsFor(platform)) {
     process.on(signal, () => {
       if (running) running.stop(signal);
       else pendingSignal ??= signal;
@@ -79,9 +87,9 @@ export async function runServer(dataDir: string, setup: ServerSetup): Promise<ne
   }
   // Node is started with --disable-sigusr1, so SIGUSR1 cannot open the inspector. This listener
   // keeps the signal harmless even if that flag were left out.
-  process.on("SIGUSR1", () => {});
+  if (platform !== "win32") process.on("SIGUSR1", () => {});
 
-  record.gather(aboutThisServer());
+  record.gather(aboutThisServer(platform));
   const run = record.start("server_run", { "process.pid": process.pid });
   log(`Starting the server, pid ${process.pid}, data folder ${dataDir}`);
   const started = await record
@@ -97,11 +105,11 @@ export async function runServer(dataDir: string, setup: ServerSetup): Promise<ne
 const step = <T>(name: StepName, work: () => T) =>
   record.time("step", { "whaleshark.step": name }, work);
 
-function aboutThisServer(): Attributes {
+export function aboutThisServer(platform: NodeJS.Platform): Attributes {
   return {
     "service.name": "whaleshark-server",
     "service.version": serverApp.version,
-    "os.type": known("os.type", process.platform),
+    "os.type": known("os.type", platform === "win32" ? "windows" : platform),
     "host.arch": known("host.arch", process.arch === "x64" ? "amd64" : process.arch),
     "process.runtime.name": "nodejs",
     "process.runtime.version": process.versions.node,
@@ -142,28 +150,42 @@ interface Running {
   stop(signal: StopSignal): void;
 }
 
+interface StartupSystem extends DataDirSystem {
+  /** Maps the simulated drive to the host's disk when exercising Windows on Unix. */
+  diskPath?: (real: string) => string;
+}
+
 export async function start(
   dataDir: string,
   setup: ServerSetup,
   pendingSignal: () => StopSignal | undefined,
-  system?: DataDirSystem,
+  system?: StartupSystem,
   local = localSystem(system?.platform ?? process.platform),
+  exit?: (code: number) => void,
 ): Promise<Running> {
   const folder = await step("data_folder", () => prepareDataDir(dataDir, system));
-  return serve(folder, local, (path, onClose) =>
-    openSession(folder, path, setup, pendingSignal, onClose),
-  );
+  const disk = system?.diskPath ? { ...folder, path: system.diskPath(folder.path) } : folder;
+  return withPrivateFiles(disk, async () => {
+    const running = await serve(
+      folder,
+      local,
+      (path, onClose) => openSession(disk, local, path, setup, pendingSignal, onClose),
+      exit,
+    );
+    return { stop: (signal: StopSignal) => withPrivateFiles(disk, () => running.stop(signal)) };
+  });
 }
 
 interface Session {
   pool: Pick<ConnectionPool, "accept" | "stop">;
+  canReadFiles?: (session: string) => boolean;
   finish(): Promise<void>;
 }
 
 export async function serve(
   { path: realDataDir, identity }: DataDir,
   system: LocalSystem,
-  open: (path: string, onClose: (close: () => void) => void) => Promise<Session>,
+  open: (path: string, onClose: (close: () => void) => void) => Promise<Session | undefined>,
   exit: (code: number) => void = (code) =>
     code === exitCode.stopped ? process.exit(code) : exitWith(code),
 ): Promise<Running> {
@@ -182,8 +204,16 @@ export async function serve(
     const session = await open(path, (work) => {
       closeStorage = work;
     });
+    if (!session) {
+      closeStorage();
+      await record.close({ "whaleshark.outcome": "stopped" });
+      lock.close();
+      log("Stopped");
+      exit(exitCode.stopped);
+      return { stop() {} };
+    }
     opened = session;
-    const accept = (socket: Socket) => session.pool.accept(socket);
+    const accept = (socket: Socket) => session.pool.accept(socket, undefined, session.canReadFiles);
     listener = await step("socket", async () => {
       if (windows) {
         try {
@@ -258,8 +288,14 @@ export async function serve(
   return { stop };
 }
 
+export function sessionFileAccess(db: DatabaseSync) {
+  return (session: string) =>
+    db.prepare("SELECT 1 FROM sessions WHERE id = ?").get(session) !== undefined;
+}
+
 async function openSession(
   { path: realDataDir, identity }: DataDir,
+  system: LocalSystem,
   socketPath: string,
   {
     migrations,
@@ -267,107 +303,121 @@ async function openSession(
     hostName,
     clock = systemSessionClock,
     outputLimits,
+    builtInSsh: enabled,
     freeSpace = diskSpace,
   }: ServerSetup,
   pendingSignal: () => StopSignal | undefined,
   onClose: (close: () => void) => void,
-): Promise<Session> {
-  if (identity.kind === "windows") {
-    throw new ExitError(
-      exitCode.unusable,
-      `The native Windows server cannot yet verify private storage in the data folder ${realDataDir}`,
-    );
-  }
-  const { uid } = identity;
-  record.useFolder({ dataDir: realDataDir, uid, log });
+): Promise<Session | undefined> {
+  const { platform } = system;
+  const programs = programsFor(platform);
+  const uid = identity.kind === "posix" ? identity.uid : undefined;
+  record.useFolder({ dataDir: realDataDir, identity, log });
   const stopRequested = () => pendingSignal() !== undefined;
   const storage = await step("database", () =>
-    openStorage({ dataDir: realDataDir, uid, migrations, stopRequested }),
+    openStorage({ dataDir: realDataDir, identity, migrations, stopRequested }),
   );
   const { db } = storage;
   onClose(() => closeDatabase(db, storage.path));
   if (storage.stopped || (await stopSeen(stopRequested))) {
     log(`Stopping after ${pendingSignal() ?? "a signal"}, before listening`);
-    closeDatabase(db, storage.path);
-    log("Stopped");
-    process.exit(exitCode.stopped);
+    return;
   }
   db.watchDisk({ free: () => freeSpace(realDataDir), log, fail });
   const recordsFolder = prepareRecordsFolder(realDataDir, programs);
   await step("leftover_agents", () =>
     endLeftoverAgents({ folder: recordsFolder, log, clock, system: programs }),
   );
-  await recoverCommitIndexes(realDataDir, log);
-  await step("clones", () =>
-    recoverClones(realDataDir).catch((error: unknown) =>
-      log(`Could not clean up after unfinished clones: ${String(error)}`),
-    ),
-  );
-  await step("title_folders", () =>
-    removeEmptyTitleFolders(realDataDir).catch(() =>
-      log("Could not check for empty session title folders"),
-    ),
-  );
+  if (!programs.windows) {
+    await recoverCommitIndexes(realDataDir, log);
+    await step("clones", () =>
+      recoverClones(realDataDir).catch((error: unknown) =>
+        log(`Could not clean up after unfinished clones: ${String(error)}`),
+      ),
+    );
+    await step("title_folders", () =>
+      removeEmptyTitleFolders(realDataDir).catch(() =>
+        log("Could not check for empty session title folders"),
+      ),
+    );
+  }
   const processes = new AgentRecords({ folder: recordsFolder, log, system: programs });
   const tools = await step("tools_endpoint", () =>
     ToolsEndpoint.open({ log, version: serverApp.version }),
   );
-  await clearStaleSocket(socketPath, realDataDir);
-  const directory = new Directory();
-  log(`Started the directory, epoch ${directory.epoch}`);
-  const machine = new Machine({
-    directory,
-    readHostName: () => hostName.read(realDataDir),
-    detectIcon: () => hostName.detectIcon?.(realDataDir),
-    log,
-  });
-  const stopWork: (() => Promise<void>)[] = [];
-  const pool = new ConnectionPool({
-    ...outputLimits,
-    app: serverApp,
-    log,
-    handlers: step("sessions", () =>
-      refuseWhenFull(
-        handlers({
-          directory,
-          db,
-          dataDir: realDataDir,
-          home: homedir(),
-          uid,
-          log,
-          onStop: (close) => stopWork.push(close),
-          fail,
-          processes,
-          tools,
-          machine,
-        }),
-        () => db.isFull(),
+  const stopWork: StopWork[] = [];
+  try {
+    if (!programs.windows) await clearStaleSocket(socketPath, realDataDir);
+    const directory = new Directory();
+    log(`Started the directory, epoch ${directory.epoch}`);
+    const machine = new Machine({
+      directory,
+      readHostName: () => hostName.read(realDataDir, platform),
+      detectIcon: () => hostName.detectIcon?.(realDataDir, platform),
+      log,
+    });
+    const builtInSsh = serverSsh({ dataDir: realDataDir, log }, enabled, system);
+    if (builtInSsh) {
+      stopWork.push(() => builtInSsh.stop());
+      await builtInSsh.start();
+    }
+    const pool = new ConnectionPool({
+      ...outputLimits,
+      app: serverApp,
+      log,
+      handlers: step("sessions", () =>
+        refuseWhenFull(
+          handlers({
+            builtInSsh,
+            directory,
+            db,
+            dataDir: realDataDir,
+            home: homedir(),
+            uid,
+            identity,
+            platform,
+            log,
+            onStop: (close) => stopWork.push(close),
+            fail,
+            processes,
+            tools,
+            machine,
+          }),
+          () => db.isFull(),
+        ),
       ),
-    ),
-    escalate: (error) => {
-      if (isDamageError(error) || isStorageError(error)) fail(error);
-    },
-  });
-  const stopWatchingMachine = machine.watch(hostName.checkIntervalMs);
-  return {
-    pool,
-    finish() {
-      stopWatchingMachine();
-      const toolsStopped = tools.stop();
-      return finishWork([...stopWork, () => toolsStopped], clock);
-    },
-  };
+      escalate: (error) => {
+        if (isDamageError(error) || isStorageError(error)) fail(error);
+      },
+    });
+    const canReadFiles = sessionFileAccess(db);
+    if (builtInSsh) builtInSsh.attach = (stream, id) => pool.accept(stream, id, canReadFiles);
+    const stopWatchingMachine = machine.watch(hostName.checkIntervalMs);
+    return {
+      pool,
+      canReadFiles,
+      finish() {
+        stopWatchingMachine();
+        const toolsStopped = tools.stop();
+        return finishWork([...stopWork, () => toolsStopped], clock);
+      },
+    };
+  } catch (error) {
+    await finishWork([...stopWork, () => tools.stop()], clock);
+    throw error;
+  }
 }
 
-/** Runs the work registered for a stop, and waits for it within the time a stop has. */
+/** Ordinary stop work has a shared deadline. Writes already changing a checkout keep their own deadline. */
 export async function finishWork(
-  work: readonly (() => Promise<void>)[],
+  work: readonly StopWork[],
   clock: SessionClock = systemSessionClock,
 ): Promise<void> {
   let timer: unknown;
+  const writes: Promise<unknown>[] = [];
   const all = Promise.all(
     work.map((close) =>
-      close().catch((error: unknown) => {
+      close((write) => writes.push(write)).catch((error: unknown) => {
         log(`Stopping failed in part: ${error instanceof Error ? error.message : String(error)}`);
       }),
     ),
@@ -380,6 +430,7 @@ export async function finishWork(
   });
   await Promise.race([all, late]);
   clock.clearTimeout(timer);
+  await Promise.allSettled(writes);
 }
 
 /**

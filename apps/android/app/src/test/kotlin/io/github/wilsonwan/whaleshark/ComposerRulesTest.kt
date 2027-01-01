@@ -302,6 +302,47 @@ class ComposerRulesTest {
     }
 
     @Test
+    fun sendingRestoresOnlyMissingOrCleanedWorktreesAndKeepsARefusedMessage() = runTest {
+        open(features = listOf(WORKTREE_RESTORE)) {
+            failNext("sessions.send", "conflict", "The original worktree path is occupied.")
+            answers("sessions.send") { buildJsonObject {} }
+        }
+        suspend fun update(state: String, cleaned: Boolean = false) {
+            machine.change(
+                FakeMachine.session("s").sessionData {
+                    putJsonObject("worktree") {
+                        put("branch", "topic")
+                        put("state", state)
+                        if (cleaned) put("cleaned", true)
+                    }
+                }
+            )
+            testScheduler.runCurrent()
+        }
+        val hint = "Sending a message will try to restore this worktree."
+        update("missing")
+        assertEquals(hint, controls.session()?.restoreHint(connection))
+        controls.draft = Draft("keep this")
+        assertTrue(controls.send(connection, controls.draft, "fake", SendAction.SEND))
+        testScheduler.runCurrent()
+        assertEquals("keep this", controls.draft.text)
+        assertEquals("The original worktree path is occupied.", controls.failure)
+        update("removed")
+        assertNull(controls.session()?.restoreHint(connection))
+        assertFalse(controls.send(connection, controls.draft, "fake", SendAction.SEND))
+        update("removed", cleaned = true)
+        assertEquals(hint, controls.session()?.restoreHint(connection))
+        assertTrue(owner.messageWay("s", "comments") is MessageWay.Closed)
+        assertTrue(controls.send(connection, controls.draft, "fake", SendAction.SEND))
+        testScheduler.runCurrent()
+        assertEquals(
+            List(2) { JsonPrimitive("keep this") },
+            machine.params("sessions.send").map { it["text"] },
+        )
+        assertTrue(controls.draft.empty)
+    }
+
+    @Test
     fun aChangedWorktreeStillBlocksSendingAfterProjectRelocation() = runTest {
         open(features = listOf(SESSION_FOLDER_RECOVERY)) {
             answers("projects.missing") { buildJsonObject { put("missing", true) } }
@@ -323,6 +364,7 @@ class ComposerRulesTest {
             machine.change(FakeMachine.project(path = "/renamed"))
             testScheduler.runCurrent()
             assertFalse(recovery.missing)
+            assertNull(controls.session()?.restoreHint(connection))
             controls.draft = Draft("new")
             assertFalse(controls.send(connection, controls.draft, "fake", SendAction.SEND))
             controls.sendAgain(connection, message)

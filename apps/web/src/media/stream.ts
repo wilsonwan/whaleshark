@@ -9,6 +9,7 @@ import { startupDesktop } from "../desktop";
 import workerUrl from "./worker.ts?worker&url";
 
 export interface Playback {
+  version?: string;
   url: string;
   close: () => void;
   save: () => Promise<boolean>;
@@ -48,6 +49,7 @@ export async function stream(
     if (typeof url !== "string" || !url.startsWith("file:///whaleshark-media/"))
       throw new Error("Could not open the file.");
     return {
+      version: info.version,
       url,
       close: () => void desktop("close", url),
       save: async () => (await desktop("save", url)) === true,
@@ -68,6 +70,7 @@ export async function stream(
   }
   service.addEventListener("message", answer);
   return {
+    version: info.version,
     url,
     close: () => service.removeEventListener("message", answer),
     save: async () => {

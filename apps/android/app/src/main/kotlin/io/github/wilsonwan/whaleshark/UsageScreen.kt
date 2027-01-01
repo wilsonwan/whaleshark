@@ -47,6 +47,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.wilsonwan.whaleshark.protocol.UsageFigures
 import io.github.wilsonwan.whaleshark.protocol.UsageGroup
+import io.github.wilsonwan.whaleshark.protocol.UsageRow
 import io.github.wilsonwan.whaleshark.theme.ColorToken
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -131,6 +132,7 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
         sources,
         links,
         state.range,
+        state.agent,
         state.machine,
         outsideAnswers,
         state.revision,
@@ -144,6 +146,21 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
     val limits = state.metric == UsageMetric.LIMITS
     val progress = UsageProgress(shown, page, limits, state.agent)
     val chosen = sources.filter { state.machine == null || it.id == state.machine }
+    var pricing by rememberSaveable { mutableStateOf(false) }
+    var detail by remember { mutableStateOf<UsageRow.Model?>(null) }
+    if (pricing) {
+        val models = shown.flatMap {
+            (it.answer as? UsageAnswer.Report)?.report?.rows.orEmpty().mapNotNull { row ->
+                (row as? UsageRow.Model)?.model
+            }
+        }
+        ModelPricesPage(chosen, detail, models) {
+            detail = null
+            pricing = false
+        }
+        return
+    }
+    detail?.let { ModelDetail(it, { detail = null }) { pricing = true } }
     val outside = outsideComputers(state, chosen, outsideAnswers)
     val asking = remember(outside) { outside.waiting() }
     var off by rememberSaveable { mutableStateOf(emptyList<String>()) }
@@ -187,6 +204,7 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
         frame,
         actions =
             listOf(
+                HeaderAction(LineIcons.pencil, "Model prices", "usage-prices") { pricing = true },
                 HeaderAction(
                     LineIcons.funnel,
                     "Filter usage",
@@ -238,14 +256,14 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
                         counted()
                     }
                     UsageList(state, Modifier.weight(1f), "usage-details") {
-                        details(state, page?.summary, progress.partial, true)
+                        details(state, page?.summary, progress.partial, true) { detail = it }
                     }
                 }
             else
                 UsageList(state, Modifier.fillMaxSize(), "usage-main") {
                     question()
                     overview(state, shown, page?.summary, progress, asking.isNotEmpty())
-                    details(state, page?.summary, progress.partial, false)
+                    details(state, page?.summary, progress.partial, false) { detail = it }
                     counted()
                 }
             Box(
@@ -489,9 +507,16 @@ private fun LazyListScope.details(
     summary: UsageSummary?,
     partial: Boolean,
     first: Boolean,
+    open: (UsageRow.Model) -> Unit,
 ) {
     if (summary == null) return
     item("usage-totals") { Totals(summary, partial, first) }
+    if (state.metric == UsageMetric.COST && summary.figures.speed != null)
+        item("usage-speed") {
+            Box(Modifier.padding(horizontal = sectionSide, vertical = 8.dp)) {
+                SpeedFigures(summary.figures)
+            }
+        }
     item("usage-mix") { TokenMix(summary) }
     val amounts = if (state.metric == UsageMetric.TOKENS) summary.tokens else summary.cost
     item("usage-breakdown") { Breakdown(state, summary.more) }
@@ -500,7 +525,7 @@ private fun LazyListScope.details(
         key = { _, row -> row.key },
         contentType = { _, _ -> "usage-row" },
     ) { index, row ->
-        BreakdownItem(row, index)
+        BreakdownItem(row, index, open)
     }
     item("usage-end") { Spacer(Modifier.height(16.dp)) }
 }
@@ -798,11 +823,12 @@ private fun Breakdown(state: UsageState, more: String?) {
 }
 
 @Composable
-private fun BreakdownItem(row: BreakdownRow, index: Int) {
+private fun BreakdownItem(row: BreakdownRow, index: Int, open: (UsageRow.Model) -> Unit) {
     val color = row.color?.let { agentColor(it) } ?: MaterialTheme.colorScheme.primary
     Column(
         Modifier.fillMaxWidth()
             .padding(horizontal = sectionSide, vertical = 8.dp)
+            .then(row.model?.let { Modifier.clickable { open(it) } } ?: Modifier)
             .testTag("usage-row-$index")
             .semantics(mergeDescendants = true) {},
         Arrangement.spacedBy(6.dp),
@@ -821,6 +847,7 @@ private fun BreakdownItem(row: BreakdownRow, index: Int) {
             )
             Text(row.amount, fontWeight = FontWeight.Medium)
         }
+        if (row.model?.customPrice == true) Caption("Personal price")
         Track(row.share, color)
     }
 }
@@ -855,6 +882,12 @@ private fun Limits(
         ?.let { plan ->
             AccountSheet(plan, now, state, source(plan))
         }
+    val custom =
+        if (state.agent != null) emptyList()
+        else
+            shown.mapNotNull { one ->
+                state.customLimits.shown(one.source)?.let { one.source to it }
+            }
     val failures = plans?.failures.orEmpty()
     val rows = (if (split) plans?.wide else plans?.narrow).orEmpty()
     UsageList(state, Modifier.fillMaxSize(), "usage-plans") {
@@ -863,7 +896,10 @@ private fun Limits(
             state,
             shown,
             progress,
-            rows.isEmpty(),
+            rows.isEmpty() &&
+                custom.none { (_, entry) ->
+                    entry.pending || entry.reading != null || entry.error != null
+                },
             "No plan limits reported".takeUnless { failures.isNotEmpty() || asking },
             plans = true,
         )
@@ -884,6 +920,37 @@ private fun Limits(
                     },
                 )
                 if (row.size == 1 && split) Spacer(Modifier.weight(1f))
+            }
+        }
+        for ((computer, entry) in custom) {
+            val reading = entry.reading
+            val warning = entry.error ?: reading?.message
+            if (reading == null || reading.accounts.isEmpty()) {
+                if (warning != null) note { MessageLine("${computer.name} · $warning") }
+                else if (entry.pending || reading != null)
+                    note { Muted("Reading custom limits on ${computer.name}…") }
+                continue
+            }
+            for (account in reading.accounts) {
+                val id =
+                    "custom/${computer.id}/${reading.name.length}/${reading.name}/${account.id}"
+                item(id) {
+                    Section(Modifier.testTag("usage-custom-${computer.id}-${account.id}")) {
+                        CardTitle("${reading.name} · ${account.label}")
+                        for (window in account.windows) LimitPart(
+                            "",
+                            window,
+                            now,
+                            MaterialTheme.colorScheme.primary,
+                        )
+                        if (warning != null) {
+                            val ago = reading.readAt?.let { timeLeft(now - it) }.orEmpty()
+                            val age = if (ago.isEmpty()) "just now" else "$ago ago"
+                            MessageLine("$warning Last read $age.")
+                        }
+                        Muted(computer.name)
+                    }
+                }
             }
         }
         counted()

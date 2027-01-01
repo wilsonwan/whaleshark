@@ -8,7 +8,7 @@ import {
   eventDataSchema,
   isMethodName,
   methods,
-  maxFileBytes,
+  uploadLimit,
   maxDataBytes,
   transferSchema,
   type KnownEvent,
@@ -649,7 +649,9 @@ export function readServers(
       },
       upload(params, bytes, signal) {
         const size = "size" in bytes ? bytes.size : bytes.byteLength;
-        if (size > maxFileBytes || size !== params.size) return Promise.resolve(invalidOutcome);
+        const features = link.state?.state === "connected" ? link.state.features : [];
+        if (size > uploadLimit(params, features) || size !== params.size)
+          return Promise.resolve(invalidOutcome);
         return send("attachments.upload", async (link, connection) => {
           const id = ++link.nextUpload;
           const drop = () => raw.dropUpload!(id, link.id, connection);

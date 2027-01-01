@@ -1,3 +1,4 @@
+import { folderCommandsFeature, repositoryDefaultsFeature } from "@whaleshark/protocol";
 import { FolderPin, useFolderOrder } from "../folder-pins";
 import { Ellipsis, PencilLine } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -16,16 +17,26 @@ import {
 } from "../projects";
 import {
   entryNamed,
+  hasFeature,
   type JoinedProject,
   SourceProvider,
   useSource,
   useSourceState,
 } from "../sessions";
-import { SettingsGroup, SettingsRow, TitleInstructionsRow } from "../settings";
+import {
+  FolderBrowserAccess,
+  ProjectCommands,
+  RepositoryError,
+  SettingsGroup,
+  SettingsRow,
+  TitleInstructionsRow,
+} from "../settings";
 import { openProjectSettings, PageHeader } from "../shell";
 import { Badge } from "../ui/Badge";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
+import { AutoPullRows } from "./AutoPullRows";
+import { FolderAgents } from "./FolderAgents";
 import { GitTextRows } from "./GitTextRows";
 import { IconDialog } from "./IconDialog";
 import { OnComputer, StartRows, useChooseAll, useStartTargets } from "./StartRows";
@@ -45,6 +56,7 @@ function Page({ entry, sessions }: { entry: JoinedProject } & Pick<ProjectPagePr
   const state = useSourceState();
   const targets = changeable(root, state?.machines, entry);
   const isAlone = (state?.machines.length ?? 0) < 2;
+  const [local] = targets;
   const first = targets.find(({ project }) => !project.archived);
   const archive = useFolderArchive(entry);
   return (
@@ -65,10 +77,30 @@ function Page({ entry, sessions }: { entry: JoinedProject } & Pick<ProjectPagePr
             New session here
           </button>
         )}
+        {targets.map(
+          ({ project, source }) =>
+            project.repositoryDefaults &&
+            hasFeature(source.getConnection(), repositoryDefaultsFeature) && (
+              <SourceProvider key={project.machine} source={source}>
+                <RepositoryError project={project} />
+                {!!project.repositoryDefaults.commands.length &&
+                  hasFeature(source.getConnection(), folderCommandsFeature) && (
+                    <ProjectCommands project={project} offline={false} />
+                  )}
+              </SourceProvider>
+            ),
+        )}
         {sessions(entry)}
         <StartRows entry={entry} isAlone={isAlone} />
+        {isAlone && local && (
+          <SourceProvider source={local.source}>
+            <FolderAgents project={local.project} />
+          </SourceProvider>
+        )}
         <TitleInstructionsRow targets={targets} />
+        <FolderBrowserAccess targets={targets} />
         <GitTextRows entry={entry} />
+        <AutoPullRows entry={entry} />
         {archive.visible && (
           <SettingsGroup label="Folder archive">
             <SettingsRow
@@ -125,7 +157,6 @@ function Header({ entry }: { entry: JoinedProject }) {
   const changeAll = useChangeAll(entry);
   const machines = useSourceState()?.machines;
   const { targets, chooseAll } = useChooseAll(entry);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
   const reset = async () => {
@@ -183,17 +214,16 @@ function Header({ entry }: { entry: JoinedProject }) {
       >
         <Menu
           align="end"
-          open={menuOpen}
+          disabled={resetting}
           finalFocus={menuFocus.finalFocus}
           onOpenChange={(show) => {
-            if (show && resetting) return;
-            setMenuOpen(show);
             menuFocus.onOpenChange(show);
             if (show) setResetError(null);
           }}
           trigger={
             <IconButton
               ref={actions}
+              focusableWhenDisabled
               data-folder-actions=""
               label={`Actions for ${entry.name}`}
               icon={<Ellipsis />}

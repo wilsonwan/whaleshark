@@ -47,6 +47,23 @@ class KeptDraftsTest {
             .also { testScheduler.runCurrent() }
 
     @Test
+    fun interruptedComparisonIsKeptSeparatelyFromTheNextTask() = runBlocking {
+        val drafts = load()
+        drafts[inNew] = Draft("Compare")
+        val row = checkNotNull(drafts.keepComparison(inNew, drafts[inNew]))
+        drafts[inNew] = Draft("New task")
+        assertTrue(drafts.saveCurrent(inNew))
+        val again = load()
+        again.finishComparison(inNew, row, restore = true)
+        assertEquals("New task", again[inNew].text)
+        assertEquals("Compare", again.kept(inNew).single().body.text)
+        again[inNew] = Draft()
+        again.finishComparison(inNew, row, restore = true)
+        assertEquals("Compare", again[inNew].text)
+        assertTrue(again.kept(inNew).isEmpty())
+    }
+
+    @Test
     fun anAcceptedSideQuestionLeavesNoWaitingSessionAfterRestart() = runBlocking {
         val drafts = load()
         val side = DraftKey("office", SIDE_CHAT_PREFIX + "s")
@@ -307,6 +324,29 @@ class KeptDraftsTest {
         drafts.giveBack(inSession, Draft("Returned"), item = "u3")
         drafts.takeBack(inSession)
         assertRecovered(drafts)
+    }
+
+    @Test
+    fun oversizedRangesStayWithTheReviewerAndLeaveTheDraftAlone() = runTest {
+        val drafts = load()
+        val comments = ReviewComments(owner(FakeMachine(backgroundScope), drafts), "s", null)
+        val draft = Draft("Mine", attachments = listOf(file("a")))
+        drafts[inSession] = draft
+        comments.start("fee.ts", LinePlace(false, 6, "fee\nrate", "6", 5, "file"))
+        comments.open!!.text = "x".repeat(ProtocolLimits.MAX_MESSAGE_LENGTH)
+        comments.save()
+        val waiting = comments.waiting.single()
+        assertNull(comments.addToMessage { fail("The comments do not fit") })
+        assertTrue(comments.failure!!.contains("too long"))
+        assertEquals(listOf(waiting), comments.waiting)
+        assertSame(draft, drafts[inSession])
+        comments.edit(waiting)
+        comments.open!!.text = "Round"
+        comments.save()
+        checkNotNull(comments.addToMessage {}).join()
+        assertTrue(comments.waiting.isEmpty())
+        assertEquals(draft.attachments, drafts[inSession].attachments)
+        assertEquals("fee.ts, lines 5–6\n> fee\n> rate\n\nRound\n\nMine", drafts[inSession].message)
     }
 
     @Test
@@ -849,14 +889,14 @@ class KeptDraftsTest {
     }
 
     @Test
-    fun aFileTheServerNoLongerKeepsDoesNotStopTheMessage() {
+    fun missingFilesBlockSendingUntilRemoved() {
         val old = SavedFile(file("old"), System.currentTimeMillis() - 61 * 60_000)
         val fresh = SavedFile(file("fresh"), System.currentTimeMillis() - 30 * 60_000)
         val draft = Draft("text", chips = listOf(old, fresh).map(::UploadChip))
         assertEquals(listOf(true, false), draft.chips.map { it.gone })
         assertEquals(listOf(file("fresh")), draft.attachments)
         assertEquals("old.txt", draft.chips.first().name)
-        assertTrue(draft.sendable)
+        assertFalse(draft.sendable)
         assertFalse(Draft("", chips = listOf(UploadChip(old))).sendable)
     }
 
@@ -961,6 +1001,35 @@ class KeptDraftsTest {
         assertEquals("p", choices.project?.id)
         assertEquals("New message", choices.draft.text)
         assertNull(saved.origin(inNew))
+    }
+
+    @Test
+    fun aNamedComputerStaysWithTheDraftUntilAutomaticIsChosenAgain() = runTest {
+        val rows = listOf(projectEntry("p", "First"), projectEntry("q", "Second"))
+        suspend fun reopen(): MachineSessions {
+            val fake = FakeMachine(backgroundScope, rows)
+            val machine = owner(fake, load())
+            machine.newSession.open(null)
+            fake.connect()
+            testScheduler.runCurrent()
+            return machine
+        }
+        val before = reopen()
+        before.newSession.chooseProject("q")
+        before.newSession.edit("Keep this here")
+        before.newSession.nameComputer(true)
+        assertTrue(before.drafts.saveCurrent(inNew))
+
+        val after = reopen()
+        assertEquals("Keep this here", after.newSession.draft.text)
+        assertEquals("q", after.drafts.origin(inNew)?.project)
+        assertTrue(after.newSession.named)
+        after.newSession.nameComputer(false)
+        assertTrue(after.drafts.saveCurrent(inNew))
+
+        val automatic = reopen()
+        assertEquals("Keep this here", automatic.newSession.draft.text)
+        assertFalse(automatic.newSession.named)
     }
 
     @Test

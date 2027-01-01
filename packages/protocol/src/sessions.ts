@@ -1,3 +1,5 @@
+import { envNameSchema } from "./mcp.ts";
+import { acpOptionsSchema } from "./custom-acp.ts";
 import { realPathSchema } from "./paths.ts";
 import { z } from "zod";
 import {
@@ -7,6 +9,7 @@ import {
   epochSchema,
   maxSessionQueue,
   modelIdSchema,
+  copilotAgentIdSchema,
   thinkingLevelIdSchema,
   worktreeBranchSchema,
 } from "./directory.ts";
@@ -30,6 +33,7 @@ import { boundedText, safeCount } from "./messages.ts";
 import { permissionModeSchema } from "./permissions.ts";
 import { listedRepositorySchema } from "./github-repositories.ts";
 import {
+  worktreeBaseSchema,
   refPartSchema,
   listedPathsSchema,
   copyResultSchema,
@@ -89,6 +93,7 @@ export const pullSourceSchema = listedRepositorySchema.pick({ owner: true, name:
 export type PullSource = z.output<typeof pullSourceSchema>;
 
 export const sessionsStartParamsSchema = z.object({
+  acpOptions: acpOptionsSchema.optional(),
   /** With no-folder, "no-folder" asks for a new empty folder just for this session. */
   project: entityIdSchema,
   agent: agentIdSchema,
@@ -98,6 +103,8 @@ export const sessionsStartParamsSchema = z.object({
   model: modelIdSchema.optional(),
   /** One of the model's levels. The model's default when absent. A level without a model fails. */
   thinkingLevel: thinkingLevelIdSchema.optional(),
+  copilotAgent: copilotAgentIdSchema.optional(),
+  contextTier: thinkingLevelIdSchema.optional(),
   fast: z.boolean().optional(),
   ultracode: z.boolean().optional(),
   /**
@@ -120,6 +127,40 @@ export const sessionsStartParamsSchema = z.object({
     .refine(({ kind, source }) => !source || kind === "pullRequest")
     .optional(),
 });
+
+const comparisonChoiceSchema = sessionsStartParamsSchema
+  .pick({ agent: true, mode: true, model: true, thinkingLevel: true, fast: true })
+  .required({ model: true });
+export const startComparisonSchema = z.object({
+  key: z.uuid(),
+  project: entityIdSchema,
+  base: worktreeBaseSchema,
+  text: messageTextSchema,
+  choices: z
+    .array(comparisonChoiceSchema)
+    .min(2)
+    .max(4)
+    .refine(
+      (rows) =>
+        new Set(rows.map((row) => JSON.stringify([row.agent, row.model]))).size === rows.length,
+      "Choose different models.",
+    ),
+});
+const comparisonError = z.object({ code: z.string(), message: z.string() });
+export const comparisonResultSchema = z.object({
+  results: z
+    .array(
+      z.discriminatedUnion("state", [
+        z.object({ state: z.literal("started"), session: entityIdSchema }),
+        z.object({ state: z.literal("not-started"), error: comparisonError }),
+        z.object({ state: z.literal("not-sent"), session: entityIdSchema, error: comparisonError }),
+      ]),
+    )
+    .min(2)
+    .max(4),
+});
+export type ComparisonRequest = z.output<typeof startComparisonSchema>;
+export type ComparisonResult = z.output<typeof comparisonResultSchema>;
 
 export const sessionsStartResultSchema = z.object({
   session: sessionSchema,
@@ -167,6 +208,8 @@ export const modelChoiceSchema = z
   });
 
 export const sessionsSetModelParamsSchema = modelChoiceSchema.safeExtend({
+  contextTier: thinkingLevelIdSchema.nullable().optional(),
+  acpOptions: acpOptionsSchema.optional(),
   session: entityIdSchema,
 });
 
@@ -396,6 +439,37 @@ export const secretValueSchema = z
     }
   });
 
+export const sessionsSendWithSecretsParamsSchema = z
+  .strictObject({
+    session: entityIdSchema,
+    key: messageKeySchema,
+    text: attachedMessageTextSchema,
+    attachments: sessionsSendParamsSchema.shape.attachments,
+    quotes: quoteLinksSchema.optional(),
+    secrets: z
+      .array(
+        z.object({
+          name: envNameSchema,
+          value: secretValueSchema.refine(
+            (value) => !/[\r\n]/.test(value),
+            "Expected a single line.",
+          ),
+        }),
+      )
+      .min(1)
+      .max(8),
+  })
+  .refine(textOrAttachments, noText)
+  .refine(
+    ({ secrets }) => new Set(secrets.map((s) => s.name)).size === secrets.length,
+    "Choose distinct secret names.",
+  )
+  .refine(
+    ({ text, secrets }) =>
+      secrets.every((s) => !text.includes(s.value) && !s.name.includes(s.value)),
+    "Remove the secret value from the message and name.",
+  );
+
 /**
  * A person's answer to a request. `answers` is null to dismiss the questions, and a secret's
  * `value` null to refuse it.
@@ -494,9 +568,23 @@ export const sessionsUnsentParamsSchema = z.object({
 });
 export const sessionsUnsentResultSchema = z.object({});
 
+export const sessionsSetAutoArchiveParamsSchema = z.object({
+  session: entityIdSchema,
+  neverAutoArchive: z.boolean(),
+});
+export const sessionsPreviewArchiveParamsSchema = z.object({
+  archiveInactive: z.boolean(),
+  archiveIdleDays: z.int().min(1).max(365),
+  archiveKeepPullRequests: z.boolean(),
+});
+export const sessionsPreviewArchiveResultSchema = z.object({ count: safeCount() });
+
 export const restorePinFeature = "restore-pin";
 
+const listRevisionSchema = z.object({ epoch: epochSchema, seq: safeCount() });
+
 export const sessionsPinParamsSchema = z.object({
+  ifUnchanged: listRevisionSchema.optional(),
   restore: safeCount().optional(),
   session: entityIdSchema,
   pinned: z.boolean(),
@@ -524,6 +612,7 @@ export const untilWoken = 8_640_000_000_000_000;
 export const maxSnoozeMs = 366 * 24 * 60 * 60 * 1000;
 
 export const sessionsSnoozeParamsSchema = z.object({
+  ifUnchanged: listRevisionSchema.optional(),
   expected: safeCount().nullable().optional(),
   session: entityIdSchema,
   /**
@@ -544,6 +633,7 @@ export const sessionsGoOnParamsSchema = z.object({
 export const sessionsGoOnResultSchema = z.object({});
 
 export const sessionsArchiveParamsSchema = z.object({
+  ifUnchanged: listRevisionSchema.optional(),
   session: entityIdSchema,
   archived: z.boolean(),
 });
@@ -644,6 +734,29 @@ export const archivedQuerySchema = z.string().refine((text) => {
   const count = countUpTo(text, maxArchivedQueryLength);
   return count >= 1 && count <= maxArchivedQueryLength && /\S/u.test(text);
 }, `expected 1 to ${maxArchivedQueryLength} characters, not only white space`);
+
+export const timelineFindFeature = "timeline-find";
+
+export const timelineFindParamsSchema = timelineFetchParamsSchema.extend({
+  query: archivedQuerySchema,
+});
+
+export const timelineFindResultSchema = z.object({
+  matches: z
+    .array(
+      z.object({
+        item: itemIdSchema,
+        seq: z.int().positive(),
+        rev: z.int().positive(),
+        count: z.int().positive(),
+      }),
+    )
+    .max(maxPageItems),
+  before: timelineFetchParamsSchema.shape.before,
+});
+
+export type TimelineFindParams = z.output<typeof timelineFindParamsSchema>;
+export type TimelineFindResult = z.output<typeof timelineFindResultSchema>;
 
 const archiveCursorSchema = archivedPlaceSchema.extend({
   /** Where ordinary hits start, and whether more exact hits still come first. */

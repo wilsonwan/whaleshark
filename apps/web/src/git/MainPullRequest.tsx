@@ -40,7 +40,7 @@ export function MainPullRequest({
 }) {
   const source = useGitSource();
   useSyncExternalStore(source.subscribeConnection, source.machine, source.machine);
-  const store = gitStoreFor(source, session.id, branch);
+  const store = gitStoreFor(source, session.id, session.project, branch);
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const connected = useGitConnection() !== null;
   useEffect(() => store.attach({ showsMessage: false }), [store]);

@@ -9,6 +9,7 @@ import {
 } from "@whaleshark/protocol";
 import { Plus, SlidersHorizontal, Smartphone, Tablet } from "lucide-react";
 import { TitleText, type Session } from "../sessions";
+import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
@@ -185,12 +186,14 @@ function DeviceRow({
   list,
   userOf,
   choose,
+  away,
   edit,
 }: {
   port: DevicePort;
   device: Device;
   list: DeviceList;
   userOf: UserOf;
+  away: boolean;
   choose: (device: string) => void;
   /** Opens its settings. */
   edit: () => void;
@@ -209,27 +212,35 @@ function DeviceRow({
             <span className="text-appr-badge-fg">
               <TestingOnIt user={userOf(use)} /> Stop it?
             </span>
+          ) : away ? (
+            "The device has a window of its own"
           ) : waitsFor ? (
             <Waits blocker={list.devices.find((each) => each.id === waitsFor)} userOf={userOf} />
           ) : (
             <Details device={device} userOf={userOf} />
           )
         }
-        onClick={isReady ? () => choose(id) : undefined}
+        onClick={isReady && !away ? () => choose(id) : undefined}
         end={
-          list.emulators &&
-          kind === "emulator" && (
-            <>
-              {device.settings && !device.isStopping && (
-                <IconButton
-                  label={`Settings of ${name}`}
-                  icon={<SlidersHorizontal />}
-                  onClick={edit}
-                />
-              )}
-              <EmulatorButtons device={device} doing={doing} canStart={!list.emulators.problem} />
-            </>
-          )
+          <>
+            {away && (
+              <Button size="small" onClick={() => choose(id)}>
+                Show it here
+              </Button>
+            )}
+            {list.emulators && kind === "emulator" && (
+              <>
+                {device.settings && !device.isStopping && (
+                  <IconButton
+                    label={`Settings of ${name}`}
+                    icon={<SlidersHorizontal />}
+                    onClick={edit}
+                  />
+                )}
+                <EmulatorButtons device={device} doing={doing} canStart={!list.emulators.problem} />
+              </>
+            )}
+          </>
         }
       />
       {doing.problem && (
@@ -253,6 +264,7 @@ export function DeviceRows({
   hasPhones,
   canPair,
   canSetUp,
+  away,
   choose,
 }: {
   port: DevicePort;
@@ -264,6 +276,7 @@ export function DeviceRows({
   canPair: boolean;
   /** Whether the server installs what is missing. */
   canSetUp: boolean;
+  away: string | undefined;
   choose: (device: string) => void;
 }) {
   const userOf = useDeviceUser(session);
@@ -328,6 +341,7 @@ export function DeviceRows({
           {devices.map((device) => (
             <DeviceRow
               key={device.id}
+              away={away === device.id}
               {...{ port, device, list, userOf, choose }}
               edit={() => edit(device)}
             />

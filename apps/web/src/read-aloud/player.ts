@@ -2,7 +2,7 @@ import { readAloudSampleRate } from "@whaleshark/protocol";
 import { deviceVoice, type VoiceRequest } from "./choice";
 import { voiceFor } from "./device";
 import type { ReadAloudSource } from "./source";
-import { readingGroups, type SpokenUnit } from "./speech";
+import { readingGroups, type SpokenUnit, type SpokenWord, type ReadingStart } from "./speech";
 
 /** The pieces made and waiting to be heard, past the one being heard. */
 export const piecesAhead = 2;
@@ -22,6 +22,8 @@ export interface PlayerState {
   units: number;
   /** The block of the message being heard, as `SpokenUnit.leaf` counts. */
   leaf: number | null;
+  word: SpokenWord | null;
+  following: boolean;
   speed: number;
   failure: string | null;
 }
@@ -29,7 +31,12 @@ export interface PlayerState {
 /** Plays samples one after another, without a gap. */
 export interface AudioOutput {
   /** Queues samples at 24 kHz after those queued. `onStart` runs as they begin, `onEnd` as they end. */
-  play(samples: Float32Array, onStart: () => void, onEnd: () => void): void;
+  play(
+    samples: Float32Array,
+    onStart: () => void,
+    onEnd: () => void,
+    onProgress?: (fraction: number) => void,
+  ): void;
   pause(): void;
   resume(): void;
   /** Stops at once and frees the output. */
@@ -38,6 +45,7 @@ export interface AudioOutput {
 
 export interface PlayRequest extends VoiceRequest {
   target: ReadTarget;
+  start?: ReadingStart;
   units: readonly SpokenUnit[];
   onEnd?: (result: "done" | "stopped" | { failure: string }) => void;
 }
@@ -55,6 +63,8 @@ const idle: PlayerState = {
   unit: 0,
   units: 0,
   leaf: null,
+  word: null,
+  following: true,
   speed: 1,
   failure: null,
 };
@@ -82,9 +92,39 @@ export function sentencesOf(text: string): string[] {
 export const noDeviceVoice =
   "No voice on this device works without the network. Choose a voice in Settings.";
 
+interface Cue {
+  unit: number;
+  word: SpokenWord;
+  start: number;
+  end: number;
+}
+
+function timing(text: string, cues: Cue[], until = text.length) {
+  let weight = 0;
+  const starts = cues.map(({ start, end }, i) => {
+    const before = weight;
+    const gap = text.slice(end, cues[i + 1]?.start ?? until);
+    weight +=
+      2 + Math.sqrt(end - start) * 2 + (/[.!?…]/.test(gap) ? 5 : /[,;:—]/.test(gap) ? 2 : 0);
+    return before;
+  });
+  return {
+    duration: weight * 60,
+    at: (fraction: number) => cues[starts.findLastIndex((start) => start <= fraction * weight)],
+  };
+}
+
 export function createPlayer(options: PlayerOptions) {
   let state = idle;
   let run = 0;
+  let active: PlayRequest | undefined;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let pausedAt = 0;
+  let resumed = 0;
+  let startOnResume: (() => void) | undefined;
+  let waiting: (() => void) | undefined;
+  const elapsed = () => pausedAt + (state.status === "paused" ? 0 : performance.now() - resumed);
+
   let output: AudioOutput | null = null;
   let onEnd: PlayRequest["onEnd"];
   let stopReading: (() => void) | undefined;
@@ -98,6 +138,11 @@ export function createPlayer(options: PlayerOptions) {
   function finish(token: number, failure: string | null = null, completed = false) {
     if (token !== run) return;
     run++;
+    active = undefined;
+    startOnResume = undefined;
+    waiting?.();
+    waiting = undefined;
+    clearInterval(timer);
     const ended = onEnd;
     onEnd = undefined;
     stopReading?.();
@@ -111,6 +156,24 @@ export function createPlayer(options: PlayerOptions) {
     ended?.(failure ? { failure } : completed ? "done" : "stopped");
   }
 
+  function mark(token: number, unit: number, cue?: Cue) {
+    if (token !== run) return;
+    if (state.status === "paused") {
+      if (state.leaf === null) startOnResume = () => mark(token, unit, cue);
+      return;
+    }
+    const word = cue?.word ?? null;
+    const index = cue?.unit ?? unit;
+    if (
+      state.status === "playing" &&
+      state.unit === index &&
+      state.word === word &&
+      state.leaf !== null
+    )
+      return;
+    set({ status: "playing", unit: index, leaf: active?.units[index]?.leaf ?? null, word });
+  }
+
   async function fromModel(token: number, source: ReadAloudSource, request: PlayRequest) {
     const audio = options.output();
     if (!audio) return finish(token, "This app cannot play sound.");
@@ -120,14 +183,15 @@ export function createPlayer(options: PlayerOptions) {
     const voice = request.cloud
       ? { cloud: request.cloud }
       : { voice: request.voice ?? first ?? "" };
+    if (!request.cloud) active = { ...request, voice: request.voice ?? first ?? null };
     let queued = 0;
     let heard = 0;
-    let wake: (() => void) | undefined;
+    let playing = 0;
     const ended = () => {
       heard++;
-      wake?.();
+      if (token === run) waiting?.();
     };
-    for (const group of readingGroups(request.units)) {
+    for (const group of readingGroups(request.units, undefined, undefined, request.start)) {
       const starts: number[] = [];
       let at = 0;
       for (const unit of group) {
@@ -135,6 +199,18 @@ export function createPlayer(options: PlayerOptions) {
         at += unit.text.length + 1;
       }
       const text = group.map((unit) => unit.text).join("\n");
+      const cues = group.flatMap((part, i) => {
+        const offset = part.offset ?? 0;
+        const base = starts[i]! - offset;
+        return (part.words ?? [])
+          .filter((word) => word.start < offset + part.text.length && word.end > offset)
+          .map((word) => ({
+            unit: part.index,
+            word,
+            start: base + word.start,
+            end: base + word.end,
+          }));
+      });
       let from = 0;
       let reading = "";
       let pieces: readonly { start: number; end: number }[] = [];
@@ -156,11 +232,11 @@ export function createPlayer(options: PlayerOptions) {
         stopReading = () => source.stop(id);
         return true;
       };
-      if (!(await open(0))) return;
+      if (!(await open(0)) || token !== run) return;
       let reopened = false;
       for (let made = 0; made < pieces.length;) {
         while (queued - heard > piecesAhead) {
-          await new Promise<void>((resolve) => (wake = resolve));
+          await new Promise<void>((resolve) => (waiting = resolve));
           if (token !== run) return;
         }
         const changed = state.speed !== speed;
@@ -169,7 +245,7 @@ export function createPlayer(options: PlayerOptions) {
         if (token !== run) return;
         if (!reply.ok && reply.failure.code === "not_found" && !reopened) {
           reopened = true;
-          if (!(await open(from + pieces[made]!.start))) return;
+          if (!(await open(from + pieces[made]!.start)) || token !== run) return;
           made = 0;
           continue;
         }
@@ -179,20 +255,30 @@ export function createPlayer(options: PlayerOptions) {
         const start = from + pieces[reply.value.piece]!.start;
         const within = starts.findLastIndex((offset) => offset <= start);
         const unit = group[Math.max(0, within)]!.index;
-        queued++;
+        const end = from + pieces[reply.value.piece]!.end;
+        const clock = timing(
+          text,
+          cues.filter((cue) => cue.start < end && cue.end > start),
+          end,
+        );
+        const number = ++queued;
         audio.play(
           decodePcm(reply.value.audio),
           () => {
-            if (token === run)
-              set({ status: "playing", unit, leaf: request.units[unit]?.leaf ?? null });
+            if (number <= playing) return;
+            playing = number;
+            mark(token, unit, clock.at(0));
           },
           ended,
+          (fraction) => {
+            if (number === playing) mark(token, unit, clock.at(fraction));
+          },
         );
       }
       stopReading = undefined;
     }
     while (heard < queued) {
-      await new Promise<void>((resolve) => (wake = resolve));
+      await new Promise<void>((resolve) => (waiting = resolve));
       if (token !== run) return;
     }
     finish(token, null, true);
@@ -200,21 +286,64 @@ export function createPlayer(options: PlayerOptions) {
 
   async function fromDevice(token: number, speech: SpeechSynthesis, request: PlayRequest) {
     const voice = voiceFor(speech.getVoices(), request.voice);
-    for (let unit = 0; unit < request.units.length; unit++) {
-      for (const sentence of sentencesOf(request.units[unit]!.text)) {
+    if (voice) active = { ...request, voice: voice.voiceURI };
+    for (let unit = request.start?.unit ?? 0; unit < request.units.length; unit++) {
+      const passage = request.units[unit]!;
+      let cursor = 0;
+      const words = passage.words ?? [];
+      let offset = unit === request.start?.unit ? request.start.offset : 0;
+      for (const sentence of sentencesOf(passage.text.slice(offset))) {
+        const start = passage.text.indexOf(sentence, offset);
+        offset = start + sentence.length;
+        const cues: Cue[] = [];
+        while (cursor < words.length && words[cursor]!.start < offset) {
+          const word = words[cursor++]!;
+          if (word.end > start)
+            cues.push({ unit, word, start: word.start - start, end: word.end - start });
+        }
+        const clock = timing(sentence, cues);
         const said = await new Promise<"done" | "stopped" | "failed">((resolve) => {
           const utterance = new SpeechSynthesisUtterance(sentence);
           if (voice) utterance.voice = voice;
           utterance.rate = state.speed;
+          let started = false;
+          let ended = false;
+          let boundaries = false;
           utterance.onstart = () => {
-            if (token === run)
-              set({ status: "playing", unit, leaf: request.units[unit]?.leaf ?? null });
+            if (token !== run || started || ended) return;
+            started = true;
+            pausedAt = 0;
+            resumed = performance.now();
+            mark(token, unit, cues[0]);
+            if (cues.length > 1)
+              timer = setInterval(() => {
+                mark(token, unit, clock.at((elapsed() * utterance.rate) / clock.duration));
+              }, 40);
           };
-          utterance.onend = () => resolve("done");
+          utterance.onboundary = (event) => {
+            if (
+              token !== run ||
+              ended ||
+              !started ||
+              state.status === "paused" ||
+              (event.name && event.name !== "word")
+            )
+              return;
+            const cue = cues.findLast((cue) => cue.start <= event.charIndex);
+            if (!cue) return;
+            if (!boundaries) clearInterval(timer);
+            boundaries = true;
+            mark(token, unit, cue);
+          };
+          const end = (result: "done" | "stopped" | "failed") => {
+            if (ended) return;
+            ended = true;
+            if (token === run) clearInterval(timer);
+            resolve(result);
+          };
+          utterance.onend = () => end("done");
           utterance.onerror = (event) =>
-            resolve(
-              event.error === "interrupted" || event.error === "canceled" ? "stopped" : "failed",
-            );
+            end(event.error === "interrupted" || event.error === "canceled" ? "stopped" : "failed");
           speech.speak(utterance);
         });
         if (token !== run) return;
@@ -225,6 +354,34 @@ export function createPlayer(options: PlayerOptions) {
     finish(token, null, true);
   }
 
+  function play(request: PlayRequest) {
+    finish(run);
+    const token = run;
+    active = request;
+    onEnd = request.onEnd;
+    set({
+      status: "loading",
+      target: request.target,
+      unit: request.start?.unit ?? 0,
+      units: request.units.length,
+      leaf: null,
+      speed: request.speed,
+      failure: null,
+    });
+    if (!request.units.length) return finish(token, "There is nothing to read.");
+    if (request.from === deviceVoice) {
+      const speech = options.speech();
+      if (!speech) return finish(token, "This device has no voice.");
+      if (!voiceFor(speech.getVoices(), request.voice)) return finish(token, noDeviceVoice);
+      void fromDevice(token, speech, request);
+      return;
+    }
+    const source = options.sourceFor(request.from);
+    if (!source || source.status().status !== "available")
+      return finish(token, "The connection that reads aloud is not available.");
+    void fromModel(token, source, request);
+  }
+
   return {
     state: () => state,
     subscribe(this: void, listener: () => void) {
@@ -233,43 +390,29 @@ export function createPlayer(options: PlayerOptions) {
         listeners.delete(listener);
       };
     },
-    play(request: PlayRequest) {
-      finish(run);
-      const token = run;
-      onEnd = request.onEnd;
-      set({
-        status: "loading",
-        target: request.target,
-        unit: 0,
-        units: request.units.length,
-        leaf: null,
-        speed: request.speed,
-        failure: null,
-      });
-      if (!request.units.length) return finish(token, "There is nothing to read.");
-      if (request.from === deviceVoice) {
-        const speech = options.speech();
-        if (!speech) return finish(token, "This device has no voice.");
-        if (!voiceFor(speech.getVoices(), request.voice)) return finish(token, noDeviceVoice);
-        void fromDevice(token, speech, request);
-        return;
-      }
-      const source = options.sourceFor(request.from);
-      if (!source || source.status().status !== "available")
-        return finish(token, "The connection that reads aloud is not available.");
-      void fromModel(token, source, request);
+    play,
+    jump(start: ReadingStart) {
+      if (active) play({ ...active, start, speed: state.speed });
+    },
+    current: () => active,
+    follow(following: boolean) {
+      if (active && following !== state.following) set({ following });
     },
     pause() {
       if (state.status !== "playing" && state.status !== "loading") return;
+      pausedAt = elapsed();
       output?.pause();
       options.speech()?.pause();
       set({ status: "paused" });
     },
     resume() {
       if (state.status !== "paused") return;
+      resumed = performance.now();
       output?.resume();
       options.speech()?.resume();
-      set({ status: "playing" });
+      set({ status: state.leaf === null ? "loading" : "playing" });
+      startOnResume?.();
+      startOnResume = undefined;
     },
     setSpeed(speed: number) {
       set({ speed });
@@ -291,18 +434,13 @@ export function webAudioOutput(): AudioOutput | null {
   if (typeof AudioContext === "undefined") return null;
   const context = new AudioContext({ sampleRate: readAloudSampleRate });
   let until = 0;
-  const pending = new Set<{ at: number; onStart: () => void }>();
+  const pending = new Set<() => void>();
   const timer = setInterval(() => {
-    for (const entry of pending) {
-      if (context.currentTime + 0.02 < entry.at) continue;
-      pending.delete(entry);
-      entry.onStart();
-    }
-  }, 50);
+    if (context.state === "running") for (const tick of pending) tick();
+  }, 30);
   return {
-    play(samples, onStart, onEnd) {
+    play(samples, onStart, onEnd, onProgress) {
       if (samples.length === 0) {
-        onStart();
         onEnd();
         return;
       }
@@ -313,8 +451,19 @@ export function webAudioOutput(): AudioOutput | null {
       node.connect(context.destination);
       const at = Math.max(context.currentTime + 0.05, until);
       until = at + buffer.duration;
-      node.onended = onEnd;
-      pending.add({ at, onStart });
+      let started = false;
+      const tick = () => {
+        const position = context.currentTime - at;
+        if (position < 0) return;
+        if (!started) onStart();
+        started = true;
+        onProgress?.(Math.min(1, position / buffer.duration));
+      };
+      node.onended = () => {
+        pending.delete(tick);
+        onEnd();
+      };
+      pending.add(tick);
       node.start(at);
     },
     pause: () => void context.suspend(),

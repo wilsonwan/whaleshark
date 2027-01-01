@@ -2,7 +2,9 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -28,6 +30,23 @@ class LinkBooksTest {
                 StandardTestDispatcher(testScheduler),
             )
         runCurrent()
+    }
+
+    @Test
+    fun aLateAnswerCannotReplaceANewerSelectionOrReopenAClosedSession() = runTest {
+        start(null)
+        val links = machine.links
+        val url = "https://github.com/acme/shop-web/pull/"
+        for (replace in listOf(true, false)) {
+            assertTrue(links.follow("s", url + "41"))
+            val first = checkNotNull(links.resolving)
+            launch(start = CoroutineStart.UNDISPATCHED) { links.resolve(first) }
+            if (replace) assertTrue(links.follow("s", url + "42")) else links.close()
+            runCurrent()
+            assertNull(links.chosen)
+            assertNull(links.browsing)
+            if (replace) assertEquals(42, links.resolving?.number) else assertNull(links.resolving)
+        }
     }
 
     private fun LinkBook.numbers() = links?.let { all ->

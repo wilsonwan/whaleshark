@@ -18,6 +18,8 @@ enum class RequestOutcome {
     CANCELLED,
 }
 
+data class McpDestination(val name: String, val scope: String, val variable: String)
+
 sealed interface ApprovalSubject {
     data class Command(val command: String) : ApprovalSubject
 
@@ -66,6 +68,8 @@ data class ChosenApproval(val label: String, val allows: Boolean)
 
 data class QuestionOption(val label: String, val description: String?)
 
+data class PiDialog(val method: String, val titleLength: Int, val placeholder: String?)
+
 data class Question(
     val text: String,
     val header: String?,
@@ -74,7 +78,14 @@ data class Question(
     val written: Boolean,
     val minItems: Long? = null,
     val maxItems: Long? = null,
-)
+    val piDialog: PiDialog? = null,
+) {
+    val title
+        get() = piDialog?.let { text.take(it.titleLength) } ?: text
+
+    val body
+        get() = piDialog?.let { text.drop(it.titleLength + 1) }.orEmpty()
+}
 
 data class QuestionAnswer(
     val chosen: List<String>,
@@ -102,11 +113,17 @@ sealed class RequestDetails(val kind: String) {
         val installs: Installation? = null,
         /** Then the input of [subject] is a message to that mission. */
         val message: MessageTarget? = null,
+        val folderChoice: FolderChoice? = null,
     ) : RequestDetails("approval")
 
     data class Questions(val questions: List<Question>) : RequestDetails("question")
 
-    data class Secret(val label: String, val reason: String?) : RequestDetails("secret")
+    data class Secret(
+        val label: String,
+        val reason: String?,
+        val mcp: McpDestination? = null,
+        val mcpSaveFailed: Boolean? = null,
+    ) : RequestDetails("secret")
 
     data class Trust(val folder: String, val why: String?) : RequestDetails("trust")
 }
@@ -154,14 +171,35 @@ private fun readQuestion(f: Fields): Question {
         invalid(f.at("options"), "expected unique labels")
     val written = f.boolean("written")
     if (options.isEmpty() && !written) invalid(f.at("written"), "expected a written answer")
+    val text = f.text("text", Limits.MAX_QUESTION_TEXT_LENGTH)
+    val dialog =
+        f.optional("piDialog") { _, path ->
+            val d = f.fields("piDialog")
+            val method = d.string("method")
+            val length = d.count("titleLength")
+            if (
+                method !in setOf("confirm", "select", "input", "editor") ||
+                    length !in 1L..text.length.toLong() ||
+                    (length.toInt() != text.length && text[length.toInt()] != '\n')
+            )
+                invalid(path, "invalid Pi question")
+            PiDialog(
+                method,
+                length.toInt(),
+                d.optional("placeholder") { value, at ->
+                    readText(value, at, Limits.MAX_QUESTION_TEXT_LENGTH)
+                },
+            )
+        }
     return Question(
-        f.text("text", Limits.MAX_QUESTION_TEXT_LENGTH),
+        text,
         f.nullableText("header", Limits.MAX_QUESTION_HEADER_LENGTH),
         options,
         f.boolean("multiple"),
         written,
         f.optional("minItems", ::readCount),
         f.optional("maxItems", ::readCount),
+        dialog,
     )
 }
 
@@ -208,6 +246,11 @@ private fun readDetails(f: Fields): RequestDetails =
                 f.optional("outside", ::readBoolean),
                 Installation.DEVICE_TOOLS.takeIf { f.textOrNull("installs") == "device-tools" },
                 f.messageTarget(),
+                f.optional("folderChoice") { value, path ->
+                    val folder = readFolderChoice(Fields(readObject(value, path), path))
+                    if (choices.any { it.id == folder.choice.id }) invalid(path, "duplicate choice")
+                    folder
+                },
             )
         }
         "question" ->
@@ -216,6 +259,15 @@ private fun readDetails(f: Fields): RequestDetails =
             RequestDetails.Secret(
                 f.text("label", Limits.MAX_SECRET_LABEL_LENGTH),
                 f.nullableText("reason", Limits.MAX_SECRET_REASON_LENGTH),
+                f.optional("mcp") { raw, path ->
+                    val data = Fields(readObject(raw, path), path)
+                    val name = data.text("name", 32)
+                    val variable = data.text("variable", 128)
+                    if (!validMcpName(name) || !validEnvName(variable))
+                        invalid(path, "invalid MCP destination")
+                    McpDestination(name, data.one("scope", "project", "all"), variable)
+                },
+                f.optional("mcpSaveFailed", ::readBoolean),
             )
         "trust" ->
             RequestDetails.Trust(
@@ -317,7 +369,8 @@ fun QuestionAnswer.fits(question: Question): Boolean {
     return count > 0 &&
         (question.minItems == null || count >= question.minItems) &&
         (question.maxItems == null || count <= question.maxItems) &&
-        (attachments.isEmpty() || question.written && validAttachments(attachments)) &&
+        (attachments.isEmpty() ||
+            question.written && validAttachments(attachments, legacyAttachments)) &&
         (written == null ||
             question.written &&
                 written.codePointCount(0, written.length) in 1..Limits.MAX_WRITTEN_LENGTH) &&
@@ -331,7 +384,8 @@ fun Answer.matches(details: RequestDetails): Boolean =
     when (this) {
         is Answer.Approval ->
             details is RequestDetails.Approval &&
-                details.choices.any { it.id == choice && (instead == null || !it.allows) } &&
+                (details.choices.any { it.id == choice && (instead == null || !it.allows) } ||
+                    (instead == null && details.folderChoice?.choice?.id == choice)) &&
                 (instead == null ||
                     instead.isNotBlank() &&
                         instead.codePointCount(0, instead.length) <= Limits.MAX_WRITTEN_LENGTH)

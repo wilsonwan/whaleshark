@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LIBRARY
@@ -38,12 +39,16 @@ import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_KEYS
+import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_LIST
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
+import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.USAGE_CHOICE
 import io.github.wilsonwan.whaleshark.protocol.encodeFrame
 import io.github.wilsonwan.whaleshark.protocol.encodeMessage
+import io.github.wilsonwan.whaleshark.protocol.occurrences
 import io.github.wilsonwan.whaleshark.protocol.parseMessage
+import io.github.wilsonwan.whaleshark.protocol.timelineWords
 import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
 import java.nio.ByteBuffer
 import java.util.Base64
@@ -316,6 +321,7 @@ class FakeMachine(
     }
 
     val calls = mutableListOf<Request>()
+    private val retiredNames = mutableMapOf<String, String>()
     var features = emptyList<String>()
 
     /** The id of the project that was added last. */
@@ -369,6 +375,7 @@ class FakeMachine(
         for (entity in added) entries[EntityKey("mission", entity.string("id"))] = entity
     }
 
+    var foundChats = JsonArray(emptyList())
     val sideChats = ScriptedSideChats()
 
     /** Gives the server the `side-chats` feature, and every agent the ability to have one. */
@@ -379,6 +386,13 @@ class FakeMachine(
 
     private suspend fun tell(chat: JsonObject) {
         if (chat.string("id") in subscriptions) emit(Event("sideChats.changed", chat))
+        if (SIDE_CHAT_LIST in features && chat.string("session") in subscriptions)
+            emit(
+                Event(
+                    "sideChats.listChanged",
+                    buildJsonObject { put("session", chat.string("session")) },
+                )
+            )
     }
 
     suspend fun deleteAside(chat: String) = tell(sideChats.mark(chat, "deleted", true))
@@ -413,8 +427,12 @@ class FakeMachine(
             return buildJsonObject {
                 put("accepted", params.string("key") in sideQuestions)
             }
+        if (call.method == "sideChats.list")
+            return sideChats.list(params.string("session"), "archived" in params)
         if (call.method == "sideChats.open") {
-            val opened = sideChats.open(params.string("session"), "fresh" in params)
+            val opened =
+                if ("chat" in params) checkNotNull(sideChats[params.string("chat")])
+                else sideChats.open(params.string("session"), "fresh" in params, "create" in params)
             if ("check" !in params) return chat(opened)
             return chat(
                 JsonObject(
@@ -424,13 +442,20 @@ class FakeMachine(
         }
         val id = params.string("chat")
         when (call.method) {
-            "sideChats.restore" -> return chat(sideChats.restore(id).also { tell(it) })
+            "sideChats.restore" -> {
+                val restored =
+                    if (SIDE_CHAT_LIST in features) sideChats.mark(id, "deleted", false)
+                    else sideChats.restore(id)
+                return chat(restored.also { tell(it) })
+            }
             "sideChats.delete" -> deleteAside(id)
             "sideChats.stop" -> tell(sideChats.mark(id, "working", false))
             "sideChats.send" -> {
+                val text = params.string("text")
+                if (id !in sideChats.titles) sideChats.titles[id] = text
                 if ("key" in params) sideQuestions.add(params.string("key"))
                 append(id, "user") {
-                    put("text", params.string("text"))
+                    put("text", text)
                     params["quotes"]?.let { put("quotes", it) }
                 }
                 sideChats.mark(id, "empty", false)
@@ -1135,6 +1160,7 @@ class FakeMachine(
                 Reply.Failure(call.id, ReplyError(e.code, e.message.orEmpty()))
             }
         }
+        if (call.method == "sideChats.find") return ok(buildJsonObject { put("chats", foundChats) })
         if (call.method.startsWith("sideChats."))
             return if (SIDE_CHATS in features) ok(aside(call, params))
             else refused("unknown_method")
@@ -1194,6 +1220,7 @@ class FakeMachine(
             "dictation.subscribe" -> return ok(dictation.state)
             "dictation.begin" -> return ok(dictation.begin)
             "dictation.audio",
+            "dictation.skipCleanUp",
             "dictation.finish",
             "dictation.cancel",
             "dictation.download",
@@ -1208,6 +1235,7 @@ class FakeMachine(
             "sessions.archived" -> return ok(archived(params))
             "sessions.search" -> return ok(places(params))
             "sessions.unsent" -> return ok()
+            "sessions.previewArchive" -> return ok(buildJsonObject { put("count", 0) })
             "sessions.get" -> {
                 val ids = params.getValue("sessions").jsonArray
                 fun entry(id: JsonElement) = entries[EntityKey("session", id.jsonPrimitive.content)]
@@ -1243,6 +1271,7 @@ class FakeMachine(
                     }
                 )
             }
+            "settings.checkWindowsShells" -> return ok()
             "settings.update" -> {
                 val key = EntityKey("settings", "machine")
                 val stored = entries[key] ?: return ok()
@@ -1408,7 +1437,15 @@ class FakeMachine(
                 val old =
                     entries[EntityKey("project", params.string("project"))]
                         ?: return refused("not_found")
-                val chosen = params - "project"
+                val chosen = (params - "project" - "agentOverride").toMutableMap()
+                params["agentOverride"]?.jsonObject?.let { change ->
+                    val before = old.getValue("data").jsonObject["agentOverrides"]?.jsonObject
+                    val agent = change.string("agent")
+                    val enabled = change.getValue("enabled")
+                    val others = before.orEmpty() - agent
+                    val next = if (enabled == JsonNull) others else others + (agent to enabled)
+                    chosen["agentOverrides"] = if (next.isEmpty()) JsonNull else JsonObject(next)
+                }
                 change(
                     old.updated {
                         val replaced =
@@ -1453,12 +1490,29 @@ class FakeMachine(
                 }
                 return ok(buildJsonObject { kept() })
             }
+            "projects.retiredSecrets" ->
+                return ok(
+                    buildJsonObject {
+                        putJsonArray("entries") {
+                            for ((id, name) in retiredNames) addJsonObject {
+                                put("id", id)
+                                put("name", name)
+                            }
+                        }
+                    }
+                )
+            "projects.restoreSecret",
             "projects.setSecret" -> {
                 val old =
                     entries[EntityKey("project", params.string("project"))]
                         ?: return refused("not_found")
                 val data = old.getValue("data").jsonObject
-                val name = params.string("name")
+                val restore = params["id"]?.jsonPrimitive?.content
+                val name =
+                    if (restore == null) params.string("name")
+                    else retiredNames.remove(restore) ?: return refused("not_found")
+                val removing = params["value"] == JsonNull
+                if (removing) retiredNames[java.util.UUID.randomUUID().toString()] = name
                 val kept =
                     data["env"]?.jsonArray.orEmpty().filter {
                         it.jsonObject.string("name") != name
@@ -1469,7 +1523,12 @@ class FakeMachine(
                 }
                 change(
                     old.updated {
-                        put("data", data.updated { put("env", JsonArray(kept + listed)) })
+                        put(
+                            "data",
+                            data.updated {
+                                put("env", JsonArray(if (removing) kept else kept + listed))
+                            },
+                        )
                     }
                 )
                 return ok()
@@ -1769,6 +1828,8 @@ class FakeMachine(
             }
             "sessions.keep" ->
                 update(id) { put("kept", params.getValue("kept").jsonPrimitive.boolean) }
+            "sessions.setAutoArchive" ->
+                update(id) { put("neverAutoArchive", params.getValue("neverAutoArchive")) }
             "sessions.pin",
             "sessions.snooze" -> {
                 if (data(id)["archivedAt"]?.let { it != JsonNull } == true)
@@ -1840,6 +1901,49 @@ class FakeMachine(
                 return ok(
                     buildJsonObject {
                         put("page", records(id).single { it.string("id") == key })
+                    }
+                )
+            }
+            "timeline.find" -> {
+                val before = params["before"]?.jsonPrimitive?.long
+                val query = params.string("query")
+                val rows = items(id).values.filter { before == null || it.number("seq") < before }
+                val part = SessionMethods.fetch.result(page(rows.sortedBy { it.number("seq") }))
+                return ok(
+                    buildJsonObject {
+                        if (part.older) put("before", part.items.first().seq)
+                        putJsonArray("matches") {
+                            for (item in part.items) {
+                                val visual = item.content as? ItemContent.Page
+                                val count =
+                                    if (visual == null)
+                                        timelineWords(item).sumOf { occurrences(it, query).count() }
+                                    else {
+                                        val html =
+                                            versions[id to visual.page]
+                                                ?.values
+                                                ?.lastOrNull()
+                                                ?.second
+                                                .orEmpty()
+                                        if (
+                                            !visual.removed &&
+                                                (visual.title.contains(query, true) ||
+                                                    html
+                                                        .replace(Regex("<[^>]*>"), "")
+                                                        .contains(query, true))
+                                        )
+                                            1
+                                        else 0
+                                    }
+                                if (count > 0)
+                                    addJsonObject {
+                                        put("item", item.id)
+                                        put("seq", item.seq)
+                                        put("rev", item.rev)
+                                        put("count", count)
+                                    }
+                            }
+                        }
                     }
                 )
             }
@@ -1955,6 +2059,7 @@ class FakeMachine(
                     )
                 setQueue(id, rows.map { if (it === row) changed else it })
             }
+            "sessions.sendWithSecrets",
             "sessions.send" -> {
                 val key = params["key"]?.jsonPrimitive?.content?.takeIf { MESSAGE_KEYS in features }
                 if (key != null && key in taken) return ok()
@@ -2294,7 +2399,12 @@ class FakeMachine(
         }
     }
 
-    private suspend fun ask(id: String, kind: String) {
+    suspend fun askMcpKey(id: String) {
+        running.add(id)
+        ask(id, "secret", true)
+    }
+
+    private suspend fun ask(id: String, kind: String, mcp: Boolean = false) {
         val request = "r-${seq(id)+1}"
         append(id, "request") {
             put("request", request)
@@ -2328,8 +2438,18 @@ class FakeMachine(
                             }
                         }
                     "secret" -> {
-                        put("label", "Registry token")
-                        put("reason", "Read a package")
+                        put("label", if (mcp) "Key for notes" else "Registry token")
+                        put(
+                            "reason",
+                            if (mcp) "The notes-reader program receives NOTES_KEY for this folder."
+                            else "Read a package",
+                        )
+                        if (mcp)
+                            putJsonObject("mcp") {
+                                put("name", "notes")
+                                put("scope", "project")
+                                put("variable", "NOTES_KEY")
+                            }
                     }
                     "trust" -> {
                         put("folder", "/demo")
@@ -2369,10 +2489,13 @@ class FakeMachine(
             put("outcome", if (dismissed) "dismissed" else "answered")
             when (answer.string("kind")) {
                 "approval" -> {
-                    val choice =
-                        row.getValue("details").jsonObject.getValue("choices").jsonArray.single {
-                            it.jsonObject["id"] == answer["choice"]
-                        }
+                    val details = row.getValue("details").jsonObject
+                    val choices =
+                        details.getValue("choices").jsonArray +
+                            listOfNotNull(details["folderChoice"])
+                    val choice = choices.single {
+                        it.jsonObject["id"] == answer["choice"]
+                    }
                     put("choice", JsonObject(choice.jsonObject.filterKeys { it in answered }))
                     answer["instead"]?.let { put("instead", it) }
                 }

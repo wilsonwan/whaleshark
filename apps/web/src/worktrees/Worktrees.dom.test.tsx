@@ -1,3 +1,4 @@
+import type { Result } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
@@ -22,6 +23,55 @@ import { openSettings } from "../shell/overlays";
 import { plan, proposal } from "../test/cleanup";
 import { liveSource, result, sessionEntity } from "../test/server";
 import { restoreRealTimers } from "../test/timers";
+
+describe("restoring a worktree from the message box", () => {
+  test.each([
+    { state: "missing" as const, branch: "topic" },
+    { state: "removed" as const, branch: "topic", cleaned: true as const },
+  ])("allows Send and Enter for $state and keeps a refused draft", async (worktree) => {
+    const source = createAgentSource({
+      sessions: [session("a", { worktree })],
+      features: ["worktree-restore"],
+    });
+    const send = vi
+      .spyOn(source, "send")
+      .mockResolvedValueOnce(failed("The original path is occupied."))
+      .mockResolvedValue(ok(undefined));
+    const { user } = renderApp({ source });
+    await openSession();
+    expect(
+      await screen.findByText("Sending a message will try to restore this worktree."),
+    ).toBeTruthy();
+    const field = screen.getByRole("textbox", { name: "Message" });
+    await user.type(field, "keep this{Enter}");
+    expect(await screen.findByText("The original path is occupied.")).toBeTruthy();
+    expect(screen.getByDisplayValue("keep this")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls.map((call) => call.slice(0, 3))).toEqual([
+      ["a", "keep this", "start"],
+      ["a", "keep this", "start"],
+    ]);
+  });
+  test("keeps older servers and explicit removals blocked", async () => {
+    const source = createAgentSource({
+      sessions: [session("a", { worktree: { branch: "topic", state: "missing" } })],
+      features: [],
+    });
+    const send = vi.spyOn(source, "send");
+    const { user } = renderApp({ source });
+    await openSession();
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "keep this{Enter}");
+    act(() => {
+      source.put({ sessions: [session("a", { worktree: { branch: "topic", state: "removed" } })] });
+      source.reconnect(["worktree-restore"]);
+    });
+    await user.keyboard("{Enter}");
+    expect(screen.queryByText(/try to restore/)).toBeNull();
+    expect(screen.getByDisplayValue("keep this")).toBeTruthy();
+    expect(send).not.toHaveBeenCalled();
+  });
+});
 
 describe("moving a session to a worktree", () => {
   afterEach(() => restoreRealTimers());
@@ -599,6 +649,89 @@ describe("cleaning up worktrees", () => {
     await waitFor(() => expect(document.activeElement).toBe(opener));
     expect(screen.getByRole("group", { name: "Worktrees" })).toBeTruthy();
     expect(clean).not.toHaveBeenCalled();
+  });
+
+  const cached: CleanupPlan = {
+    ...plan,
+    proposed: [],
+    skippedCount: 1,
+    skipped: [
+      {
+        session: "a",
+        branch: "topic/a",
+        reason: "changes",
+        message: "Local changes",
+        caches: { paths: ["node_modules", "build"], bytes: 62000000 },
+      },
+    ],
+  };
+
+  test("cleaning only packages requires a choice, runs once and reports net space", async () => {
+    const { source, clean, user } = setup(cached);
+    const reply = deferred<Outcome<Result<"worktrees.cleanCaches">>>();
+    const caches = vi.spyOn(source, "cleanCaches").mockReturnValue(reply.promise);
+    await start();
+    const select = box("Clean packages and caches for Session a");
+    const submit = button("Clean packages and caches");
+    expect(checked(select)).toBe("false");
+    expect(submit.disabled).toBe(true);
+    for (const word of ["topic/a", "Uncommitted changes", "node_modules", "build", "62 MB"])
+      expect(dialog().textContent).toContain(word);
+    await user.click(select);
+    await user.click(submit);
+    fireEvent.click(submit);
+    expect(caches).toHaveBeenCalledExactlyOnceWith({ plan: plan.plan, sessions: ["a"] });
+    expect(clean).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    within(dialog()).getByText("Cleaning packages and caches…");
+    await act(async () =>
+      reply.resolve(
+        ok({
+          results: [
+            {
+              session: "a",
+              outcome: "cleaned",
+              paths: ["node_modules"],
+              bytes: 53000000,
+              message: "Build was kept.",
+            },
+          ],
+        }),
+      ),
+    );
+    expect(dialog().textContent).toContain("53 MB recovered in total");
+    expect(dialog().textContent).toContain("Kept (1)");
+    expect(dialog().textContent).toContain("Build was kept.");
+    button(again);
+  });
+
+  test("choosing caches clears removals and a lost reply leaves only cache cleanup uncertain", async () => {
+    const { source, clean, user } = setup({ ...cached, proposed: [proposal("b")] });
+    vi.spyOn(source, "cleanCaches").mockResolvedValue(failed("Connection lost"));
+    await start();
+    const cache = box("Clean packages and caches for Session a");
+    expect(checked(remove("Session b"))).toBe("true");
+    await user.click(cache);
+    expect(checked(remove("Session b"))).toBe("false");
+    await user.click(remove("Session b"));
+    expect(checked(cache)).toBe("false");
+    await user.click(cache);
+    await user.click(button("Clean packages and caches"));
+    expect(clean).not.toHaveBeenCalled();
+    expect(dialog().textContent).toContain(
+      "The outcome is unknown. Some packages and caches may have been cleaned.",
+    );
+    expect(dialog().textContent).not.toContain("worktrees may have been removed");
+    button(again);
+  });
+
+  test("a server without cache cleanup still offers the original review", async () => {
+    const { source, fake } = await liveSource({ entities: [sessionEntity("a", 1)] });
+    renderApp({ source });
+    await start();
+    await act(async () => fake.replyTo("worktrees.cleanupPlan", result(cached)));
+    expect(dialog().textContent).toContain("Uncommitted changes");
+    expect(dialog().textContent).not.toContain("Clean packages and caches");
   });
 
   test("an empty plan still explains every skip and the forge warning", async () => {

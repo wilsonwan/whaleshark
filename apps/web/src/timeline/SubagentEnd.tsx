@@ -13,13 +13,7 @@ export function LineEnd({ item: { status, duration, time } }: { item: SubagentIt
   const { words } = statusLooks[status];
   return (
     <span className="flex shrink-0 items-center gap-2 text-muted" title={words}>
-      <span
-        className={
-          status === "failed" ? "text-error" : status === "stopped" ? undefined : "sr-only"
-        }
-      >
-        {words}
-      </span>
+      <span className={status === "failed" ? "text-error" : undefined}>{words}</span>
       {status === "running" ? (
         <Elapsed start={time} />
       ) : (

@@ -27,6 +27,14 @@ describe("the names of files in a text", () => {
     ]);
   });
 
+  test("skip closing tags but keep paths in angle brackets", () => {
+    expect(names("Close </div> and </View.Title> then see /div and </tmp/report.md>")).toEqual([
+      "/div",
+      "/tmp/report.md",
+    ]);
+    expect(names("</details>", true)).toEqual([]);
+  });
+
   test("may point at a line", () => {
     expect(named("src/a.ts:42, b.ts:7:3 c.ts#L12-L20 d.ts:5-9:")).toEqual([
       { text: "src/a.ts:42", name: "src/a.ts", line: 42 },

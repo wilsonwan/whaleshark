@@ -350,7 +350,10 @@ const recordingAtRisk = () =>
   entries.some((entry) => !entry.dictation && !entry.over) || hasUnsavedRecording();
 
 /** A second close can skip waiting for words. Discarding unsaved audio requires confirmation. */
-export function useFinishBeforeClosing(window: DesktopWindow | undefined) {
+export function useFinishBeforeClosing(
+  window: DesktopWindow | undefined,
+  canRestart?: RefObject<(() => boolean) | null>,
+) {
   useEffect(() => {
     let waiting = false;
     let closing = false;
@@ -367,7 +370,7 @@ export function useFinishBeforeClosing(window: DesktopWindow | undefined) {
         closing = false;
         return false;
       }
-      if (waiting || closing) return false;
+      if (waiting || closing || canRestart?.current?.() === false) return false;
       setRestarting(true);
       closing = await canClose(finishOngoing());
       if (!closing) setRestarting(false);
@@ -398,7 +401,7 @@ export function useFinishBeforeClosing(window: DesktopWindow | undefined) {
       setRestarting(false);
       globalThis.removeEventListener("beforeunload", hold);
     };
-  }, [window]);
+  }, [window, canRestart]);
 }
 
 /** Finishes everything and forgets it, as when the app goes away. */

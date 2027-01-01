@@ -5,11 +5,13 @@ import androidx.compose.ui.text.buildAnnotatedString
 
 /** Marks a word that looks like the name of a file. */
 internal const val NAME = "name"
+internal const val CAPTION_NAME = "caption-name"
 
 private const val LONGEST_NAME = 1000
 private const val MARKS_BEFORE = "([{"
 private const val MARKS_AFTER = ")]},.;:!?…"
 private val word = Regex("[^\\s\"'`“”‘’«»<>|*]+")
+private val closingTag = Regex("/[A-Za-z][\\w.:-]*")
 private val elsewhere = Regex("^([a-z][a-z0-9+.-]+://|www\\.|mailto:)", RegexOption.IGNORE_CASE)
 private val extension = Regex("[^/\\\\]\\.[A-Za-z][A-Za-z0-9_]{0,11}$")
 private val codeName = Regex("\\.?[A-Za-z][\\w-]*")
@@ -39,6 +41,8 @@ internal fun namedWords(text: String, code: Boolean = false): List<NamedWord> =
         .findAll(text)
         .mapNotNull { found ->
             if (found.value.length > LONGEST_NAME) return@mapNotNull null
+            if (text.getOrNull(found.range.first - 1) == '<' && closingTag.matches(found.value))
+                return@mapNotNull null
             val open = found.value.trimStart { it in MARKS_BEFORE }
             val start = found.range.last + 1 - open.length
             val name =
@@ -52,7 +56,10 @@ internal fun namedWords(text: String, code: Boolean = false): List<NamedWord> =
 /** Marks the words that look like names of files, where no link of the text stands already. */
 internal fun AnnotatedString.withNames(): AnnotatedString {
     val links =
-        listOf("address", FILE, TARGET, THREAD).flatMap { getStringAnnotations(it, 0, length) }
+        listOf("address", FILE, CAPTION_FILE, TARGET, THREAD, FORMULA).flatMap {
+            getStringAnnotations(it, 0, length)
+        }
+    val captions = getStringAnnotations(CAPTION, 0, length)
     val codes = getStringAnnotations(CODE, 0, length)
     val names = buildList {
         addAll(
@@ -70,7 +77,7 @@ internal fun AnnotatedString.withNames(): AnnotatedString {
     return buildAnnotatedString {
         append(this@withNames)
         for (name in names) addStringAnnotation(
-            NAME,
+            if (captions.any { it.start < name.end && name.start < it.end }) CAPTION_NAME else NAME,
             text.substring(name.start, name.end),
             name.start,
             name.end,

@@ -102,6 +102,7 @@ export interface CallRequest {
 export interface ToolCallsOptions {
   catalogue: Catalogue;
   sessions: () => ToolSessions;
+  browserDisabled?: (session: string) => Grant["browserDisabled"];
   browser?: () => BrowserShares;
   visuals?: () => VisualChecks;
   terminals?: () => Terminals;
@@ -139,6 +140,23 @@ export class ToolCalls {
     if (wait > 0) return end({ error: waitText(wait) }, "refused", "rate_limited");
     if (grant.running.size >= maxRunningCalls)
       return end({ error: tooManyRunningText }, "refused", "too_many_running");
+    if (
+      grant.browserDisabled &&
+      (request.name.startsWith("browser_") ||
+        (request.name === "record_start" &&
+          request.args &&
+          typeof request.args === "object" &&
+          "browser" in request.args))
+    ) {
+      const scope = grant.browserDisabled;
+      return end(
+        {
+          error: `not_allowed: Agent browser access is off for this ${scope}. The person can change it in this ${scope}’s settings. Changes apply when the agent next starts. If suitable, check the local server’s response with an ordinary HTTP request.`,
+        },
+        "refused",
+        "not_allowed",
+      );
+    }
     if (entry === undefined) {
       return end(
         { unknownTool: cutString(request.name, maxUnknownNameLength) },

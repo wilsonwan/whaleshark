@@ -48,21 +48,33 @@ const protectedNames = [
   "subagentFailures",
 ];
 const privateNames = [
+  "gitAutoPull",
   "projectsFolder",
   "keepRecord",
   "archiveAfterMerge",
+  "archiveInactive",
+  "archiveIdleDays",
+  "archiveKeepPullRequests",
+  "archiveOnClose",
   "agentSettingsAccess",
   "agentAnswerScope",
+  "windowsShell",
+  "agentBrowserAccess",
+  "prepareWorktrees",
   "allowPortForwardStreams",
   "discoverSessionPorts",
   "agentPreferences",
   "updateByItself",
   "updateAgents",
+  "checkAgentUpdates",
   "quickReplies",
   "usageSources",
+  "modelAliases",
   "onlyModels",
   "agentDetails",
   "titleWriter",
+  "gitTextWriter",
+  "dictationWriter",
   "titleInstructions",
   "titleApi",
 ];
@@ -306,10 +318,15 @@ test.each(["default", "widened"])(
     );
     const values: Record<string, unknown> = {
       ...defaultSettings,
+      gitTextWriter: null,
+      dictationWriter: null,
       titleApi: { kind: "openai", address: "https://example.org", model: "example" },
       priceOverrides: [],
+      modelAliases: [],
       displayName: "",
       displayIcon: "",
+      windowsShell: "git-bash",
+      prepareWorktrees: true,
       agentSettingsAccess: access,
     };
     const all = await h.read();
@@ -322,7 +339,8 @@ test.each(["default", "widened"])(
       next: null,
     });
     expect(await h.read(readable.toReversed())).toEqual(all);
-    for (const name of denied) {
+    for (const [at, name] of denied.entries()) {
+      if (at === 20) h.clock.jump(60_000);
       expect(await h.call("settings_read", { names: ["branchPrefix", name] })).toEqual(
         refusal("not_allowed"),
       );
@@ -332,16 +350,25 @@ test.each(["default", "widened"])(
         refusal(
           [
             "titleApi",
+            "gitTextWriter",
+            "dictationWriter",
             "titleInstructions",
             "projectsFolder",
             "keepRecord",
+            "windowsShell",
             "updateByItself",
             "quickReplies",
             "usageSources",
+            "modelAliases",
             "agentDetails",
             "agentPreferences",
             "archiveAfterMerge",
+            "archiveInactive",
+            "archiveIdleDays",
+            "archiveKeepPullRequests",
+            "archiveOnClose",
             "updateAgents",
+            "checkAgentUpdates",
           ].includes(name)
             ? "invalid_input"
             : "not_allowed",

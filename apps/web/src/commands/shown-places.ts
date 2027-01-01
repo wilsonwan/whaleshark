@@ -3,7 +3,7 @@ import { capsOf } from "../ui/key-caps";
 import { isPlace } from "./choices";
 import { sameKeys } from "./chosen-keys";
 import { isCovered } from "./covered";
-import { commandForKey, commands, commandsWith } from "./registry";
+import { commandForKey, commands, commandsWith, shortcutContext } from "./registry";
 import { parseShortcut, type KeyEventLike } from "./shortcuts";
 
 /** In milliseconds. */
@@ -23,7 +23,9 @@ function capsWith({ ctrlKey, altKey, shiftKey, metaKey }: Held) {
       return isHeld && (ctrl || alt || shift);
     });
     if (!keys) return undefined;
-    const first = commandsWith((one) => sameKeys(one, keys)).find((it) => it.available());
+    const first = commandsWith((one) => sameKeys(one, keys), undefined, shortcutContext).find(
+      (it) => it.available(),
+    );
     return first?.id === id ? capsOf(keys).at(-1) : undefined;
   });
 }

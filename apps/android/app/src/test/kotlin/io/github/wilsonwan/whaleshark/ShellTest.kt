@@ -10,6 +10,7 @@ import androidx.activity.ComponentDialog
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -91,6 +92,10 @@ open class ScriptedApp : EndingApp() {
     }
 
     var latestRelease: () -> String = { throw java.io.IOException("offline") }
+
+    internal val recognition = TestRecognition(installed = false)
+
+    override fun createRecognition() = recognition
 
     internal val speakers = FakeSpeakers()
 
@@ -522,7 +527,7 @@ abstract class ShellFixture(
             }
 }
 
-class ShellTest : ShellFixture() {
+class ShellTest : ComputersFixture() {
     @Test
     fun aMissingListAfterDamageDoesNotEraseMessages() {
         val key = DraftKey("office", "s")
@@ -1307,6 +1312,207 @@ class ShellTest : ShellFixture() {
         timelineCalls()
             .filter { it.startsWith("timeline.subscribe") }
             .map { it.substringAfterLast(' ') }
+
+    private fun palette(words: String) {
+        tap("command-palette")
+        tag("palette-search").assertIsFocused().performTextInput(words)
+    }
+
+    @Test
+    fun paletteOpensTheChosenCopyAndUsesTheFolderFormOnThatComputer() = runTest {
+        val shared = "folder:atlas"
+        val first = FakeMachine.project("a", "Atlas", "/maps", sharedKey = shared)
+        val second = FakeMachine.project("b", "Atlas", "/books", sharedKey = shared)
+        computers("desk" to listOf(first), "studio" to listOf(second))
+        palette("atl")
+        tap("palette-folder/shared:folder:atlas")
+        tag("connection-studio").assertTextContains("/books").performClick()
+        loaded("project-page")
+        fun projects(id: String) =
+            checkNotNull(shell.machines.value?.find { it.entry.id == id }?.sessions).projects
+        assertEquals("b", projects("studio").editor?.id)
+        assertNull(projects("desk").editor)
+        systemBack()
+        loaded("home")
+        palette("add folder")
+        tap("palette-command/ADD_FOLDER")
+        tap("connection-studio")
+        loaded("projects")
+        tag("choose-connection").assertContentDescriptionEquals("Connection: studio")
+        assertNotNull(projects("studio").adder)
+        assertNull(projects("desk").adder)
+    }
+
+    @Test
+    fun paletteOpensNestedSettingsAndTheTwoMenuDestinations() = runTest {
+        openList()
+        palette("voc")
+        tap("palette-setting/word-list")
+        loaded("word-list-settings")
+        systemBack()
+        loaded("settings-list")
+        systemBack()
+        loaded("home")
+        palette("manage folders")
+        tap("palette-setting/projects")
+        loaded("project-list")
+        systemBack()
+        loaded("home")
+        palette("arc")
+        tap("palette-setting/archived")
+        loaded("archive-search")
+    }
+
+    @Test
+    fun paletteStartsOnlyAComposerAndLeavesItsDraftAloneOnDismissal() = runTest {
+        val fake = openList()
+        palette("sta")
+        tap("palette-command/START")
+        loaded("message")
+        tag("message").performTextInput("Remember the paint")
+        press(KeyEvent.KEYCODE_K)
+        tag("palette-search").assertIsFocused().performTextInput("the")
+        tag("palette-search").performKeyInput { pressKey(Key.Escape) }
+        tag("palette-search").assertDoesNotExist()
+        tag("message").assertTextContains("Remember the paint")
+        assertTrue(fake.params("sessions.start").isEmpty())
+    }
+
+    private suspend fun TestScope.openPaletteRows(): FakeMachine {
+        val rows =
+            (1..15).map { n ->
+                FakeMachine.session("s$n").sessionData {
+                    put("title", "Raven $n")
+                    put("lastActivity", 100 - n)
+                }
+            }
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()) + rows)
+        openList(fake)
+        return fake
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h560dp")
+    fun arrowsKeepTheHighlightedSessionVisibleAndEnterOpensItOnce() = runTest {
+        val fake = openPaletteRows()
+        press(KeyEvent.KEYCODE_K)
+        val field = tag("palette-search").assertIsFocused()
+        field.performTextInput("rav")
+        tag("palette-session/m/s1").assertIsSelected().assertTextContains("Ctrl+1")
+        repeat(12) { field.performKeyInput { pressKey(Key.DirectionDown) } }
+        tag("palette-session/m/s13").assertIsDisplayed().assertIsSelected()
+        field.performKeyInput { pressKey(Key.DirectionUp) }
+        tag("palette-session/m/s12").assertIsDisplayed().assertIsSelected()
+        field.performKeyInput { pressKey(Key.Enter) }
+        loaded("conversation")
+        flush()
+        assertEquals(listOf("s12"), fake.opened())
+        press(KeyEvent.KEYCODE_K)
+        field.assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h560dp")
+    fun touchReachesTheLastSessionBeyondTheNineKeyboardShortcuts() = runTest {
+        val fake = openPaletteRows()
+        palette("rav")
+        val list = tag("palette-results")
+        for (n in 1..15) {
+            list.performScrollToKey("session/m/s$n")
+            val row = tag("palette-session/m/s$n").assertIsDisplayed()
+            if (n <= 9) row.assertTextContains("Ctrl+$n")
+            else row.assert(hasText("Ctrl+", substring = true).not())
+        }
+        tag("palette-search").assertIsDisplayed()
+        tap("palette-session/m/s15")
+        loaded("conversation")
+        flush()
+        assertEquals(listOf("s15"), fake.opened())
+    }
+
+    @Test
+    fun theDialogTakesTheNumberAndTheListGetsItBackAfterClosing() = runTest {
+        val fake = openList(3)
+        press(KeyEvent.KEYCODE_K)
+        tag("palette-command/SETTINGS").assertTextContains("Ctrl+4")
+        compose.runOnIdle {
+            val dialog = ShadowDialog.getShownDialogs().last { it.isShowing }
+            val ctrl = KeyEvent.META_CTRL_ON
+            for (repeat in 0..2) dialog.dispatchKeyEvent(
+                KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_4, repeat, ctrl)
+            )
+            dialog.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_4))
+        }
+        loaded("settings-list")
+        systemBack()
+        loaded("home")
+        assertTrue(fake.opened().isEmpty())
+        ctrlWith(2)
+        loaded("conversation")
+        flush()
+        assertEquals(listOf("s2"), fake.opened())
+    }
+
+    @Test
+    fun paletteDoesNotActThroughSelectionASheetOrTheLock() = runTest {
+        openList()
+        fun blocked() {
+            press(KeyEvent.KEYCODE_K)
+            tag("palette-search").assertDoesNotExist()
+        }
+        tap("select-sessions")
+        blocked()
+        tap("selection-close")
+        more("s1")
+        blocked()
+        dismissSheet()
+        app.lock.confirm = { _, _, _ -> }
+        compose.runOnIdle {
+            app.lock.turn(true)
+            app.lock.leaving()
+            app.lock.shown()
+        }
+        tag("app-lock").assertExists()
+        blocked()
+        compose.runOnIdle {
+            app.lock.unlocked()
+            app.lock.turn(false)
+        }
+    }
+
+    @Test
+    fun aVanishedSessionCannotRedirectAnOldClickToTheOtherComputer() = runTest {
+        val row = FakeMachine.session("same").sessionData { put("title", "Lighthouse") }
+        val entities = listOf(FakeMachine.project(), row)
+        val fakes = computers("desk" to entities, "studio" to entities)
+        palette("lig")
+        val click =
+            tag("palette-session/studio/same")
+                .fetchSemanticsNode()
+                .config[SemanticsActions.OnClick]
+                .action!!
+        fakes.getValue("studio").removeSession("same")
+        settle()
+        compose.runOnIdle { runCatching { click() } }
+        settle()
+        tag("conversation").assertDoesNotExist()
+        assertTrue(fakes.values.all { it.opened().isEmpty() })
+    }
+
+    @Test
+    fun offlineSearchStillOpensAppearanceAndSkipsUnavailableCommands() = runTest {
+        val fake = openList()
+        fake.drop()
+        flush()
+        tap("command-palette")
+        tag("palette-command/START").assertIsNotEnabled()
+        tag("palette-command/ADD_FOLDER").assertIsNotEnabled()
+        tag("palette-command/ADD_CONNECTION").assertIsSelected()
+        compose.onNodeWithText("Results may be incomplete.").assertExists()
+        tag("palette-search").performTextInput("the")
+        tap("palette-setting/appearance")
+        loaded("appearance")
+    }
 
     @Test
     fun ctrlAndANumberOpenARowOnceAndHoldingCtrlShowsTheNumbers() = runTest {

@@ -233,3 +233,25 @@ test.each([
   expect(await refusal(change(two, update))).toMatchObject({ code: "invalid_params" });
   expect((await settings(one)).agentDetails).toEqual(reef);
 });
+
+test("a cycle introduced by an entry merge rejects prices and names together", async () => {
+  const first = { agent: null, model: "reef", countAs: "bay" };
+  const second = { agent: "pi", model: "bay", countAs: "sea" };
+  await change(one, { modelAliases: [first], changed: { modelAliases: ["/reef"] } });
+  await change(two, { modelAliases: [second], changed: { modelAliases: ["pi/bay"] } });
+  await change(one, { priceOverrides: [price("sea", 2)] });
+  const kept = await settings(two);
+  expect(kept.modelAliases).toEqual(expect.arrayContaining([first, second]));
+  expect(
+    await refusal(
+      change(two, {
+        modelAliases: [{ ...second, countAs: "REEF" }],
+        priceOverrides: [],
+        changed: { modelAliases: ["pi/bay"], priceOverrides: ["/sea"] },
+      }),
+    ),
+  ).toMatchObject({ code: "invalid_params" });
+  expect(await settings(one)).toEqual(kept);
+  await change(one, { modelAliases: [], changed: { modelAliases: ["/reef"] } });
+  expect((await settings(two)).modelAliases).toEqual([second]);
+});

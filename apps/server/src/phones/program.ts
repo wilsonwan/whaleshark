@@ -62,7 +62,7 @@ function start(name: string, { node, entry, dataDir }: PhoneProgram, id: string)
  */
 export const maxHubPrograms = 4 + maxLeads;
 /** Its line, and one that has not noticed yet that it ended. */
-const maxLinkPrograms = 3;
+export const maxLinkPrograms = 3;
 
 /**
  * Prints the process group of each process that has `id` among its arguments. The SSH server

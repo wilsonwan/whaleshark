@@ -9,7 +9,11 @@ Start with the check in the app. It tries each step and says which one fails.
 
 ## A slow computer
 
-In **Settings**, open **Connections** and choose the computer to see how full the disk is and which sessions use the most processor time and memory. Under **In use now**, open a session to stop its agent, a terminal or a command running in the background.
+In **Settings**, open **Connections** and choose the computer to see how full the disk is and which sessions use the most processor time and memory. Under **In use now**, open a session by its title or choose **View processes** to see its programs here. The computer totals include everything running on it. **Processes** shows Whaleshark and its work. In this list, 100% means one processor core. A dash means a measurement is unavailable.
+
+On desktop, **History** shows up to an hour of readings from this connection. Choose a time range to see which programs used the most processor time, including ones that finished. Expand a branch under **Running processes** to see its children. On the phone, expand a program to see its process ID and disk activity. Both apps stop taking readings when you leave the page.
+
+On Linux, choose **Interrupt** to ask a program to finish. Check its name, process ID, session and computer before confirming. If it keeps running, you can separately confirm **Force stop**, which can lose unfinished work. Stopping a program leaves the conversation in place. Windows supports viewing processes only.
 
 ## The connection
 

@@ -29,6 +29,7 @@ import {
   turnEndedText,
   turnStoppedText,
 } from "./calls.ts";
+import { deviceRecording } from "./record-tools.ts";
 import { Refusals, type RefusalReason } from "./refusals.ts";
 import { CommandRelay, type RelaySession, type RelayOptions } from "./command-relay.ts";
 import {
@@ -39,6 +40,14 @@ import {
 } from "./relay-buffers.ts";
 import { decodeMessage } from "./relay-message.ts";
 import { TokenStore, type Grant, type McpLink } from "./tokens.ts";
+
+export function withoutBrowser(catalogue: Catalogue) {
+  return catalogueOf(
+    [...catalogue.entries.values()]
+      .filter((entry) => entry.name !== "find_tools" && entry.area !== "browser")
+      .map((entry) => (entry.name === "record_start" ? deviceRecording : entry)),
+  );
+}
 
 export const endpointHost = "127.0.0.1";
 export const endpointPath = "/mcp";
@@ -262,19 +271,33 @@ export class ToolsEndpoint {
    * catalogue beside it. Before the first, no token is live, so every call is refused.
    */
   serve(options: ServeOptions): SessionTools {
-    const calls = new ToolCalls({ ...options, log: this.#options.log });
-    const { catalogue } = options;
-    const fullList = [...catalogue.entries.keys()].map((name) => {
-      const tool = catalogue.listing(name)!;
-      return name === "find_tools" ? { ...tool, description: searchOnlyDescription } : tool;
-    });
-    const listBytes = encodedBytes({ tools: fullList });
-    const served = { catalogue, calls, fullList, names: options.loaded };
-    const withoutDesktops = catalogue.entries.has("desktop_look")
+    const prepare = (catalogue: Catalogue) => {
+      const calls = new ToolCalls({ ...options, catalogue, log: this.#options.log });
+      const fullList = [...catalogue.entries.keys()].map((name) => {
+        const tool = catalogue.listing(name)!;
+        return name === "find_tools" ? { ...tool, description: searchOnlyDescription } : tool;
+      });
+      return {
+        catalogue,
+        calls,
+        fullList,
+        listBytes: encodedBytes({ tools: fullList }),
+        names: options.loaded,
+      };
+    };
+    const normal = prepare(options.catalogue);
+    const restricted =
+      options.browserDisabled &&
+      [...options.catalogue.entries.values()].some(
+        (entry) => entry.area === "browser" || entry.name === "record_start",
+      )
+        ? prepare(withoutBrowser(options.catalogue))
+        : undefined;
+    const withoutDesktops = options.catalogue.entries.has("desktop_look")
       ? this.serve({
           ...options,
           catalogue: catalogueOf(
-            [...catalogue.entries.values()].filter(
+            [...options.catalogue.entries.values()].filter(
               (entry) => entry.name !== "find_tools" && !entry.name.startsWith("desktop_"),
             ),
           ),
@@ -288,10 +311,14 @@ export class ToolsEndpoint {
       grant: (session, context, pending = false, agentDesktops = false) => {
         if (!agentDesktops && withoutDesktops)
           return withoutDesktops.grant(session, context, pending);
+        const disabled = restricted && options.browserDisabled?.(session);
+        const served = disabled && restricted ? restricted : normal;
+        const { catalogue, listBytes } = served;
         const earlier = this.#tokens.ofSession(session);
         if (earlier !== undefined) this.#revoke(earlier);
         const { token, grant } = this.#tokens.issue(session, options.clock.now());
         grant.pending = pending;
+        grant.browserDisabled = disabled;
         this.#served.set(grant, served);
         const revoke = () => this.#revoke(grant);
         return {

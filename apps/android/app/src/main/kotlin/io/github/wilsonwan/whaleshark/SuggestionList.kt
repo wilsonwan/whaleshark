@@ -20,6 +20,13 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 private val SuggestionKind.icon
     get() =
         when (this) {
+            SuggestionKind.ACTION -> LineIcons.zap
+            SuggestionKind.SESSION -> LineIcons.messageSquare
+            SuggestionKind.SIDE -> LineIcons.paperclip
+            SuggestionKind.PROJECT,
+            SuggestionKind.FOLDER -> LineIcons.folder
+            SuggestionKind.MODEL -> LineIcons.bot
+            SuggestionKind.PULL -> LineIcons.gitPullRequest
             SuggestionKind.SKILL -> LineIcons.wandSparkles
             SuggestionKind.PROMPT -> LineIcons.bookBookmark
             SuggestionKind.COMMAND -> LineIcons.squareSlash
@@ -27,9 +34,16 @@ private val SuggestionKind.icon
             SuggestionKind.FILE -> LineIcons.file
         }
 
-/** What a screen reader says before a row that its words alone do not tell from a file. */
-private val SuggestionKind.spoken
-    get() = if (this == SuggestionKind.THREAD) "Thread" else null
+private val Suggestion.kindName
+    get() =
+        when (kind) {
+            SuggestionKind.SIDE -> "Attach side chat"
+            SuggestionKind.PROJECT -> "Project folder"
+            SuggestionKind.PULL -> "Pull request"
+            SuggestionKind.SESSION ->
+                if (conversation?.attach == true) "Attach session" else "Session"
+            else -> kind.name.lowercase().replaceFirstChar { it.uppercase() }
+        }
 
 /** What a word starting with /, : or @ can become, as the upper part of the message box. */
 @Composable
@@ -37,15 +51,16 @@ internal fun SuggestionList(input: MessageInput, most: Dp) {
     val shown = input.suggestions?.takeUnless { it.isEmpty } ?: return
     val colors = MaterialTheme.colorScheme
     Column(
-        Modifier.fillMaxWidth().testTag("suggestions").semantics {
+        Modifier.fillMaxWidth().heightIn(max = most).testTag("suggestions").semantics {
             paneTitle = shown.title
             isTraversalGroup = true
         }
     ) {
         if (shown.rows.isEmpty()) {
             val waits = if (shown.loading) Modifier.testTag("suggestions-loading") else Modifier
-            if (shown.loading || !shown.incomplete) Note(shown.message ?: "Loading…", waits)
-            if (shown.title == SKILLS_TITLE && (shown.loading || shown.failure != null)) {
+            if (shown.loading || !shown.incomplete && shown.warning == null)
+                Note(shown.message ?: "Loading…", waits)
+            if (shown.loading || shown.failure != null) {
                 Row(Modifier.align(Alignment.End).padding(end = 12.dp)) {
                     if (shown.failure != null)
                         TextButton(
@@ -67,9 +82,9 @@ internal fun SuggestionList(input: MessageInput, most: Dp) {
                 val scroll = rememberLazyListState()
                 LaunchedEffect(shown, shown.active) { scroll.scrollToItem(shown.active) }
                 LazyColumn(
-                    Modifier.fillMaxWidth().heightIn(max = most),
+                    Modifier.fillMaxWidth().weight(1f, fill = false),
                     state = scroll,
-                    contentPadding = PaddingValues(vertical = 8.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp),
                 ) {
                     itemsIndexed(shown.rows) { index, row ->
                         val selected = index == shown.active
@@ -101,7 +116,21 @@ internal fun SuggestionList(input: MessageInput, most: Dp) {
                     }
                 }
             }
-        if (shown.rows.isNotEmpty()) shown.failure?.let { Note(it) }
+        if (shown.rows.isNotEmpty()) {
+            shown.failure?.let {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { Note(it) }
+                    TextButton(
+                        onClick = { input.retry(shown) },
+                        modifier = Modifier.focusProperties { canFocus = false },
+                    ) {
+                        Text("Retry")
+                    }
+                }
+            }
+            if (shown.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        shown.warning?.let { Note(it) }
         if (shown.incomplete) Note("Not every file was searched.")
         HorizontalDivider(color = colors.outlineVariant)
     }
@@ -121,17 +150,24 @@ private fun Note(text: String, modifier: Modifier = Modifier) =
 @Composable
 private fun SuggestionRow(row: Suggestion, modifier: Modifier) =
     Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 20.dp, vertical = 8.dp),
+        modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 6.dp),
         Arrangement.spacedBy(16.dp),
         Alignment.CenterVertically,
     ) {
         val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-        Icon(row.kind.icon, row.kind.spoken, Modifier.size(20.dp), quiet)
+        Icon(row.kind.icon, null, Modifier.size(20.dp), quiet)
         Column(Modifier.weight(1f)) {
-            Revealed(row.label, 1)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(row.kindName, color = quiet, style = MaterialTheme.typography.labelSmall)
+                Revealed(row.label, if (row.kind == SuggestionKind.PULL) 3 else 1)
+            }
             row.about?.let {
                 CompositionLocalProvider(LocalContentColor provides quiet) {
-                    ProvideTextStyle(MaterialTheme.typography.bodyMedium) { Revealed(it, 1) }
+                    ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                        if (row.kind == SuggestionKind.PROJECT || row.kind == SuggestionKind.FOLDER)
+                            Revealed(it)
+                        else Revealed(it, 2)
+                    }
                 }
             }
         }

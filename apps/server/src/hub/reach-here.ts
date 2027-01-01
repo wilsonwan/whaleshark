@@ -290,11 +290,12 @@ export class ReachHere {
       if (code === "connect_failed") this.#findAgain(signal);
     };
     const server = this.#server;
-    if (!server) return refuse("connect_failed");
+    if (!server || server.available?.() === false) return refuse("connect_failed");
     connectStream(
       { ...request, refuse },
       {
         target: { host: server.host, port: server.port },
+        refusal: () => (server.available?.() === false ? "connect_failed" : undefined),
         clock,
         deadline: now + connectMs,
         readSize,

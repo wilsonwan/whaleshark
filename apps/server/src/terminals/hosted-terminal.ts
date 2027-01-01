@@ -4,8 +4,14 @@ import { constants } from "node:os";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import headless from "@xterm/headless";
 import type { IPty } from "node-pty";
-import { maxTerminalFrameBytes, maxTerminalSnapshotBytes } from "@whaleshark/protocol";
+import {
+  errorCode,
+  type InstalledShell,
+  maxTerminalFrameBytes,
+  maxTerminalSnapshotBytes,
+} from "@whaleshark/protocol";
 import { killGraceMs, killProcessGroup } from "../agent-process.ts";
+import { MethodError } from "../method-error.ts";
 import type { SessionClock } from "../timeline.ts";
 import { foregroundProgram } from "./foreground.ts";
 import { maxReadLines, type HostTerminal, type ReadResult } from "./host-protocol.ts";
@@ -32,6 +38,8 @@ const encoder = new TextEncoder();
 export interface HostedTerminalOptions {
   record: HostTerminal;
   shell: string;
+  windowsShell?: InstalledShell;
+  warning?: string;
   env: Record<string, string>;
   clock: SessionClock;
   /** Output the headless terminal has read, in order. */
@@ -46,7 +54,8 @@ export class HostedTerminal {
   #pty: IPty | undefined;
   #screen: headless.Terminal;
   #serializer: SerializeAddon;
-  #input: PtyInput;
+  #input?: PtyInput;
+  #resizeMode: "unix" | "waiting" | "windows";
   #waiting = 0;
   #paused = false;
   #outbox: Uint8Array[] = [];
@@ -60,7 +69,13 @@ export class HostedTerminal {
     this.#options = options;
     this.record = options.record;
     const { cols, rows, command } = this.record;
-    const { executable, args } = terminalShell(system, options.env, options.shell, command?.line);
+    const { executable, args } = terminalShell(
+      system,
+      options.env,
+      options.shell,
+      command?.line,
+      options.windowsShell,
+    );
     this.#screen = new headless.Terminal({
       cols,
       rows,
@@ -85,9 +100,12 @@ export class HostedTerminal {
     };
     const pty = startPty(executable, args, settings, system);
     this.#pty = pty;
-    // node-pty exposes no descriptor to write to, nor what waits in its own queue.
-    this.#input = new PtyInput((pty as unknown as { _fd: number })._fd, options.clock);
-    pty.onData((data) => this.#read(data as unknown as Uint8Array));
+    this.#resizeMode = system.windows ? "waiting" : "unix";
+    // ConPTY has no writable file descriptor. On Unix we track queued bytes ourselves.
+    if (!system.windows)
+      this.#input = new PtyInput((pty as unknown as { _fd: number })._fd, options.clock);
+    if (options.warning) this.record.shellWarning = options.warning;
+    pty.onData((data) => this.#read(typeof data === "string" ? encoder.encode(data) : data));
     pty.onExit(({ exitCode, signal }) => this.#exited(exitCode, signal ?? 0));
     if (process.platform === "linux" && this.record.target.session && !this.record.command) {
       bestEffort(() => {
@@ -120,7 +138,7 @@ export class HostedTerminal {
   }
 
   get waitingInput(): number {
-    return this.#input.waiting;
+    return this.#input?.waiting ?? 0;
   }
 
   get paused(): boolean {
@@ -233,15 +251,34 @@ export class HostedTerminal {
     };
   }
 
-  /** Queues input, unless the input already waiting and this would pass 1 MiB. */
+  /** Refuses more than 1 MiB including any bytes queued by the host. */
   input(data: Uint8Array): boolean {
-    if (this.#input.waiting + data.length > maxWaitingInput) return false;
-    this.#input.push(data);
+    if (this.waitingInput + data.length > maxWaitingInput) return false;
+    if (this.#input) this.#input.push(data);
+    else {
+      try {
+        this.#pty?.write(Buffer.from(data));
+      } catch {
+        throw new MethodError(errorCode.internal, "Could not write to the terminal.");
+      }
+    }
     return true;
   }
 
   resize(cols: number, rows: number): void {
-    this.#pty?.resize(cols, rows);
+    if (this.#resizeMode === "unix") this.#pty?.resize(cols, rows);
+    if (this.#resizeMode === "windows") {
+      try {
+        this.#pty?.resize(cols, rows);
+      } catch (error) {
+        // ConPTY can finish before node-pty delivers the last output and emits exit.
+        if (
+          !(error instanceof Error) ||
+          error.message !== "Cannot resize a pty that has already exited"
+        )
+          throw new MethodError(errorCode.internal, "Could not resize the terminal.");
+      }
+    }
     this.#screen.resize(cols, rows);
     this.record.cols = cols;
     this.record.rows = rows;
@@ -256,7 +293,7 @@ export class HostedTerminal {
     const pty = this.#pty;
     this.#pty = undefined;
     this.#closed = true;
-    this.#input.close();
+    this.#input?.close();
     this.#screen.dispose();
     this.#outbox = [];
     this.#outboxBytes = 0;
@@ -278,6 +315,16 @@ export class HostedTerminal {
 
   #read(data: Uint8Array): void {
     if (this.#closed || this.#pty === undefined) return;
+    // node-pty runs early Windows resizes outside the caller's try block during the first data event.
+    if (this.#resizeMode === "waiting") {
+      this.#resizeMode = "windows";
+      queueMicrotask(() => {
+        const { cols, rows } = this.record;
+        const pty = this.#pty;
+        if (pty && (pty.cols !== cols || pty.rows !== rows))
+          bestEffort(() => pty.resize(cols, rows));
+      });
+    }
     this.#waiting += data.length;
     if (!this.#paused && this.#waiting > maxWaitingOutput) {
       this.#paused = true;
@@ -294,7 +341,7 @@ export class HostedTerminal {
   #exited(code: number, signal: number): void {
     const pty = this.#pty;
     if (pty === undefined) return;
-    this.#input.close();
+    this.#input?.close();
     this.#screen.write("", () => {
       if (this.#closed) return;
       this.#pty = undefined;

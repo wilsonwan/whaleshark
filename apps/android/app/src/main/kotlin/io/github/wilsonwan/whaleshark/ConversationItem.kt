@@ -81,6 +81,10 @@ internal fun ConversationItem(
         RowPart.MODEL -> return ModelLine(row.words)
         RowPart.NEWS -> return NewsLine(row) { open(row.key) }
         RowPart.THREADS -> return SentLine(row) { open(row.key) }
+        RowPart.REPORTS ->
+            return QuietLine(row.words, row.key, hidden = false, opened = row.opened) {
+                open(row.key)
+            }
         RowPart.EARLIER ->
             return QuietLine(row.words, FOLDED_DAYS, hidden = false) { open(row.key) }
         RowPart.CARD,
@@ -128,6 +132,8 @@ internal fun ConversationItem(
                     if (threads != null && row.lines.isNotEmpty())
                         ThreadsBelow(row, threads) { open(row.key) }
                 }
+            is ItemContent.Notice if content.cacheCleanup != null ->
+                CacheCleanupNotice(content.text, checkNotNull(content.cacheCleanup))
             is ItemContent.Notice if content.endsThread -> Mark(LineIcons.circleCheck, content.text)
             is ItemContent.Notice if content.tellsModel -> ModelLine(content.text)
             is ItemContent.Notice ->
@@ -190,12 +196,25 @@ private fun Answer(
     val context = LocalContext.current
     val choose = LocalQuoteParts.current?.takeIf { parsed.blocks.hasParts() }
     val quote = remember(choose, parsed) { choose?.let { { it(parsed.blocks) } } }
+    val reader = LocalReadAloud.current
+    val active = speech?.on == true
+    val skip = if (active) reader?.skipCode else reader?.settings?.choice?.skipCode
+    val readable = speech?.from != null && !parsed.source.streaming
+    val shown =
+        remember(parsed, readable, skip) {
+            if (!readable || skip == null) parsed
+            else ParsedMarkdown(parsed.source, SpokenAnswer(parsed.blocks, skip).rendered)
+        }
+    val marked = if (active) reader?.player?.markedPart else null
     Selectable(
         remember(context, source.text, speech, quote) {
             Modifier.answerActions(context, source.text, speech, quote)
-        }
+        },
+        read = speech?.from,
     ) {
-        Markdown(parsed)
+        CompositionLocalProvider(LocalReadingPart provides marked) {
+            Markdown(shown, agent = !source.streaming)
+        }
     }
     below()
     if (last && parsed.blocks.isNotEmpty() && !source.streaming)
@@ -248,14 +267,7 @@ internal fun Mark(
 
 internal fun ItemContent.User.watchAuthor(): String? {
     if (automatic != "watch") return null
-    val id = automaticId
-    return if (
-        id != null &&
-            id.length <= 10 &&
-            id.toIntOrNull()?.let { it > 0 && it.toString() == id } == true
-    )
-        "From watching #$id"
-    else "From watching a pull request"
+    return watchNumber()?.let { "From watching #$it" } ?: "From watching a pull request"
 }
 
 internal class Sender(val name: String, val open: (() -> Unit)?)
@@ -402,6 +414,21 @@ internal fun UserText(
                 if (text.isNotEmpty() || files.isNotEmpty()) Spacer(Modifier.height(8.dp))
             }
             for ((index, file) in files.withIndex()) {
+                val folder = LocalSessionFolder.current
+                val machine = remember(folder) { folder.newFiles?.invoke()?.machine }
+                val pdf = folder.openPdf
+                if (
+                    machine != null &&
+                        pdf != null &&
+                        file.kind == AttachmentKind.FILE &&
+                        isPdfName(file.name) &&
+                        machine.offersPdf()
+                ) {
+                    Action(file.description(), "open-pdf-${file.id}") {
+                        pdf(PdfUpload(file.id, file.name, file.size))
+                    }
+                    continue
+                }
                 Box(
                     Modifier.clearAndSetSemantics {
                         if (index == 0 && text.isEmpty()) contentDescription = label
@@ -409,8 +436,6 @@ internal fun UserText(
                 ) {
                     Revealed(file.description())
                 }
-                val folder = LocalSessionFolder.current
-                val machine = remember(folder) { folder.newFiles?.invoke()?.machine }
                 if (machine != null && isMediaName(file.name))
                     MediaFile(machine, MediaSource.Upload(file.id), file.name)
             }
@@ -645,7 +670,10 @@ internal fun RequestSubject(details: RequestDetails.Approval) {
         is ApprovalSubject.ToolCall -> {
             Revealed(subject.name)
             subject.input?.let { input ->
-                if (details.choices.any { it.reach == ChoiceReach.SESSION && it.words != null })
+                if (
+                    details.folderChoice != null ||
+                        details.choices.any { it.reach == ChoiceReach.SESSION && it.words != null }
+                )
                     Wrapped(input)
                 else ToolInput(input)
             }
@@ -662,7 +690,7 @@ private fun toolsAnswer(accepted: Boolean) =
 
 internal fun RequestDetails.heading() =
     when (this) {
-        is RequestDetails.Secret -> label
+        is RequestDetails.Secret -> mcp?.variable ?: label
         is RequestDetails.Approval -> asks ?: title
         is RequestDetails.Trust -> "Trust $folder?"
         is RequestDetails.Questions -> "The agent asked"
@@ -671,14 +699,17 @@ internal fun RequestDetails.heading() =
 private fun ItemContent.Request.words(): String {
     val result =
         when (outcome) {
-            RequestOutcome.CANCELLED -> "Cancelled"
+            RequestOutcome.CANCELLED ->
+                if ((details as? RequestDetails.Secret)?.mcpSaveFailed == true) "Could not save"
+                else "Cancelled"
             RequestOutcome.OPEN -> "Waiting for you"
             RequestOutcome.DISMISSED ->
                 if (details is RequestDetails.Secret) "Declined" else "Dismissed"
             RequestOutcome.ANSWERED ->
-                when (details) {
+                when (val asked = details) {
                     is RequestDetails.Approval ->
                         if (details.installsTools) toolsAnswer(checkNotNull(choice).allows)
+                        else if (allowedInFolder()) "Allowed in this folder"
                         else
                             messageAnswer()?.let { answer ->
                                 instead?.let { "$answer: “$it”" } ?: answer
@@ -689,7 +720,8 @@ private fun ItemContent.Request.words(): String {
                                         withoutEcho(it.label, it.allows)
                                 }
                     is RequestDetails.Trust -> if (trusted == true) "Trusted" else "Not trusted"
-                    is RequestDetails.Secret -> "Provided"
+                    is RequestDetails.Secret ->
+                        if (asked.mcp != null) "Saved privately" else "Provided"
                     is RequestDetails.Questions -> null
                 }
         }
@@ -712,28 +744,36 @@ internal fun RequestDetails.brief() =
                         if (installsTools) "Android tools" else subject.name
                 }
             is RequestDetails.Trust -> folder
-            is RequestDetails.Secret -> label
-            is RequestDetails.Questions -> questions.first().text
+            is RequestDetails.Secret -> mcp?.variable ?: label
+            is RequestDetails.Questions -> questions.first().title
         }
         .trim()
         .oneLine()
 
+private fun ItemContent.Request.allowedInFolder(): Boolean {
+    val selected = choice?.takeIf { it.allows } ?: return false
+    return (details as? RequestDetails.Approval)?.folderChoice?.choice?.label == selected.label
+}
+
 internal fun ItemContent.Request.result() =
     when (outcome) {
         RequestOutcome.OPEN -> "Waiting"
-        RequestOutcome.CANCELLED -> "Cancelled"
+        RequestOutcome.CANCELLED ->
+            if ((details as? RequestDetails.Secret)?.mcpSaveFailed == true) "Could not save"
+            else "Cancelled"
         RequestOutcome.DISMISSED ->
             if (details is RequestDetails.Secret) "Declined" else "Dismissed"
         RequestOutcome.ANSWERED ->
-            when (details) {
+            when (val asked = details) {
                 is RequestDetails.Approval ->
                     when {
+                        allowedInFolder() -> "Allowed in this folder"
                         allowedForSession() -> "Allowed for this session"
                         checkNotNull(choice).allows -> "Allowed"
                         else -> "Denied"
                     }
                 is RequestDetails.Trust -> if (trusted == true) "Trusted" else "Not trusted"
-                is RequestDetails.Secret -> "Provided"
+                is RequestDetails.Secret -> if (asked.mcp != null) "Saved privately" else "Provided"
                 is RequestDetails.Questions -> "Answered"
             }
     }
@@ -754,6 +794,13 @@ private fun RequestRecord(record: ItemContent.Request, open: () -> Unit) {
     val line =
         remember(record, result) {
             val about = record.instead?.let { "“${it.oneLine()}”" } ?: record.details.brief()
+            val pi =
+                (record.details as? RequestDetails.Questions)?.questions?.singleOrNull()?.takeIf {
+                    it.piDialog != null
+                }
+            val answer = record.answers?.singleOrNull()
+            if (pi != null && answer != null)
+                return@remember "${pi.title} · ${answer.written ?: answer.chosen.joinToString()}"
             record.choice?.takeIf { record.details.installsTools }?.let { toolsAnswer(it.allows) }
                 ?: record.messageAnswer()
                 ?: "$result · $about"

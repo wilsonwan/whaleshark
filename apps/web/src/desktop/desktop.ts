@@ -1,5 +1,5 @@
 import { callable } from "./callable";
-import { readSignIn, type Bridge } from "../mcp/source";
+import type { Bridge } from "../mcp/source";
 import { readReleaseNotes, type DesktopReleaseNotes } from "../help/desktop";
 import { readUpdate, type DesktopUpdate } from "../update/desktop";
 import { readBrowser, type DesktopBrowser } from "../browser/desktop";
@@ -8,6 +8,7 @@ import { readPages, type DesktopPages } from "../pages/desktop";
 import { validReport, validVersion, textField, type SetupReport } from "../machines/setup-report";
 export type { SetupReport } from "../machines/setup-report";
 import { parseVersion } from "@whaleshark/protocol";
+import { readBackground, type DesktopBackground } from "./linux-background";
 import { readLinux, type DesktopLinux } from "./linux";
 import { readMachines, type DesktopMachines } from "../machines/interface";
 import { readQuitKey, type DesktopQuitKey } from "./quit-key";
@@ -32,6 +33,7 @@ const platforms = ["linux", "windows", "macos"] as const;
 export type DesktopPlatform = (typeof platforms)[number];
 
 export interface Desktop {
+  fileAction?: (...args: unknown[]) => unknown;
   media?: (...args: unknown[]) => unknown;
   mcpSignIn?: Bridge;
   update?: DesktopUpdate;
@@ -41,6 +43,7 @@ export interface Desktop {
   droppedPath?: (file: File) => Promise<string>;
   /** Present on Windows, where the server of this computer runs in Linux. */
   linux?: DesktopLinux;
+  background?: DesktopBackground;
   sandboxOff?: boolean;
   microphoneDenied?: () => Promise<boolean>;
   sshMultiplexing?: boolean;
@@ -61,6 +64,10 @@ export interface Desktop {
   /** The local server's logs folder. `open` gives why it could not open it, or "" once open. */
   logs?: { open(): Promise<string> };
   releaseNotes?: DesktopReleaseNotes;
+}
+
+export function backgroundOf(desktop: Desktop) {
+  return desktop.background ?? desktop.linux?.background;
 }
 
 const windowMethods = [
@@ -118,6 +125,16 @@ function readWindow(value: unknown): DesktopWindow | undefined {
   };
 }
 
+function readSignIn(value: unknown) {
+  const api = value as Partial<Bridge> | undefined;
+  if (
+    typeof api?.start === "function" &&
+    typeof api.cancel === "function" &&
+    typeof api.onProgress === "function"
+  )
+    return api as Bridge;
+}
+
 function readInstance(value: unknown): Desktop["instance"] {
   const instance = record(value);
   if (instance?.kind === "default") return { kind: "default" };
@@ -156,6 +173,7 @@ export function readDesktop(source: unknown): Desktop {
     "localServer",
   );
   const linux = part(readLinux, "linux");
+  const background = platform === "linux" && part(readBackground, "background");
   const path = part((value) => (callable(value) ? value : undefined), "droppedPath");
   const denied = part((value) => (callable(value) ? value : undefined), "microphoneDenied");
   const carriedServer =
@@ -178,7 +196,7 @@ export function readDesktop(source: unknown): Desktop {
   };
   const update = part((value) => readUpdate(value, platform, app?.version), "update");
   const notifications = part(readNotifications, "notifications");
-  const browser = part(readBrowser, "browser");
+  const browser = part((value) => readBrowser(value, desktop?.websites === true), "browser");
   const pages = part(readPages, "pages");
   const mcpSignIn = part(readSignIn, "mcpSignIn");
   const prompts = part(readPrompts, "prompts");
@@ -191,6 +209,7 @@ export function readDesktop(source: unknown): Desktop {
   const releaseNotes = part(readReleaseNotes, "releaseNotes");
   return {
     ...(mcpSignIn && { mcpSignIn }),
+    ...(callable(desktop?.fileAction) && { fileAction: desktop.fileAction }),
     ...(callable(desktop?.media) && { media: desktop.media }),
     ...(platform && { platform }),
     ...(path && {
@@ -202,6 +221,7 @@ export function readDesktop(source: unknown): Desktop {
     ...(part((value) => value === true, "sandboxOff") && { sandboxOff: true }),
     ...(localServer === undefined ? {} : { localServer }),
     ...(linux && { linux }),
+    ...(background && { background }),
     ...(platform === "windows" &&
       denied && { microphoneDenied: async () => (await denied()) === true }),
     ...(sshMultiplexing === undefined ? {} : { sshMultiplexing }),

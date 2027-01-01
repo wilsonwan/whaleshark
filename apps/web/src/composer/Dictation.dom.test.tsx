@@ -202,6 +202,81 @@ test("silence sends nothing and says so", async () => {
   expect(bar().textContent).toContain("Nothing was understood, so nothing was sent.");
 });
 
+test.each(["skip", "escape", "edited", "finish", "stop"])(
+  "final clean-up with %s protects edits and pending delivery",
+  async (action) => {
+    const { dictation, send } = await setup([]);
+    act(() => dictation.update({ cleanUp: true }));
+    const skip = vi.spyOn(dictation, "skipCleanUp");
+    await click("Dictate");
+    const id = "sample-1";
+    act(() =>
+      dictation.emit({ name: "dictation.text", data: { dictation: id, piece: 0, text: "four" } }),
+    );
+    await click(action === "stop" ? "Stop dictation" : "Send");
+    expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
+    act(() => {
+      dictation.emit({ name: "dictation.text", data: { dictation: id, piece: 1, text: "no six" } });
+      dictation.emit({ name: "dictation.cleaning", data: { dictation: id } });
+    });
+    button("Skip");
+    button("Cancel dictation");
+    expect(send).not.toHaveBeenCalled();
+    if (action === "skip" || action === "stop") {
+      await click("Skip");
+      expect(skip).toHaveBeenCalledExactlyOnceWith(id);
+      if (action === "skip")
+        expect(send).toHaveBeenCalledExactlyOnceWith("a", "four no six", "start");
+    } else if (action === "escape") await act(async () => escape());
+    else if (action === "edited") change("my words");
+    await act(async () => {
+      dictation.emit({
+        name: "dictation.ended",
+        data: { dictation: id, reason: "finished", message: null, replacement: "Six." },
+      });
+    });
+    if (action === "stop" || action === "escape") {
+      expect(send).not.toHaveBeenCalled();
+      expect(field().value).toBe(action === "stop" ? "four no six" : "");
+    } else
+      expect(send).toHaveBeenCalledExactlyOnceWith(
+        "a",
+        action === "edited" ? "my words" : action === "skip" ? "four no six" : "Six.",
+        "start",
+      );
+  },
+);
+
+test("undo restores the spoken words and selection after typing during final clean-up", async () => {
+  const { dictation } = await setup([]);
+  act(() => dictation.update({ cleanUp: true }));
+  change("Buy:");
+  await click("Dictate");
+  const id = "sample-1";
+  act(() =>
+    dictation.emit({
+      name: "dictation.text",
+      data: { dictation: id, piece: 0, text: "four no six" },
+    }),
+  );
+  await click("Stop dictation");
+  act(() => dictation.emit({ name: "dictation.cleaning", data: { dictation: id } }));
+  expect(field().value).toBe("Buy: four no six");
+  change("Buy: four no six today");
+  field().setSelectionRange(17, 22);
+  await act(async () => {
+    dictation.emit({
+      name: "dictation.ended",
+      data: { dictation: id, reason: "finished", message: null, replacement: "six" },
+    });
+  });
+  expect(field().value).toBe("Buy: six today");
+  expect([field().selectionStart, field().selectionEnd]).toEqual([9, 14]);
+  fireEvent.keyDown(field(), { key: "z", ctrlKey: true });
+  expect(field().value).toBe("Buy: four no six today");
+  expect([field().selectionStart, field().selectionEnd]).toEqual([17, 22]);
+});
+
 describe("Send while the microphone is on", () => {
   test("Send stands in an empty box that listens, takes the place of the voice button, and sends the words without another press", async () => {
     const { tick, send, finish } = await setup();
@@ -1692,7 +1767,7 @@ describe("sending a recording as it is", () => {
     },
   );
 
-  function fillAttachments(count = 10, size = 1) {
+  function fillAttachments(count = 100, size = 1) {
     const chips = uploaded(
       Array.from({ length: count }, (_, i) => ({
         id: String(i),
@@ -1711,7 +1786,7 @@ describe("sending a recording as it is", () => {
     fillAttachments();
     await click("Record");
     expect(start).not.toHaveBeenCalled();
-    expect(bar().textContent).toContain("A message takes at most 10 attachments.");
+    expect(bar().textContent).toContain("A message takes at most 100 attachments.");
   });
 
   test("a message with only 45 bytes free refuses recording before opening the microphone", async () => {
@@ -1720,7 +1795,7 @@ describe("sending a recording as it is", () => {
     fillAttachments(5, (maxMessageAttachmentBytes - 45) / 5);
     await click("Record");
     expect(start).not.toHaveBeenCalled();
-    expect(bar().textContent).toContain("The limit for a message is 50 MiB.");
+    expect(bar().textContent).toContain("The limit for a message is 100 MiB.");
   });
 
   const retry = () =>
@@ -1817,7 +1892,7 @@ describe("sending a recording as it is", () => {
     await click("Dismiss");
     await retry();
     expect(upload).not.toHaveBeenCalled();
-    expect(bar().textContent).toContain("A message takes at most 10 attachments.");
+    expect(bar().textContent).toContain("A message takes at most 100 attachments.");
     expect(chip().getAttribute("aria-label")).toMatch(/recording, failed$/);
     await click("Remove note0.txt");
     expect(upload).not.toHaveBeenCalled();
@@ -1884,7 +1959,7 @@ describe("sending a recording as it is", () => {
     await click("Record");
     await act(async () => chunk());
     await click("Send");
-    expect(bar().textContent).toContain("The limit for a message is 50 MiB.");
+    expect(bar().textContent).toContain("The limit for a message is 100 MiB.");
     expect(upload).not.toHaveBeenCalled();
     await click("Remove note0.txt");
     expect(upload).not.toHaveBeenCalled();

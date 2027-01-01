@@ -354,6 +354,10 @@ export class AgentEnvironments {
     return this.#withPrograms(filtered, paths);
   }
 
+  get usingFallback() {
+    return this.#cached !== undefined && "remaining" in this.#cached;
+  }
+
   async afterInstall() {
     if (!this.#system.windows) return;
     await this.#reading;

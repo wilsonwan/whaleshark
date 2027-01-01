@@ -5,6 +5,7 @@ import type {
   RequestDetails,
   RequestKind,
 } from "@whaleshark/protocol";
+import type { ToolOutcome } from "./tools/catalogue.ts";
 import type { RequestFiles } from "./files-together.ts";
 
 export const maxOpenRequests = 16;
@@ -69,10 +70,9 @@ export function answerForm(details: RequestDetails, limits?: readonly AnswerLimi
     return {
       kind: "approval",
       choices: new Map(
-        details.choices.map((choice) => [
-          choice.id,
-          { label: choice.label, allows: choice.allows },
-        ]),
+        (details.folderChoice ? [...details.choices, details.folderChoice] : details.choices).map(
+          (choice) => [choice.id, { label: choice.label, allows: choice.allows }],
+        ),
       ),
     };
   }
@@ -110,6 +110,7 @@ export type OpenRequest =
       key: string;
       personOnly?: true;
       denyStops?: true;
+      folderEligible?: () => boolean;
     })
   | SettingsRequest
   | TrustRequest
@@ -144,7 +145,8 @@ export type TrustRequest = OpenRequestBase & {
 
 export type SecretRequest = OpenRequestBase & {
   kind: "secret";
-  settle: (value: string | null) => void;
+  saveMcp?: (value: string, commit: (write: () => void) => void) => ToolOutcome;
+  settle: (value: string | null, saved?: ToolOutcome) => void;
 };
 
 export type Closing =

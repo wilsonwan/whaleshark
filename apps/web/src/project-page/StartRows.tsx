@@ -3,6 +3,8 @@ import {
   gitInitFeature,
   projectChoicesFeature,
 } from "@whaleshark/protocol";
+import { folderAgentEnabled, isRemoved } from "../agents";
+import { FolderAgents } from "./FolderAgents";
 import { useId, useState } from "react";
 import { directorySummary } from "../connection";
 import { StartGit, firstCommit, insideRepository, plainText } from "../git";
@@ -38,7 +40,7 @@ import {
   useSource,
   useSourceState,
 } from "../sessions";
-import { SettingsGroup, SettingsRow } from "../settings";
+import { DefaultSource, SettingsGroup, SettingsRow } from "../settings";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { useSelectAction } from "../ui/useSelectAction";
@@ -70,6 +72,7 @@ export function StartRows({ entry, isAlone }: { entry: JoinedProject; isAlone: b
       )}
       <SourceProvider source={first.source}>
         {isAlone && chooser && <ModeRow project={chooser.project} />}
+        <DefaultSource project={first.project} />
         <PlaceRow entry={entry} project={first.project} />
         {isAlone && <TrustRow project={first.project} />}
       </SourceProvider>
@@ -89,13 +92,27 @@ function FallbackLine({
 }) {
   const source = useSource();
   useListAgentsWhenShown(source, "project");
-  const { list } = useOfferedAgents(source, project.startAgent?.agent);
+  const { list } = useOfferedAgents(source, project.startAgent?.agent, project.id);
   const agents = list.status === "listed" ? list.agents : null;
   const preset = usePreset(source, agents, project.startAgent);
-  const used = preset.choice ?? startingChoice(agents ?? [], undefined, preset);
+  const used = startingChoice(agents ?? [], undefined, preset);
   const agent = agents?.find((one) => one.id === used?.agent);
   const { startAgent } = project;
-  if (!startAgent || !agent) return null;
+  const settings = useSourceState()?.settings;
+  if (!startAgent) return null;
+  if (
+    list.status === "listed" &&
+    list.folder &&
+    !isRemoved(settings, startAgent.agent) &&
+    !folderAgentEnabled(settings, project, startAgent.agent)
+  )
+    return (
+      <span role="status" className="block wrap-anywhere">
+        {`The preferred agent is turned off for this folder on ${place}.`}
+        {agent && ` New sessions start with ${plainText(agent.name)}.`}
+      </span>
+    );
+  if (!agent) return null;
   if (used?.agent === startAgent.agent && used.model === startAgent.model) return null;
   return (
     <span role="status" className="block wrap-anywhere">
@@ -146,10 +163,10 @@ function AgentRow({
   const source = useSource();
   const { targets, chooseAll } = useChooseAll(entry);
   useListAgentsWhenShown(source, "project");
-  const { list, reload } = useOfferedAgents(source, project.startAgent?.agent);
+  const { list, reload } = useOfferedAgents(source, project.startAgent?.agent, project.id);
   const agents = list.status === "listed" ? list.agents : null;
   const preset = usePreset(source, agents, project.startAgent);
-  const shown = preset.choice ?? startingChoice(agents ?? [], undefined, preset);
+  const shown = startingChoice(agents ?? [], undefined, preset);
   const agent = agents?.find((one) => one.id === shown?.agent);
   const { list: models, reload: reloadModels } = useModelsOf(source, agent, preset);
   const [failure, setFailure] = useState<string | null>(null);
@@ -311,6 +328,7 @@ function PlaceRow({ entry, project }: { entry: JoinedProject; project: Project }
       failure={failure}
       control={(id) => (
         <div ref={wrapper} className="@container w-52 shrink-0">
+          <DefaultSource project={project} defaults={bases.defaults} />
           <Select
             aria-labelledby={id}
             aria-busy={busy || undefined}
@@ -399,6 +417,7 @@ export function OnComputer({
       {isReady && (
         <div className="ps-8">
           <TrustRow project={project} />
+          <FolderAgents project={project} />
         </div>
       )}
       {failure !== null && (

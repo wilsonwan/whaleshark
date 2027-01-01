@@ -7,13 +7,14 @@ import {
   parseMarkdown,
   type PictureProps,
 } from "../markdown";
-import { ThreadLinks } from "../sessions";
+import { SessionFolder, ThreadLinks } from "../sessions";
 import { FilePicture } from "./FilePicture";
 import { PictureButton } from "./PictureButton";
 import { type NamedPicture, PictureViewer } from "./PictureViewer";
 import { PicturesSession } from "./session";
 
 interface Reply {
+  answer: boolean;
   session: string;
   item: string;
   streaming: boolean;
@@ -67,15 +68,18 @@ function picturesIn(blocks: readonly Block[]): { address: string; name: string }
 export function ReplyText({
   item,
   text,
+  answer = false,
   streaming = false,
   reveal = false,
 }: {
   item: string;
   text: string;
+  answer?: boolean;
   streaming?: boolean;
   reveal?: boolean;
 }) {
   const session = useContext(PicturesSession);
+  const sessionFolder = useContext(SessionFolder);
   const threads = useContext(ThreadLinks);
   const [opened, setOpened] = useState<{ pictures: NamedPicture[]; start: number } | null>(null);
   const reply = useMemo(() => {
@@ -93,8 +97,8 @@ export function ReplyText({
       }));
       setOpened({ pictures, start: pictures.findIndex(({ id }) => id === address) });
     };
-    return { session, item, streaming, open };
-  }, [session, item, streaming, text]);
+    return { session, item, streaming, open, answer };
+  }, [session, item, streaming, text, answer]);
   return (
     <ReplyContext.Provider value={reply}>
       <Markdown
@@ -104,6 +108,7 @@ export function ReplyText({
         reveal={reveal}
         Picture={reply ? ReplyPicture : undefined}
         FileLink={reply && !streaming ? ReplyFile : undefined}
+        sessionFolder={sessionFolder}
         ThreadLink={threads?.Link}
         ThreadEntry={threads?.Entry}
       />

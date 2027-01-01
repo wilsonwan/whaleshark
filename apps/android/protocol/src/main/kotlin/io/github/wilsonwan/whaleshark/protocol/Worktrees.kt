@@ -27,6 +27,7 @@ data class Bases(
     val truncated: Boolean,
     val worktreeByDefault: Boolean,
     val insideRepository: Boolean = false,
+    val worktreeByDefaultSource: String? = null,
 ) {
     fun offers(base: Base): Boolean =
         when (base) {
@@ -68,11 +69,27 @@ internal fun readBases(result: Fields): Bases {
         result.boolean("truncated"),
         result.fields("defaults").boolean("worktreeByDefault"),
         result.optional("insideRepository") { _, _ -> result.boolean("insideRepository") } == true,
+        result.fields("defaults").optional("worktreeByDefaultSource", ::readString),
     )
 }
 
 /** The length of a full object name in a repository that uses SHA-256. */
 private const val MAX_COMMIT = 64
+
+const val WORKTREE_PREPARATION = "worktree-preparation"
+
+fun prepareWorktree(project: String, base: Base, preparation: String) =
+    SessionCall(
+        SessionMethods.prepareWorktree,
+        buildJsonObject {
+            put("project", entityId(project))
+            put("base", base.json())
+            put("preparation", preparation)
+        },
+    )
+
+fun releaseWorktree(preparation: String) =
+    SessionCall(SessionMethods.releaseWorktree, buildJsonObject { put("preparation", preparation) })
 
 fun listBases(project: String) =
     SessionCall(SessionMethods.bases, buildJsonObject { put("project", entityId(project)) })

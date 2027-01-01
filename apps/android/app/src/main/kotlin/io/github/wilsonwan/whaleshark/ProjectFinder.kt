@@ -182,9 +182,21 @@ internal class ProjectFinder(
         problem = null
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                when (val reply = machine.clones.begin(connection, request, forSession)) {
+                val adder = machine.projects.adder
+                val writing =
+                    forSession &&
+                        adder != null &&
+                        adder.finder === this@ProjectFinder &&
+                        adder.opensSession
+                when (
+                    val reply = machine.clones.begin(connection, request, forSession && !writing)
+                ) {
                     is SessionResult.Success -> {
-                        following = reply.value
+                        if (writing && machine.projects.adder === adder) {
+                            machine.clones.write(reply.value, address.folder)
+                            machine.projects.closeAdder()
+                            machine.clones.openDraft = true
+                        } else following = reply.value
                         machine.bringing.list.bring(
                             others,
                             address.folder,

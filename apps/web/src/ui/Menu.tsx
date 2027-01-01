@@ -12,6 +12,7 @@ export interface MenuProps {
   align?: "start" | "center" | "end";
   /** Makes room for items with a `detail`. */
   wide?: boolean;
+  disabled?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   /** Where focus goes when the menu closes. False leaves it alone. The trigger by default. */
@@ -50,6 +51,7 @@ export function Menu({
   children,
   align = "start",
   wide = false,
+  disabled = false,
   open,
   onOpenChange,
   finalFocus,
@@ -57,6 +59,7 @@ export function Menu({
   const opener = useRef<HTMLButtonElement>(null);
   return (
     <BaseMenu.Root
+      disabled={disabled}
       open={open}
       onOpenChange={(next) => {
         if (!next) noteReturnedFocus(opener.current);

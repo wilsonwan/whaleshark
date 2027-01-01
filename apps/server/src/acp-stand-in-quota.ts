@@ -26,6 +26,18 @@ export async function playQuota(args: string[], signedIn: boolean) {
               models: ["one", "two", "three", "four", "auto"].map((id) => ({
                 id,
                 name: "Model " + id,
+                ...(id === "two" && {
+                  capabilities: { limits: { max_output_tokens: 64000 } },
+                  billing: {
+                    tokenPrices: {
+                      maxPromptTokens: 136000,
+                      inputPrice: 2,
+                      outputPrice: 10,
+                      longContext: { maxPromptTokens: 872000, inputPrice: 4, outputPrice: 15 },
+                    },
+                  },
+                  warningText: { dataRetention: "Kept for one day" },
+                }),
                 supportedReasoningEfforts: id === "four" ? [] : ["low", "medium", "high"],
                 defaultReasoningEffort: id === "two" ? "medium" : "low",
               })),

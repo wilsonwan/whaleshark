@@ -189,6 +189,14 @@ describe("how a request ended", () => {
       endedWords({ details: questions, outcome: "dismissed", answeredBy: { session: "b" } }),
     ).toBe("Dismissed 2 questions");
     const secret = details(secretRequest());
+    const key = {
+      ...secret,
+      mcp: { name: "notes", scope: "project" as const, variable: "NOTES_KEY" },
+    };
+    expect(endedWords({ details: key, outcome: "cancelled" })).toBe("NOTES_KEY request cancelled");
+    expect(endedWords({ details: { ...key, mcpSaveFailed: true }, outcome: "cancelled" })).toBe(
+      "NOTES_KEY could not be saved",
+    );
     expect(endedWords({ details: secret, outcome: "answered" })).toBe("You gave a secret");
     expect(endedWords({ details: secret, outcome: "declined" })).toBe("You did not give a secret");
     const trust = details(trustRequest());

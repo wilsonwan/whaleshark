@@ -202,12 +202,17 @@ export function mockWorktrees(
     | "cleanupPlan"
     | "cleanUp"
     | "startGit"
+    | "prepareWorktree"
+    | "releaseWorktree"
     | "listBases"
     | "setWorktreeSettings"
     | "checkWorktree"
     | "moveToWorktree"
     | "removeWorktree"
     | "worktreeDetails"
+    | "setupAfterCleanup"
+    | "cleanupSetup"
+    | "cleanCaches"
     | "worktreeSetup"
     | "retryWorktreeSetup"
     | "cancelWorktreeSetup"
@@ -227,13 +232,26 @@ export function mockWorktrees(
       });
       return ok(undefined);
     },
+    prepareWorktree: async () => ok(true),
+    releaseWorktree: async () => ok(undefined),
     listBases: async (project) => bases(project),
     setWorktreeSettings: async (project, change) => {
       const list = bases(project);
       if (!list.ok) return list;
       const error = projectSettingsError(change);
       if (error) return failed(error, "invalid_params");
-      const defaults = { ...list.value.defaults, ...change };
+      const defaults = {
+        ...list.value.defaults,
+        ...change,
+        worktreeByDefault:
+          change.worktreeByDefault === null
+            ? false
+            : (change.worktreeByDefault ?? list.value.defaults.worktreeByDefault),
+        ...(change.worktreeByDefault !== undefined && {
+          worktreeByDefaultSource:
+            change.worktreeByDefault === null ? ("default" as const) : ("personal" as const),
+        }),
+      };
       const automatic = list.value.remote.find(
         (item) => item.remote === "origin" && item.branch === "main",
       );
@@ -274,6 +292,9 @@ export function mockWorktrees(
         submodules: { count: 1, paths: ["vendor/theme"] },
       });
     },
+    cleanCaches: async () => failed("Make the cleanup plan again."),
+    cleanupSetup: async () => ok({ setup: null }),
+    setupAfterCleanup: async () => failed("No cleanup awaiting setup."),
     worktreeSetup: async () => ok(null),
     retryWorktreeSetup: async () => failed("No setup to retry."),
     cancelWorktreeSetup: async () => failed("No setup to cancel."),

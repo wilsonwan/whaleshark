@@ -1,3 +1,6 @@
+import { copilotOptionsFeature } from "@whaleshark/protocol";
+import { CopilotAgentsMenu, WindowMenu, size, type CopilotChoice } from "./CopilotChoices";
+import type { AcpSelection, Result } from "@whaleshark/protocol";
 import { Popover } from "@base-ui/react/popover";
 import type { registerAgentPicker, PickerChoice } from "../agent-line";
 import { AgentMark } from "../agent-line/AgentMark";
@@ -38,6 +41,7 @@ import {
 import { ModeIcon, modeName, PermissionRow, type PermissionMode } from "../permissions";
 import {
   ready,
+  hasFeature,
   useConnection,
   useSource,
   useFromSource,
@@ -54,6 +58,7 @@ import {
 } from "../agents/preferences";
 import { choiceName } from "../ui";
 import { cx } from "../ui/classes";
+import { ModelNotes } from "../ui/ModelNotes";
 import { Revealed } from "../ui/Revealed";
 import { listAgents, useKnownAgent, type AgentList } from "./agents";
 import { openAgentSettings } from "../agents/open";
@@ -109,6 +114,11 @@ function showSelected(list: HTMLDivElement | null) {
 }
 
 interface Props {
+  comparison?: { rows: ModelRow[] | null; set: (rows: ModelRow[] | null) => void };
+  copilot?: CopilotChoice;
+  project?: string;
+  acpOptions?: AcpSelection;
+  pickOptions?: (options: AcpSelection) => void;
   register?: typeof registerAgentPicker;
   list: AgentList;
   agent: Agent | undefined;
@@ -124,7 +134,12 @@ interface Props {
     name: string;
     switchReason?: string;
     switchAgent: (id: string, model: string | null) => void;
-    changeModel: (model: string | null, level: string | null, fast?: boolean) => void;
+    changeModel: (
+      model: string | null,
+      level: string | null,
+      fast?: boolean,
+      contextTier?: string,
+    ) => void;
     /** The mode a switch that still runs goes to. */
     nextMode?: PermissionMode;
     /** Why the session may not use the mode, or undefined when it may. */
@@ -136,6 +151,8 @@ interface Props {
   onPick?: (choice: AgentChoice) => void;
   onPickMode?: (mode: PermissionMode) => void;
   onUseSessionAgent?: () => void;
+  inheritLabel?: string;
+  writerLabel?: string;
   onUseApi?: () => void;
   apiSelected?: boolean;
   /** What shows was not picked, so picking it counts as a change. */
@@ -199,6 +216,10 @@ function agentRows(
 }
 
 export function ComposerPicker({
+  comparison,
+  project,
+  acpOptions,
+  pickOptions,
   register,
   list,
   agent,
@@ -211,6 +232,8 @@ export function ComposerPicker({
   onPick,
   onPickMode,
   onUseSessionAgent,
+  inheritLabel = sessionAgentLabel,
+  writerLabel = "Written by",
   onUseApi,
   apiSelected,
   automatic = false,
@@ -226,9 +249,11 @@ export function ComposerPicker({
   retryAgents,
   retryModels,
   sessionControls: controls,
+  copilot,
 }: Props) {
   const source = useSource();
-  const canChangeSpeed = selectedFast !== undefined && (!controls || agent?.id === "claudecode");
+  const canChangeSpeed =
+    selectedFast !== undefined && (!controls || agent?.id === "claudecode" || agent?.id === "pi");
   const fast = canChangeSpeed && !!selectedFast;
   const {
     favorites,
@@ -266,8 +291,10 @@ export function ComposerPicker({
   const agentId = agent?.id;
   const choices = agentChoices(useFromSource((state) => state?.settings));
   const writer = !!onUseSessionAgent;
-  const pickerName = writer ? "Written by" : "Agent and model";
-  const offered = writer ? list : offeredAgents(list, choices?.agentPreferences, agent?.id);
+  const pickerName = writer ? writerLabel : "Agent and model";
+  const folder = list.status === "listed" && list.folder;
+  const offered =
+    writer || folder ? list : offeredAgents(list, choices?.agentPreferences, agent?.id);
   const agents = pickerAgents(offered, agent?.id, writer);
   const current = model === null && !writer ? defaultModel(models) : findModel(models, model);
   const selectedLevel = level ?? current?.defaultLevel ?? "";
@@ -281,7 +308,15 @@ export function ComposerPicker({
   const isReading =
     (connection.source !== "server" || ready(connection)) &&
     (list.status === "loading" || (!!agent?.capabilities.models && models.status === "loading"));
-  const title = label ?? titleOf();
+  const selectedRows = comparison?.rows;
+  const [browse, setBrowse] = useState<string>();
+  const browsing = selectedRows && browse ? (agents.find((a) => a.id === browse) ?? agent) : agent;
+  const full = selectedRows?.map((r) => r.agent + " / " + r.name).join(", ");
+  const title = selectedRows
+    ? selectedRows.length
+      ? selectedRows[0]!.name + (selectedRows.length > 1 ? " + " + (selectedRows.length - 1) : "")
+      : "Choose models"
+    : (label ?? titleOf());
   function titleOf() {
     if (model) return named ? named.name : isReading ? "Loading models" : model;
     if (shownAgent) return named ? named.name : agentName(shownAgent);
@@ -293,13 +328,15 @@ export function ComposerPicker({
   const providers = modelProviders(models);
   const provider = current && providers.get(current.id);
   const listedFavorites = favorites.filter(
-    (item) => (!controls && !keepsAgent) || item.agent === agent?.id,
+    (item) =>
+      (!folder || agents.some(({ id }) => id === item.agent)) &&
+      ((!controls && !keepsAgent) || item.agent === agent?.id),
   );
   /** Undefined while the models of the agent in use, which decide it, are being read. */
   function canChoose(item: ModelRow): boolean | undefined {
     const owner = agents.find((candidate) => candidate.id === item.agent);
     if (!owner?.capabilities.models || !canRun(owner)) return false;
-    if (isOff(choices?.agentPreferences, owner.id)) return false;
+    if (!folder && isOff(choices?.agentPreferences, owner.id)) return false;
     if (owner !== agent) return true;
     return models.status === "loading" ? undefined : !!findModel(models, item.model);
   }
@@ -341,6 +378,7 @@ export function ComposerPicker({
     ? agentRows(agent, models, choices, model ?? current?.id ?? null, writer)
     : [];
   const modelsOf = useModelLists(source);
+  const shownModels = browsing && browsing !== agent ? modelsOf(browsing.id) : models;
   const items: ModelRow[] = stars
     ? listedFavorites.map((item) => {
         const active = item.agent === agent?.id;
@@ -351,7 +389,9 @@ export function ComposerPicker({
           provider: active ? (providers.get(item.model) ?? item.provider) : item.provider,
         };
       })
-    : ownRows;
+    : browsing && browsing !== agent
+      ? agentRows(browsing, shownModels, choices, null)
+      : ownRows;
   const searching = query.trim() !== "";
   const found = searchModels(items, query);
   const beyond = opened && stars && searching && !found.length;
@@ -363,12 +403,12 @@ export function ComposerPicker({
             item !== agent &&
             item.capabilities.models &&
             canRun(item) &&
-            !isOff(choices?.agentPreferences, item.id),
+            (folder || !isOff(choices?.agentPreferences, item.id)),
         );
   useRefreshModelLists(
     source,
     others.map((item) => item.id),
-    beyond,
+    beyond || (opened && !!selectedRows),
   );
   const filtered = beyond
     ? searchModels(
@@ -385,11 +425,20 @@ export function ComposerPicker({
       others.some((item) => modelsOf(item.id).status === "loading"));
   const sections = stars || searching ? undefined : modelSections(items);
   const selectedModel = model ?? current?.id ?? "";
-  if (opened && !stars && items.length > 0 && spread?.of !== agentId)
-    setSpread({ of: agentId ?? "", open: !modelSections(items) || items.length <= openAllLimit });
+  if (opened && !stars && items.length > 0 && spread?.of !== browsing?.id)
+    setSpread({
+      of: browsing?.id ?? "",
+      open: !modelSections(items) || items.length <= openAllLimit,
+    });
   const isOpen = ({ provider, rows }: { provider?: string; rows: readonly ModelRow[] }) =>
     provider === undefined ||
-    (toggled[provider] ?? (spread?.open || rows.some((row) => row.model === selectedModel)));
+    (toggled[provider] ??
+      (spread?.open ||
+        rows.some((row) =>
+          selectedRows
+            ? selectedRows.some((r) => r.agent === row.agent && r.model === row.model)
+            : row.model === selectedModel,
+        )));
   function setOpened(open: boolean) {
     setActive(open ? "model" : null);
   }
@@ -431,7 +480,10 @@ export function ComposerPicker({
   }
   function modelRow(item: ModelRow, withProvider: boolean) {
     const owner = agents.find((candidate) => candidate.id === item.agent);
-    const selected = agent?.id === item.agent && selectedModel === item.model;
+    const matches = (row: ModelRow) => row.agent === item.agent && row.model === item.model;
+    const selected = selectedRows
+      ? selectedRows.some(matches)
+      : agent?.id === item.agent && selectedModel === item.model;
     const runsUnchosen = agent?.id === item.agent && defaultModel(models)?.id === item.model;
     const saved = isFavorite(favorites, item);
     const hears = owner === agent && !!findModel(models, toChoice(item.model))?.audio;
@@ -451,17 +503,37 @@ export function ComposerPicker({
         <button
           data-model-stop
           className={rowButton}
-          disabled={disabled || !available}
+          disabled={
+            disabled ||
+            (selectedRows
+              ? !selected && (!available || !item.model || selectedRows.length >= 4)
+              : !available)
+          }
           aria-pressed={selected}
           title={[owner && agentName(owner), item.name, item.provider].filter(Boolean).join(" · ")}
           onClick={() => {
-            setOpened(false);
+            if (selectedRows) {
+              comparison?.set(
+                selected ? selectedRows.filter((row) => !matches(row)) : [...selectedRows, item],
+              );
+              return;
+            }
+            if (!showOptions) setOpened(false);
             choose(item.agent, toChoice(item.model));
           }}
         >
           {stars && owner && <AgentMark agent={owner.id} />}
-          <span className="min-w-0 truncate">
-            <Revealed text={item.name} />
+          <span className="min-w-0 whitespace-normal wrap-anywhere">
+            <span className="block">
+              <Revealed text={item.name} />
+            </span>
+            <ModelNotes
+              model={
+                item.model
+                  ? findModel(item.agent === agentId ? models : modelsOf(item.agent), item.model)
+                  : undefined
+              }
+            />
           </span>{" "}
           <span className="flex min-w-0 flex-1 gap-2 text-meta text-muted">
             {withProvider && item.provider && (
@@ -494,10 +566,22 @@ export function ComposerPicker({
     );
   }
   const composer = !!register;
+  const showOptions = !!(
+    agent?.acp &&
+    (controls || pickOptions) &&
+    hasFeature(connection, "acp-offers")
+  );
   const speed = canChangeSpeed && !!current?.fast;
   const ultra = agent?.id === "claudecode" && toggleUltracode;
   const levels = current ? levelItems(current) : [];
-  const hasEffort = levels.length > 0 || speed;
+  const options =
+    agentId === "copilot" && hasFeature(connection, copilotOptionsFeature) ? copilot : undefined;
+  const windows =
+    options && current && new Set(current.contextTiers?.map((t) => t.tokens)).size > 1
+      ? current
+      : undefined;
+  const windowTier = windows?.contextTiers?.find((t) => t.id === options?.tier);
+  const hasEffort = levels.length > 0 || speed || !!windows;
   const hasPermissions = !!(agent && (mode || (onPickMode && agent.modes?.length)));
   const canSwitch = !!controls && !controls.switchReason;
   const session = controls?.session;
@@ -516,7 +600,11 @@ export function ComposerPicker({
       },
     });
   }, [register, disabled, source, session, canSwitch, hasEffort, hasPermissions]);
-  const effortName = levels.length ? (effort?.name ?? level ?? unsetLevel) : "Fast mode";
+  const effortName = levels.length
+    ? (effort?.name ?? level ?? unsetLevel)
+    : speed
+      ? "Fast mode"
+      : "Context window";
   const permission = mode === null ? "Not chosen yet" : modeName(mode);
   const next = controls?.nextMode;
   const triggerStyle = cx(
@@ -574,15 +662,19 @@ export function ComposerPicker({
         id={controls?.id}
         data-picker="model"
         disabled={disabled}
-        aria-label={[
-          `${pickerName},`,
-          shownAgent && !writer ? agentName(shownAgent) : "",
-          displayTitle + (provider ? `, ${provider}` : ""),
-          effort?.name ?? "",
-        ]
-          .filter(Boolean)
-          .join(" ")}
-        title={[displayTitle, provider].filter(Boolean).join(" · ")}
+        aria-label={
+          selectedRows
+            ? pickerName + ", " + (full || title)
+            : [
+                `${pickerName},`,
+                shownAgent && !writer ? agentName(shownAgent) : "",
+                displayTitle + (provider ? `, ${provider}` : ""),
+                effort?.name ?? "",
+              ]
+                .filter(Boolean)
+                .join(" ")
+        }
+        title={full || [displayTitle, provider].filter(Boolean).join(" · ")}
         className={cx(
           triggerStyle,
           "min-w-0 overflow-hidden",
@@ -593,28 +685,105 @@ export function ComposerPicker({
         )}
       >
         {shownAgent && <AgentMark agent={shownAgent.id} size="size-3.5" />}
-        <span className={cx("truncate", composer && agent && "@max-[19rem]/pickers:hidden")}>
+        <span
+          className={cx(
+            "truncate",
+            !selectedRows && composer && agent && "@max-[19rem]/pickers:hidden",
+          )}
+        >
           {writerName && (
             <>
               <Revealed text={writerName} />
               <span className="px-0.5"> · </span>
             </>
           )}
-          <Revealed text={title} />
+          {selectedRows?.length ? (
+            <>
+              <span className="@max-[30rem]/pickers:hidden">
+                <Revealed text={selectedRows.map((row) => row.name).join(", ")} />
+              </span>
+              <span className="@min-[30rem]/pickers:hidden">
+                <Revealed text={title} />
+              </span>
+            </>
+          ) : (
+            <Revealed text={title} />
+          )}
         </span>
         {arrow && <ChevronDown aria-hidden className="ml-1 size-3.5 shrink-0 text-muted" />}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="top" align="end" sideOffset={8} className="z-50">
           <Popover.Popup
+            data-acp={showOptions ? "" : undefined}
+            data-model-picker
             aria-label={pickerName}
+            onKeyDownCapture={(event) => {
+              if (
+                !event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey ||
+                event.metaKey ||
+                !/^[1-9]$/.test(event.key)
+              )
+                return;
+              const button = event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                "[data-model-row] button[data-model-stop]",
+              )[Number(event.key) - 1];
+              if (button) {
+                event.preventDefault();
+                event.stopPropagation();
+                button.click();
+              }
+            }}
             initialFocus={(openType) =>
               openType === "mouse" || openType === "keyboard" || openType === "pen"
                 ? (search.current ?? true)
                 : true
             }
-            className="floating-layer flex max-h-[min(27.5rem,var(--available-height))] w-[min(492px,var(--available-width))] flex-col overflow-hidden rounded-card text-small"
+            className="floating-layer flex max-h-[min(27.5rem,var(--available-height))] w-[min(492px,var(--available-width))] data-acp:w-[min(790px,var(--available-width))] flex-col overflow-hidden rounded-card text-small"
           >
+            {comparison && (
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2">
+                {selectedRows ? (
+                  <>
+                    <span role="status">
+                      {selectedRows.length} selected
+                      {selectedRows.length === 4
+                        ? " · Four is the limit. Uncheck one to change models."
+                        : ""}
+                    </span>
+                    <button
+                      className="text-accent"
+                      disabled={selectedRows.length < 2}
+                      onClick={() => setOpened(false)}
+                    >
+                      Done
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    className="text-accent"
+                    onClick={() => {
+                      setBrowse(undefined);
+                      comparison.set(
+                        agent && selectedModel
+                          ? [
+                              {
+                                agent: agent.id,
+                                model: selectedModel,
+                                name: named ? named.name : selectedModel,
+                              },
+                            ]
+                          : [],
+                      );
+                    }}
+                  >
+                    Compare models
+                  </button>
+                )}
+              </div>
+            )}
             <div className="flex min-h-0 flex-1">
               <div
                 className={cx(
@@ -627,10 +796,10 @@ export function ComposerPicker({
                   <button
                     className={cx(rowButton, "flex-none!")}
                     disabled={disabled}
-                    aria-pressed={label === sessionAgentLabel}
+                    aria-pressed={label === inheritLabel}
                     onClick={onUseSessionAgent}
                   >
-                    {sessionAgentLabel}
+                    {inheritLabel}
                   </button>
                 ) : (
                   <button
@@ -663,10 +832,14 @@ export function ComposerPicker({
                     }
                     aria-label={agentName(item)}
                     disabled={disabled || (!!controls?.switchReason && item.id !== agent?.id)}
-                    aria-pressed={view === "agent" && item.id === agent?.id}
+                    aria-pressed={view === "agent" && item.id === browsing?.id}
                     aria-current={!writer && item.id === agent?.id ? "true" : undefined}
                     onClick={() => {
                       show("agent");
+                      if (selectedRows) {
+                        setBrowse(item.id);
+                        return;
+                      }
                       if (item.id === agent?.id) return;
                       const previous = draftModels?.get(item.id);
                       choose(
@@ -729,9 +902,9 @@ export function ComposerPicker({
                       />
                     </label>
                   )}
-                  {agent && !canRun(agent) && (
+                  {browsing && !canRun(browsing) && (
                     <AgentProblem
-                      agent={agent}
+                      agent={browsing}
                       retry={() => {
                         retryAgents();
                         retryModels();
@@ -742,7 +915,7 @@ export function ComposerPicker({
                     key={
                       stars
                         ? `favorites ${query}`
-                        : [view, agent?.id, query, models.status].join(" ")
+                        : [view, browsing?.id, query, shownModels.status].join(" ")
                     }
                     ref={openList}
                     data-show-selected={sections || stars ? "" : undefined}
@@ -756,7 +929,7 @@ export function ComposerPicker({
                         disabled={disabled}
                         aria-pressed={model === null}
                         onClick={() => {
-                          setOpened(false);
+                          if (!showOptions) setOpened(false);
                           if (agent) choose(agent.id, null);
                         }}
                       >
@@ -767,13 +940,24 @@ export function ComposerPicker({
                       <Failure message={list.message} retry={retryAgents} />
                     ) : list.status === "loading" ? (
                       "Loading agents…"
-                    ) : !stars && agent?.capabilities.models && models.status === "failed" ? (
-                      !canRun(agent) && models.message === agent.message ? null : (
-                        <Failure message={models.message} retry={retryModels} />
+                    ) : !stars &&
+                      browsing?.capabilities.models &&
+                      shownModels.status === "failed" ? (
+                      !canRun(browsing) && shownModels.message === browsing.message ? null : (
+                        <Failure
+                          message={shownModels.message}
+                          retry={
+                            browsing === agent
+                              ? retryModels
+                              : () => void listModels(source, browsing.id, "recent")
+                          }
+                        />
                       )
                     ) : !view ||
                       (reading && !filtered.length) ||
-                      (!stars && agent?.capabilities.models && models.status === "loading") ? (
+                      (!stars &&
+                        browsing?.capabilities.models &&
+                        shownModels.status === "loading") ? (
                       "Loading models…"
                     ) : showDefault && !searching && !filtered.length ? null : !filtered.length ? (
                       <p className="p-2 text-muted">
@@ -842,6 +1026,18 @@ export function ComposerPicker({
                   </div>
                 </div>
               )}
+              {showOptions && agent && (
+                <OptionPanel
+                  key={JSON.stringify([agent.id, model, project, controls?.session])}
+                  agent={agent.id}
+                  project={project}
+                  session={controls?.session}
+                  model={model}
+                  level={level}
+                  draft={acpOptions}
+                  pick={pickOptions}
+                />
+              )}
             </div>
             {refused && (
               <p role="alert" className="shrink-0 border-t border-line px-3 py-1.5 text-error">
@@ -862,6 +1058,15 @@ export function ComposerPicker({
       )}
     >
       {modelPicker}
+      {options && (options.project || (session && options.agent)) && (
+        <CopilotAgentsMenu
+          key={session ?? options.project}
+          choice={options}
+          session={session}
+          style={triggerStyle}
+          disabled={disabled}
+        />
+      )}
       {!hasEffort && ultraButton}
       {hasEffort && (
         <Popover.Root
@@ -872,7 +1077,7 @@ export function ComposerPicker({
             data-picker="effort"
             disabled={disabled}
             onKeyDown={step}
-            aria-label={`Effort, ${effortName}${fast && levels.length ? ", Fast mode" : ""}`}
+            aria-label={`Effort, ${effortName}${windowTier ? ", Context window " + size(windowTier) : ""}${fast && levels.length ? ", Fast mode" : ""}`}
             title={effortName}
             className={cx(triggerStyle, "shrink-0 text-muted @max-[10.5rem]/pickers:px-1")}
           >
@@ -889,6 +1094,7 @@ export function ComposerPicker({
             >
               {effortName}
             </span>
+            {windowTier && <span>{size(windowTier)}</span>}
           </Popover.Trigger>
           <Choices name="Effort" className="w-[min(14rem,var(--available-width))]">
             {levels.length > 0 && (
@@ -927,6 +1133,20 @@ export function ComposerPicker({
                 />{" "}
                 Fast mode
               </button>
+            )}
+            {speed && agent?.id === "pi" && (
+              <p className="px-2 pb-1 text-small text-muted">Faster answers may cost more.</p>
+            )}
+            {windows && (
+              <WindowMenu
+                model={windows}
+                tier={windowTier}
+                choose={(id) => {
+                  if (controls) controls.changeModel(windows.id, level, undefined, id);
+                  else options?.chooseTier?.(id, windows.id);
+                  setActive(null);
+                }}
+              />
             )}
             {ultraButton}
           </Choices>
@@ -1035,6 +1255,128 @@ function Failure({ message, retry }: { message: string; retry: () => void }) {
       <button className={rowButton} onClick={retry}>
         Try again
       </button>
+    </div>
+  );
+}
+
+export function offeredChoices(
+  options: Result<"agents.acpOffers">["options"],
+  draft: AcpSelection,
+) {
+  return draft.filter(({ id, value }) =>
+    options.some((row) => row.id === id && row.choices.some((choice) => choice.value === value)),
+  );
+}
+
+function OptionPanel({
+  agent,
+  project,
+  session,
+  model,
+  level,
+  draft,
+  pick,
+}: {
+  agent: string;
+  project?: string;
+  session?: string;
+  model: string | null;
+  level: string | null;
+  draft?: AcpSelection;
+  pick?: (items: AcpSelection) => void;
+}) {
+  const source = useSource();
+  const [options, setOptions] = useState<Result<"agents.acpOffers">["options"]>();
+  const [error, fail] = useState("");
+  const [busy, wait] = useState(false);
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setOptions(undefined);
+    fail("");
+    void source
+      .acpOffers({
+        agent,
+        model,
+        target: session ? { session } : project ? { project } : undefined,
+      })
+      .then((reply) => {
+        if (!current) return;
+        if (reply.ok) {
+          setOptions(reply.value.options);
+          fail("");
+        } else fail(reply.failure.message);
+      });
+    return () => {
+      current = false;
+    };
+  }, [agent, project, session, model, source, attempt]);
+  async function choose(item?: AcpSelection[number]) {
+    const items = item ? [item] : [];
+    if (!session) {
+      const keep = offeredChoices(options ?? [], draft ?? []).filter((old) => old.id !== item?.id);
+      pick?.([...keep, ...items]);
+      return;
+    }
+    wait(true);
+    const reply = await source.setModel(
+      session,
+      model,
+      level,
+      undefined,
+      undefined,
+      undefined,
+      items,
+    );
+    wait(false);
+    if (!reply.ok) fail(reply.failure.message);
+    else retry((n) => n + 1);
+  }
+  return (
+    <div className="flex w-2/5 shrink-0 flex-col gap-3 overflow-y-auto border-l border-line p-3 wrap-anywhere">
+      {error ? (
+        <p role="alert">
+          {error} <button onClick={() => retry((n) => n + 1)}>Try again</button>
+        </p>
+      ) : !options ? (
+        "Loading options…"
+      ) : !options.length ? (
+        <>
+          No other options
+          {(session || !!draft?.length) && (
+            <button className={rowButton} disabled={busy} onClick={() => void choose()}>
+              Forget unavailable choices
+            </button>
+          )}
+        </>
+      ) : null}
+      {options?.map((row) => {
+        const saved = draft?.find((item) => item.id === row.id)?.value;
+        const value = row.choices.some((item) => item.value === saved) ? saved : row.currentValue;
+        return (
+          <fieldset key={row.id} disabled={busy} className="min-w-0">
+            <legend className="font-medium">{row.name}</legend>
+            {row.description && <p className="text-muted">{row.description}</p>}
+            {row.choices.map((item, index) => (
+              <div key={item.value}>
+                {item.group && row.choices[index - 1]?.group !== item.group && (
+                  <p className="mt-1 text-muted">{item.group}</p>
+                )}
+                <button
+                  className={cx(rowButton, "w-full flex-col items-start gap-0")}
+                  aria-pressed={value === item.value}
+                  onClick={() => void choose({ id: row.id, value: item.value })}
+                >
+                  {item.name}
+                  {item.description && (
+                    <span className="text-meta text-muted">{item.description}</span>
+                  )}
+                </button>
+              </div>
+            ))}
+          </fieldset>
+        );
+      })}
     </div>
   );
 }

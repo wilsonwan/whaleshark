@@ -407,6 +407,39 @@ abstract class BundleGuides : DefaultTask() {
     }
 }
 
+abstract class BundlePdf : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val modules: ConfigurableFileCollection
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+    @get:OutputDirectory abstract val sourceDirectory: DirectoryProperty
+
+    @TaskAction
+    fun bundle() {
+        val folder = outputDirectory.dir("pdf").get().asFile
+        folder.mkdirs()
+        val files = modules.files.sortedBy { it.name }
+        check(files.any { it.extension == "bcmap" })
+        files.forEach { it.copyTo(folder.resolve(it.name), overwrite = true) }
+        // The APK verifier cannot follow asset paths assembled from WebView requests.
+        val assetName = Regex("[A-Za-z0-9_.-]+")
+        val source = buildString {
+            appendLine("package io.github.wilsonwan.whaleshark")
+            appendLine("import android.content.res.AssetManager")
+            appendLine("import java.io.InputStream")
+            appendLine("internal fun AssetManager.openPdfAsset(name: String): InputStream? =")
+            appendLine("    when (name) {")
+            for (name in listOf("reader.html", "reader.js") + files.map { it.name }) {
+                check(assetName.matches(name)) { "Invalid PDF asset name: $name" }
+                appendLine("        \"$name\" -> open(\"pdf/$name\")")
+            }
+            appendLine("        else -> null")
+            appendLine("    }")
+        }
+        sourceDirectory.file("PdfAssets.kt").get().asFile.writeText(source)
+    }
+}
+
 abstract class GenerateLicences : DefaultTask() {
     /** A JSON object for each library: its id and the notices in it. */
     @get:Input abstract val libraries: ListProperty<String>
@@ -518,6 +551,19 @@ val releaseLibraries = provider {
 }
 
 androidComponents.onVariants { variant ->
+    val pdf =
+        tasks.register<BundlePdf>("bundle${variant.name.replaceFirstChar(Char::uppercase)}Pdf") {
+            val library = repository.dir("apps/web/node_modules/pdfjs-dist")
+            modules.from(
+                library.file("legacy/build/pdf.min.mjs"),
+                library.file("legacy/build/pdf.worker.min.mjs"),
+                library.file("wasm/jbig2_nowasm_fallback.js"),
+                library.file("wasm/openjpeg_nowasm_fallback.js"),
+                library.dir("cmaps").asFileTree.matching { include("*.bcmap") },
+            )
+        }
+    variant.sources.assets?.addGeneratedSourceDirectory(pdf, BundlePdf::outputDirectory)
+    variant.sources.kotlin?.addGeneratedSourceDirectory(pdf, BundlePdf::sourceDirectory)
     val guides =
         tasks.register<BundleGuides>(
             "bundle${variant.name.replaceFirstChar(Char::uppercase)}Guides"

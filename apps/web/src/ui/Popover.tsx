@@ -79,13 +79,16 @@ export function AnchoredPopover({
   /** Where the focus goes when it closes. True for where it was. */
   finalFocus: () => HTMLElement | boolean;
   /** `list` is for a search field over rows, which scroll by themselves. */
-  size?: "small" | "list";
+  size?: "small" | "list" | "rule";
   align?: "start" | "end";
-  onClose: () => void;
+  onClose: (escape: boolean) => void;
   children: ReactNode;
 }) {
   return (
-    <BasePopover.Root open onOpenChange={(next) => !next && onClose()}>
+    <BasePopover.Root
+      open
+      onOpenChange={(next, details) => !next && onClose(details.reason === "escape-key")}
+    >
       <BasePopover.Portal>
         <BasePopover.Positioner
           anchor={anchor}
@@ -97,7 +100,14 @@ export function AnchoredPopover({
           <BasePopover.Popup
             aria-label={label}
             finalFocus={noted(finalFocus)}
-            className={cx(popup, size === "list" ? list : small)}
+            className={cx(
+              popup,
+              size === "rule"
+                ? "w-140 max-w-(--available-width) max-h-(--available-height) overflow-auto overscroll-contain"
+                : size === "list"
+                  ? list
+                  : small,
+            )}
           >
             {children}
           </BasePopover.Popup>

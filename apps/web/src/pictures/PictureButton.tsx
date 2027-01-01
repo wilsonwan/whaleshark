@@ -2,7 +2,7 @@ import { type ReactNode, useState } from "react";
 import { plainText } from "../git";
 import { cx } from "../ui/classes";
 import { useNear } from "../ui/use-near";
-import { PictureActions } from "./PictureActions";
+import { PictureActions, usePictureActions } from "./PictureActions";
 import type { PictureRef } from "./store";
 import { paperOf, usePicture } from "./use-picture";
 
@@ -26,15 +26,27 @@ export function PictureButton({
   classes: { place: string; waiting: string; button: string; image: string };
   open: () => void;
 }) {
+  const actions = usePictureActions(picture, name);
   const { place, near } = useNear("continuous");
   const priority = picture.kind === "file" ? "open" : "preview";
   const read = usePicture(picture, near && ready && priority);
   const [small, setSmall] = useState(false);
   const [broken, setBroken] = useState(false);
-  if (read.state === "missing" || broken) return <span ref={place}>{otherwise}</span>;
+  if (read.state === "missing" || broken)
+    return picture.kind === "reply" ? (
+      <span ref={place} {...actions.events}>
+        {otherwise}
+        {actions.button}
+        {actions.controls}
+      </span>
+    ) : (
+      <span ref={place}>{otherwise}</span>
+    );
   return (
     <span
+      {...actions.events}
       ref={place}
+      data-reading-length={picture.kind === "reply" ? label.length : undefined}
       className={cx(
         classes.place,
         picture.kind === "reply" && "w-fit",
@@ -74,7 +86,7 @@ export function PictureButton({
               !small && "absolute top-1 right-1 rounded-row bg-window",
             )}
           >
-            <PictureActions name={name} url={read.url} />
+            <PictureActions actions={actions} name={name} url={read.url} />
           </span>
         </>
       )}

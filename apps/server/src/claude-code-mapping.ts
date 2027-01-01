@@ -219,6 +219,20 @@ export class ClaudeCodeMapping {
     }
     if (this.#discarding) return this.#discard(message);
     if (message.parent_tool_use_id !== undefined && message.parent_tool_use_id !== null) {
+      const parent = toolId(message.parent_tool_use_id);
+      const inner = message.message;
+      if (
+        parent &&
+        isObject(inner) &&
+        Array.isArray(inner.content) &&
+        (message.type === "assistant" || message.type === "user")
+      )
+        this.tasks.nested(
+          parent,
+          inner.content,
+          message.type === "assistant",
+          message.type === "assistant" ? modelName(inner.model, this.#sink.clean) : null,
+        );
       if (message.type === "user") this.#user(message, true);
       return;
     }
@@ -372,6 +386,7 @@ export class ClaudeCodeMapping {
     const key = nextKey(id, state.partialCount, group);
     state.partial.set(index, { key, group });
     if (this.#textItems.has(key)) return;
+    this.tasks.resumed();
     const streaming = block.type !== "redacted_thinking";
     this.#textItems.set(key, streaming ? "streaming" : "final");
     state.keys.push(key);
@@ -447,6 +462,7 @@ export class ClaudeCodeMapping {
   }
 
   #completeText(id: string, state: MessageState, group: Group, text: string): void {
+    this.tasks.resumed();
     const key = nextKey(id, state.completeCount, group);
     const status = this.#textItems.get(key);
     if (status === "final") return;
@@ -465,6 +481,7 @@ export class ClaudeCodeMapping {
       return this.#sink.drop("a tool call that does not match its schema");
     }
     if (this.#tools.has(id)) return;
+    if (block.name !== "Agent") this.tasks.resumed();
     const input = isObject(block.input) ? block.input : {};
     const call: ToolCall = {
       name: block.name,
@@ -478,7 +495,12 @@ export class ClaudeCodeMapping {
       call.shown = true;
       this.#sink.report({ type: "item-added", key: toolKey(id), content });
     };
-    if (call.name !== "Agent" || this.#sink.replayingHistory || !this.tasks.hold(id, show)) show();
+    if (
+      call.name !== "Agent" ||
+      this.#sink.replayingHistory ||
+      !this.tasks.hold(id, show, input.prompt)
+    )
+      show();
   }
 
   #user(message: Fields, nested = false): void {
@@ -492,10 +514,11 @@ export class ClaudeCodeMapping {
       (block): block is Fields => isObject(block) && block.type === "tool_result",
     );
     const structured = results.length === 1 ? message.tool_use_result : undefined;
-    for (const result of results) this.#toolResult(result, structured, nested);
+    for (const result of results)
+      this.#toolResult(result, structured, nested, toolId(message.parent_tool_use_id));
   }
 
-  #toolResult(block: Fields, structured: unknown, nested: boolean): void {
+  #toolResult(block: Fields, structured: unknown, nested: boolean, parent?: string): void {
     const id = toolId(block.tool_use_id);
     if (id === undefined) {
       if (!nested) this.#sink.drop("a tool result that does not match its schema");
@@ -503,14 +526,20 @@ export class ClaudeCodeMapping {
     }
     const call = this.#tools.get(id);
     if (nested || !call) {
-      if (this.tasks.paired(id))
+      if ((!nested || parent) && this.tasks.paired(id, parent))
         this.tasks.toolResult(id, resultText(block.content), block.is_error === true);
       else if (!nested) this.#sink.drop("a tool result for a tool call never seen");
       return;
     }
     if (call.finished) return;
     const failed = block.is_error === true;
-    const text = resultText(block.content);
+    const text =
+      call.name === "Agent" &&
+      isObject(structured) &&
+      structured.status === "completed" &&
+      Array.isArray(structured.content)
+        ? resultText(structured.content) || resultText(block.content)
+        : resultText(block.content);
     // Claude Code answers a tool stopped by an interrupt with its own text about a rejection,
     // which is not the tool's output.
     const stopped = failed && this.#interrupted && !this.#refused.has(id);

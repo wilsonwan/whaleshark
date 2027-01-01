@@ -55,7 +55,7 @@ sealed interface EntityData {
         val name: String,
         val path: String,
         val trust: ProjectTrust?,
-        val variables: List<String> = emptyList(),
+        val env: List<EnvironmentVariable> = emptyList(),
         val sharedKey: String? = null,
         val address: String? = null,
         val apart: Boolean = false,
@@ -65,11 +65,20 @@ sealed interface EntityData {
         val icon: String? = null,
         val folderMark: FolderMark? = null,
         val commands: List<FolderCommand>? = null,
+        val repositoryDefaults: RepositoryDefaults? = null,
         val gitText: ProjectGitText? = null,
+        val gitAutoPull: Boolean? = null,
+        val gitAutoPullStatus: GitAutoPullStatus? = null,
+        val agentBrowserAccess: Boolean? = null,
         val titleInstructions: String? = null,
         val archived: Boolean = false,
         val folderMissing: Boolean? = null,
+        val secretVariables: List<String> = emptyList(),
+        val agentOverrides: Map<String, Boolean> = emptyMap(),
     ) : EntityData {
+        val variables: List<String>
+            get() = env.map { it.name }
+
         override val kind: String
             get() = "project"
     }
@@ -119,6 +128,8 @@ sealed interface EntityData {
         val search: SessionSearch? = null,
         val fast: Boolean = false,
         val ultracode: Boolean = false,
+        val contextTier: String? = null,
+        val copilotAgent: String? = null,
         val worktree: WorktreeState? = null,
         val suggestion: String? = null,
         val line: SessionLine? = null,
@@ -133,12 +144,17 @@ sealed interface EntityData {
         val limitAction: LimitAction? = null,
         val wentBack: WentBack? = null,
         val move: SessionMove? = null,
+        val comparison: ModelComparison? = null,
+        val moveProposal: MoveProposal? = null,
         /** The steps that its agent wants to do, in their order. */
         val plan: List<PlanStep> = emptyList(),
         /** When its snooze last ended by the clock. Null otherwise, and from older servers. */
         val wokeAt: Long? = null,
         val hasRunningSubagents: Boolean = false,
         val unconfirmedCommands: Boolean = false,
+        val worktreeCleaned: Boolean = false,
+        val piStatus: List<String>? = null,
+        val neverAutoArchive: Boolean = false,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -186,6 +202,8 @@ sealed interface EntityData {
         val knowsNewSessionAgent: Boolean = false,
         val newSessionAgent: NewSessionAgent? = null,
         val titleWriter: TitleWriter? = null,
+        val gitTextWriter: ShortWriter? = null,
+        val dictationWriter: ShortWriter? = null,
         val titleApi: TitleApi? = null,
         val titleKeySet: Boolean? = null,
         val worktreeFolder: String? = null,
@@ -198,17 +216,26 @@ sealed interface EntityData {
         val gitTextRules: String? = null,
         val pullRequestTemplate: Boolean? = null,
         val dropAgentCredit: Boolean? = null,
+        val gitAutoPull: Boolean? = null,
         val continueAfterLimit: Boolean? = null,
         val archiveAfterMerge: String? = null,
+        val archiveInactive: Boolean? = null,
+        val archiveIdleDays: Int? = null,
+        val archiveKeepPullRequests: Boolean? = null,
+        val archiveOnClose: Boolean? = null,
         val snoozeUntilLimit: Boolean? = null,
         val promptSuggestions: Boolean? = null,
         val keepAwake: Boolean? = null,
         val keepRecord: Boolean? = null,
+        val prepareWorktrees: Boolean? = null,
         val worktreeSweep: Boolean? = null,
         /** Null for a server that apps never update by themselves. */
         val updateByItself: Boolean? = null,
         val updateAgents: Boolean? = null,
+        val checkAgentUpdates: Boolean? = null,
         val worktreeIdleDays: Int? = null,
+        val windowsShell: WindowsShell? = null,
+        val windowsShells: WindowsShells? = null,
         /** Null for a server that forwards no ports. */
         val allowPortForwardStreams: Boolean? = null,
         val discoverSessionPorts: Boolean? = null,
@@ -224,8 +251,11 @@ sealed interface EntityData {
          * answered. Null for an older server.
          */
         val usageSources: Map<String, Boolean>? = null,
+        val priceOverrides: List<PriceRow>? = null,
+        val modelAliases: List<ModelAlias>? = null,
         /** What the person chose for agents by their ids. Null for an older server. */
         val agentDetails: Map<String, AgentDetail>? = null,
+        val agentBrowserAccess: Boolean? = null,
         val titleInstructions: String? = null,
     ) : EntityData {
         override val kind: String
@@ -489,6 +519,9 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                             readBounded(value, path, ProtocolLimits.MAX_MACHINE_NAME_LENGTH)
                         },
                     titleWriter = data.optional("titleWriter", ::readTitleWriter),
+                    gitTextWriter = data.nullable("gitTextWriter", ::readShortWriter),
+                    dictationWriter = data.nullable("dictationWriter", ::readShortWriter),
+                    agentBrowserAccess = data.optional("agentBrowserAccess", ::readBoolean),
                     titleInstructions = data.optional("titleInstructions", ::readTitleInstructions),
                     titleApi = data.nullable("titleApi", ::readTitleApi),
                     titleKeySet = data.optional("titleKeySet", ::readBoolean),
@@ -515,15 +548,30 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                     gitTextRules = data.optional("gitTextRules", ::readGitTextRules),
                     pullRequestTemplate = data.optional("pullRequestTemplate", ::readBoolean),
                     dropAgentCredit = data.optional("dropAgentCredit", ::readBoolean),
+                    gitAutoPull = data.optional("gitAutoPull", ::readBoolean),
                     continueAfterLimit = data.optional("continueAfterLimit", ::readBoolean),
                     archiveAfterMerge = data.optional("archiveAfterMerge", ::readString),
+                    archiveInactive = data.optional("archiveInactive", ::readBoolean),
+                    archiveIdleDays =
+                        data.optional("archiveIdleDays") { value, path ->
+                            val days = readCount(value, path)
+                            if (days !in 1..365) invalid(path, "expected 1 to 365 days")
+                            days.toInt()
+                        },
+                    archiveKeepPullRequests =
+                        data.optional("archiveKeepPullRequests", ::readBoolean),
+                    archiveOnClose = data.optional("archiveOnClose", ::readBoolean),
                     snoozeUntilLimit = data.optional("snoozeUntilLimit", ::readBoolean),
                     promptSuggestions = data.optional("promptSuggestions", ::readBoolean),
                     keepAwake = data.optional("keepAwake", ::readBoolean),
                     keepRecord = data.optional("keepRecord", ::readBoolean),
+                    prepareWorktrees = data.optional("prepareWorktrees", ::readBoolean),
                     worktreeSweep = data.optional("worktreeSweep", ::readBoolean),
                     updateByItself = data.optional("updateByItself", ::readBoolean),
                     updateAgents = data.optional("updateAgents", ::readBoolean),
+                    windowsShell = data.optional("windowsShell", ::readWindowsShell),
+                    windowsShells = data.optional("windowsShells", ::readWindowsShells),
+                    checkAgentUpdates = data.optional("checkAgentUpdates", ::readBoolean),
                     allowPortForwardStreams =
                         data.optional("allowPortForwardStreams", ::readBoolean),
                     discoverSessionPorts = data.optional("discoverSessionPorts", ::readBoolean),
@@ -541,6 +589,8 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                             ?.limitedTo(data.optional("onlyModels", ::readOnlyModels).orEmpty()),
                     quickReplies = data.optional("quickReplies", ::readAgentSwitches),
                     usageSources = data.optional("usageSources", ::readAgentSwitches),
+                    priceOverrides = data.optional("priceOverrides", ::readPrices),
+                    modelAliases = data.optional("modelAliases", ::readAliases),
                     agentDetails =
                         data.optional("agentDetails") { value, _ -> readAgentDetails(value) },
                     onlyHere =
@@ -567,15 +617,17 @@ internal fun readProject(data: Fields) =
         name = data.text("name", ProtocolLimits.MAX_PROJECT_NAME_LENGTH),
         path = data.text("path", ProtocolLimits.MAX_PATH_LENGTH),
         trust = data.optional("trust", ::readProjectTrust),
-        variables =
+        secretVariables =
             data.optional("env") { _, _ ->
-                data.list("env", max = MAX_PROJECT_VARIABLES) { variable ->
-                    variable.string("name").also {
-                        if (!validEnvName(it))
-                            invalid(variable.at("name"), "expected a variable name")
+                data
+                    .list("env", max = MAX_PROJECT_VARIABLES) { variable ->
+                        if ("secret" in variable.json && variable.boolean("secret"))
+                            variable.string("name")
+                        else null
                     }
-                }
+                    .filterNotNull()
             } ?: emptyList(),
+        env = data.environment(),
         sharedKey =
             data.optional("sharedKey") { value, path -> readText(value, path, MAX_ADDRESS) },
         address = data.optional("address") { value, path -> readText(value, path, MAX_ADDRESS) },
@@ -583,31 +635,43 @@ internal fun readProject(data: Fields) =
         archived = data.optional("archived", ::readBoolean) == true,
         folderMissing = data.optional("folderMissing", ::readBoolean),
         apart = data.optional("apart", ::readBoolean) == true,
+        repositoryDefaults =
+            data.optional("repositoryDefaults") { _, _ ->
+                readRepositoryDefaults(data.fields("repositoryDefaults"))
+            },
         commands =
             data.optional("commands") { _, _ ->
-                data
-                    .list("commands", max = MAX_FOLDER_COMMANDS) {
-                        FolderCommand(
-                            it.text("name", 32),
-                            it.text("line", 1024),
-                            (it.json["page"] as? JsonPrimitive)
-                                ?.takeIf { page -> page.isString }
-                                ?.content
-                                ?.takeIf(::validCommandPage),
-                            it.optional("setup", ::readBoolean) == true,
-                            it.optional("waitForSetup", ::readBoolean) == true,
-                        )
-                    }
-                    .also { commands ->
-                        if (commands.any { it.waitForSetup && !it.setup })
-                            invalid(data.at("commands"), "only setup can delay the agent")
-                        if (commands.count { it.setup } > 1)
-                            invalid(data.at("commands"), "expected at most one setup command")
-                    }
+                data.list("commands", max = MAX_FOLDER_COMMANDS, read = ::readFolderCommand).also {
+                    commands ->
+                    if (commands.any { it.waitForSetup && !it.setup })
+                        invalid(data.at("commands"), "only setup can delay the agent")
+                    if (commands.count { it.cleanup } > 1)
+                        invalid(data.at("commands"), "expected at most one cleanup command")
+                    if (commands.count { it.setup } > 1)
+                        invalid(data.at("commands"), "expected at most one setup command")
+                }
             },
         gitText = data.optional("gitText", ::readProjectGitText),
+        gitAutoPull = data.optional("gitAutoPull", ::readBoolean),
+        gitAutoPullStatus = data.optional("gitAutoPullStatus", ::readGitAutoPullStatus),
+        agentBrowserAccess = data.optional("agentBrowserAccess", ::readBoolean),
         titleInstructions = data.optional("titleInstructions", ::readTitleInstructions),
         startAgent = data.optional("startAgent", ::readNewSessionAgent),
+        agentOverrides =
+            data
+                .optional("agentOverrides") { value, path ->
+                    readAgentSwitches(value, path).also { choices ->
+                        if (
+                            choices.size > ProtocolLimits.MAX_AGENTS ||
+                                choices.keys.any {
+                                    !agentId.matches(it) ||
+                                        it.length > ProtocolLimits.MAX_AGENT_ID_LENGTH
+                                }
+                        )
+                            invalid(path, "expected folder agent choices")
+                    }
+                }
+                .orEmpty(),
         startMode =
             data.optional("startMode") { value, path ->
                 readText(value, path, ProtocolLimits.MAX_MODE_ID_LENGTH)
@@ -626,25 +690,32 @@ internal fun readSession(data: Fields): EntityData.Session {
     }
     val state = data.string("state")
     val archived = data.nullable("archivedAt", ::readCount)
+    val tree = data.nullable("worktree") { value, path -> Fields(readObject(value, path), path) }
+    val worktree =
+        tree?.string("state")?.let { wire ->
+            WorktreeState.entries.find { it.wire == wire } ?: WorktreeState.MISSING
+        }
     return EntityData.Session(
         parent =
             data.nullable("parent") { value, path ->
                 readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
             },
         unread = "unread" in data.json && data.boolean("unread"),
+        piStatus = if ("piStatus" in data.json) data.texts("piStatus", 8, 160) else null,
         fast = "fast" in data.json && data.boolean("fast"),
+        contextTier = data.nullable("contextTier", ::readLevelId),
+        copilotAgent = data.nullable("copilotAgent", ::readCopilotId),
         ultracode = "ultracode" in data.json && data.boolean("ultracode"),
-        worktree =
-            data.nullable("worktree") { value, path ->
-                val state = Fields(readObject(value, path), path).string("state")
-                WorktreeState.entries.find { it.wire == state } ?: WorktreeState.MISSING
-            },
+        worktree = worktree,
+        worktreeCleaned =
+            worktree == WorktreeState.REMOVED && tree.optional("cleaned", ::readBoolean) == true,
         archivedAt = archived,
         pullRequest =
             data.nullable("pullRequest") { _, _ -> readSessionPull(data.fields("pullRequest")) },
         search = readSessionSearch(data),
         links = data.nullable("links") { _, _ -> readLinkSummary(data.fields("links")) },
         pinnedAt = data.nullable("pinnedAt", ::readCount).takeIf { archived == null },
+        neverAutoArchive = data.optional("neverAutoArchive", ::readBoolean) ?: false,
         snoozedUntil = data.nullable("snoozedUntil", ::readCount).takeIf { archived == null },
         project = data.text("project", ProtocolLimits.MAX_ENTITY_ID_LENGTH),
         agent = agent,
@@ -704,6 +775,10 @@ internal fun readSession(data: Fields): EntityData.Session {
                 val action = Fields(readObject(value, path), path).string("action")
                 LimitAction.entries.find { it.name.lowercase() == action } ?: LimitAction.NONE
             },
+        comparison =
+            data.optional("comparison") { _, _ -> readComparison(data.fields("comparison")) },
+        moveProposal =
+            data.optional("moveProposal") { _, _ -> readMoveProposal(data.fields("moveProposal")) },
         move = data.optional("move") { _, _ -> readSessionMove(data.fields("move")) },
         wentBack =
             data.nullable("wentBack") { _, _ ->

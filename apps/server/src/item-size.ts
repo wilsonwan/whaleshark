@@ -209,6 +209,15 @@ function cutStrings(content: ItemContent): ItemContent {
         ...content,
         name: cutNullable(content.name, subagentLimits.name),
         description: cutString(content.description, subagentLimits.description),
+        ...(content.model && { model: cutString(content.model, subagentLimits.lastTool) }),
+        ...(content.task !== undefined && { task: cutString(content.task, subagentLimits.task) }),
+        ...(content.steps && {
+          steps: content.steps.slice(-subagentLimits.steps).map(({ label, status }) => ({
+            label: cutString(label, subagentLimits.lastTool),
+            status,
+          })),
+          ...(content.steps.length > subagentLimits.steps && { stepsCut: true }),
+        }),
         progress: progress && {
           ...progress,
           lastTool: cutNullable(progress.lastTool, subagentLimits.lastTool),

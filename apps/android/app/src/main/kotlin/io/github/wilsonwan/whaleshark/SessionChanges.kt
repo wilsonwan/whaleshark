@@ -9,14 +9,19 @@ import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.BranchCommit
 import io.github.wilsonwan.whaleshark.protocol.BranchCommits
+import io.github.wilsonwan.whaleshark.protocol.CommitDetails
 import io.github.wilsonwan.whaleshark.protocol.ForgeDiff
+import io.github.wilsonwan.whaleshark.protocol.GIT_BRANCH_REVIEW
 import io.github.wilsonwan.whaleshark.protocol.GIT_COMMITS
+import io.github.wilsonwan.whaleshark.protocol.GitComparison
 import io.github.wilsonwan.whaleshark.protocol.GitEntry
 import io.github.wilsonwan.whaleshark.protocol.GitEntryKind
 import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.protocol.GitStatus
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -32,6 +37,7 @@ internal class OpenedChange(
     val sides: List<Pair<GitSide, ForgeDiff>>,
     val stamp: String,
     val commit: String? = null,
+    val comparison: GitComparison? = null,
 )
 
 internal enum class FileMark(val label: String) {
@@ -125,6 +131,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
      * commit stays.
      */
     fun enter(left: FilesLeft?) {
+        comments.clearSelection()
         leaveHistory(restore = false)
         source = null
         status = null
@@ -169,8 +176,33 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
     private var filesTask: Job? = null
     private var source: Connected? = null
 
+    val offersReview
+        get() = GIT_BRANCH_REVIEW in machine.connection?.features.orEmpty()
+
     val offersCommits
-        get() = machine.connection?.features?.contains(GIT_COMMITS) == true
+        get() = offersReview || GIT_COMMITS in machine.connection?.features.orEmpty()
+
+    var comparison by mutableStateOf(GitComparison())
+        private set
+
+    var resolved by mutableStateOf<String?>(null)
+        private set
+
+    var againstBase by mutableStateOf(false)
+        private set
+
+    var details by mutableStateOf<CommitDetails?>(null)
+        private set
+
+    val unborn
+        get() = againstBase && status?.repository?.head == null
+
+    fun chooseBase(choice: GitComparison) {
+        comparison = choice
+        resolved = null
+        page = null
+        browse(base = againstBase)
+    }
 
     var history by mutableStateOf(false)
         private set
@@ -201,6 +233,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         get() = if (history) commitFiles.orEmpty() else status?.repository?.entries.orEmpty()
 
     private fun resetFiles() {
+        comments.clearSelection()
         comments.save()
         filesTask?.cancel()
         files.clear()
@@ -214,6 +247,8 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         if (!history) return
         historyTask?.cancel()
         history = false
+        againstBase = false
+        details = null
         selected = null
         page = null
         commitFiles = null
@@ -221,30 +256,57 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         if (restore) status?.let { show(it) }
     }
 
-    fun browse(commit: BranchCommit? = null, more: Boolean = false) {
+    fun browse(commit: BranchCommit? = null, more: Boolean = false, base: Boolean = false) {
         val connection = source ?: return
-        if (!offersCommits) return
+        if (!offersCommits || base && !offersReview) return
         historyTask?.cancel()
         resetFiles()
         history = true
+        againstBase = base
+        details = null
+        if (base) page = null
         selected = commit
         commitFiles = null
         val returningToList = commit == null && page != null && !more && historyFailure == null
-        historyFailure = null
         readingHistory = false
         if (returningToList && !historyStale) return
+        readHistory(connection, more)
+    }
+
+    private fun readHistory(connection: Connected, more: Boolean) {
+        val commit = selected
+        val base = againstBase
+        historyFailure = null
+        if (unborn) {
+            readingHistory = false
+            val repository = status?.repository ?: return
+            commitFiles = repository.entries
+            moreFiles = !repository.complete || repository.truncated
+            readFiles()
+            return
+        }
         readingHistory = true
         historyTask =
             machine.scope.launch {
-                if (commit == null) {
+                if (commit == null && !base) {
                     readCommits(connection, more)
                 } else {
-                    when (
-                        val result = machine.actions.branchChanges(connection, session, commit.id)
-                    ) {
+                    val result =
+                        machine.actions.branchChanges(
+                            connection,
+                            session,
+                            commit?.id,
+                            comparison.takeIf { base },
+                            details = commit != null && offersReview,
+                        )
+                    ensureActive()
+                    if (source !== connection) return@launch
+                    when (result) {
                         is SessionResult.Failure -> historyFailure = result.displayMessage()
                         is SessionResult.Success -> {
                             val changed = result.value
+                            if (base) resolved = changed.base
+                            details = changed.details
                             moreFiles = changed.more
                             commitFiles =
                                 changed.files.map { file ->
@@ -253,6 +315,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
                                         file.path,
                                         submodule = false,
                                         unstaged = file.change,
+                                        oldPath = file.oldPath,
                                     )
                                 }
                             readFiles()
@@ -263,7 +326,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
             }
     }
 
-    fun retryHistory() = browse(selected, more = retryMore)
+    fun retryHistory() = browse(selected, more = retryMore, base = againstBase)
 
     private fun refreshCount(before: BranchCommits?, next: BranchCommits): Int {
         if (before == null || !next.more || before.base != next.base) return 0
@@ -285,8 +348,17 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         var target = 0
         do {
             val old = current?.commits.orEmpty()
+            val result =
+                machine.actions.commits(
+                    connection,
+                    session,
+                    old.size,
+                    comparison.takeIf { offersReview },
+                )
+            currentCoroutineContext().ensureActive()
+            if (source !== connection) return
             val next =
-                when (val result = machine.actions.commits(connection, session, old.size)) {
+                when (result) {
                     is SessionResult.Failure -> {
                         historyFailure = result.displayMessage()
                         return
@@ -301,6 +373,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         } while (current.more && current.commits.size < target)
         historyFailure = null
         page = current
+        resolved = current.base
         historyStale = false
     }
 
@@ -325,6 +398,11 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
                 }
     }
 
+    fun matches(path: String, place: LinePlace): Boolean? {
+        if (history || place.origin != null || path !in current || path in failures) return null
+        return files[path]?.selectedRows(place)?.isNotEmpty()
+    }
+
     fun folded(path: String) =
         folds[path]
             ?: (seen(path) ||
@@ -335,7 +413,11 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
                 })
 
     /** Whether the person marked the file as seen and it did not change since. */
-    private fun mark(path: String) = selected?.let { "${it.id}\n$path" } ?: path
+    private fun mark(path: String) =
+        when {
+            againstBase -> "base $comparison\n$path"
+            else -> selected?.let { "${it.id}\n$path" } ?: path
+        }
 
     fun seen(path: String) =
         path !in failures && mark(path) in machine.seen.on(machine.machineId, session)
@@ -440,26 +522,21 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
             val connection = source ?: return
             if (selected == null) {
                 historyTask?.cancel()
-                readingHistory = true
-                historyTask =
-                    machine.scope.launch {
-                        readCommits(connection, more = false)
-                        readingHistory = false
-                    }
+                readHistory(connection, more = false)
             }
             return
         }
+        work.accept(read.repository, more)
+        readFiles()
+    }
+
+    private fun readFiles() {
         filesTask?.cancel()
         val paths = entries.readablePaths()
         files.keys.retainAll(paths)
         failures.keys.retainAll(paths)
         current.clear()
         reads++
-        work.accept(read.repository, more)
-        readFiles()
-    }
-
-    private fun readFiles() {
         if (showing && readsAll)
             filesTask = machine.scope.launch { for (entry in entries) launch { read(entry) } }
     }
@@ -484,18 +561,37 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
             val sides = mutableListOf<Pair<GitSide, ForgeDiff>>()
             var failed: String? = null
             val commit = selected?.id
-            for (side in if (commit == null) entry.sides else listOf(GitSide.COMMIT)) {
+            val base = comparison.takeIf { againstBase && !unborn }
+            val requested =
+                when {
+                    commit != null -> listOf(GitSide.COMMIT)
+                    base != null -> listOf(GitSide.BASE)
+                    else -> entry.sides
+                }
+            for (side in requested) {
                 val old =
-                    entry.oldPath.takeIf { side == GitSide.STAGED && entry.staged == "renamed" }
+                    entry.oldPath.takeIf {
+                        side == GitSide.STAGED && entry.staged == "renamed" ||
+                            side == GitSide.BASE ||
+                            side == GitSide.COMMIT
+                    }
                 val result =
-                    machine.actions.gitDiff(connection, session, entry.path, side, old, commit)
+                    machine.actions.gitDiff(
+                        connection,
+                        session,
+                        entry.path,
+                        side,
+                        old,
+                        commit,
+                        base,
+                    )
                 when (result) {
                     is SessionResult.Failure -> failed = result.displayMessage()
                     is SessionResult.Success -> sides += side to result.value
                 }
                 if (failed != null) break
             }
-            val change = OpenedChange(entry, sides, pictures.stamp(), commit)
+            val change = OpenedChange(entry, sides, pictures.stamp(), commit, base)
             val file =
                 if (failed == null) withContext(machine.worker) { reviewed(change) } else null
             if (at != reads || machine.connection !== connection) return

@@ -17,12 +17,17 @@ import {
 import { SavedSettings } from "./saved-settings/index.ts";
 import { memoryDatabase } from "./test-connection.ts";
 
-function setup(db = memoryDatabase(), containsToken: (text: string) => boolean = () => false) {
+function setup(
+  db = memoryDatabase(),
+  containsToken: (text: string) => boolean = () => false,
+  platform?: NodeJS.Platform,
+) {
   const directory = new Directory();
   const logs: string[] = [];
   const changes: DirectoryChanged[] = [];
   directory.subscribe(undefined, (change) => changes.push(change));
   const settings = new Settings({
+    platform,
     saved: new SavedSettings(db, () => Date.now()),
     db,
     directory,
@@ -34,6 +39,46 @@ function setup(db = memoryDatabase(), containsToken: (text: string) => boolean =
 
 const stored = (db: ReturnType<typeof memoryDatabase>) =>
   db.prepare("SELECT name, value FROM settings ORDER BY name").all();
+
+test("a shell stays on one computer across restarts, even while missing", () => {
+  const db = memoryDatabase();
+  const first = setup(db, undefined, "win32");
+  first.settings.load();
+  expect(first.settings.values.windowsShell).toBe("auto");
+  const found = {
+    pwsh: "C:\\Programs\\pwsh.exe",
+    powershell: null,
+    "git-bash": "C:\\Git\\bin\\bash.exe",
+    effective: "pwsh" as const,
+  };
+  first.settings.shellsChecked(found);
+  const { agent } = proposal();
+  expect(() => first.settings.update(agent, { windowsShell: "pwsh" })).toThrow("unavailable");
+  expect(() => first.settings.read(agent.scrub, ["windowsShell"])).toThrow("private");
+
+  first.settings.update("person", { windowsShell: "git-bash", scope: "everywhere" });
+  expect(stored(db)).toEqual([{ name: "windowsShell", value: '"git-bash"' }]);
+  const again = setup(db, undefined, "win32");
+  again.settings.load();
+  again.settings.shellsChecked({ ...found, "git-bash": null });
+  expect(again.directory.get("settings", "machine")?.data).toMatchObject({
+    windowsShell: "git-bash",
+    windowsShells: { effective: "pwsh" },
+    onlyHere: [],
+  });
+  for (const windowsShell of ["git-bash", "powershell", "C:\\bad.exe", "other"]) {
+    expect(() =>
+      again.settings.update("person", { windowsShell: windowsShell as "git-bash" }),
+    ).toThrow();
+    expect(again.settings.values.windowsShell).toBe("git-bash");
+  }
+  const other = setup(undefined, undefined, "linux");
+  other.settings.load();
+  expect(other.settings.values.windowsShell).toBeUndefined();
+  expect(() => other.settings.update("person", { windowsShell: "auto" })).toThrow();
+  again.settings.update("person", { windowsShell: "auto" });
+  expect(stored(db)).toEqual([{ name: "windowsShell", value: '"auto"' }]);
+});
 
 test("stored session and configured agent writers still load alongside API writers", () => {
   const { db } = setup();
@@ -73,14 +118,20 @@ describe("the defaults", () => {
       gitTextRules: "",
       pullRequestTemplate: true,
       dropAgentCredit: false,
+      gitAutoPull: false,
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
       archiveAfterMerge: "off",
+      archiveInactive: false,
+      archiveIdleDays: 7,
+      archiveKeepPullRequests: false,
+      archiveOnClose: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      agentBrowserAccess: true,
       allowPortForwardStreams: true,
       discoverSessionPorts: true,
       agentSettingsAccess: "default",
@@ -95,6 +146,7 @@ describe("the defaults", () => {
       keepRecord: true,
       updateByItself: true,
       updateAgents: false,
+      checkAgentUpdates: true,
     });
     expect(defaultSettings).toEqual(settings.values);
     expect(directory.get("settings", settingsEntityId)?.data).toEqual({
@@ -115,6 +167,23 @@ describe("the defaults", () => {
 });
 
 describe("an update", () => {
+  test("automatic archive settings survive restart and unrelated changes from an older app", () => {
+    const { db, settings } = setup();
+    settings.load();
+    const rules = {
+      archiveInactive: true,
+      archiveIdleDays: 365,
+      archiveKeepPullRequests: true,
+      archiveOnClose: true,
+    };
+    settings.update("person", rules);
+    settings.update("person", { archiveAfterMerge: "week" });
+    const next = setup(db);
+    next.settings.load();
+    expect(next.settings.values).toMatchObject({ ...rules, archiveAfterMerge: "week" });
+    expect(next.logs).toEqual([]);
+  });
+
   test("it stores each setting given, changes the directory once and logs a line for each", () => {
     const { settings, db, directory, changes, logs } = setup();
     settings.load();
@@ -137,14 +206,20 @@ describe("an update", () => {
       gitTextRules: "",
       pullRequestTemplate: true,
       dropAgentCredit: false,
+      gitAutoPull: false,
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
       archiveAfterMerge: "off",
+      archiveInactive: false,
+      archiveIdleDays: 7,
+      archiveKeepPullRequests: false,
+      archiveOnClose: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      agentBrowserAccess: true,
       allowPortForwardStreams: true,
       discoverSessionPorts: true,
       agentSettingsAccess: "default",
@@ -159,6 +234,7 @@ describe("an update", () => {
       keepRecord: true,
       updateByItself: true,
       updateAgents: false,
+      checkAgentUpdates: true,
     });
     expect(stored(db)).toEqual([
       { name: "defaultPermissionMode", value: '"accept-edits"' },
@@ -185,14 +261,20 @@ describe("an update", () => {
           gitTextRules: "",
           pullRequestTemplate: true,
           dropAgentCredit: false,
+          gitAutoPull: false,
           subagentDepth: 4,
           subagentsRunning: 4,
           subagentFailures: 3,
           continueAfterLimit: false,
           snoozeUntilLimit: false,
           archiveAfterMerge: "off",
+          archiveInactive: false,
+          archiveIdleDays: 7,
+          archiveKeepPullRequests: false,
+          archiveOnClose: false,
           worktreeSweep: false,
           worktreeIdleDays: 14,
+          agentBrowserAccess: true,
           allowPortForwardStreams: true,
           discoverSessionPorts: true,
           agentSettingsAccess: "default",
@@ -208,6 +290,7 @@ describe("an update", () => {
           keepRecord: true,
           updateByItself: true,
           updateAgents: false,
+          checkAgentUpdates: true,
         },
       },
     ]);
@@ -236,14 +319,20 @@ describe("an update", () => {
       gitTextRules: "",
       pullRequestTemplate: true,
       dropAgentCredit: false,
+      gitAutoPull: false,
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
       archiveAfterMerge: "off",
+      archiveInactive: false,
+      archiveIdleDays: 7,
+      archiveKeepPullRequests: false,
+      archiveOnClose: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      agentBrowserAccess: true,
       allowPortForwardStreams: true,
       discoverSessionPorts: true,
       agentSettingsAccess: "default",
@@ -258,6 +347,7 @@ describe("an update", () => {
       keepRecord: true,
       updateByItself: true,
       updateAgents: false,
+      checkAgentUpdates: true,
     });
     expect(logs).toEqual(["Set the setting defaultProjectTrust to untrusted"]);
     settings.update("person", { defaultProjectTrust: "ask" });
@@ -305,14 +395,20 @@ describe("an update", () => {
       gitTextRules: "",
       pullRequestTemplate: true,
       dropAgentCredit: false,
+      gitAutoPull: false,
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
       archiveAfterMerge: "off",
+      archiveInactive: false,
+      archiveIdleDays: 7,
+      archiveKeepPullRequests: false,
+      archiveOnClose: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      agentBrowserAccess: true,
       allowPortForwardStreams: true,
       discoverSessionPorts: true,
       agentSettingsAccess: "default",
@@ -327,6 +423,7 @@ describe("an update", () => {
       keepRecord: true,
       updateByItself: true,
       updateAgents: false,
+      checkAgentUpdates: true,
     });
     expect(next.logs).toEqual([]);
   });
@@ -611,6 +708,16 @@ test.each([
   }
 });
 
+test("the computer browser default persists across unrelated writes and a restart", () => {
+  const first = setup();
+  first.settings.load();
+  first.settings.update("person", { agentBrowserAccess: false });
+  first.settings.update("person", { discoverSessionPorts: false });
+  const next = setup(first.db);
+  next.settings.load();
+  expect(next.settings.values.agentBrowserAccess).toBe(false);
+});
+
 test("discovery defaults on and persists on this computer independently from forwarding", () => {
   const { db, settings } = setup();
   settings.load();
@@ -621,6 +728,7 @@ test("discovery defaults on and persists on this computer independently from for
   next.settings.load();
   expect(next.directory.get("settings", "machine")?.data).toMatchObject({
     discoverSessionPorts: false,
+    agentBrowserAccess: true,
     allowPortForwardStreams: true,
   });
   next.settings.update("person", { discoverSessionPorts: true, allowPortForwardStreams: false });
@@ -914,11 +1022,12 @@ test.each(["linux", "darwin", "win32"] as const)(
   "folder settings match the %s host",
   (platform) => {
     const db = memoryDatabase();
+    const directory = new Directory();
     const open = () =>
       new Settings({
         platform,
         db,
-        directory: new Directory(),
+        directory,
         saved: new SavedSettings(db, Date.now),
         containsToken: () => false,
         log: () => {},
@@ -938,9 +1047,37 @@ test.each(["linux", "darwin", "win32"] as const)(
       }
       expect(stored(db)).toEqual(before);
       settings.update("person", { worktreeFolder: local, projectsFolder: "~\\Code" });
-      const again = open();
-      again.load();
-      expect(again.values).toMatchObject({ worktreeFolder: local, projectsFolder: "~\\Code" });
+      expect(settings.values.projectsFolder).toBe("~/Code");
+      const savedFolder = () =>
+        db.prepare("SELECT value FROM settings WHERE name='projectsFolder'").get()?.value;
+      expect(savedFolder()).toBe(JSON.stringify("~/Code"));
+      for (const [input, expected] of [
+        ["~\\Code\\tools", "~/Code/tools"],
+        ["~/a\\b", "~/a\\b"],
+        ["~\\" + "é".repeat(2047), "~/" + "é".repeat(2047)],
+      ] as const) {
+        settings.update("person", { projectsFolder: input });
+        expect(settings.values.projectsFolder).toBe(expected);
+        expect(savedFolder()).toBe(JSON.stringify(expected));
+        expect(directory.get("settings", settingsEntityId)?.data.projectsFolder).toBe(expected);
+        const again = open();
+        again.load();
+        expect(again.values).toMatchObject({ worktreeFolder: local, projectsFolder: expected });
+      }
+      for (const path of ["~", "~\\", "~/", "~\\" + "é".repeat(2047) + "x"])
+        expect(() => settings.update("person", { projectsFolder: path })).toThrow();
+      expect(() => settings.update("person", { worktreeFolder: "~\\Code" })).toThrow();
+      settings.update("person", { projectsFolder: null });
+      expect(settings.values.projectsFolder).toBeNull();
+      settings.update("person", { projectsFolder: "~/Code" });
+      db.prepare("UPDATE settings SET value=? WHERE name='projectsFolder'").run(
+        JSON.stringify("~\\Code\\tools"),
+      );
+      const legacy = open();
+      legacy.load();
+      expect(legacy.values.projectsFolder).toBe("~/Code/tools");
+      legacy.update("person", { projectsFolder: "~\\Code\\tools" });
+      expect(savedFolder()).toBe(JSON.stringify("~/Code/tools"));
       db.prepare(
         "UPDATE settings SET value=? WHERE name IN ('worktreeFolder','projectsFolder')",
       ).run(JSON.stringify(wrong[0]));

@@ -243,6 +243,20 @@ export function withoutFakeBackend(serverSrc: string): Plugin {
   };
 }
 
+// ssh2 falls back to Node when its optional native modules for the build machine are absent.
+const portableSsh: Plugin = {
+  name: "portable-ssh",
+  enforce: "pre",
+  resolveId(source, importer) {
+    if (!importer || !normalizePath(importer).includes("/ssh2/lib/protocol/")) return;
+    if (source === "cpu-features" || source === "./crypto/build/Release/sshcrypto.node")
+      return "\0whaleshark-ssh-optional";
+  },
+  load(id) {
+    if (id === "\0whaleshark-ssh-optional") return "module.exports = undefined;";
+  },
+};
+
 function isTestFile(name: string): boolean {
   return (
     /\.test\.[cm]?[tj]sx?$/.test(name) ||
@@ -318,7 +332,7 @@ export async function buildLib(
     root: serverDir,
     logLevel: "warn",
     publicDir: false,
-    plugins: [withoutFakeBackend(serverSrc)],
+    plugins: [portableSsh, withoutFakeBackend(serverSrc)],
     ssr: { noExternal: true, external: keptPackages(arch).map((entry) => entry.name) },
     build: {
       ssr: true,

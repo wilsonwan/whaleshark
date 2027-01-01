@@ -1,4 +1,6 @@
 import type { PastedText } from "./paste";
+import { withNotes } from "./excerpts";
+import { tooLong } from "./length";
 import { begin } from "../update/current";
 import {
   type Attachment,
@@ -6,8 +8,8 @@ import {
   maxConnectionUploads,
   maxDataBytes,
   maxFileBytes,
-  maxImageBytes,
-  maxMessageAttachmentBytes,
+  largeAttachmentLimits,
+  legacyAttachmentLimits,
   maxMessageAttachments,
 } from "@whaleshark/protocol";
 import {
@@ -15,8 +17,10 @@ import {
   type SessionSource,
   type Outcome,
   appFailures,
+  hasFeature,
   failed,
 } from "../sessions";
+import { pictureBudget, smallerPicture } from "./picture";
 import { cut } from "../ui/cut";
 import { usableChips, type Chip, type Draft, type FileInfo } from "./drafts";
 
@@ -27,19 +31,39 @@ export function sizeText(bytes: number) {
   return `${value.toLocaleString("en-GB", { maximumFractionDigits: 1 })} ${mib ? "MiB" : "KiB"}`;
 }
 
-export function attachmentLimit(all: readonly Chip[], adding?: number) {
+export function limitsFor(source: SessionSource) {
+  return hasFeature(source.getConnection(), "large-attachments")
+    ? largeAttachmentLimits
+    : legacyAttachmentLimits;
+}
+
+export function attachmentLimit(
+  all: readonly Chip[],
+  adding?: number,
+  limits = largeAttachmentLimits,
+) {
+  const { count, messageBytes } = limits;
   const chips = usableChips(all);
-  if (chips.length + (adding === undefined ? 0 : 1) > maxMessageAttachments)
-    return `A message takes at most ${maxMessageAttachments} attachments.`;
-  if (chips.reduce((sum, chip) => sum + chip.file.size, adding ?? 0) > maxMessageAttachmentBytes)
-    return `The limit for a message is ${sizeText(maxMessageAttachmentBytes)}.`;
+  if (chips.length + (adding === undefined ? 0 : 1) > count)
+    return `A message takes at most ${count} attachments.`;
+  if (chips.reduce((sum, chip) => sum + chip.file.size, adding ?? 0) > messageBytes)
+    return `The limit for a message is ${sizeText(messageBytes)}.`;
+  for (const { file } of chips) {
+    const limit = file.kind === "image" ? limits.imageBytes : limits.fileBytes;
+    if (file.size > limit) return file.name + " exceeds " + sizeText(limit) + ".";
+  }
   return undefined;
 }
 
-export function blockedBy(all: readonly Chip[], chosen?: AgentCapabilities) {
+export function blockedBy(
+  all: readonly Chip[],
+  chosen?: AgentCapabilities,
+  source?: SessionSource,
+) {
   const chips = usableChips(all);
   if (all.some((chip) => chip.state === "gone" && chip.paste))
     return "Try uploading the pasted text again or remove it.";
+  if (all.some((chip) => chip.state === "gone")) return "Reattach or remove the missing files.";
   if (chips.some((chip) => chip.state === "uploading")) return "Waiting for uploads";
   if (chips.some((chip) => chip.state === "failed")) return "Remove the attachments that failed";
   if (chosen && !chosen.audio && chips.some(({ file }) => file.kind === "audio"))
@@ -52,20 +76,18 @@ export function blockedBy(all: readonly Chip[], chosen?: AgentCapabilities) {
   ) {
     return "Choose an agent that takes these attachments or remove them.";
   }
-  return attachmentLimit(chips);
+  return attachmentLimit(chips, undefined, source && limitsFor(source));
 }
 
 export function fileKind(type: string) {
   return type.startsWith("image/") ? "image" : "file";
 }
 
-function refusal(all: readonly Chip[], file: FileInfo, capabilities: AgentCapabilities) {
-  const problem = attachmentLimit(all, file.size);
-  if (problem) return problem;
+function refusal(file: FileInfo, capabilities: AgentCapabilities, limit: number) {
+  if (!file.name || /[\\/]/u.test(file.name)) return "Choose a file name without a path.";
   if (Array.from(file.name).length > maxAttachmentNameLength)
     return `A name can have at most ${maxAttachmentNameLength} characters.`;
   const image = file.kind === "image";
-  const limit = image ? maxImageBytes : maxFileBytes;
   if (file.size > limit)
     return `The limit for ${image ? "an image" : "a file"} is ${sizeText(limit)}.`;
   if (image ? !capabilities.images : !capabilities.files)
@@ -143,6 +165,15 @@ export async function sendFile(
   return withUploadSlot(source, signal, async () => {
     let bytes: Uint8Array | File;
     try {
+      if (size < file.size) {
+        const copy = await smallerPicture(file, size, signal).catch(() => undefined);
+        if (!copy)
+          return failed(
+            `${file.name} could not be resized to ${sizeText(size)}. Choose a smaller picture. Animations are kept intact.`,
+          );
+        file = copy;
+        size = copy.size;
+      }
       bytes = file.size > maxDataBytes ? file : new Uint8Array(await file.arrayBuffer());
     } catch {
       return failed(asFile ? unreadable : `${unreadable} Attach it again.`);
@@ -184,9 +215,14 @@ export function addFiles(
   capabilities: AgentCapabilities,
   paste?: PastedText,
   note?: string,
+  question = false,
 ) {
-  if (!capabilities.images && !capabilities.files) return "The agent does not take attachments.";
+  const limits = question ? legacyAttachmentLimits : limitsFor(source);
   const errors: string[] = [];
+  const existing = usableChips(draft.read().chips.filter((chip) => !paste || chip.paste !== paste));
+  let remaining = limits.messageBytes - existing.reduce((sum, chip) => sum + chip.file.size, 0);
+  const selected: { file: File; info: FileInfo }[] = [];
+  const pictures: number[] = [];
   for (const file of files) {
     const info: FileInfo = {
       ...(note && { note }),
@@ -194,18 +230,49 @@ export function addFiles(
       size: file.size,
       kind: fileKind(file.type),
     };
-    const others = draft.read().chips.filter((chip) => !paste || chip.paste !== paste);
-    const reason = refusal(others, info, capabilities);
+    const picture = !question && info.kind === "image";
+    const limit = picture
+      ? maxFileBytes
+      : info.kind === "image"
+        ? limits.imageBytes
+        : limits.fileBytes;
+    let reason = refusal(info, capabilities, limit);
+    if (!reason && existing.length + selected.length >= limits.count)
+      reason = `A message takes at most ${limits.count} attachments.`;
+    if (!reason && (picture ? 1 : info.size) + pictures.length > remaining)
+      reason = `The limit for a message is ${sizeText(limits.messageBytes)}.`;
+    if (!reason && note) {
+      const others = draft.read().chips.filter((chip) => !paste || chip.paste !== paste);
+      const { text, excerpts, command } = draft.read();
+      reason =
+        tooLong(
+          text,
+          withNotes(excerpts, [
+            ...usableChips(others).map(({ file }) => ({ ...file, id: "" })),
+            { name: file.name, id: "", note },
+          ]),
+          command,
+        ) || null;
+    }
     if (reason) {
       if (errors.length < maxMessageAttachments)
         errors.push(`${cut(file.name, maxAttachmentNameLength)}: ${reason}`);
       continue;
     }
+    selected.push({ file, info });
+    if (picture) pictures.push(file.size);
+    else remaining -= file.size;
+  }
+  const budget = pictureBudget(pictures, remaining, limits.imageBytes);
+  for (const { file, info } of selected) {
+    if (info.kind === "image") info.size = Math.min(info.size, budget);
+    const others = draft.read().chips.filter((chip) => !paste || chip.paste !== paste);
     const finished = begin("upload");
     if (!finished) return "Whaleshark will restart to finish updating.";
     const chip = {
       state: "uploading",
       file: info,
+      ...(note && { picture: file }),
       controller: new AbortController(),
       paste,
     } as const;

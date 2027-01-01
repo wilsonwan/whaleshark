@@ -18,13 +18,13 @@ import {
 } from "./sessions";
 import { TerminalProvider, type TerminalSource } from "./terminals";
 import { CSPProvider } from "@base-ui/react/csp-provider";
-import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, useState } from "react";
 import { setInDesktopApp } from "./commands";
 import { useGlobalShortcuts } from "./commands/keyboard";
 import { forgetBoxes, OfferedPrompt, sendUnsent, useFinishBeforeClosing } from "./composer";
 import { dropSessionDrafts, dropMissingDrafts, followDrafts, machineOf } from "./composer/drafts";
 import { SetupProvider } from "./connection";
-import { startupDesktop, type Desktop } from "./desktop/desktop";
+import { backgroundOf, startupDesktop, type Desktop } from "./desktop/desktop";
 import { dropMissingCommitDrafts } from "./git/drafts";
 import { DeviceProvider, DeviceWindow, moveDevicesOut } from "./devices";
 import { FilesProvider, type FilesSource } from "./files";
@@ -67,6 +67,7 @@ import { LastVisited } from "./last-visited";
 import { noteVisits, threadSession } from "./sessions";
 import { setCommandSource } from "./sessions/current";
 import { ownScope, useScopeChoice } from "./settings/scope";
+import { ThemeEditorHost } from "./settings";
 import { SettingsWindow } from "./settings/SettingsWindow";
 import { ReadAloudProvider, deviceSpeech, createPlayer, webAudioOutput } from "./read-aloud";
 import { finishGettingStarted, useLinuxSetupGate, useStartGate } from "./start";
@@ -252,6 +253,13 @@ function AppContent({
   const settingsSource = source.forMachine?.(settingsTarget) ?? source;
   const active = workspace?.tools.get(open) ?? workspace?.fallback;
   const settings = workspace?.tools.get(settingsTarget) ?? workspace?.fallback;
+  const gitFor = useMemo(
+    () =>
+      workspace
+        ? (machine: string) => (workspace.tools.get(machine) ?? workspace.fallback).git
+        : () => git,
+    [workspace, git],
+  );
   const speechSources = useMemo(
     () => (workspace ? (id: string) => workspace.tools.get(id)?.dictation : null),
     [workspace],
@@ -270,7 +278,7 @@ function AppContent({
     };
   }, [workspace]);
   useEffect(() => () => readAloud.player.stop(), [readAloud]);
-  const background = desktop.linux?.background;
+  const background = backgroundOf(desktop);
   useEffect(
     () =>
       background?.onClosed(() => {
@@ -286,7 +294,8 @@ function AppContent({
   useEffect(followDrafts, []);
   useEffect(() => sendUnsent(source), [source]);
   useEffect(() => forgetBoxes, []);
-  useFinishBeforeClosing(desktop.window);
+  const editor = useRef<(() => boolean) | null>(null);
+  useFinishBeforeClosing(desktop.window, editor);
   useEffect(() => {
     if (desktop.window) return;
     window.addEventListener("beforeunload", forge.beforeUnload);
@@ -317,72 +326,69 @@ function AppContent({
                 <HubProvider value={workspace?.hub}>
                   <LinkedProvider value={workspace?.linked}>
                     <GuestsProvider value={workspace?.guests}>
-                      <GitProvider source={active?.git ?? git}>
+                      <GitProvider gitFor={gitFor} source={active?.git ?? git}>
                         <TooltipProvider>
-                          <SetupProvider desktop={desktop}>
-                            <GitHubSignInHost>
-                              <SourceProvider source={sessionSource}>
-                                <FilesProvider source={active?.files ?? files}>
-                                  <TerminalProvider source={active?.terminals ?? terminals}>
-                                    <DeviceProvider source={active?.devices}>
-                                      <Voice source={active?.dictation}>
-                                        <Shell
-                                          settings={
-                                            <SourceProvider source={settingsSource}>
-                                              <Voice source={settings?.dictation}>
-                                                <SettingsWindow inUse={open} />
-                                              </Voice>
-                                            </SourceProvider>
-                                          }
-                                          gitFor={(machine) =>
-                                            workspace
-                                              ? (workspace.tools.get(machine) ?? workspace.fallback)
-                                                  .git
-                                              : git
-                                          }
-                                          forge={forge}
-                                          directory={source}
-                                          desktopWindow={desktop.window}
-                                          pages={desktop.pages}
-                                        />
-                                        <FirstTalkSheet />
-                                      </Voice>
-                                    </DeviceProvider>
-                                  </TerminalProvider>
-                                </FilesProvider>
-                              </SourceProvider>
-                              <DeviceWindow
-                                devicesOf={(machine) =>
-                                  (workspace?.tools.get(machine) ?? workspace?.fallback)?.devices
-                                }
-                                showTab={() => showToolsTab("device")}
-                              />
-                              <CommandPalette />
-                              <SessionFeedback />
-                              <LastVisited />
-                              <SourceProvider source={source.forMachine?.(target) ?? source}>
-                                <CleanupOverlay />
-                              </SourceProvider>
-                              <AddProjectDialog />
-                              <CliDialog />
-                              <ComputerReady onFirst={finishGettingStarted} />
-                              <OfferedPrompt />
-                              <CloneFollower />
-                              <BringingFollower />
-                              <UnusedProjectSettings />
-                              <PhonesAfterUpdate />
-                              <ShareDialogs />
-                            </GitHubSignInHost>
-                          </SetupProvider>
-                          {notice}
-                          <AccessCards />
-                          <ChangedKey />
-                          {desktop.notifications && (
-                            <Notifications desktop={desktop.notifications} machines={machines} />
-                          )}
-                          {machines && desktop.prompts ? (
-                            <PromptDialog prompts={desktop.prompts} />
-                          ) : null}
+                          <ThemeEditorHost guard={editor} desktop={desktop.window}>
+                            <SetupProvider desktop={desktop}>
+                              <GitHubSignInHost>
+                                <SourceProvider source={sessionSource}>
+                                  <FilesProvider source={active?.files ?? files}>
+                                    <TerminalProvider source={active?.terminals ?? terminals}>
+                                      <DeviceProvider source={active?.devices}>
+                                        <Voice source={active?.dictation}>
+                                          <Shell
+                                            settings={
+                                              <SourceProvider source={settingsSource}>
+                                                <Voice source={settings?.dictation}>
+                                                  <SettingsWindow inUse={open} />
+                                                </Voice>
+                                              </SourceProvider>
+                                            }
+                                            gitFor={gitFor}
+                                            forge={forge}
+                                            directory={source}
+                                            desktopWindow={desktop.window}
+                                            pages={desktop.pages}
+                                          />
+                                          <FirstTalkSheet />
+                                        </Voice>
+                                      </DeviceProvider>
+                                    </TerminalProvider>
+                                  </FilesProvider>
+                                </SourceProvider>
+                                <DeviceWindow
+                                  devicesOf={(machine) =>
+                                    (workspace?.tools.get(machine) ?? workspace?.fallback)?.devices
+                                  }
+                                  showTab={() => showToolsTab("device")}
+                                />
+                                <CommandPalette />
+                                <SessionFeedback />
+                                <LastVisited />
+                                <SourceProvider source={source.forMachine?.(target) ?? source}>
+                                  <CleanupOverlay />
+                                </SourceProvider>
+                                <AddProjectDialog />
+                                <CliDialog />
+                                <ComputerReady onFirst={finishGettingStarted} />
+                                <OfferedPrompt />
+                                <CloneFollower />
+                                <BringingFollower />
+                                <UnusedProjectSettings />
+                                <PhonesAfterUpdate />
+                                <ShareDialogs />
+                              </GitHubSignInHost>
+                            </SetupProvider>
+                            {notice}
+                            <AccessCards />
+                            <ChangedKey />
+                            {desktop.notifications && (
+                              <Notifications desktop={desktop.notifications} machines={machines} />
+                            )}
+                            {machines && desktop.prompts ? (
+                              <PromptDialog prompts={desktop.prompts} />
+                            ) : null}
+                          </ThemeEditorHost>
                         </TooltipProvider>
                       </GitProvider>
                     </GuestsProvider>

@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { folderAgentEnabled } from "../agents";
 import { type LinkedComputers, useLinked } from "../hub";
 import {
   entryOf,
@@ -40,8 +41,12 @@ function seatsOf(state: SourceState | undefined, project: string | null) {
 }
 
 /** What only the computer has that the message is written on. */
-const staysHome = ({ attachments, worktree, ultracode }: StartRequest) =>
-  !!attachments?.length || !!ultracode || (!!worktree && worktree.base.kind !== "remote");
+const staysHome = ({ attachments, worktree, ultracode, copilotAgent, contextTier }: StartRequest) =>
+  !!copilotAgent ||
+  !!contextTier ||
+  !!attachments?.length ||
+  !!ultracode ||
+  (!!worktree && worktree.base.kind !== "remote");
 
 /**
  * Leaves it to the computers where a new session starts. Undefined while none of those that have the
@@ -90,7 +95,11 @@ export function useAutomatic(
       ticket: newKey(),
       project: splitId(computer.project)!.id,
       agent: request.agent,
-      among: [...seats.keys()],
+      among: [...seats].flatMap(([id, seat]) => {
+        const state = forMachine!(seat.machine.id).getState();
+        const folder = state?.projects.find((row) => row.id === seat.project);
+        return folderAgentEnabled(state?.settings, folder, request.agent) ? [id] : [];
+      }),
     };
     for (;;) {
       const answer = await Promise.race([linked!.choose(asked!, wanted), stopped]);

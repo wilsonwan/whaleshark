@@ -109,6 +109,8 @@ object ProtocolLimits {
     const val MAX_COMPACTION_ERROR_LENGTH = 4000
     const val MAX_SUBAGENT_NAME_LENGTH = 100
     const val MAX_SUBAGENT_DESCRIPTION_LENGTH = 1000
+    const val MAX_SUBAGENT_TASK_LENGTH = 4000
+    const val MAX_SUBAGENT_STEPS = 64
     const val MAX_SUBAGENT_TOOL_LENGTH = 200
     const val MAX_SUBAGENT_SUMMARY_LENGTH = 400
     const val MAX_SUBAGENT_RESULT_LENGTH = 16_000
@@ -120,12 +122,12 @@ object ProtocolLimits {
     const val MAX_UPLOAD_TRANSFER = 2_147_483_647
     const val MAX_ATTACHMENT_ID_LENGTH = 64
     const val MAX_ATTACHMENT_NAME_LENGTH = 255
-    const val MAX_MESSAGE_ATTACHMENTS = 10
-    const val MAX_IMAGE_BYTES = 5 * 1024 * 1024
+    const val MAX_MESSAGE_ATTACHMENTS = 100
+    const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
     const val MAX_IMAGE_PAGE_BYTES = 256 * 1024
     const val MAX_READ_IMAGE_BYTES = 10 * 1024 * 1024
-    const val MAX_FILE_BYTES = 20 * 1024 * 1024
-    const val MAX_MESSAGE_ATTACHMENT_BYTES = 50 * 1024 * 1024
+    const val MAX_FILE_BYTES = 50 * 1024 * 1024
+    const val MAX_MESSAGE_ATTACHMENT_BYTES = 100 * 1024 * 1024
     const val MAX_COMMANDS = 500
     const val MAX_COMMAND_NAME_LENGTH = 100
     const val MAX_COMMAND_HINT_LENGTH = 200

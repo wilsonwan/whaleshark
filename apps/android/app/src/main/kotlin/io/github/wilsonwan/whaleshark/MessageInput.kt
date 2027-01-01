@@ -30,6 +30,7 @@ internal class MessageInput(
     val go: ((AnswerPlace) -> Unit)? = null,
     private val local: Dictated? = null,
     val limit: Int = ProtocolLimits.MAX_MESSAGE_LENGTH,
+    private val offlineTarget: (() -> SuggestionTarget?)? = null,
     private val target: (Connected) -> SuggestionTarget?,
 ) {
     val draft
@@ -57,6 +58,8 @@ internal class MessageInput(
     val offersLater
         get() =
             local == null &&
+                temporary.isEmpty() &&
+                review == null &&
                 editable() &&
                 !machine.dictation.owns(this) &&
                 machine.drafts.offersLater(key)
@@ -131,9 +134,15 @@ internal class MessageInput(
                 machine.drafts.sending(key)
         )
             return null
-        val connection = machine.connection ?: return null
-        val location = target(connection) ?: return null
-        val agent = machine.agents.agent(connection, location.agent ?: return null) ?: return null
+        val connection = machine.connection
+        val location =
+            if (connection != null) target(connection) ?: return null
+            else offlineTarget?.invoke() ?: return null
+        if (location.files == null) return null
+        val id = location.agent ?: return null
+        val agent =
+            if (connection != null) machine.agents.agent(connection, id) ?: return null
+            else machine.agents.last(id) ?: return null
         if (!agent.files && !agent.images) return null
         return AttachmentTarget(this, connection, location, agent, draft, revision)
     }
@@ -150,6 +159,11 @@ internal class MessageInput(
             return false
         }
         invalidatePicker()
+        if (shown.connection == null && machine.drafts.copies == null) {
+            files.forEach { it.release() }
+            report("Could not save attachments on this phone.")
+            return false
+        }
         if (machine.closing()) {
             files.forEach { it.release() }
             attachmentErrors = listOf(CLOSING)
@@ -157,16 +171,32 @@ internal class MessageInput(
         }
         val accepted = draft.chips.toMutableList()
         val messages = errors.toMutableList()
+        val limits = machine.lastAttachmentLimits
+        val prepare =
+            machine.drafts.copies != null && (offlineTarget != null || key.session == null)
+        val pictures = mutableListOf<UploadChip>()
+        var remaining = limits.total - accepted.sumOf { it.reservedBytes }
         for (file in files) {
             val chip = UploadChip(file)
             if (chip.pasted != null) chip.pasteRange = value.selection
-            val reason = chip.rejection(accepted, shown.agent)
-            if (reason == null) accepted.add(chip)
-            else {
+            val resize = prepare && file.image
+            val reason =
+                chip.rejection(accepted, shown.agent, limits, prepare)
+                    ?: if (chip.pageNote != null && draft.withChips(accepted + chip).overfull)
+                        "The message with this note is too long. Shorten it and try again."
+                    else if ((if (resize) 1L else file.size) + pictures.size > remaining)
+                        "Attachments are limited to ${limits.total / 1048576} MiB altogether."
+                    else null
+            if (reason == null) {
+                accepted.add(chip)
+                if (resize) pictures.add(chip) else remaining -= file.size
+            } else {
                 messages.add(cutMessage("$reason ${chip.name}"))
                 chip.discard()
             }
         }
+        val budget = pictureBudget(pictures.map { it.size }, remaining, limits.image)
+        for (picture in pictures) picture.budget = minOf(budget, picture.size)
         val added = accepted.drop(draft.chips.size)
         if (added.isNotEmpty()) {
             dismiss()
@@ -174,12 +204,14 @@ internal class MessageInput(
             machine.drafts[key] = updated
             if (draft === updated)
                 added.forEach { chip ->
-                    chip.upload(
-                        machine,
-                        shown.connection,
-                        { chip.pasteRange?.let { putIn(chip, it) } },
-                        uploadAgent,
-                    )
+                    if (prepare && chip.pasted == null) chip.prepare(machine, key, uploadAgent)
+                    else
+                        chip.upload(
+                            machine,
+                            checkNotNull(shown.connection),
+                            { chip.pasteRange?.let { putIn(chip, it) } },
+                            uploadAgent,
+                        )
                 }
             else {
                 added.forEach(UploadChip::discard)
@@ -191,15 +223,20 @@ internal class MessageInput(
     }
 
     fun retry(shown: AttachmentTarget, chip: UploadChip) {
-        if (!current(shown) || chip !in draft.chips || chip.state !is ChipState.Failed) return
+        if (!current(shown) || chip !in draft.chips) return
+        if (chip.state !is ChipState.Failed && chip.state != ChipState.Local) return
         if (machine.closing()) {
             attachmentErrors = listOf(CLOSING)
             return
         }
-        val problem = chip.rejection(draft.chips - chip, shown.agent)
+        val prepare = chip.saved == null && machine.drafts.copies != null && chip.pasted == null
+        val problem =
+            chip.rejection(draft.chips - chip, shown.agent, machine.lastAttachmentLimits, prepare)
         attachmentErrors =
             if (problem == null) emptyList() else listOf(cutMessage("$problem ${chip.name}"))
-        if (problem == null) chip.upload(machine, shown.connection, agent = uploadAgent)
+        if (problem != null) return
+        if (prepare) chip.prepare(machine, key, uploadAgent)
+        else shown.connection?.let { chip.upload(machine, it, agent = uploadAgent) }
     }
 
     fun remove(shown: Draft, chip: UploadChip) {
@@ -269,6 +306,7 @@ internal class MessageInput(
         var known: KnownNames? = null
         var fromMenu = false
         var inserting: String? = null
+        var attaching: Suggestion? = null
         /** What the list has of the files, below the threads. */
         var files: Suggestions? = null
     }
@@ -277,8 +315,19 @@ internal class MessageInput(
     var suggestions by mutableStateOf<Suggestions?>(null)
         private set
 
+    val preparingConversation
+        get() = open?.attaching != null
+
+    var appActions: Map<String, () -> Unit> = emptyMap()
+        set(value) {
+            val changed = field.keys != value.keys
+            field = value
+            if (changed) open?.takeIf { it.word.sign == '/' }?.let(::showCommands)
+        }
+
     private var commandJob: Job? = null
     private var fileJob: Job? = null
+    private var referenceJob: Job? = null
     @Volatile private var nextStart = machine.clock.markNow()
 
     /** A sign that waits for the focus, without which nothing is listed. */
@@ -340,7 +389,7 @@ internal class MessageInput(
             machine.connection?.let { connection -> target(connection)?.let { connection to it } }
 
     val listsFiles
-        get() = listed != null
+        get() = listed?.second?.files != null
 
     val listsSkills
         get() = listed?.let { (connection, target) -> hasSkills(connection, target) } == true
@@ -350,7 +399,7 @@ internal class MessageInput(
             (SKILLS in connection.features || reportsCommands(connection, target))
 
     private fun reportsCommands(connection: Connected, target: SuggestionTarget) =
-        target.files is FileTarget.Session &&
+        (target.files is FileTarget.Session || target.custom(connection)) &&
             target.agent != null &&
             machine.agents.agent(connection, target.agent)?.commands == true
 
@@ -372,20 +421,33 @@ internal class MessageInput(
         browsing = false
         open = null
         suggestions = null
+        referenceJob?.cancel()
         commandJob?.cancel()
     }
 
     private fun dismissChoice() {
-        if (open?.inserting != null) dismiss()
+        if (open?.inserting != null || open?.attaching != null) dismiss()
     }
 
     private fun live(connection: Connected, word: Word): SuggestionTarget? {
         if (!focused && (!browsing || word.listsNames)) return null
         if (!editable() || !machine.scope.isActive || machine.connection !== connection) return null
-        val current = target(connection) ?: return null
+        val current =
+            target(connection)
+                ?: if (canOfferSecret(word)) {
+                    val epoch = machine.link.directory.snapshot.value.cursor?.epoch ?: return null
+                    SuggestionTarget(FileTarget.Project(NO_FOLDER), null, epoch)
+                } else return null
+        if (current.files == null && word.sign != '/') return null
         return when (word.sign) {
             ':' -> current.takeIf { it.agent != null && SKILL_TEXT in connection.features }
-            '/' -> current.takeIf { prompts.isNotEmpty() || hasSkills(connection, it) }
+            '/' ->
+                current.takeIf {
+                    appActions.isNotEmpty() ||
+                        prompts.isNotEmpty() ||
+                        hasSkills(connection, it) ||
+                        canOfferSecret(word)
+                }
             else -> current
         }
     }
@@ -412,6 +474,10 @@ internal class MessageInput(
         spoken: Boolean = false,
     ) {
         val before = draft
+        if (next.text != before.text && temporary.isNotEmpty()) {
+            val names = next.text.temporaryNames()
+            temporary = temporary.filter { it.name in names }
+        }
         insertion = null
         if (local != null) local.draft = next else machine.drafts.replace(key, next, replaced)
         if (!spoken) machine.dictation.edited(this, before, cursor)
@@ -457,32 +523,145 @@ internal class MessageInput(
         replaceDraft(next, replaced?.takeIf { next.text == text }, cursor)
     }
 
-    var pastedKey by mutableStateOf<PastedKey?>(null)
+    val secretsAllowed
+        get() = local == null && key.request == null
+
+    val sideChat
+        get() = key.session?.startsWith(SIDE_CHAT_PREFIX) == true
+
+    val supportsSecrets
+        get() = !sideChat && machine.connection?.features?.contains(MESSAGE_SECRETS) == true
+
+    fun literalPaste(text: String) {
+        val now = value
+        insert(Paste(now.selection.min, now.selection.max, text, now.text), text)
+    }
+
+    var temporary by mutableStateOf(emptyList<MessageSecret>())
         private set
 
-    /** Takes an edit from the text field, where a pasted key opens [pastedKey] instead. */
-    fun type(next: TextFieldValue) {
-        val paste = pasteBetween(value, next)
-        if (paste != null && next.composition == null && attachPaste(paste.text)) return
-        val match = paste?.let { matchKey(it.text) }
-        val project = project()
-        if (paste == null || match == null || project == null || !editable() || pastedKey != null)
-            return change(next)
+    private var attempted: Pair<Draft, String>? = null
+
+    fun messageKey(sent: Draft): String {
+        attempted
+            ?.takeIf { it.first === sent }
+            ?.let {
+                return it.second
+            }
+        val id = java.util.UUID.randomUUID().toString()
+        attempted = sent to id
+        return id
+    }
+
+    fun takeSecrets(values: List<MessageSecret>, sent: Draft, id: String) {
+        temporary = values
+        attempted = sent to id
+    }
+
+    fun clearSecrets() {
+        temporary = emptyList()
+        attempted = null
+    }
+
+    var review by mutableStateOf<KeyReview?>(null)
+        private set
+
+    val pastedKey
+        get() = review?.chosen
+
+    fun secretTextProblem(): String? {
+        if (!secretsAllowed || temporary.isEmpty() && "🔒" !in draft.text) return null
+        val names = draft.text.temporaryNames()
+        if (temporary.size != names.size || temporary.any { it.name !in names })
+            return "Add the secret value again or remove its lock before sending."
+        val message = draft.message
+        if (temporary.any { it.value in message || it.value in it.name })
+            return "Remove the secret value from the message or change the secret before sending."
+        return null
+    }
+
+    fun secretProblem(unavailable: Boolean = false): String? =
+        when {
+            review != null -> "Review the secrets before sending."
+            temporary.isNotEmpty() && (!supportsSecrets || unavailable) ->
+                "Temporary secrets need an idle connected session on an updated server."
+            else -> secretTextProblem()
+        }
+
+    private fun folderForSecret() =
+        project()?.takeIf {
+            machine.link.directory.snapshot.value.project(it)?.withoutFolder == false
+        }
+
+    fun addSecret(editing: MessageSecret? = null) {
+        if (!secretsAllowed || review != null || !editable()) return
+        val now = value
+        val start =
+            if (editing == null) now.selection.min else now.text.lockStart(editing.name) ?: return
+        val end = editing?.let { start + secretReference(it.name).length } ?: now.selection.max
+        val item =
+            PastedKey(
+                folderForSecret(),
+                0,
+                editing?.name.orEmpty(),
+                editing?.value.orEmpty(),
+                !supportsSecrets,
+            )
         dismiss()
-        pastedKey = PastedKey(match, project, paste)
+        review = KeyReview(Paste(start, end, "", now.text), listOf(item), editing)
+    }
+
+    fun type(next: TextFieldValue) = applyInput(value, next)
+
+    fun replaceText(text: String): Boolean {
+        if (review != null || !editable()) return false
+        val before = value.copy(selection = TextRange(0, draft.text.length))
+        applyInput(before, TextFieldValue(text, TextRange(text.length)))
+        return true
+    }
+
+    private fun applyInput(before: TextFieldValue, next: TextFieldValue) {
+        if (review != null) return
+        val paste = pasteBetween(before, next)
+        if (paste != null && next.composition == null && editable()) {
+            if (secretsAllowed) {
+                val found = reviewKeys(paste, folderForSecret(), !supportsSecrets)
+                if (found != null) {
+                    dismiss()
+                    review = found
+                    return
+                }
+            }
+            if (attachPaste(paste.text)) return
+        }
+        if (paste != null && paste.into.needsLockSpace(paste.start, paste.text.first())) {
+            val at = paste.start
+            return change(
+                TextFieldValue(
+                    next.text.replaceRange(at, at, " "),
+                    TextRange(next.selection.end + 1),
+                    next.composition?.let { TextRange(it.start + 1, it.end + 1) },
+                )
+            )
+        }
+        change(next)
     }
 
     private fun attachPaste(text: String): Boolean {
         if (text.length < 80) return false
         val shown = attachmentTarget() ?: return false
-        if (!shown.agent.files || machine.closing()) return false
+        if (shown.connection == null || !shown.agent.files || machine.closing()) return false
         if (
             text.codePointCount(0, text.length) <= 5000 &&
                 text.lineSequence().take(81).count() <= 80
         )
             return false
         val file = pastedFile(text)
-        if (UploadChip(file).rejection(draft.chips, shown.agent) != null) return false
+        if (
+            UploadChip(file).rejection(draft.chips, shown.agent, machine.lastAttachmentLimits) !=
+                null
+        )
+            return false
         attach(shown, listOf(file), emptyList())
         return draft.chips.size > shown.draft.chips.size
     }
@@ -505,45 +684,92 @@ internal class MessageInput(
     fun projectVariables(id: String) =
         machine.link.directory.snapshot.value.project(id)?.variables.orEmpty()
 
-    fun dismissKey(shown: PastedKey) {
-        if (pastedKey === shown && !shown.saving) pastedKey = null
+    fun dismissReview() {
+        if (review?.saving != true) review = null
     }
 
-    fun pasteAsIs(shown: PastedKey) {
-        if (pastedKey !== shown || shown.saving) return
-        pastedKey = null
-        insert(shown.paste, shown.paste.text)
+    fun removeKey(shown: PastedKey, literal: Boolean = false) {
+        val batch = review ?: return
+        if (batch.saving) return
+        shown.removed = true
+        shown.literal = literal
+        batch.chosen = null
+        if (batch.active.isEmpty()) {
+            if (
+                batch.editing == null &&
+                    !literal &&
+                    batch.items.size == 1 &&
+                    batch.paste.text.lines().count { it.isNotBlank() } <= 1
+            )
+                dismissReview()
+            else finishReview(batch)
+        }
     }
+
+    fun conflict(item: PastedKey): Boolean {
+        val batch = review ?: return false
+        if (batch.earlier(item) != null) return true
+        if (item.replace || item.saved) return false
+        return temporary.any { it !== batch.editing && it.name == item.name } ||
+            item.project?.let { item.name in projectVariables(it) } == true
+    }
+
+    fun canStore(batch: KeyReview) =
+        !batch.saving &&
+            batch.active.all {
+                it.valid &&
+                    !conflict(it) &&
+                    (if (it.folder) it.project != null && it.project == folderForSecret()
+                    else supportsSecrets)
+            } &&
+            batch.count(temporary) <= 8
 
     fun storeKey(shown: PastedKey) {
-        if (pastedKey !== shown || shown.saving || !shown.validName) return
+        val batch = review ?: return
+        if (shown !in batch.active || !canStore(batch)) return
         val connection = machine.connection
         if (connection == null) {
-            shown.error = "Connect to the machine to store the key."
+            shown.error = "Connect to the machine and retry."
             return
         }
-        val name = shown.name
-        shown.saving = true
-        shown.error = null
+        batch.saving = true
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val result =
-                try {
-                    machine.actions.write(connection) {
-                        saveSecret(shown.project, name, shown.match.key)
+            try {
+                for (item in batch.active) {
+                    if (!item.folder || item.saved) continue
+                    val project = item.project ?: return@launch
+                    val guarded = !item.replace && MESSAGE_SECRETS in connection.features
+                    val result =
+                        machine.actions.write(connection) {
+                            saveSecret(project, item.name, item.value, guarded)
+                        }
+                    if (result !is SessionResult.Success) {
+                        batch.chosen = item
+                        item.error =
+                            "Could not save the secret. Check the folder and name, then retry."
+                        return@launch
                     }
-                } finally {
-                    shown.saving = false
+                    item.saved = true
                 }
-            when (result) {
-                is SessionResult.Success ->
-                    if (pastedKey === shown) {
-                        pastedKey = null
-                        insert(shown.paste, "\$$name")
-                    }
-                is SessionResult.Failure -> shown.error = result.projectMessage()
-                null -> shown.error = "The connection changed. Try again."
+                finishReview(batch)
+            } finally {
+                batch.saving = false
             }
         }
+    }
+
+    private fun finishReview(batch: KeyReview) {
+        if (review !== batch) return
+        val refs = batch.render()
+        val next =
+            temporary.filter { old ->
+                old !== batch.editing && batch.active.none { it.name == old.name }
+            } + batch.active.filterNot { it.folder }.map { MessageSecret(it.name, it.value) }
+        review = null
+        insert(batch.paste, refs)
+        val names = draft.text.temporaryNames()
+        temporary = next.filter { it.name in names }
+        attempted = null
     }
 
     private fun insert(paste: Paste, text: String) {
@@ -551,10 +777,13 @@ internal class MessageInput(
         val unchanged = current.text == paste.into
         val start = if (unchanged) paste.start else current.selection.min
         val end = if (unchanged) paste.end else current.selection.max
+        val leading = if (current.text.needsLockSpace(start, text.firstOrNull())) " " else ""
+        val trailing =
+            if (text.needsLockSpace(text.length, current.text.getOrNull(end))) " " else ""
         change(
             TextFieldValue(
-                current.text.replaceRange(start, end, text),
-                TextRange(start + text.length),
+                current.text.replaceRange(start, end, leading + text + trailing),
+                TextRange(start + leading.length + text.length),
             )
         )
     }
@@ -609,11 +838,12 @@ internal class MessageInput(
             browsing = files
         }
         val before = suggestions
+        referenceJob?.cancel()
         val read = Opening(connection, target, project(), word, draft)
         open = read
         if (word.listsNames) {
             loadCommands(read)
-        } else if (threads != null) {
+        } else if (threads != null && word.sign == '@') {
             val isLong =
                 word.query.codePointCount(0, word.query.length) >
                     ProtocolLimits.MAX_FIND_QUERY_LENGTH
@@ -624,9 +854,16 @@ internal class MessageInput(
         } else if (
             word.query.codePointCount(0, word.query.length) > ProtocolLimits.MAX_FIND_QUERY_LENGTH
         ) {
-            suggestions = Suggestions(FILES_TITLE, message = "No file matches.")
+            suggestions =
+                if (word.sign == '#') Suggestions(PULLS_TITLE, message = "No pull request matches.")
+                else Suggestions(FILES_TITLE, message = "No file matches.")
         } else {
-            suggestions = before.narrowed(word.query)
+            suggestions =
+                when {
+                    word.sign == '#' -> Suggestions(PULLS_TITLE, loading = true)
+                    ':' in word.query -> Suggestions(FILES_TITLE, loading = true)
+                    else -> before.narrowed(word.query)
+                }
             if (fileJob?.isActive != true) fileJob = machine.scope.launch { search() }
         }
     }
@@ -652,7 +889,7 @@ internal class MessageInput(
     private fun showFiles(read: Opening, files: Suggestions) {
         val before = suggestions
         if (before?.title != THREADS_TITLE) {
-            suggestions = files
+            suggestions = files.after(before)
             return
         }
         read.files = files
@@ -666,17 +903,28 @@ internal class MessageInput(
         commandJob =
             machine.scope.launch {
                 if (!current(read)) return@launch
-                val known = known(read.connection, read.target)
-                if (current(read)) {
+                do {
+                    val known = known(read.connection, read.target)
+                    if (!current(read)) return@launch
+                    val before = suggestions
                     read.known = known
                     showCommands(read)
-                }
+                    if (before != null) suggestions?.after(before)
+                    if (!read.target.custom(read.connection)) return@launch
+                    delay(1500)
+                } while (current(read))
             }
     }
 
+    private fun canOfferSecret(word: Word) =
+        secretsAllowed &&
+            word.sign == '/' &&
+            (word.query.isNotEmpty() || supportsSecrets) &&
+            "secret".startsWith(word.query)
+
     private fun showCommands(read: Opening) {
         val known = read.known
-        suggestions =
+        val names =
             when {
                 known != null ->
                     known.matches(prompts, read.word, showSkillsInSlash || read.fromMenu)
@@ -686,12 +934,56 @@ internal class MessageInput(
                     Suggestions(SKILLS_TITLE, loading = true)
                 else -> null
             }
+        val actions =
+            if (read.word.sign == '/') actionRows(appActions.keys, read.word.query) else emptyList()
+        suggestions =
+            if (actions.isEmpty()) names
+            else
+                Suggestions(
+                    SKILLS_TITLE,
+                    actions + names?.rows.orEmpty(),
+                    loading = known == null,
+                    failure = names?.failure,
+                )
+        if (canOfferSecret(read.word)) {
+            val add = Suggestion(SuggestionKind.COMMAND, "/secret", "", "Add secret")
+            suggestions =
+                Suggestions(
+                    SKILLS_TITLE,
+                    suggestions?.rows.orEmpty().filterNot { it.label == add.label } + add,
+                )
+        }
     }
+
+    private fun SuggestionTarget.custom(connection: Connected) =
+        ACP_OFFERS in connection.features && agent?.startsWith("acp") == true
 
     private suspend fun known(connection: Connected, target: SuggestionTarget) = coroutineScope {
         val session = (target.files as? FileTarget.Session)?.id
+        if (target.custom(connection) && target.agent != null) {
+            val agent = target.agent
+            val result =
+                machine.actions.setup(
+                    connection,
+                    acpOffers(agent, target.files, target.model),
+                ) {
+                    true
+                }
+            val name = machine.agents.agent(connection, agent)?.displayName ?: agent
+            val list = (result as? SessionResult.Success)?.value?.commands?.commands.orEmpty()
+            val rows = list.map {
+                val about = listOfNotNull(name, it.description ?: it.hint).joinToString(" · ")
+                it.copy(description = about, canInsertText = false)
+            }
+            return@coroutineScope KnownNames(
+                rows.filter { it.skill },
+                rows,
+                (result as? SessionResult.Failure)?.message,
+                null,
+            )
+        }
         val skills =
-            if (target.agent == null || SKILLS !in connection.features) null
+            if (target.agent == null || target.files == null || SKILLS !in connection.features) null
             else async { machine.actions.skills(connection, target.agent, target.files) }
         val commands =
             if (session == null || !reportsCommands(connection, target)) null
@@ -724,40 +1016,112 @@ internal class MessageInput(
             delay(-nextStart.elapsedNow())
             val read = open ?: return
             if (!current(read) || read.word.listsNames || suggestions?.loading != true) return
+            val files = read.target.files ?: return
+            val query = read.word.query
+            if (read.word.sign == '#' || ':' in query) {
+                nextStart = machine.clock.markNow() + 150.milliseconds
+                referenceJob =
+                    machine.scope.launch {
+                        if (read.word.sign == '#') {
+                            val result = machine.pullRows(read.connection, files, query)
+                            if (current(read)) showFiles(read, result)
+                        } else
+                            machine.modelRows(read.connection, query) {
+                                if (current(read)) showFiles(read, it)
+                            }
+                    }
+                return
+            }
+            var paths = suggestions.narrowed(query)
+            var extra = Suggestions(FILES_TITLE, loading = true)
+            fun update() {
+                if (!current(read) || read.attaching != null) return
+                val loading = paths.loading || extra.loading
+                val rows = extra.rows + paths.rows
+                val failure = paths.failure ?: extra.failure
+                val message = if (rows.isEmpty() && !loading) failure ?: "No matches." else null
+                showFiles(
+                    read,
+                    Suggestions(
+                        FILES_TITLE,
+                        rows,
+                        message,
+                        incomplete = paths.incomplete,
+                        loading = loading,
+                        failure = failure,
+                    ),
+                )
+            }
+            if (query.isNotEmpty()) {
+                referenceJob =
+                    machine.scope.launch {
+                        machine.referenceRows(
+                            read.connection,
+                            files,
+                            read.project,
+                            mission(),
+                            query,
+                        ) {
+                            extra = it
+                            update()
+                        }
+                    }
+            }
             val result =
-                machine.actions.files(read.connection, read.target.files, read.word.query) {
+                machine.actions.files(
+                    read.connection,
+                    files,
+                    query,
+                    folders = COMPOSER_REFERENCES in read.connection.features,
+                ) {
                     if (open !== read || !nextStart.hasPassedNow()) return@files false
                     nextStart = machine.clock.markNow() + 150.milliseconds
                     true
-                } ?: continue
-            if (current(read)) {
-                showFiles(
-                    read,
-                    when (result) {
-                        is SessionResult.Failure ->
-                            Suggestions(
-                                FILES_TITLE,
-                                message = result.message,
-                                failure = result.message,
-                            )
-                        is SessionResult.Success -> result.value.matches()
-                    },
-                )
-                return
-            }
-            if (open === read) return
+                }
+            if (open !== read) continue
+            if (result == null || !current(read) || read.attaching != null) return
+            paths =
+                when (result) {
+                    is SessionResult.Failure ->
+                        Suggestions(FILES_TITLE, message = result.message, failure = result.message)
+                    is SessionResult.Success -> result.value.matches()
+                }
+            if (query.isEmpty()) showFiles(read, paths) else update()
+            return
         }
     }
 
     fun pick(shown: Suggestions, row: Suggestion, asText: Boolean = shown.insertOnly) {
         val read = open ?: return
         if (shown !== suggestions || row !in shown.rows || !current(read)) return
+        val conversation = row.conversation
+        if (conversation != null) {
+            if (!conversation.current(machine))
+                return referenceFailed("The connection changed. Search again.")
+            if (conversation.attach) return attachConversation(read, row, conversation)
+        }
+        if (row.kind == SuggestionKind.ACTION) {
+            val action = appActions[row.label] ?: return dismiss()
+            val next = draft.text.with(read.word, row)
+            dismiss()
+            change(next)
+            dismiss()
+            if (draft.text == next.text) action()
+            return
+        }
         if (asText) {
             val name = row.textSkill ?: return
             return readSkill(read, name)
         }
         val word = read.word
         dismiss()
+        if (row.kind == SuggestionKind.COMMAND && row.label == "/secret") {
+            change(
+                TextFieldValue(draft.text.removeRange(word.start, word.end), TextRange(word.start))
+            )
+            addSecret()
+            return
+        }
         change(
             draft.text.with(word, row),
             command = if (row.kind == SuggestionKind.COMMAND) row.label else draft.command,
@@ -766,19 +1130,66 @@ internal class MessageInput(
 
     fun retry(shown: Suggestions) {
         val read = open ?: return
-        if (
-            shown !== suggestions ||
-                shown.failure == null ||
-                !read.word.listsNames ||
-                !current(read)
-        )
+        if (shown !== suggestions || shown.failure == null || !current(read)) return
+        if (!read.word.listsNames) {
+            val row = read.attaching
+            if (row?.conversation != null) return attachConversation(read, row, row.conversation)
+            referenceJob?.cancel()
+            showFiles(read, Suggestions(shown.title, loading = true))
+            fileJob?.cancel()
+            fileJob = machine.scope.launch { search() }
             return
+        }
         val name = read.inserting
         if (name == null) loadCommands(read) else readSkill(read, name)
     }
 
+    private fun referenceFailed(reason: String) {
+        suggestions = Suggestions(FILES_TITLE, message = reason, failure = reason)
+    }
+
+    private fun attachConversation(
+        read: Opening,
+        row: Suggestion,
+        source: ConversationSource,
+    ) {
+        referenceJob?.cancel()
+        read.attaching = row
+        val target = attachmentTarget()
+        if (target == null || !target.agent.files)
+            return referenceFailed("The agent cannot take a file now.")
+        if (machine.closing()) return referenceFailed(CLOSING)
+        val next = draft.text.with(read.word, row)
+        val range = TextRange(read.word.start, read.word.end)
+        val edited = draft.edit(next.text, limit, replaced = range)
+        if (edited.attempted != null || edited.overfull)
+            return referenceFailed("The message would be too long.")
+        val waiting = Suggestions(FILES_TITLE, message = "Attaching conversation…", loading = true)
+        suggestions = waiting
+        commandJob =
+            machine.scope.launch {
+                fun eligible() = suggestions === waiting && current(read) && current(target)
+                val result = source.uploadTo(machine, target, row, ::eligible)
+                if (!eligible()) return@launch
+                if (!source.current(machine))
+                    return@launch referenceFailed("The connection changed. Try again.")
+                when (result) {
+                    is SessionResult.Failure -> referenceFailed(result.message)
+                    is SessionResult.Success -> {
+                        val after = edited.withChips(edited.chips + UploadChip(result.value))
+                        replaceDraft(after, range)
+                        if (draft !== after) return@launch referenceFailed("The draft is busy.")
+                        invalidatePicker()
+                        dismiss()
+                        moveCaret(next.selection.end)
+                    }
+                }
+            }
+    }
+
     private fun readSkill(read: Opening, name: String) {
         val agent = read.target.agent ?: return
+        val files = read.target.files ?: return
         if (SKILL_TEXT !in read.connection.features || machine.drafts.sending(key)) return
         val caret = value.selection
         val waiting = Suggestions(SKILLS_TITLE, message = "Reading skill…", loading = true)
@@ -788,8 +1199,7 @@ internal class MessageInput(
             machine.scope.launch {
                 if (suggestions !== waiting) return@launch
                 if (!current(read)) return@launch dismiss()
-                val result =
-                    machine.actions.skillText(read.connection, agent, read.target.files, name)
+                val result = machine.actions.skillText(read.connection, agent, files, name)
                 if (suggestions !== waiting) return@launch
                 if (!current(read) || value.selection != caret || machine.drafts.sending(key))
                     return@launch dismiss()

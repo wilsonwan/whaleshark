@@ -47,6 +47,7 @@ export function readCommandPage(text: string): string | undefined {
 }
 
 const saved = folderCommandSchema.extend({
+  cleanup: z.boolean().optional(),
   setup: z.boolean().optional(),
   waitForSetup: z.boolean().optional(),
 });
@@ -61,13 +62,19 @@ export const savedCommandSchema = saved
   .refine(validWait);
 export type SavedCommand = z.output<typeof savedCommandSchema>;
 
-const commandList = <T extends z.ZodType<FolderCommand & { setup?: boolean }>>(command: T) =>
+const commandList = <T extends z.ZodType<FolderCommand & { setup?: boolean; cleanup?: boolean }>>(
+  command: T,
+) =>
   z
     .array(command)
     .max(maxFolderCommands)
     .refine(
       (commands) => new Set(commands.map(({ name }) => name)).size === commands.length,
       "Choose a different name.",
+    )
+    .refine(
+      (commands) => commands.filter((command) => command.cleanup).length <= 1,
+      "Choose one command to run when archiving a worktree.",
     )
     .refine(
       (commands) => commands.filter((command) => command.setup).length <= 1,
@@ -86,3 +93,42 @@ export const commandChoicesSchema = commandList(
     .refine(validWait),
 );
 export type CommandChoice = z.output<typeof commandChoicesSchema>[number];
+
+export const repositoryDefaultsFeature = "repository-defaults";
+
+export const repositoryCommandSchema = saved
+  .extend({
+    page: commandPageSchema.optional(),
+  })
+  .refine(validWait);
+
+export const repositoryCommandsSchema = commandList(repositoryCommandSchema);
+
+export const repositoryDefaultsSchema = z.object({
+  icon: z.string().optional(),
+  worktreeByDefault: z.boolean().optional(),
+  commands: z
+    .array(
+      z.object({
+        command: repositoryCommandSchema,
+        state: z.enum(["pending", "approved", "changed", "blocked"]),
+        previous: repositoryCommandSchema.optional(),
+        reason: z.string().optional(),
+      }),
+    )
+    .max(maxFolderCommands),
+  error: z.object({ message: z.string(), line: z.number().int().positive().optional() }).optional(),
+});
+export type RepositoryDefaults = z.output<typeof repositoryDefaultsSchema>;
+
+export function runnableCommands(project?: {
+  commands?: readonly SavedCommand[] | undefined;
+  repositoryDefaults?: RepositoryDefaults | undefined;
+}) {
+  return [
+    ...(project?.commands ?? []),
+    ...(project?.repositoryDefaults?.commands ?? []).flatMap(({ command, state }) =>
+      state === "approved" ? [command] : [],
+    ),
+  ];
+}

@@ -152,6 +152,36 @@ class AttachButtonTest : ActivityResultRegistryOwner {
     }
 
     @Test
+    fun aDropUsesTheSameOrderedSelectionAndRejectsNonContentAddresses() {
+        provider.install(app)
+        val second = provider.uri.buildUpon().appendPath("second").build()
+        val clips = ClipData.newRawUri("first", provider.uri)
+        clips.addItem(ClipData.Item(android.net.Uri.parse("file:///other")))
+        clips.addItem(ClipData.Item(second))
+        val selection = checkNotNull(droppedPictures(clips))
+        val context = app
+        val (files, errors) =
+            java.util.concurrent.Executors.newSingleThreadExecutor()
+                .submit<Pair<List<PickedFile>, List<String>>> { selection.read(context) }
+                .get()
+        assertEquals(listOf(provider.uri, second), provider.queries)
+        assertEquals(2, files.size)
+        assertTrue(files.all { it.image })
+        assertEquals(1, errors.size)
+    }
+
+    @Test
+    fun photosTakeSeveralImagesTogether() {
+        show(files = false)
+        choose("photo")
+        val clips = ClipData.newRawUri("first", provider.uri)
+        clips.addItem(ClipData.Item(provider.uri.buildUpon().appendPath("second").build()))
+        result(true, Intent().apply { clipData = clips })
+        assertEquals(2, picked.size)
+        assertTrue(picked.all { it.image })
+    }
+
+    @Test
     fun filesOnlyAllowsSeveralDocumentsAndNoCamera() {
         show(images = false)
         tap("attach")

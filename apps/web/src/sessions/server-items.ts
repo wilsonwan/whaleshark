@@ -110,6 +110,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         ...fields,
         kind: "notice",
         text: item.text,
+        ...(item.cacheCleanup && { cacheCleanup: item.cacheCleanup }),
         ...(item.browserPage && { browserPage: item.browserPage }),
         ...(item.startsTurn && { startsTurn: true }),
         ...(item.rules && { rules: item.rules }),
@@ -153,6 +154,7 @@ export function requestDetails(server: ServerRequestDetails): RequestDetails | u
         ...(server.outside && { outside: server.outside }),
         ...(server.installs && { installs: server.installs }),
         ...(server.message && { message: server.message }),
+        ...(server.folderChoice && { folderChoice: server.folderChoice }),
         choices: approvalChoices(choices),
       };
     }
@@ -164,7 +166,13 @@ export function requestDetails(server: ServerRequestDetails): RequestDetails | u
     case "trust":
       return server;
     case "secret":
-      return { kind: "secret", what: server.label, why: server.reason };
+      return {
+        kind: "secret",
+        what: server.label,
+        why: server.reason,
+        ...(server.mcp && { mcp: server.mcp }),
+        ...(server.mcpSaveFailed && { mcpSaveFailed: server.mcpSaveFailed }),
+      };
   }
 }
 

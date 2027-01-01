@@ -52,7 +52,9 @@ describe("parsing Markdown", () => {
         href: "https://example.org/quick%20guide",
         children: [{ type: "text", value: "guide" }],
       },
-      { type: "text", value: " note " },
+      { type: "text", value: " " },
+      { type: "caption", children: [{ type: "text", value: "note" }] },
+      { type: "text", value: " " },
       { type: "picture", address: "charts/plot 1.png", name: "plot 1.png", text: "plot" },
     ]);
   });

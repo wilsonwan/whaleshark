@@ -1,8 +1,12 @@
+import { browserAddress, websiteAddress } from "@whaleshark/protocol";
+import { RecentPages, remember } from "./RecentPages";
+import { forwardAddress } from "./forward-address";
+import { resolveAddress } from "./web-address";
 import { useSavedSetting } from "../saved-settings";
 import { Find } from "./Find";
 import { useShowsDark } from "../theme";
 import { PageSize } from "./PageSize";
-import { ArrowLeft, ArrowRight, RotateCw, X, PanelTopOpen } from "lucide-react";
+import { ArrowLeft, ArrowRight, RotateCw, ExternalLink, X, PanelTopOpen } from "lucide-react";
 import { useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { browserKeys } from "../commands";
 import { commandBindings, nativeCommand } from "../commands/native";
@@ -88,7 +92,11 @@ export function Pane({
   const recording = agentPage?.filming ? agentPage : personal?.filming ? personal : undefined;
   const [edit, setEdit] = useState<string>();
   const [remembered, setRemembered] = useState("");
-  const last = view?.attempted ?? (onAgent ? "" : remembered);
+  const [engine] = useSavedSetting("browser.searchEngine");
+  const [custom] = useSavedSetting("browser.searchUrl");
+  const websites = !!pane?.website;
+  const forwarding = useRef<AbortController | undefined>(undefined);
+  const last = view?.original ?? view?.attempted ?? (onAgent ? "" : remembered);
   const [shortcuts] = useSavedSetting("keyboard.shortcuts");
   const [invalid, setInvalid] = useState(false);
   const attempt = useRef(0);
@@ -98,10 +106,11 @@ export function Pane({
   const size = pointing.size;
   const marking = !!pointing.stage;
   const address = view?.address ?? note?.address ?? "";
-  const shown = view?.state === "loading" ? last || address : address || last;
+  const shown = view?.state === "loading" ? last || address : (view?.original ?? (address || last));
   const written = onAgent ? shown : (edit ?? shown);
   const retryable = !active || (active.state === "blocked" && !address && !!active.attempted);
-  const again = !onAgent && !!last && !!view && retryable && !!connection && !problem;
+  const again =
+    !onAgent && !!last && !!view && view.state !== "empty" && retryable && !!connection && !problem;
   const on = view?.sharing === "starting" || view?.sharing === "shared";
   const reason = agentPage
     ? "Stop the agent’s access to its page before sharing yours."
@@ -147,13 +156,24 @@ export function Pane({
       setFinding(true);
       findInput.current?.focus();
       findInput.current?.select();
-    } else if (action === "reload" && again) void submit(last);
+    } else if (action === "reload" && again) void submit(last, !!view?.original);
     else if (action && v && v.state !== "loading") pane?.control(v, action);
   }
   const runShortcut = useEffectEvent(run);
   function invalidateAttempt() {
     attempt.current++;
+    forwarding.current?.abort();
+    forwarding.current = undefined;
   }
+  const empty =
+    websites && !onAgent && (!view || view.state === "empty") && !problem && !!connection;
+  const [statusReceived, setStatusReceived] = useState(false);
+  const focusOnOpen = useEffectEvent(() => {
+    if (empty && !overlayOpen()) focus();
+  });
+  useLayoutEffect(() => {
+    if (statusReceived) focusOnOpen();
+  }, [statusReceived]);
   useLayoutEffect(() => {
     setPages([]);
     if (!pane) return;
@@ -169,8 +189,11 @@ export function Pane({
           });
           return;
         }
+        if (pane.website) remember(browser, current.id, event, forwarded);
         setPersonal(event);
-        if (event.address && event.state !== "loading") setRemembered(event.address);
+        if (event.state === "empty" && pane.website) setRemembered("");
+        else if (event.address && event.state !== "loading")
+          setRemembered(event.original ?? event.address);
         setInvalid(false);
         return;
       }
@@ -182,7 +205,9 @@ export function Pane({
         if (combo) nativeCommand(combo, body.current);
       }
     };
-    const off = pane.watch({ machine, session, route }, registered, receive);
+    const off = pane.watch({ machine, session, route }, registered, receive, false, () => {
+      if (pane.website) setStatusReceived(true);
+    });
     const offAgent = sample
       ? undefined
       : pane.watch({ machine, session, route }, undefined, receive, true);
@@ -191,7 +216,7 @@ export function Pane({
       offAgent?.();
       off();
     };
-  }, [machine, session, route, pane, shortcuts, sample]);
+  }, [machine, session, route, pane, shortcuts, sample, browser, current.id, forwarded]);
   const app = useShowsDark() ? "dark" : "light";
   useLayoutEffect(() => {
     const preview = active?.preview;
@@ -206,10 +231,39 @@ export function Pane({
     return placeNative(body.current, (rect) => pane.place(active, rect));
   });
   useLayoutEffect(() => placeView(), [pane, viewId, load, ready, marking]);
-  async function submit(text: string) {
+  async function submit(text: string, original = false) {
     if (onAgent || !connection || !pane || problem) return;
-    const n = ++attempt.current;
-    const ok = await pane.load(target, connection, text);
+    if (!text && websites) return;
+    invalidateAttempt();
+    const n = attempt.current;
+    const destination = websites ? resolveAddress(text, engine, custom) : { text, url: undefined };
+    let ok = false;
+    if (destination?.url && pane.website) {
+      ok = await pane.website(target, connection, destination.url);
+    } else if (destination?.text) {
+      const local = destination.text;
+      if (!forwarded || !websites || (!original && local === text))
+        ok = (await pane.load(target, connection, local)) === true;
+      if (!ok && forwarded && websites && n === attempt.current) {
+        const address = browserAddress(
+          /^\d+$/.test(local) ? "http://localhost:" + local : local,
+          true,
+        );
+        if (address) {
+          const controller = new AbortController();
+          forwarding.current = controller;
+          const listener = await forwardAddress(
+            browser,
+            target,
+            connection,
+            address,
+            controller.signal,
+          );
+          if (listener && n === attempt.current)
+            ok = (await pane.load(target, connection, listener)) === true;
+        }
+      }
+    }
     if (n !== attempt.current) return;
     setInvalid(!ok);
     if (!ok) return;
@@ -224,23 +278,27 @@ export function Pane({
     setEdit(undefined);
     setInvalid(false);
   });
-  const status = problem
-    ? !connection
-      ? messages.offline
-      : null
-    : sample
-      ? "Sample browser. No navigation or network access."
-      : !pane
-        ? messages.unavailable
-        : view?.state === "offline"
-          ? messages.empty
-          : messages[view?.state ?? "empty"];
+  function status() {
+    if (problem) return connection ? null : messages.offline;
+    if (sample) return "Sample browser. No navigation or network access.";
+    if (!pane) return messages.unavailable;
+    if (empty) return null;
+    if (view?.state === "offline") return messages.empty;
+    if (websites && !onAgent) {
+      if (view?.state === "failed" && view.refused) return "The server refused the connection.";
+      if (view?.state === "timeout") return "The connection timed out.";
+      if (view?.website && view.state === "failed") return "Could not load this website.";
+      if (view?.website && view.state === "blocked")
+        return "Navigation to this address was blocked.";
+    }
+    return messages[view?.state ?? "empty"];
+  }
   const command = useFollowedCommand(current, target, connection, focus);
   const followed = onAgent ? undefined : command;
   const servers =
     useDiscovery().supported && !problem && !!pane && !onAgent && !followed && !active;
   const says =
-    followed?.words ?? (note || (view?.preview && view.state === "loaded") ? null : status);
+    followed?.words ?? (note || (view?.preview && view.state === "loaded") ? null : status());
   const stopAgent = agentPage && (
     <Button
       size="small"
@@ -279,6 +337,8 @@ export function Pane({
         }
         if (!onAgent && event.key === "Escape" && event.target === input.current) {
           event.preventDefault();
+          event.stopPropagation();
+          invalidateAttempt();
           setEdit(undefined);
           setInvalid(false);
           return;
@@ -344,27 +404,44 @@ export function Pane({
             onClick={() => run(2, view)}
           />
           <form
-            className="min-w-0 flex-1"
+            className="flex min-w-0 flex-1 items-center"
             onSubmit={(e) => {
               e.preventDefault();
-              void submit(written.trim());
+              void submit(written.trim(), !!view?.original && edit === undefined);
             }}
           >
             <Input
               ref={input}
               mono
               aria-label="Browser address"
-              placeholder={forwarded ? "Forwarded port or URL" : "Loopback port or URL"}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={
+                websites && !onAgent
+                  ? "Web address, search words or port"
+                  : forwarded
+                    ? "Forwarded port or URL"
+                    : "Loopback port or URL"
+              }
               disabled={!pane || !!problem || !connection}
               readOnly={onAgent}
               value={written}
               aria-invalid={!onAgent && invalid}
               onChange={(e) => {
-                attempt.current++;
+                invalidateAttempt();
                 setEdit(e.target.value);
                 setInvalid(false);
               }}
             />
+            {websites && !onAgent && (
+              <IconButton
+                type="button"
+                label="Open in system browser"
+                icon={<ExternalLink />}
+                disabled={!view?.website || !ready || !websiteAddress(address)}
+                onClick={() => window.open(address, "_blank", "noopener,noreferrer")}
+              />
+            )}
           </form>
           {pane && active?.preview && (
             <PageSize
@@ -386,6 +463,7 @@ export function Pane({
             icon={<X />}
             disabled={!active}
             onClick={() => {
+              invalidateAttempt();
               if (active) pane?.control(active, "dismiss");
               if (onAgent) {
                 selectPage();
@@ -415,7 +493,7 @@ export function Pane({
               </p>
               {agentUsing && stopAgent}
             </div>
-          ) : (
+          ) : view?.website ? null : (
             <Switch
               label="Share with agent"
               checked={on}
@@ -457,7 +535,7 @@ export function Pane({
             This page uses a forwarded port. {forwardingNotice}
           </p>
         )}
-        {!onAgent && (
+        {!onAgent && !view?.website && (
           <div id={description} className="text-small text-muted">
             {(on ? view.actions : actions) ? (
               <>
@@ -480,7 +558,7 @@ export function Pane({
             {!on && reason && <p>{reason}</p>}
           </div>
         )}
-        {!onAgent && (
+        {!onAgent && !view?.website && (
           <p
             aria-live="polite"
             className={view?.sharing === "shared" ? "text-accent" : "text-muted"}
@@ -501,7 +579,7 @@ export function Pane({
             <Revealed controls text={view.title} />
           </div>
         )}
-        {(says || followed) && (
+        {(!invalid || onAgent) && (says || followed) && (
           <p role="status" className={followed?.failed ? "text-error" : "text-muted"}>
             {says}
           </p>
@@ -510,10 +588,19 @@ export function Pane({
         {pointing.error}
         {!onAgent && invalid && (
           <p role="alert" className="text-error">
-            {messages.blocked}
+            {websites
+              ? "Cannot open this address. Check the address or port and try again."
+              : messages.blocked}
           </p>
         )}
       </div>
+      {(empty || (websites && again)) && !followed && (
+        <RecentPages
+          browser={browser}
+          session={current.id}
+          open={(url) => void submit(url, true)}
+        />
+      )}
       {servers && (
         <div className="mx-3 max-h-1/2 shrink-0 overflow-y-auto">
           <ServerList
@@ -527,7 +614,7 @@ export function Pane({
           />
         </div>
       )}
-      {(active || note) && forwarded ? (
+      {(active || note || (websites && again)) && forwarded ? (
         <details className="max-h-1/2 overflow-auto">
           <summary className="cursor-pointer px-3">Forwarded ports</summary>
           {ports}

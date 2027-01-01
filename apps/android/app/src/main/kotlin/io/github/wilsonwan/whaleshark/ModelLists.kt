@@ -18,10 +18,13 @@ internal data class ModelChoice(
     val level: String? = null,
     val fast: Boolean = false,
     val ultracode: Boolean = false,
+    val contextTier: String? = null,
 ) {
     fun offeredBy(models: List<AgentModel>?): Boolean {
-        if (model == null) return level == null && !fast
+        if (model == null) return level == null && !fast && contextTier == null
         val selected = models?.find { it.id == model } ?: return false
+        if (contextTier != null && selected.contextTiers.orEmpty().none { it.id == contextTier })
+            return false
         if (fast && !selected.fast) return false
         return level == null || selected.thinkingLevels.any { it.id == level }
     }
@@ -50,6 +53,7 @@ internal val EntityData.Session.choice
             thinkingLevel,
             fast,
             ultracode,
+            contextTier,
         )
 
 internal const val LOST_REPLY = "The connection was lost. The outcome is unknown."
@@ -84,6 +88,9 @@ internal class ModelLists(private val machine: MachineSessions) {
     private val stale = mutableStateMapOf<String, Unit>()
     private val known = mutableStateMapOf<String, List<AgentModel>>()
     private var events: Job? = null
+
+    suspend fun customAgents(connection: Connected, target: FileTarget) =
+        machine.actions.copilotAgents(connection, target)
 
     /** The models of [agent] as they were last read, which says how to name them until then. */
     fun lastKnown(agent: String) = known[agent].orEmpty()

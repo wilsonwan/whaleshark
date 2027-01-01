@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, test } from "vite-plus/test";
-import { resetSavedSettings, writeSavedSetting } from "../saved-settings";
+import {
+  readBindings,
+  writeBindings,
+  readSavedSetting,
+  resetSavedSettings,
+  writeSavedSetting,
+} from "../saved-settings";
 import { freePlace, type KeyChoices, withKeys, withoutKeys, withUsualKeys } from "./chosen-keys";
+import { folderCommandId } from "./folder-id";
 import { setInDesktopApp } from "./in-desktop";
 import { commandById, commandForKey, commands } from "./registry";
 import { matchesShortcut, shortcutId } from "./shortcuts";
@@ -15,6 +22,24 @@ const store = (choices: KeyChoices) => writeSavedSetting("keyboard.shortcuts", c
 const keysOf = (id: string) => commandById(id).shortcuts;
 
 describe("the command registry", () => {
+  test("appearance keys can be reassigned without replacing the two-mode switch", () => {
+    const press = (shiftKey: boolean) =>
+      commandForKey(key({ key: "a", code: "KeyA", ctrlKey: true, altKey: true, shiftKey }));
+    expect(press(false)?.id).toBe("appearance.themes");
+    expect(press(true)?.id).toBe("appearance.cycle");
+    writeSavedSetting("theme", "dark");
+    for (const mode of ["system", "light", "dark"]) {
+      press(true)?.run();
+      expect(readSavedSetting("theme")).toBe(mode);
+    }
+    commandById("appearance.switch").run();
+    expect(readSavedSetting("theme")).toBe("light");
+    store({ "appearance.themes": "Alt+9", "appearance.cycle": null });
+    expect(keysOf("appearance.themes")).toEqual(["Alt+9"]);
+    expect(press(false)).toBeUndefined();
+    expect(press(true)).toBeUndefined();
+  });
+
   test("no two commands share a shortcut", () => {
     const shortcuts = commands.flatMap((command) =>
       command.shortcut ? [shortcutId(command.shortcut)] : [],
@@ -24,6 +49,15 @@ describe("the command registry", () => {
 });
 
 describe("shortcuts", () => {
+  test("folder names keep case, punctuation and all four places within the setting limit", () => {
+    const machine = "123456789abc";
+    const id = folderCommandId(machine, "T".repeat(32));
+    expect((id + "/4").length).toBeLessThanOrEqual(64);
+    expect(folderCommandId(machine, " Build ")).toBe(folderCommandId(machine, "Build"));
+    expect(folderCommandId(machine, "Build")).not.toBe(folderCommandId(machine, "build"));
+    expect(folderCommandId(machine, "Test./2")).not.toBe(folderCommandId(machine, "Test") + "/2");
+  });
+
   test("match the exact modifiers", () => {
     expect(matchesShortcut(key({ key: "b", code: "KeyB", ctrlKey: true }), "Ctrl+B")).toBe(true);
     expect(matchesShortcut(key({ key: "B", code: "KeyB", ctrlKey: true }), "Ctrl+B")).toBe(true);
@@ -201,6 +235,8 @@ describe("chosen keys", () => {
       "terminal.previous Ctrl+PageUp",
       "history.back Alt+Left",
       "history.forward Alt+Right",
+      "appearance.themes Ctrl+Alt+A",
+      "appearance.cycle Ctrl+Alt+Shift+A",
       "session.sendNext Ctrl+Shift+Enter",
       "session.sideChat Ctrl+Shift+S",
       "composer.model Ctrl+Alt+1",
@@ -215,4 +251,45 @@ describe("chosen keys", () => {
       "forge.refresh F5",
     ]);
   });
+});
+
+test("a false rule cannot win or consume a fallback, even on a second binding", () => {
+  const keys = "Ctrl+Alt+Y";
+  const pressed = key({ key: "y", code: "KeyY", ctrlKey: true, altKey: true });
+  writeBindings({
+    "layout.bottom/3": { keys, when: "inTerminal" },
+    "layout.tools": { keys, when: "!inTerminal" },
+    "layout.tools/4": { keys: "Alt+4", when: "false" },
+    "terminal.new": { keys, when: "false" },
+  });
+  expect(commandForKey(pressed, true)?.id).toBe("layout.bottom");
+  expect(commandForKey(pressed, false)?.id).toBe("layout.tools");
+  expect(commandForKey(key({ key: "4", code: "Digit4", altKey: true }))).toBeUndefined();
+  const changed = withKeys(readBindings(), commandById("layout.bottom"), "Alt+H", keys);
+  expect(changed["layout.bottom/3"]).toEqual({ keys: "Alt+H", when: "inTerminal" });
+  writeBindings(changed);
+  expect(commandForKey(pressed, true)).toBeUndefined();
+  expect(commandById("layout.bottom").shortcuts).toEqual(["Ctrl+`", "Alt+H"]);
+});
+
+test("an invalid saved rule disables its binding and cannot expose the default", () => {
+  writeBindings({ "session.new": { keys: "Ctrl+N", when: "inComposer &&" } });
+  expect(keysOf("session.new")).toEqual([]);
+  expect(commandForKey(key({ key: "n", code: "KeyN", ctrlKey: true }))).toBeUndefined();
+  expect(commandById("session.new").available()).toBe(true);
+});
+
+test("false exact and shifted bindings give way to an eligible default on this device", () => {
+  const slash = key({ key: "/", code: "Digit7", ctrlKey: true, shiftKey: true });
+  writeBindings({
+    "layout.bottom": { keys: "Ctrl+/", when: "inDesktopApp && onMac" },
+    "layout.tools": { keys: "Ctrl+Shift+/", when: "false" },
+  });
+  expect(commandForKey(slash, false, () => true)?.id).toBe("help.shortcuts");
+  setInDesktopApp({ platform: "macos" });
+  try {
+    expect(commandForKey(slash, false, () => true)?.id).toBe("layout.bottom");
+  } finally {
+    setInDesktopApp({});
+  }
 });

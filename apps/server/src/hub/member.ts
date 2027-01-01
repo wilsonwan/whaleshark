@@ -1,3 +1,4 @@
+import { folderMode, fileMode } from "../private-files.ts";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
@@ -154,7 +155,7 @@ export class Member {
     const way = this.way;
     if (!way || !this.#hasKeyFile()) return;
     const folder = join(this.#leavingFolder, randomUUID());
-    mkdirSync(this.#leavingFolder, { recursive: true, mode: 0o700 });
+    mkdirSync(this.#leavingFolder, { recursive: true, mode: folderMode(this.#leavingFolder) });
     writeJsonFile(join(this.#folder, "way.json"), { user: way.user, addresses: way.addresses });
     renameSync(this.#folder, folder);
     this.#withdraw(folder);
@@ -291,7 +292,9 @@ export class Member {
     const named = new Map(all.map((one) => [`${one.address} ${one.port}`, one]));
     this.#cancel();
     this.#way = { user, hostKeys, addresses: [...named.values()].slice(0, maxComputerAddresses) };
-    writeFileSync(join(this.#folder, knownHostsFile), knownHosts(this.#way), { mode: 0o600 });
+    writeFileSync(join(this.#folder, knownHostsFile), knownHosts(this.#way), {
+      mode: fileMode(join(this.#folder, knownHostsFile)),
+    });
     this.#save();
     this.#failures = 0;
     this.#untested = true;
@@ -436,7 +439,7 @@ export class Member {
     const hub = this.#hub;
     this.#cancel();
     rmSync(this.#folder, { recursive: true, force: true });
-    mkdirSync(this.#folder, { mode: 0o700 });
+    mkdirSync(this.#folder, { mode: folderMode(this.#folder) });
     try {
       await generateKey(this.#folder, "whaleshark-hub");
     } catch (error) {

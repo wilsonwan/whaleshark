@@ -63,6 +63,13 @@ const startup = argument
   ? (JSON.parse(argument.slice(startupSwitch.length)) as Startup)
   : undefined;
 
+const background = {
+  state: () => ipcRenderer.invoke(backgroundChannels.state),
+  onChange: (listener: unknown) => listen(backgroundChannels.changed, listener),
+  set: (on: unknown) => ipcRenderer.invoke(backgroundChannels.set, on),
+  onClosed: (listener: unknown) => listen(backgroundChannels.closed, listener),
+};
+
 let updatePage: unknown;
 function updateAction(action: string) {
   return (...args: unknown[]) => ipcRenderer.invoke(updates.action, updatePage, action, ...args);
@@ -76,6 +83,31 @@ contextBridge.executeInMainWorld({
 });
 
 contextBridge.exposeInMainWorld("whaleshark", {
+  fileAction: async (
+    action: unknown,
+    id: unknown,
+    input: unknown,
+    machine: unknown,
+    connection: unknown,
+    progress: unknown,
+  ): Promise<unknown> => {
+    const report = (_event: unknown, key: unknown, done: unknown, total: unknown) => {
+      if (key === id && isListener(progress)) progress({ done, total });
+    };
+    if (isListener(progress)) ipcRenderer.on(serverChannels.fileProgress, report);
+    try {
+      return await ipcRenderer.invoke(
+        serverChannels.fileAction,
+        action,
+        id,
+        input,
+        machine,
+        connection,
+      );
+    } finally {
+      ipcRenderer.off(serverChannels.fileProgress, report);
+    }
+  },
   media: (...args: unknown[]) => ipcRenderer.invoke(serverChannels.media, ...args),
   ...(startup?.update && {
     update: {
@@ -99,6 +131,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
       },
     },
   }),
+  websites: true,
   browser: {
     request: (input: unknown) => ipcRenderer.invoke(browserChannels.request, input),
     onView: (listener: unknown) => listen(browserChannels.view, listener),
@@ -114,6 +147,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
       : "";
   },
   platform: startup?.platform,
+  ...(startup?.platform === "linux" && { background }),
   localServer: startup?.localServer,
   ...(startup?.sandboxOff && { sandboxOff: true }),
   ...(startup?.platform === "windows" && {
@@ -149,12 +183,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
         stopAllowing: (network: unknown) =>
           ipcRenderer.invoke(linuxPhonesChannels.stopAllowing, network),
       },
-      background: {
-        state: () => ipcRenderer.invoke(backgroundChannels.state),
-        onChange: (listener: unknown) => listen(backgroundChannels.changed, listener),
-        set: (on: unknown) => ipcRenderer.invoke(backgroundChannels.set, on),
-        onClosed: (listener: unknown) => listen(backgroundChannels.closed, listener),
-      },
+      background,
     },
   }),
   releaseNotes: { read: () => ipcRenderer.invoke(releaseNotesChannel) },

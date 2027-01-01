@@ -9,22 +9,33 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { commandPagesFeature, folderCommandsFeature, type Terminal } from "@whaleshark/protocol";
+import {
+  commandPagesFeature,
+  runnableCommands,
+  folderCommandsFeature,
+  windowsShellFeature,
+  type FolderCommand,
+  type Terminal,
+} from "@whaleshark/protocol";
 import { machineOf } from "../composer/drafts";
 import type { Excerpt } from "../composer";
 import { connectionSummary, UpdateAfter } from "../connection";
 import { plainText } from "../git/paths";
 import { beginCommandPage, useDiscovery, useOpenAddress } from "../browser";
-import { currentView, useHistory } from "../history";
+import type { View } from "../history";
 import {
   connectionId,
   hasFeature,
   openedSession,
   splitId,
+  useFromSource,
   useSource,
   useConnection,
   useSourceState,
   type Session,
+  type SessionSource,
+  type SourceState,
+  ready,
 } from "../sessions";
 
 import type { RelocateFolder as FolderRecovery } from "../projects";
@@ -66,8 +77,11 @@ function useTyping(records: Terminal[]) {
   return (t: Terminal) => t.agentInputAt !== null && now < t.agentInputAt + 5000;
 }
 
+type MenuCommands = readonly { id: string; command: FolderCommand; shortcut?: string }[];
+
 function SessionTerminals({
   session,
+  commands,
   machine,
   id,
   ask,
@@ -75,6 +89,7 @@ function SessionTerminals({
 }: {
   RelocateFolder: typeof FolderRecovery;
   ask: Ask;
+  commands: MenuCommands;
   session: Session;
   machine: string;
   id: string;
@@ -90,7 +105,8 @@ function SessionTerminals({
   const discovery = useDiscovery();
   const canOpenPages =
     !!useOpenAddress(session) && discovery.enabled && hasFeature(status, commandPagesFeature);
-  const saved = useSourceState()?.projects.find(({ id }) => id === session.project)?.commands;
+  const project = useSourceState()?.projects.find(({ id }) => id === session.project);
+  const saved = useMemo(() => runnableCommands(project), [project]);
   useLayoutEffect(() => {
     context.selection(id).started = (command, terminal) => {
       const page = saved?.find((c) => c.name === command.name && c.line === command.line)?.page;
@@ -164,7 +180,6 @@ function SessionTerminals({
       ),
     };
   });
-  const commands = useFolderCommands();
   const controls = (
     <div className="flex shrink-0 items-center gap-0.5">
       <div ref={setMenu} />
@@ -247,6 +262,11 @@ function SessionTerminals({
           {notice ? <p role="alert">{plainText(notice.message)}</p> : null}
         </>
       )}
+      {hasFeature(status, windowsShellFeature) && selected?.shellWarning ? (
+        <p role="status" className="shrink-0">
+          {plainText(selected.shellWarning)}
+        </p>
+      ) : null}
       {selected?.state === "exited" ? <p>Process {exitText(selected)}</p> : null}
       {selected?.state === "lost" ? (
         <p>{lostText}</p>
@@ -301,11 +321,13 @@ function SessionTerminals({
 
 export function TerminalPane({
   session,
+  commands,
   ask,
   RelocateFolder,
 }: {
   session: Session | null;
   ask: Ask;
+  commands: MenuCommands;
   RelocateFolder: typeof FolderRecovery;
 }) {
   const machine = machineOf(useConnection());
@@ -332,32 +354,53 @@ export function TerminalPane({
       id={id}
       machine={machine}
       session={session}
+      commands={commands}
       ask={ask}
       RelocateFolder={RelocateFolder}
     />
   );
 }
 
-export function useFolderCommands() {
-  const source = useSource();
-  const state = useSourceState();
-  const view = currentView(useHistory());
-  const session = view.kind === "session" && state?.sessions.find((s) => s.id === view.id);
-  if (!session || session.archivedAt !== null || goneWorktree(session, state?.sessions)) return [];
+function savedFolderCommands(
+  source: SessionSource,
+  state: SourceState | undefined,
+  session: Session,
+) {
+  if (session.archivedAt !== null || goneWorktree(session, state?.sessions)) return;
   const machine = source.forMachine?.(session.machine) ?? source;
-  if (!hasFeature(machine.getConnection(), folderCommandsFeature)) return [];
-  const commands = state?.projects.find((p) => p.id === session.project)?.commands ?? [];
-  return commands.map((command) => ({
+  const connection = machine.getConnection();
+  if (!ready(connection) || !hasFeature(connection, folderCommandsFeature)) return;
+  return state?.projects.find((p) => p.id === session.project && p.machine === session.machine);
+}
+
+function commandItems(session: Session, project: Parameters<typeof runnableCommands>[0]) {
+  return runnableCommands(project).map((command) => ({
+    machine: session.machine,
     id: "terminal.saved." + JSON.stringify([session.machine, session.project, command.name]),
     command,
   }));
+}
+
+export function folderCommandsOf(
+  source: SessionSource,
+  state: SourceState | undefined,
+  view: View,
+) {
+  const session = view.kind === "session" && state?.sessions.find((s) => s.id === view.id);
+  return session ? commandItems(session, savedFolderCommands(source, state, session)) : [];
+}
+
+export function useSessionFolderCommands(session: Session) {
+  const source = useSource();
+  const commands = useFromSource((state) => savedFolderCommands(source, state, session));
+  return commandItems(session, commands);
 }
 
 export function TerminalCommands({
   commands,
   disabled = false,
 }: {
-  commands: ReturnType<typeof useFolderCommands>;
+  commands: MenuCommands;
   disabled?: boolean;
 }) {
   if (!commands.length) return null;
@@ -367,8 +410,13 @@ export function TerminalCommands({
       wide
       trigger={<IconButton label="Terminal commands" icon={<ChevronDown />} disabled={disabled} />}
     >
-      {commands.map(({ id, command }) => (
-        <MenuItem key={id} detail={command.line} onClick={() => startTerminal(command)}>
+      {commands.map(({ id, command, shortcut }) => (
+        <MenuItem
+          key={id}
+          hint={shortcut}
+          detail={command.line}
+          onClick={() => startTerminal(command)}
+        >
           {command.name}
         </MenuItem>
       ))}

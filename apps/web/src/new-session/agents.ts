@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import { offeredAgents } from "../agents/preferences";
+import { agentUpdateChecksFeature, folderAgentsFeature } from "@whaleshark/protocol";
+import { folderAgentEnabled, offeredAgents } from "../agents/preferences";
 import { newSessionKey } from "./memory";
 import {
+  hasFeature,
   noCapabilities,
   useConnection,
   useFromSource,
@@ -13,11 +15,12 @@ import {
 export type AgentList =
   | { status: "loading" }
   | { status: "failed"; message: string }
-  | { status: "listed"; agents: readonly Agent[] };
+  | { status: "listed"; agents: readonly Agent[]; folder?: boolean };
 
 interface AgentStore {
   machine: string | null;
   list: AgentList;
+  check?: "checking" | "unavailable";
   known: { agents: readonly Agent[]; connection: number | null } | null;
   latest: number;
   answer?: Promise<void>;
@@ -33,7 +36,7 @@ function followDetails(source: SessionSource) {
   followed.add(source);
   const read = () => {
     const settings = source.getState()?.settings;
-    return settings && JSON.stringify(settings.agentDetails);
+    return settings && JSON.stringify([settings.agentDetails, settings.checkAgentUpdates]);
   };
   let last = read();
   source.subscribe(() => {
@@ -57,7 +60,7 @@ function storeOf(source: SessionSource): AgentStore {
   return store;
 }
 
-function publish(store: AgentStore, next: Partial<Pick<AgentStore, "list" | "known">>) {
+function publish(store: AgentStore, next: Partial<Pick<AgentStore, "list" | "known" | "check">>) {
   Object.assign(store, next);
   for (const listener of store.listeners) listener();
 }
@@ -89,6 +92,40 @@ export function refreshAgents(source: SessionSource): Promise<void> {
   return relistAgents(source, true, true, true);
 }
 
+export function checkAgentUpdatesNow(source: SessionSource) {
+  if (
+    !hasFeature(source.getConnection(), agentUpdateChecksFeature) ||
+    source.getState()?.settings?.checkAgentUpdates === false
+  ) {
+    listAgents(source, true, true);
+    return;
+  }
+  const store = storeOf(source);
+  if (store.check === "checking") return;
+  publish(store, { check: "checking" });
+  const connection = connectionOf(source);
+  const listing = store.latest;
+  void source.listAgents(true, true).then((outcome) => {
+    if (
+      connection !== connectionOf(source) ||
+      source.getState()?.settings?.checkAgentUpdates === false
+    ) {
+      publish(store, { check: undefined });
+      return;
+    }
+    publish(store, { check: outcome.ok ? undefined : "unavailable" });
+    if (!outcome.ok) return;
+    if (listing !== store.latest) {
+      void refreshAgents(source);
+      return;
+    }
+    publish(store, {
+      list: { status: "listed", agents: outcome.value },
+      known: { agents: outcome.value, connection },
+    });
+  });
+}
+
 function relistAgents(
   source: SessionSource,
   fresh: boolean,
@@ -117,7 +154,7 @@ function relistAgents(
   return answer;
 }
 
-export function useAgentList(source: SessionSource): { list: AgentList; reload: () => void } {
+export function useAgentList(source: SessionSource) {
   const store = storeOf(source);
   const subscribe = useCallback(
     (listener: () => void) => {
@@ -134,15 +171,45 @@ export function useAgentList(source: SessionSource): { list: AgentList; reload: 
     () => store.list,
   );
   const reload = useCallback(() => listAgents(source), [source]);
-  return { list, reload };
+  const check = useSyncExternalStore(
+    subscribe,
+    () => store.check,
+    () => store.check,
+  );
+  return { list, reload, check };
 }
 
-/** The agent list without the agents turned off on the source's connection, though `keep` stays. */
-export function useOfferedAgents(source: SessionSource, keep?: string) {
+export function useOfferedAgents(
+  source: SessionSource,
+  keep?: string,
+  project?: string,
+  purpose: "start" | "continue" = "start",
+) {
   const { list, reload } = useAgentList(source);
-  const preferences = useFromSource((state) => state?.settings?.agentPreferences);
-  const offered = useMemo(() => offeredAgents(list, preferences, keep), [list, preferences, keep]);
-  return { list: offered, reload };
+  const settings = useFromSource((state) => state?.settings);
+  const folder = useFromSource((state) => state?.projects.find((row) => row.id === project));
+  const supported = hasFeature(useConnection(), folderAgentsFeature);
+  const offered = useMemo((): AgentList => {
+    if (!supported || !folder || folder.withoutFolder)
+      return offeredAgents(list, settings?.agentPreferences, keep);
+    if (list.status !== "listed") return list;
+    const agents = list.agents.filter(({ id }) =>
+      purpose === "continue" && id === keep && !settings?.agentDetails?.[id]?.removed
+        ? folder.agentOverrides?.[id] !== false
+        : folderAgentEnabled(settings, folder, id),
+    );
+    return { status: "listed", agents, folder: true };
+  }, [list, settings, keep, folder, supported, purpose]);
+  return {
+    list: offered,
+    reload,
+    allOff:
+      list.status === "listed" &&
+      list.agents.length > 0 &&
+      offered.status === "listed" &&
+      offered.folder &&
+      !offered.agents.length,
+  };
 }
 
 export function useListAgentsWhenShown(source: SessionSource, shown: string) {

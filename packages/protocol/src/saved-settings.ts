@@ -93,7 +93,12 @@ function textOf<const Kind extends string, const Initial extends string | null>(
 }
 
 /** Reads as every name stored, also one this version does not know, and then the names missing. */
-function orderOf(names: readonly string[], count = maxNames, length = maxNameLength) {
+function orderOf(
+  names: readonly string[],
+  count = maxNames,
+  length = maxNameLength,
+  accepts?: (name: string) => boolean,
+) {
   return {
     kind: "order" as const,
     names,
@@ -101,10 +106,25 @@ function orderOf(names: readonly string[], count = maxNames, length = maxNameLen
     read: (value: unknown): readonly string[] | undefined =>
       Array.isArray(value) &&
       value.length <= count &&
-      value.every((name) => typeof name === "string" && name.length <= length)
+      value.every(
+        (name) => typeof name === "string" && name.length <= length && (!accepts || accepts(name)),
+      )
         ? [...new Set([...(value as string[]), ...names])]
         : undefined,
   };
+}
+
+function sessionPinKey(key: string) {
+  const first = key.indexOf("/");
+  const second = key.indexOf("/", first + 1);
+  const time = key.slice(first + 1, second);
+  return (
+    serverIdSchema.safeParse(key.slice(0, first)).success &&
+    second > first + 1 &&
+    second < key.length - 1 &&
+    /^(0|[1-9][0-9]*)$/.test(time) &&
+    Number.isSafeInteger(Number(time))
+  );
 }
 
 function shortcuts() {
@@ -207,6 +227,74 @@ function computers() {
   };
 }
 
+export const summarySections = {
+  workspace: ["computer", "folder", "files", "commands"],
+  repository: ["branch", "git", "repository", "changes"],
+  services: ["servers"],
+  automation: ["automations"],
+  related: ["origin", "sideChat"],
+  agent: ["plan"],
+  usage: ["limits", "context"],
+  activity: ["resources"],
+} as const;
+
+export type SummarySection = keyof typeof summarySections;
+export type SummaryRow = (typeof summarySections)[SummarySection][number];
+
+const summaryId = z.string().min(1).max(maxNameLength);
+const layoutSchema = z
+  .array(
+    z.object({
+      id: summaryId,
+      rows: z.array(z.object({ id: summaryId, shown: z.boolean() })).max(maxNames),
+    }),
+  )
+  .max(maxNames);
+export type SummaryLayout = z.output<typeof layoutSchema>;
+
+const hiddenRows = new Set<SummaryRow>(["git", "plan", "limits", "context", "resources"]);
+const initialLayout: SummaryLayout = Object.entries(summarySections).map(([id, rows]) => ({
+  id,
+  rows: rows.map((row) => ({ id: row, shown: !hiddenRows.has(row) })),
+}));
+
+function completeOrder<T extends { id: string }>(entries: T[], defaults: T[]) {
+  const ordered = entries.filter(
+    (item, at) => entries.findIndex((other) => item.id === other.id) === at,
+  );
+  for (const [index, item] of defaults.entries()) {
+    if (ordered.some((other) => other.id === item.id)) continue;
+    const previous = defaults[index - 1];
+    const next = defaults
+      .slice(index + 1)
+      .find((after) => ordered.some((other) => other.id === after.id));
+    const at = previous
+      ? ordered.findIndex((other) => other.id === previous.id) + 1
+      : next
+        ? ordered.findIndex((other) => other.id === next.id)
+        : ordered.length;
+    ordered.splice(at, 0, item);
+  }
+  return ordered;
+}
+
+const summaryLayout = {
+  kind: "summary-layout" as const,
+  initial: initialLayout,
+  read: (value: unknown): SummaryLayout | undefined => {
+    const result = layoutSchema.safeParse(value);
+    if (!result.success) return undefined;
+    const sections = completeOrder(result.data, initialLayout).map(({ id, rows }) => ({
+      id,
+      rows: completeOrder(rows, initialLayout.find((section) => section.id === id)?.rows ?? []),
+    }));
+    return sections.length <= maxNames &&
+      sections.every((section) => section.rows.length <= maxNames)
+      ? sections
+      : undefined;
+  },
+};
+
 const onDevice = <Values>(values: Values) => ({
   belongs: "device" as const,
   perComputer: false as const,
@@ -251,9 +339,14 @@ const alerts = ["sound", "quiet", "quiet-away", "off"] as const;
 export const savedSettings = {
   /** Whether this device shares its settings that belong everywhere with the person's others. */
   sameEverywhere: onDevice(yesNo(true)),
+  "browser.searchEngine": onDevice(
+    oneOf(["duckduckgo", "google", "bing", "brave", "kagi", "ecosia", "custom"], "duckduckgo"),
+  ),
+  "browser.searchUrl": onDevice(text("")),
 
   /** The computers of the person's list that this device does not show. */
   "computers.hidden": onDevice(computers()),
+  "subagents.hidden": onDevice(orderOf([], 16_384, 8192)),
 
   "theme.light": everywhere(text("Original")),
   "theme.dark": everywhere(text("Original")),
@@ -277,6 +370,7 @@ export const savedSettings = {
   "panels.duration": onDevice(numberFrom({ min: 0, max: 400, whole: true }, 190)),
 
   "sidebar.folderOrderMode": everywhere(oneOf(["automatic", "manual"], "automatic")),
+  "sidebar.sessionPinOrder": everywhere(orderOf([], 1024, 512, sessionPinKey)),
   "sidebar.folderOrder": everywhere(orderOf([], 1024, 512)),
   "sidebar.pinnedFolders": everywhere(orderOf([], 1024, 512)),
   /** The ids of missions. It orders only those that are pinned, which their sessions say. */
@@ -310,12 +404,15 @@ export const savedSettings = {
   "automations.width": onDevice(pixels(280, 400)),
 
   "reader.mode": onDevice(oneOf(["Minimal", "Balanced", "Full"], "Balanced")),
+  "reader.foldReports": onDevice(yesNo(false)),
   "reader.expandReasoning": onDevice(yesNo(false)),
   "reader.fileLinks": onDevice(oneOf(["dialog", "pane"], "dialog")),
+  "reader.gitLinks": onDevice(oneOf(["app", "browser"], "app")),
   "composer.returnKey": everywhere(oneOf(["send", "newline"], "send")),
   "composer.showSkillsInSlash": onDevice(yesNo(true)),
   /** Whether the summary of a session shows beside its conversation, where there is room. */
   "session.summary": everywhere(yesNo(true)),
+  "session.summaryLayout": onDevice(summaryLayout),
 
   "forge.pullRequests": everywhere(
     oneOf(["needs-review", "mine", "assigned", "everything"], "everything"),

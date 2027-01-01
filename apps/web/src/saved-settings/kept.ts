@@ -13,10 +13,22 @@ import {
 
 const prefix = "whaleshark.setting.";
 // Earlier versions send unknown names under the settings prefix to every connected server.
-const shortcutsKey = "whaleshark.keyboard.shortcuts";
-const storageKey = (name: string) => (name === "keyboard.shortcuts" ? shortcutsKey : prefix + name);
+const separate = new Set([
+  "keyboard.shortcuts",
+  "session.summaryLayout",
+  "browser.searchEngine",
+  "browser.searchUrl",
+]);
+const devicePrefix = "whaleshark.";
+const conditionsKey = "whaleshark.keyboard.conditions";
+const storageKey = (name: string) => (separate.has(name) ? devicePrefix : prefix) + name;
 const settingName = (key: string) =>
-  key === shortcutsKey ? "keyboard.shortcuts" : key.slice(prefix.length);
+  key === conditionsKey
+    ? "keyboard.shortcuts"
+    : key.slice(key.startsWith(prefix) ? prefix.length : devicePrefix.length);
+const isKey = (key: string) =>
+  key.startsWith(prefix) ||
+  (key.startsWith(devicePrefix) && separate.has(key.slice(devicePrefix.length)));
 const deviceKey = "whaleshark.device";
 
 const hex = (bytes: number) =>
@@ -82,13 +94,13 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
     return newest === "neither" && !sameValue(mine, theirs) ? "mine" : newest;
   }
 
-  function save(key: string, next: string): boolean {
+  function save(key: string, next: string, keepOnFailure = true): boolean {
     try {
       storage().setItem(key, next);
       unsaved.delete(key);
       return true;
     } catch {
-      unsaved.set(key, next);
+      if (keepOnFailure) unsaved.set(key, next);
       return false;
     }
   }
@@ -132,6 +144,13 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
     remove,
     now,
 
+    conditionText: () => unsaved.get(conditionsKey) ?? storedText(conditionsKey),
+
+    keepConditions(next: string) {
+      save(conditionsKey, next);
+      announce("keyboard.shortcuts");
+    },
+
     hasUnsaved: () => unsaved.size > 0,
 
     retryUnsaved() {
@@ -149,12 +168,14 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
     },
 
     names(): string[] {
-      const names = new Set([...unsaved.keys()].map(settingName));
+      const names = new Set(
+        [...unsaved.keys()].filter((key) => key !== conditionsKey).map(settingName),
+      );
       try {
         const stored = storage();
         for (let index = 0; index < stored.length; index++) {
           const key = stored.key(index);
-          if (key === shortcutsKey || key?.startsWith(prefix)) names.add(settingName(key));
+          if (key && isKey(key)) names.add(settingName(key));
         }
       } catch {
         return [...names];
@@ -170,6 +191,13 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
     change(name: string, value: unknown) {
       const before = kept.get(name);
       if (!before || !sameValue(before.value, value)) kept.stamp(name, value);
+    },
+
+    tryChange(name: string, value: unknown) {
+      const stamp = isOfDevice(name) ? undefined : nextStamp(kept.get(name)?.stamp, now(), by());
+      if (!save(storageKey(name), JSON.stringify({ value, stamp }), false)) return false;
+      announce(name);
+      return true;
     },
 
     stamp(name: string, value: unknown) {
@@ -218,7 +246,7 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
       if (key === null) {
         unsaved.clear();
         for (const listener of listeners) listener("");
-      } else if (key === shortcutsKey || key.startsWith(prefix)) {
+      } else if (key === conditionsKey || isKey(key)) {
         if (newestCopy(key) === "mine") return;
         unsaved.delete(key);
         announce(settingName(key));

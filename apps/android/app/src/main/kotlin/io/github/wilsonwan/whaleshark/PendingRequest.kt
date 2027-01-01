@@ -474,10 +474,14 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         value: String?,
     ) {
         if (!able || !current(connection) || confirmed(connection) != details) return
-        if (value == null && sheet != null) return
+        if (value == null && sheet != null && (details.mcp == null || sheet != details)) return
         if (
             value != null &&
-                (sheet != details || !validSecret(value) || '\n' in value || '\r' in value)
+                (sheet != details ||
+                    !validSecret(value) ||
+                    (details.mcp != null && !validSecretValue(value)) ||
+                    '\n' in value ||
+                    '\r' in value)
         )
             return
         if (!dispatch.prepare(value)) return

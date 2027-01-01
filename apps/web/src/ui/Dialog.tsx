@@ -125,7 +125,7 @@ export interface DialogProps {
   initialFocus?: FocusTarget;
   /** Where focus goes when the dialog closes. Back to the trigger when missing. */
   finalFocus?: FocusTarget;
-  size?: "narrow" | "default" | "large" | "sheet";
+  size?: "secret" | "narrow" | "default" | "large" | "sheet";
 }
 
 const tabbable =
@@ -161,7 +161,9 @@ export function Dialog({
       finalFocus={finalFocus}
       className={cx(
         "top-1/2 left-1/2 max-h-[calc(100dvh-48px)] max-w-[calc(100vw-48px)] -translate-1/2",
-        { narrow: "w-120", default: "w-130", large: "w-160", sheet: "w-180" }[size],
+        { secret: "w-110", narrow: "w-120", default: "w-130", large: "w-160", sheet: "w-180" }[
+          size
+        ],
       )}
     >
       <div className="flex items-center gap-3 pt-3.5 pr-3.5 pb-1.5 pl-6">

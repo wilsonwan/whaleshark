@@ -58,6 +58,15 @@ export function PlayerBar({ session }: { session: string }) {
           />
         </div>
       </div>
+      {!state.following && (
+        <button
+          type="button"
+          className="rounded-row px-2 py-1 text-small text-accent hover:bg-hover"
+          onClick={() => player.follow(true)}
+        >
+          Follow reading
+        </button>
+      )}
       <div className="w-20 shrink-0">
         <Select
           aria-label="Speed"

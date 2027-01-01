@@ -148,6 +148,75 @@ class RequestPanelTest : ConversationFixture() {
         panelText(raw).assertExists()
     }
 
+    private fun pushScripts(choice: String?) = runTest {
+        val machine = open(0)
+        val branch = "feature/" + "long".repeat(40)
+        val title = "Run repository scripts before pushing?"
+        val reason =
+            "These scripts run on the computer hosting this session. Approval applies to this push only."
+        val input = buildJsonObject {
+            put("branch", branch)
+            put("remote", "origin")
+            putJsonArray("hooks") {
+                add("/work/.git/hooks/pre-push")
+                add("/work/hidden$marker/pre-push")
+            }
+        }
+        val request =
+            details(32).changed {
+                put("title", title)
+                put("asks", title)
+                put("reason", reason)
+                putJsonObject("subject") {
+                    put("kind", "tool")
+                    put("name", "pull_request_create")
+                    put("input", input.toString())
+                }
+                putJsonArray("choices") {
+                    addJsonObject {
+                        put("id", "allow")
+                        put("label", "Allow once")
+                        put("allows", true)
+                        put("reach", "once")
+                    }
+                    addJsonObject {
+                        put("id", "deny")
+                        put("label", "Do not push")
+                        put("allows", false)
+                    }
+                }
+            }
+        machine.showRequest(1, request)
+        settle()
+        for (words in listOf("Branch", branch, "Remote", "origin", "Hooks", reason)) panelText(
+                words
+            )
+            .assertExists()
+        panelText("/work/.git/hooks/pre-push\n/work/hidden$spoken/pre-push").assertExists()
+        tag("choice-0").assertContentDescriptionEquals("Allow")
+        tag("choice-1").assertContentDescriptionEquals("Do not push")
+        tag("choice-2").assertDoesNotExist()
+        tag("reach").assertDoesNotExist()
+        if (choice == null) {
+            machine.change(FakeMachine.session("s"))
+        } else {
+            tag(if (choice == "allow") "choice-0" else "choice-1").performClick()
+        }
+        settle()
+        tag("request").assertDoesNotExist()
+        if (choice == null) assertTrue(machine.answers().isEmpty())
+        else {
+            assertEquals("approval", machine.answers().single().field("kind"))
+            assertEquals(choice, machine.answers().single().field("choice"))
+        }
+    }
+
+    @Test fun allowTheShownPushOnce() = pushScripts("allow")
+
+    @Test fun refuseTheShownPush() = pushScripts("deny")
+
+    @Test fun anotherDeviceClosesThePushQuestion() = pushScripts(null)
+
     private fun editsTogether(write: Boolean) = runTest {
         val machine = open(0)
         machine.showRequest(1, details(44))
@@ -380,6 +449,88 @@ class RequestPanelTest : ConversationFixture() {
         val answer = sessions.composer!!.request!!.responses.single().answer()
         assertEquals("Here it is", answer.written)
         assertEquals("report.pdf", answer.attachments.single().name)
+    }
+
+    private fun piQuestion(
+        method: String,
+        title: String,
+        body: String = "",
+        vararg options: String,
+    ) =
+        details(44).changed {
+            putJsonArray("questions") {
+                addJsonObject {
+                    put("text", if (body.isEmpty()) title else "$title\n$body")
+                    put("header", JsonNull)
+                    put("written", method == "editor" || method == "input")
+                    put("multiple", false)
+                    putJsonArray("options") {
+                        for (option in options) addJsonObject {
+                            put("label", option)
+                            put("description", JsonNull)
+                        }
+                    }
+                    putJsonObject("piDialog") {
+                        put("method", method)
+                        put("titleLength", title.length)
+                        if (method == "input") put("placeholder", "A new name")
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun piEditorKeepsDraftAndReturnsLineBreaks() = runTest {
+        val machine = open(0)
+        machine.showRequest(1, piQuestion("editor", "🦈 Notes", "First\ndraft"))
+        settle()
+        panelText("🦈 Notes").assertExists()
+        tag("written-0").assertTextContains("First\ndraft").performTextReplacement("My\nedit")
+        compose.collapseRequest()
+        tag("request-line").performClick()
+        settle()
+        tag("written-0").assertTextContains("My\nedit")
+        send.reach().performClick()
+        settle()
+        assertEquals(
+            "My\nedit",
+            machine
+                .answers()
+                .single()
+                .getValue("answers")
+                .jsonArray
+                .single()
+                .jsonObject
+                .field("written"),
+        )
+    }
+
+    @Test
+    fun piOffersEmptyInputAndOrderedChoicesByTouch() = runTest {
+        val machine = open(0)
+        val cases =
+            listOf(
+                piQuestion("input", "Name", "", "Send empty answer") to "Send empty answer",
+                piQuestion("confirm", "Continue?", "Check the colour.", "Yes", "No") to "No",
+                piQuestion("select", "Colour", "", "Blue", "Green") to "Green",
+            )
+        for ((i, pair) in cases.withIndex()) {
+            machine.showRequest(2 * i + 1, pair.first)
+            settle()
+            if (i == 0) panelText("A new name").assertExists()
+            if (i == 1) {
+                panelText("Continue?").assertExists()
+                panelText("Check the colour.").assertExists()
+            }
+            tag("option-0-" + (if (i == 0) 0 else 1)).reach().performClick()
+            send.reach().performClick()
+            settle()
+            val answer = machine.answers().last().getValue("answers").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive(pair.second), answer.getValue("chosen").jsonArray.single())
+            assertEquals(JsonNull, answer["written"])
+            val title = listOf("Name", "Continue?", "Colour")[i]
+            await(hasText("$title · ${pair.second}"))
+        }
     }
 
     @Test

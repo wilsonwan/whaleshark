@@ -27,6 +27,8 @@ import { workingPath } from "./git-path";
 import { hour, needing, session } from "../test/sessions";
 import type { SampleFolder } from "./mock-source";
 import { showToolsTab } from "../shell";
+import { writeSavedSetting } from "../saved-settings";
+import { initAppearance, presets, saveCustomTheme } from "../theme";
 import { flush, liveSource, result } from "../test/server";
 import { agentItem } from "../test/timeline";
 import { restoreRealTimers } from "../test/timers";
@@ -84,6 +86,19 @@ describe("browsing", () => {
     expect(screen.queryByText("Different history")).toBeNull();
     expect(relocate).toHaveBeenCalledTimes(2);
     expect(files.list).toHaveBeenCalledTimes(1);
+  });
+
+  test("moving the open session reloads Files at the new root and closes the old file", async () => {
+    const { source, files } = await start({ "old.txt": { text: "left behind" } });
+    await click(item(/^old.txt/));
+    expect(viewer("old.txt").textContent).toContain("left behind");
+    files.list.mockResolvedValueOnce(ok(listing([])));
+    await act(async () => {
+      await source.moveToFolder("s1", "p1", "no-folder");
+    });
+    expect(files.list).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("region", { name: "old.txt" })).toBeNull();
+    expect(screen.queryByRole("treeitem", { name: /^old.txt/ })).toBeNull();
   });
 
   test("Files requires a session and returns from another tab to the tree", async () => {
@@ -394,6 +409,30 @@ describe("viewing and searching", () => {
     act(async () => {
       fireEvent.scroll(code().parentElement!, { target: { scrollTop: top } });
     });
+
+  test("an open file uses the selected theme's comment token", async () => {
+    await start({ "tide.ts": { text: "const metres = 4; // height" } });
+    initAppearance();
+    await click(item(/^tide\.ts/));
+    const comment = () => line(1)?.querySelector(".text-syn-comment");
+    await waitFor(() => expect(comment()?.textContent).toContain("height"));
+    const mounted = comment();
+    const colour = () => document.documentElement.style.getPropertyValue("--syn-comment");
+    const before = colour();
+    act(() => {
+      saveCustomTheme("sea", {
+        ...presets.light[1]!,
+        name: "Sea",
+        syntax: { comment: "#133920", italicComments: true },
+      });
+      writeSavedSetting("theme.light", "sea");
+    });
+    expect(colour()).toContain("#133920");
+    expect(comment()).toBe(mounted);
+    act(() => writeSavedSetting("theme.light", "Original"));
+    expect(colour()).toBe(before);
+    expect(comment()).toBe(mounted);
+  });
 
   test("numbers and highlights code, preserves tabs, hides BOM and CRLF and copies the original path", async () => {
     const path = "bad\n\u202e.ts";
@@ -996,4 +1035,71 @@ test("a clipped Markdown file offers neither action", async () => {
   markWords(file.querySelector("[data-line]")!);
   expect(screen.queryByRole("button", { name: "Ask about this" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Ask in side chat" })).toBeNull();
+});
+
+test("an unchanged source file offers a cited range, a saved comment and its original code after refresh", async () => {
+  const data = { "cart.ts": { text: "a\nb\nc\nd\n  cost\n  tax" } };
+  const { user, source } = await start(data);
+  const send = vi.spyOn(source, "send");
+  await click(item(/^cart.ts,/));
+  const button = (name: string) => screen.getByRole("button", { name });
+  fireEvent.keyDown(button("Select line 6"), { key: "Enter" });
+  fireEvent.keyDown(button("Select line 5"), { key: " ", shiftKey: true });
+  expect(viewer("cart.ts").querySelectorAll("[data-selected]")).toHaveLength(2);
+  await user.click(button("Quote"));
+  screen.getByRole("group", { name: "Words from cart.ts:5-6" });
+  await user.click(button("Select line 5"));
+  fireEvent.click(button("Select line 6"), { shiftKey: true });
+  await user.click(button("Comment"));
+  expect((button("Add") as HTMLButtonElement).disabled).toBe(true);
+  await user.keyboard("Round it{Enter}");
+  data["cart.ts"] = { text: "a\nb\nc\nd\n  changed\n  tax" };
+  await focusWindow();
+  screen.getByText(/Some original lines/);
+  await user.click(button("Reload"));
+  await user.click(button("Show the comments"));
+  const list = await screen.findByRole("dialog", { name: "Comments" });
+  within(list).getByText(/Original lines unavailable/);
+  expect(list.querySelector("pre")?.textContent).toBe("5    cost\n6    tax");
+  await user.click(within(list).getByRole("button", { name: "Remove the comment" }));
+  await user.click(button("Undo"));
+  await user.click(button("Send 1 comment"));
+  expect(send.mock.lastCall?.[1]).toBe("cart.ts, lines 5–6\n>   cost\n>   tax\n\nRound it");
+});
+
+test("a pending file check leaves a saved passage available without a change warning", async () => {
+  const { files, user } = await start({ "cart.ts": { text: "cost" } });
+  files.read.mockResolvedValueOnce(ok(page("cost")));
+  await click(item(/^cart.ts,/));
+  const button = (name: string) => screen.getByRole("button", { name });
+  await user.click(button("Select line 1"));
+  await user.click(button("Comment"));
+  await user.keyboard("Round it{Enter}");
+  const held = deferred<Outcome<FilesReadResult>>();
+  files.read.mockReturnValueOnce(held.promise);
+  await focusWindow();
+  expect(screen.queryByRole("button", { name: "Select line 1" })).toBeNull();
+  expect(screen.queryByText(/Some original lines/)).toBeNull();
+  await user.click(button("Show the comments"));
+  await user.click(await screen.findByRole("button", { name: "Edit comment: Round it" }));
+  expect(screen.queryByText(/Original lines unavailable/)).toBeNull();
+  expect(button("Quote").hasAttribute("disabled")).toBe(false);
+  await act(async () => held.resolve(ok(page("", { content: { kind: "unchanged" }, size: 4 }))));
+  button("Select line 1");
+  expect(screen.queryByText(/Original lines unavailable/)).toBeNull();
+});
+
+test("a partial source file has no gutter actions until reading finishes", async () => {
+  const held = deferred<Outcome<FilesReadResult>>();
+  const { files, user } = await start({ "code.js": { text: "a\nb" } });
+  files.read
+    .mockResolvedValueOnce(ok(page("a\n", { next: 2, size: 3 })))
+    .mockReturnValueOnce(held.promise);
+  await click(item(/^code.js,/));
+  expect(screen.queryByRole("button", { name: "Select line 1" })).toBeNull();
+  await act(async () => held.resolve(ok(page("b", { start: 2, size: 3 }))));
+  await user.click(screen.getByRole("button", { name: "Select line 1" }));
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("button", { name: "Quote" })).toBeNull();
+  viewer("code.js");
 });

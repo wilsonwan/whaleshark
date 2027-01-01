@@ -1,5 +1,6 @@
 import { writeSavedSetting } from "../saved-settings";
 import {
+  agentUpdateChecksFeature,
   folderPinsFeature,
   newFolderFeature,
   projectPlacesFeature,
@@ -31,6 +32,7 @@ import {
 beforeEach(() => localStorage.clear());
 
 const features = [
+  agentUpdateChecksFeature,
   folderPinsFeature,
   projectPlacesFeature,
   sharedProjectsFeature,
@@ -145,6 +147,24 @@ test("each agent there is ready or has what gets it ready, and those that are mi
   expect(page.queryByRole("group", { name: "Third" })).toBeNull();
   await user.click(page.getByRole("button", { name: "More agents" }));
   expect(page.getByRole("group", { name: "Third" })).toBeTruthy();
+});
+
+test("a ready agent has no command preview for an optional update without a button", async () => {
+  const { page, answers } = await addOffice();
+  await answers("agents.list", {
+    agents: [
+      {
+        ...agent("fake", "Fake"),
+        setup: sampleSetup,
+        version: "2.5.1",
+        release: { latestVersion: "2.6.7", checkedAt: 1000, newer: true },
+      },
+    ],
+  });
+  const row = within(page.getByRole("group", { name: "Fake" }));
+  expect(row.getByText("Ready")).toBeTruthy();
+  expect(row.queryByRole("button", { name: "Update Fake" })).toBeNull();
+  expect(row.queryByText("What will run")).toBeNull();
 });
 
 test("folder suggestions follow a changed pin order while the page stays open", async () => {

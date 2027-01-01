@@ -40,10 +40,6 @@ function Step({ step }: { step: PlanStep }) {
   );
 }
 
-export function openSteps(plan: Plan | null) {
-  return plan?.kind === "steps" && plan.steps.some((step) => step.state !== "done");
-}
-
 /** The agent's plan: how far it is and the step it is on, or every step. */
 export function ToDo({ plan }: { plan: Plan }) {
   const [open, setOpen] = useState(false);

@@ -10,6 +10,8 @@ import io.github.wilsonwan.whaleshark.protocol.AgentModel
 import io.github.wilsonwan.whaleshark.protocol.AgentPreference
 import io.github.wilsonwan.whaleshark.protocol.AgentPreferenceLimits
 import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
+import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_AGENTS
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.protocol.SettingsScope
@@ -29,6 +31,33 @@ internal val AgentModel.group
     get() = provider ?: ADDED_GROUP.takeIf { added }
 
 internal fun Map<String, AgentPreference>?.off(agent: String) = this?.get(agent)?.off == true
+
+internal fun MachineSessions.folderPreferences(
+    folder: EntityData.Project?
+): Map<String, AgentPreference>? {
+    val current = agentPreferences.current
+    if (folder == null || connection?.features?.contains(FOLDER_AGENTS) != true) return current
+    if (folder.agentOverrides.isEmpty()) return current
+    val result = current.orEmpty().toMutableMap()
+    for ((id, enabled) in folder.agentOverrides) {
+        if (!agentPreferences.removed(id)) result[id] = agentPreferences.of(id).copy(off = !enabled)
+    }
+    return result
+}
+
+internal fun MachineSessions.blocksMessages(project: String, agent: String): Boolean {
+    val folder = shownDirectory().project(project) ?: return false
+    return connection?.features?.contains(FOLDER_AGENTS) == true &&
+        !folder.withoutFolder &&
+        folder.agentOverrides[agent] == false
+}
+
+internal fun MachineSessions.offInFolder(project: String, agent: String): Boolean {
+    val folder = shownDirectory().project(project) ?: return false
+    return connection?.features?.contains(FOLDER_AGENTS) == true &&
+        !folder.withoutFolder &&
+        folderPreferences(folder).off(agent)
+}
 
 /** The agents without those turned off, though [keep] stays. */
 internal fun offeredAgents(

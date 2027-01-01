@@ -1,5 +1,6 @@
 import { findNames, namesOfThreads } from "@whaleshark/protocol";
 import { type ReactNode, type RefObject, useLayoutEffect, useMemo, useRef } from "react";
+import { SecretLock } from "../ui/SecretLock";
 import { cx } from "../ui/classes";
 import type { NamedByTitle } from "./thread-offers";
 
@@ -19,7 +20,17 @@ export function NamedWords({
   className: string;
 }) {
   const names = useMemo(() => [...namesOfThreads(threads).keys()], [threads]);
-  const places = useMemo(() => findNames(text, names), [text, names]);
+  const places = useMemo(
+    () =>
+      [
+        ...findNames(text, names),
+        ...Array.from(text.matchAll(/🔒\$?[A-Za-z_][A-Za-z0-9_]{0,127}/gu), (match) => ({
+          start: match.index,
+          end: match.index + match[0].length,
+        })),
+      ].sort((a, b) => a.start - b.start),
+    [text, names],
+  );
   const layer = useRef<HTMLDivElement>(null);
   const isShown = places.length > 0;
   useLayoutEffect(() => {
@@ -38,7 +49,15 @@ export function NamedWords({
   for (const { start, end } of places) {
     parts.push(
       text.slice(from, start),
-      <span key={start} data-named-words className="rounded-mark bg-accent/20 box-decoration-clone">
+      <span
+        key={start}
+        data-named-words
+        className={cx(
+          "rounded-mark box-decoration-clone",
+          text.startsWith("🔒", start) ? "bg-green-500/25" : "bg-accent/20",
+        )}
+      >
+        {text.startsWith("🔒", start) && <SecretLock />}
         {text.slice(start, end)}
       </span>,
     );

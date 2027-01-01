@@ -19,6 +19,23 @@ const name = z
   .regex(/^[a-zA-Z0-9._-]{1,100}$/)
   .refine((value) => value !== "." && value !== "..");
 
+export function conversationGitLink(href: string) {
+  const match =
+    /^https:\/\/(?:www\.)?github\.com(?::443)?\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)\/?(?:[?#].*)?$/i.exec(
+      href,
+    );
+  if (!match) return null;
+  const [, login, repo, kind, id] = match;
+  if (!login || !repo || !id || !owner.safeParse(login).success || !name.safeParse(repo).success)
+    return null;
+  const repository = { owner: login, name: repo };
+  if (kind === "commit" && /^[0-9a-f]{7,64}$/i.test(id))
+    return { kind, repository, lookup: id.toLowerCase() } as const;
+  if (kind === "pull" && /^\d+$/.test(id) && Number(id) > 0 && Number(id) <= 2147483647)
+    return { kind, repository, number: Number(id) } as const;
+  return null;
+}
+
 export const listedRepositorySchema = z.object({
   owner,
   name,

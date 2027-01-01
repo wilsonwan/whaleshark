@@ -198,6 +198,7 @@ const startScript =
 const retired =
   process.env.STAND_IN_FIRST_MODEL === "retire" && existsSync(join(sessionsFolder, "ready"));
 let selected = agy ? "gemini-4-neon" : startScript === "priced" ? "gpt-5.6-sol" : "one";
+if (copilot && hookArgs.includes("--agent")) selected = "three";
 if (retired) selected = "replacement";
 if (existsSync(join(sessionsFolder, "resume-two"))) selected = "two";
 if (grok && hookArgs.includes("--model")) selected = hookArgs[hookArgs.indexOf("--model") + 1]!;
@@ -210,6 +211,7 @@ function levelSelector() {
 const modelSelector = agy || copilot || grok ? "model" : "engine";
 const retiredLevel =
   process.env.STAND_IN_FIRST_MODEL === "level" && existsSync(join(sessionsFolder, "ready"));
+let contextTier = "default";
 let level = retiredLevel ? "medium" : defaultLevel(selected);
 let authenticated = false;
 const savedLogin = join(sessionsFolder, "signed-in");
@@ -387,10 +389,10 @@ function modeState(): Record<string, unknown> {
                 category: "other",
                 type: "select",
                 name: "Context",
-                currentValue: "standard",
+                currentValue: contextTier,
                 options: [
-                  { value: "standard", name: "Standard" },
-                  { value: "large", name: "Large" },
+                  { value: "default", name: "200K" },
+                  { value: "long_context", name: "936K" },
                 ],
               },
             ]
@@ -580,7 +582,11 @@ async function play(
     signal: cancel.signal,
     prompt: message,
     blocks,
-    model: () => selected + " " + (selected === "four" ? "none" : level),
+    model: () =>
+      (hookArgs.includes("--agent") ? hookArgs[hookArgs.indexOf("--agent") + 1] + " " : "") +
+      selected +
+      " " +
+      (selected === "four" ? "none" : level),
     advance: (step) => signalFile("step-" + step, cancel.signal),
     permission: () => allowAll,
     async reroute() {
@@ -1228,7 +1234,15 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
           configOptions: modeState().configOptions,
         });
       const value = String(params?.value);
-      if (params?.configId === modelSelector && ids.includes(value)) {
+      if (
+        params?.configId === "contextTier" &&
+        copilot &&
+        ["default", "long_context"].includes(value)
+      ) {
+        if (startScript === "refuse-tier") return fail(id, -32602, "Tier refused");
+        if (startScript === "tier-policy") allowAll = "on";
+        contextTier = value;
+      } else if (params?.configId === modelSelector && ids.includes(value)) {
         if (value === "one" && startScript === "restore-fails")
           return fail(id, -32602, "Cannot restore");
         if (startScript !== "unconfirmed") selected = value;

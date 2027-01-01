@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { openCodeModelId } from "../opencode-models.ts";
-import { count, dollars, fields, UsageLog } from "./native-log.ts";
+import { count, dollars, fields, speedOf, UsageLog } from "./native-log.ts";
 
 function openCode(db: DatabaseSync, log: UsageLog, since: number) {
   const modern = db
@@ -31,6 +31,7 @@ function openCode(db: DatabaseSync, log: UsageLog, since: number) {
       count(cache.read),
       count(cache.write),
       dollars(data.cost),
+      speedOf(tokens) ?? speedOf(data),
     );
   }
 }

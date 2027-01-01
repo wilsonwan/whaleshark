@@ -1,7 +1,18 @@
-import { Check, Circle, CircleAlert, CirclePlay, Square } from "lucide-react";
+import { Check, Circle, CircleAlert, CirclePlay, Shield, Square } from "lucide-react";
 import { cx } from "../ui/classes";
 import { moving, requestLabels, type Session } from "./model";
 import { displayTitle } from "./title";
+
+export function ArchiveExemption() {
+  return (
+    <span
+      title="Never archive automatically"
+      className="inline-flex shrink-0 align-middle text-muted"
+    >
+      <Shield className="size-3.5" role="img" aria-label="Never archive automatically" />
+    </span>
+  );
+}
 
 const stateLabels = {
   working: "Working",

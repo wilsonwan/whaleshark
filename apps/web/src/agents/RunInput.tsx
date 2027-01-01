@@ -75,6 +75,19 @@ export function RunInput({
           Send
         </Button>
       </div>
+      {raw && run.summary.action === "signIn" && (
+        <div className="flex flex-wrap gap-1">
+          {(["up", "down", "left", "right", "tab", "escape", "enter"] as const).map((key) => (
+            <Button
+              key={key}
+              disabled={run.sending || run.stopping}
+              onClick={() => void setups.control(run, { key })}
+            >
+              {key}
+            </Button>
+          ))}
+        </div>
+      )}
       {raw && <Switch label="Press Enter after it" checked={enter} onCheckedChange={setEnter} />}
       {run.apiKey ? (
         <p>Enter your API key when {name} prompts you. Output stays hidden after you send it.</p>

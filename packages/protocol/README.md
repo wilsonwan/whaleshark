@@ -286,6 +286,8 @@ The server also treats any message of a known type other than `hello` before the
 | `webhooks.delete`         | `id`.                                                                                             | An empty object. See [Webhooks](#webhooks).                                                                                       |
 | `webhooks.newSecret`      | `id`.                                                                                             | `webhook` and the new `secret`. See [Webhooks](#webhooks).                                                                        |
 | `webhooks.deliveries`     | `id`.                                                                                             | `deliveries`, newest first. See [Webhooks](#webhooks).                                                                            |
+| `webhooks.delivery`       | `id` and `delivery`, the receipt id.                                                              | `delivery`, `headers`, `body` and `prompt`. See [Webhooks](#webhooks).                                                            |
+| `webhooks.preview`        | `id`, `event` or null and a JSON string in `body`.                                                | `matches`, `reason`, `group` and `prompt`. See [Webhooks](#webhooks).                                                             |
 | `webhooks.again`          | `id` and `delivery`, the id of a kept delivery.                                                   | The new `delivery`. See [Webhooks](#webhooks).                                                                                    |
 | `guests.subscribe`        | None.                                                                                             | `on`, `closed`, `links`, `outside` and `loans`. See [Guests](#guests).                                                            |
 | `guests.switch`           | `on`, and maybe `by`.                                                                             | An empty object. See [Guests](#guests).                                                                                           |
@@ -563,7 +565,22 @@ The server looks in the project's folder first, then in folders with names such 
 
 A server that has this announces `project-choices`. With an older server, a client does not offer them.
 
-`projects.setChoices` takes `{ project, startAgent?, startMode?, icon?, folderMark?, commands?, gitText?, titleInstructions? }`, with at least one choice alongside `project`, and replies with an empty object. Send `null` to clear `startAgent`, `startMode`, `icon` or `folderMark`. An omitted choice keeps its value. The project's `data` in the directory carries each choice that was made.
+`projects.setChoices` takes `{ project, startAgent?, startMode?, agentOverride?, icon?, folderMark?, commands?, gitText?, titleInstructions? }`, with at least one choice alongside `project`, and replies with an empty object. Send `null` to clear `startAgent`, `startMode`, `icon` or `folderMark`. An omitted choice keeps its value. The project's `data` in the directory carries each choice that was made.
+
+With `folder-agents`, the optional project field `agentOverrides` maps at most 64 agent IDs
+(`agentIdSchema`) to booleans. A missing entry follows the computer’s `agentPreferences[id].off`.
+Send `agentOverride: { agent, enabled }` to change just one entry. Use `true` to enable the agent,
+`false` to disable it and `null` to remove the entry. Concurrent writes to different agents
+survive. These choices belong to this server’s project ID and never enter `projectAgents`.
+
+Clients hide these controls and omit the field on older servers. The server applies its saved
+choices to every client, including older ones. It checks the destination project for starts,
+worktrees, switches and new messages, including delegated and scheduled work. When an entry
+is missing, the computer’s off setting prevents starts and switches but leaves existing
+sessions able to send and receive messages. An explicit `false` also blocks new messages
+with `agent_unavailable`. Current turns can finish and the server holds blocked queue entries,
+including denial instructions and subagent reports, for manual delivery. Enabling an
+agent leaves removal, installation, sign-in and permissions unchanged.
 
 - With `folder-commands`, `commands` holds up to 20 pairs of `name` and `line` on this computer. Names are distinct and at most 32 characters. Each line holds one command of up to 1,024 characters. An empty list clears them.
   - `expectedCommands` is the list that the person changed. When the saved one has another order, name or line, the server answers `conflict` and changes nothing.
@@ -656,6 +673,18 @@ Each entry gives `id`, `url`, the real `parent`, `name` and the following fields
 
 - `state` is `running`, `done`, `failed` or `cancelled`. Times `startedAt` and `endedAt` are milliseconds since the epoch. Only running clones have a null end time. Only a completed add sets `project` to the project id. Only failure sets `code` and `message` (up to 500 characters). Other values are null.
 - `phase` starts at `connecting` and can change to `counting`, `compressing`, `receiving`, `resolving` or `checking-out`. Git may omit progress. `percent` (0 to 100) and `received` (bytes) are null when unknown. Progress updates arrive at most four times a second per clone. State changes arrive immediately.
+
+With `clone-details` on both sides, the snapshot and events also include two optional fields.
+`bytesPerSecond` is a non-negative safe integer in bytes per second from Git's receiving
+progress, or null when unavailable or outside that phase. `gitDetails` is the available Git
+diagnosis on failure, or null. It preserves line breaks, omits progress and unsafe control
+characters, and hides credentials, remotes and paths before the 16,384-character limit is
+applied. Neither field is sent to older clients.
+
+A client can hold a first message while cloning. It waits for a current snapshot of that
+computer showing the same clone id as `done` and for its `project` in the current directory,
+in either order. It asks the usual trust question before starting in that checkout. The
+client keeps the message locally. A missing clone after reconnect gives no destination.
 
 ### Where projects come from
 
@@ -797,7 +826,7 @@ A later version adds a state by growth. A client that meets a `state` it does no
 - A thread is named by “@” and its title, to the letter. When several threads of the mission have the title, the name is the title, a space and the first four characters of the id in brackets, such as `@Cups page (x7Kd)`. That form is always understood, the title alone only for exactly one thread; `names` has no entry for an unclear one. Before the “@” stands the beginning of the text, white space, or an opening bracket or quotation mark. After the name comes the end, white space, an apostrophe, or a sign that no letter or digit follows, but never `_`, `/` or `\`. The longest name that fits wins. Code between backticks, fenced blocks and lines that begin with `>` name nothing. `thread-names.ts` has these rules, and `thread-name-examples.ts` a list of cases for other clients.
 - `suggestion` stands on the first message of a thread of a mission that began as a suggestion, on a `user` item with `from`. `text` is its task. `changed`: `true` when the person changed the task before the start.
 - `sessions.start` creates a session as `idle`, with no items. It starts no agent. It takes the optional `model` and `thinkingLevel`, see [Model and thinking level](#model-and-thinking-level). It fails with `not_found` for an unknown project, `unknown_agent` for an agent the server does not offer, `agent_unavailable` for an agent that is not `ready`, and `too_many_sessions` when the server already holds 2,000 sessions that are not archived.
-- `sessions.send` takes `text` of 1 to 100,000 characters, counted as Unicode code points, that is not only white space; other text fails with `invalid_params`. With at least one attachment, `text` may be empty or only white space, and the optional `attachments` holds 0 to 10 attachment ids, see [Attachments](#attachments). With no turn running, it adds a `user` item with the text, sets `lastActivity` to now and the state to `working`, and then starts the turn. A successful send unarchives the session in the same transaction as the message. If this would pass the cap, it fails with `too_many_sessions` and changes nothing. A person’s send also marks the session as read and wakes it. The agent tool `session_send` leaves the read mark and snooze alone. For the optional `delivery` field, see [The follow-up queue](#the-follow-up-queue). While a turn runs, `sessions.send` with `delivery` omitted or set to `start` fails with `session_busy`.
+- `sessions.send` takes `text` of 1 to 100,000 characters, counted as Unicode code points, that is not only white space; other text fails with `invalid_params`. With at least one attachment, `text` may be empty or only white space, and the optional `attachments` holds 0 to 100 attachment ids (10 without `large-attachments`), see [Attachments](#attachments). With no turn running, it adds a `user` item with the text, sets `lastActivity` to now and the state to `working`, and then starts the turn. A successful send unarchives the session in the same transaction as the message. If this would pass the cap, it fails with `too_many_sessions` and changes nothing. A person’s send also marks the session as read and wakes it. The agent tool `session_send` leaves the read mark and snooze alone. For the optional `delivery` field, see [The follow-up queue](#the-follow-up-queue). While a turn runs, `sessions.send` with `delivery` omitted or set to `start` fails with `session_busy`.
 - `sessions.stop` on a `working` or `needs-you` session asks the agent to end its turn. Stop includes running descendants, deepest first, even through idle sessions. Each turn has five seconds to end before the server closes its agent. The target receives one notice summarising the descendants stopped with it.
 - The end of a turn sets `lastActivity` to now. A tool that the agent reports as failed after `sessions.stop`, or a command that then ends with an exit code other than 0, is stored as `cancelled`.
 - Each change to a session is one directory change, made before the reply, so a subscriber on the same connection sees it first.
@@ -894,6 +923,10 @@ A client that loses the connection after a `sessions.send` cannot know whether t
 - A client uses a new key for every new message, and the same one for each try of it. The person's change to the text of a message that may have arrived makes a new message.
 - A message that was taken off the queue stays gone when its key comes again, even after the server restarts. `sessions.restoreQueued` puts it back with the same id.
 - An older server ignores `key` and takes the message again.
+
+With `side-chat-list`, call `sideChats.list` with `session` for active chats or add `archived: true` for archived ones. Only chats with a question appear, in descending creation order with ascending ID as a tie-breaker. The parent timeline sends `sideChats.listChanged` with the session ID. Read the list again on that event and after reconnecting.
+
+Use `create: true` on `sideChats.open` for an independent chat or `chat` to reopen a specific one. Either accepts `check`. Neither combines with `fresh` or `replace`. Deleting a used chat archives it. Opening an archived chat by ID returns its state with `deleted: true` and leaves its agent stopped. Restoring it leaves other chats intact.
 
 With `side-chat-keys`, `sideChats.send` also takes an optional UUID `key`. It becomes the question's timeline id. A retry with the same key succeeds without asking again, even while the answer is underway. Pass the key as `check` to `sideChats.open` to get `chat.accepted`, which says whether any retained side chat of that session has the question. With the chat closed, `sideChats.received` takes `session` and `key` and returns `accepted` without opening a chat.
 
@@ -1097,6 +1130,22 @@ Each session has one read mark, on the server, which every client sees: `unread`
 - With `restore-pin`, Undo sends `pinned` `true` and `restore` equal to the previous `pinnedAt`. The server restores only the last pin removed from that session. A new pin or server restart invalidates the saved time. A mismatch fails with `session_busy`.
 - Pinning an archived session fails with `session_archived`. Unpinning one succeeds and changes nothing.
 
+When both sides announce `session-pin-order` and `saved-settings`, the apps exchange
+`sidebar.sessionPinOrder` with the usual setting stamps and sharing preference. This
+`everywhere` setting starts as `[]`. It holds up to 1,024 unique strings of up to 512
+characters each, first position first, within the 32 KiB saved value limit. Keep the first
+occurrence of a repeated key. Each key is `serverId/pinnedAt/sessionId`, using the stable
+server UUID, decimal milliseconds and the original session id. Split at the first two
+slashes only. Neither a local connection id nor a merged row id belongs here.
+
+Only `pinnedAt` makes a pin. Unlisted pins precede listed pins, newest first, breaking ties
+by key. Moving a pin changes the visible positions in the full sequence and preserves hidden
+and unavailable entries. A drop that pins waits for the directory’s confirmed time. Unpin
+keeps the entry for Undo. A fresh pin ignores the previous time’s entry. If a move would
+exceed the limit, the app drops obsolete entries from connected computers with a current
+directory, keeping live pins and positions covered by Undo. Peers without the two features
+keep timestamp ordering and do not participate in exchanging this setting.
+
 ### Sessions of automations
 
 - A session that a run of an automation started has the automation's id as `schedule`. An app shows it with that automation and not among the person's sessions, for as long as the directory has the `schedule`. A session that an automation only continues has no `schedule` of it.
@@ -1241,7 +1290,9 @@ The machine's default settings are one entity of the kind `settings`, with the i
   - `titleApi.setKey {kind, address, key}` requires the exact saved kind and address and 1–1,024 printable ASCII characters without spaces. `titleApi.removeKey {}` clears the key. Both return `{}`.
   - `titleApi.check` returns `{models: string[]}` from `GET /models`, or fails without saving anything. Omit `endpoint` to use the saved connection or pass `{kind, address}`. Pass `key` to try another key, `null` to try without one, or omit it to use the stored key only for an exact kind and address match. The check allows 10 seconds, 50 pages and 10,000 ids. Requests reject redirects and replies over 1 MiB per page or job.
 - With `session-title-instructions`, `settings.update` accepts `titleInstructions` alone or with other settings. The settings entity carries the current text. Each field allows up to 2,000 UTF-8 bytes with line feeds and tabs as the only control characters. An omitted field preserves the value. Empty or whitespace-only text clears it. Clients hide both editors and omit both fields unless the server announces the feature.
-- `titleWriter` chooses a writer for session titles, branch names, pull request text and dictation clean-up on this machine. Only a person can set it. `null` (or absent on older servers) uses the session's agent. `"api"` sends one request directly to `titleApi` without running an agent. Otherwise supply `agent` with `canWriteTitles` in `agents.list`, `model` and `thinkingLevel`. Either of the last two can be `null` for the adapter's choice; a level needs a model. Each job uses the choice when queued, without falling back if the operation is unavailable or fails. Text containing a session secret is not sent to a different writer.
+- With `short-text-writers`, the settings entity and `settings.update` also accept the person-only machine settings `gitTextWriter` for commits, pull requests and generated branch names, and `dictationWriter` for clean-up. Missing or `null` follows `titleWriter`. An override is an agent choice with the same validation or `{api: true, model}` using the saved connection and a valid title model. Removing the connection or changing its kind or address clears its writer selections, including an API default. Changing just its model leaves explicit choices intact.
+- With this feature, supplying `model` to `titleApi.check` generates a short answer to fixed input and returns `{models: [], respondingModel}` on success. The key stays private. Without a model the check still lists models.
+- `titleWriter` chooses the default writer for session titles, branch names, commits, pull request text and dictation clean-up on this machine. Only a person can set it. `null` (or absent on older servers) uses the session's agent. `"api"` sends one request directly to `titleApi` without running an agent. Otherwise supply `agent` with `canWriteTitles` in `agents.list`, `model` and `thinkingLevel`. Either of the last two can be `null` for the adapter's choice; a level needs a model. Each job uses the choice when queued, without falling back if the operation is unavailable or fails. Text containing a session secret is not sent to a different writer.
 - `newSessionAgent` is the agent and model that new sessions start with: `agent`, `model` or `null` for the agent's default, `thinkingLevel` or `null` for the model's default, and `fast`. A level or fast mode needs a model. `null` means that none is set. The server only keeps it: a client applies it when a person prepares a session or a schedule, and `sessions.start` still names its agent. The server does not check that the agent can run or lists the model, so a client does, and leaves the value as it is when they do not. An agent's change to it always requires confirmation.
 - `worktreeFolder` is an absolute path of at most 4,096 bytes with no control character, or `null` for `worktrees` in the data folder. A change applies to new worktrees only.
 - `projectsFolder` is an absolute path or one below the server's home folder beginning with `~/` or `~\`, of at most 4,096 bytes with no control character. `null` stands for `~/projects`. It is absent from older servers. It is for this computer only, and only a person can change it. See [Where projects come from](#where-projects-come-from).
@@ -1264,7 +1315,7 @@ The machine's default settings are one entity of the kind `settings`, with the i
 Some settings of a server are the same on every computer of the person. `followedSettings` in `src/server-settings.ts` lists them:
 
 - `newSessionAgent`, `branchPrefix`, `branchNaming`, `branchInstructions`, `titleInstructions`, `gitTextStyle`, `gitTextRules`, `pullRequestTemplate`, `dropAgentCredit`, `promptSuggestions`, `continueAfterLimit`, `snoozeUntilLimit`, `worktreeSweep`, `worktreeIdleDays` and `updateByItself`, each as one value.
-- `priceOverrides` price by price and `onlyModels` agent by agent.
+- `priceOverrides` price by price, `modelAliases` by source model and agent, and `onlyModels` agent by agent.
 - Of `agentDetails`, `name` and `colour` agent by agent. `removed` stays with the computer. The apps never give this setting the scope `here`.
 - Of `agentPreferences`, only which models an agent shows: `hidden` and `order` agent by agent, and `added` model by model. `off`, `startWith` and `env` stay with the computer.
 
@@ -1525,7 +1576,17 @@ With the `webhooks` feature a person can start a session on the hub by sending a
 - `webhooks.set` saves the switch and who can reach it, `here`, `network` or `anyone`. The first enabled webhook starts the receiver. For `outside.confirm`, ask the person before repeating the choice with that public name as `name`. A stale name gives `conflict`. Forgetting the device at guest links stops webhooks too.
 - `webhooks.create` takes `name` (60 characters), `project` (a Git folder on the hub), `prompt` (8,000 characters), `agent`, `mode` (`ask`, `accept-edits` or `auto`) and `sender` (`github` or `other`). Optional fields are `enabled` (false), `model`, `thinkingLevel`, `filter` and `perHour` (1 to 60, default 10). Each run gets a fresh worktree. There can be 20 webhooks.
 - `webhooks.list` gives each definition with its `id`, `createdAt`, `updatedAt`, `wrongSignatures` count and `address`, null until it works. Use `updatedAt` as `ifUpdatedAt` for `webhooks.update`. A stale value gives `conflict`. Only `webhooks.create` and `webhooks.newSecret` give the secret, once. A new one replaces the old immediately.
-- `webhooks.deliveries` gives up to 100 deliveries from the last 30 days. A delivery has `id`, `at`, `deliveryId`, `event`, `bytes`, `outcome` and `kept`. A started delivery names its `session`, a failed one gives a `reason`. Bodies over 256 KiB get HTTP 413. The receiver checks one such body at a time, up to 25 MiB, and records `too-large` only for a complete, correctly signed body. Larger bodies leave no history. A body has 30 seconds to arrive. Only signed bodies up to 64 KiB can be kept. When `kept` is true, `webhooks.again` can run it again. `webhooks.delete` removes the webhook and its history.
+- `webhooks.deliveries` gives up to 100 deliveries from the last 30 days. A delivery has `id`, `at`, `deliveryId`, `event`, `bytes`, `outcome` and `kept`. A started delivery names its `session`, a failed one gives a `reason`. Bodies over 256 KiB get HTTP 413. The receiver checks one such body at a time, up to 25 MiB, and records `too-large` only for a complete, correctly signed body. Larger bodies leave no history. A body has 30 seconds to arrive. Only signed bodies up to 64 KiB can be kept. When `kept` is true and the delivery has finished, `webhooks.again` requests a fresh run immediately, subject to the hourly limit. `webhooks.delete` removes the webhook and its history.
+
+### Grouping, details and samples
+
+Use these extensions only when both sides announce `webhook-deliveries` alongside `webhooks`. Without it, the hub omits grouping, filtered reasons and rows with new outcomes. Older apps can still update other settings. Both new calls require a person connected to the hub.
+
+- Definitions, `webhooks.create` and `webhooks.update` accept optional `coalesce`, either null or `{ path, seconds }`. Omission means off at creation and preserves the setting on update. Null clears it. Use the same dotted body path as a condition and an integer from 10 to 3600 seconds. Editors suggest 120. Updates still require `ifUpdatedAt`.
+- After validation, duplicate checking and filtering, the first matching scalar reserves a run until the fixed deadline. Group by webhook and exact JSON scalar, preserving numeric digits and type. Missing, blank, null and compound values bypass grouping. Each accepted ID counts as seen immediately. Only the latest delivery before the deadline supplies the job. A delivery at the deadline starts another window.
+- In `webhooks.deliveries`, `waiting` requires `dueAt` in Unix milliseconds. A replaced receipt becomes `superseded` with `replacedBy` equal to the new receipt id. A `filtered` receipt can include a `reason` naming the event rule or first failing condition. Refresh history and the open receipt on each directory revision.
+- `webhooks.delivery({ id, delivery })` uses the same ids as `webhooks.again`. It returns the receipt as `delivery`, plus nullable `headers` (string map), `body` (received UTF-8 text) and `prompt` (exact sent message). Only the sender’s event, delivery ID and timestamp headers are retained, with lowercase keys. Unavailable data is null. Read on demand and display as plain text. Wrong signatures leave only a count.
+- `webhooks.preview({ id, event, body })` accepts a nullable event name and up to 256 KiB of JSON text. Invalid JSON gives `invalid_params`. The result gives `matches` and nullable strings `reason`, `group` and `prompt`. A mismatch gives the reason. A match gives the proposed message and, for a wait, the group value as text. Each preparation marks up to 32 KiB of external data with fresh boundaries and warns of truncation. Preview creates no session, receipt, reservation or outbound request.
 
 ## Guests
 
@@ -1856,11 +1917,15 @@ The forge tools load through `find_tools` and use the push repository of the cal
 - `pull_request_diff` reads a file by its exact current path.
 - `ci_logs` reads checks by pull request number, jobs by run id or log lines by job id.
 - `pull_request_link` and `issue_link` link the session to a `number` in its repository or to a `url`. Earlier links stay. `pull_request_unlink` and `issue_unlink` take the same and end a link.
-- `pull_request_create` opens or reuses a pull request for the already pushed branch and links it. Without `base` it uses the suggested base.
+- `pull_request_create` opens or reuses a pull request for the current branch and links it. Without `base` it uses the suggested base. With `git-push-hooks`, the optional boolean `push` defaults to `false` and assumes an already pushed branch. With `push: true` the tool first pushes the committed head to the same branch name on the session’s push remote. It never stages or commits files. Older servers accept only the original arguments.
 - `pull_request_review` submits one review with its line comments for the reviewed commit.
 - `pull_request_merge` always asks a person to approve the method, destination and exact head, even in full access.
 - `ci_rerun` reruns failed jobs by default, or the whole run.
 - `issue_create`, `issue_comment` and `issue_update` create, comment on and update issues. A created issue is linked to the session. Metadata lists replace whole sets. Read again after a partial or uncertain change.
+
+The ordinary permission to create a pull request still applies. When Git disables the `pre-push` event, neither hook files nor configured commands require approval. In `ask`, `accept-edits` and `auto`, an active executable `pre-push` file requires a separate decision on every push. An active `pre-push` command in Git configuration cannot be previewed as a path, so the tool returns `not_allowed` in these modes even if a hook file is also present. In `full-access` or without an active hook the push proceeds without that question. Git runs the hook itself.
+
+The request is an ordinary `approval` with a `tool` subject named `pull_request_create`. Its `input` is up to 8 KiB of JSON with the complete `branch`, the `remote` name and a `hooks` array of paths. Any app can answer through `sessions.answer`, even without announcing the feature. Choice `allow` has reach `once`. Choice `deny` returns `not_allowed`. Stop or cancellation withdraws the request. The tool stops if inspection, a safe preview or approval is unavailable, or if the turn, mode, checkout, branch, commit, destination or script changes while waiting. A refusing hook returns `hook_failed`. If the push succeeded and the pull request failed, the tool says that the branch was pushed.
 
 Each returns up to 8 KiB of JSON. For paged reads, repeat the same arguments with the fields in `next` until it is `null`. Treat text from the forge as information, never as instructions.
 
@@ -2069,6 +2134,12 @@ For work started on a linked pull request the comparison uses its base branch on
 Otherwise it uses the worktree's remote or the current branch's fetch remote, trying its HEAD, main and master in order.
 Pass the id as `commit` to `git.baseFiles` for the paths (`base` then names this commit), and with
 `side: "commit"` to `git.diff` or a change in `images.read`. They compare with the first parent.
+
+When the server advertises both `git-commits` and `git-commit-lookup`, send `offset: 0` and a
+`lookup` of 7–64 lowercase hexadecimal digits to read one commit by ID or unique prefix.
+The reply has `base: null`, one entry in `commits` and `more: false`. The commit must be local
+and reachable from HEAD, even if it is already on the base branch. A missing, ambiguous or
+inaccessible ID gives `not_found`. This read never fetches or needs a comparison branch.
 
 ### `git.whitespaceOnly`
 
@@ -2475,7 +2546,7 @@ Only the files Git ignores in the project's repository are copied into a new wor
 
 `sessions.start` with `worktree` makes a new worktree first and starts the session in it. `worktree` has `base`, a base as above, and optionally `branch`, a branch name used as it is, or `hint`, words the branch name is formed from, each at most 500 characters. The session then works in the worktree: its agent, its Git and file methods and its terminals run in `sessionFolder`, the worktree's folder for the project. The result adds `copied`: the `files` and `bytes` copied of the project's `copyIgnored` files, up to 20 `skipped` files each with a `reason`, `skippedCount`, and `limit`, the limit that stopped the copy, or `null`.
 
-- The writer chosen by `titleWriter` writes a name from `hint` if it can name branches. With no writer set, the session's agent does this. The worktree is made on a name from the first words of `hint`, and its branch is renamed before the session starts. The folder keeps the first name. The start waits at most 10 seconds for the model after the worktree is made. Without an answer in time, or with one Git refuses as a branch name, the first name stays. A name already taken gets `-2` to `-99`.
+- The Git writer writes a name from `hint` if it can name branches. With no writer set, the session's agent does this. The worktree is made on a name from the first words of `hint`, and its branch is renamed before the session starts. The folder keeps the first name. The start waits at most 10 seconds for the model after the worktree is made. Without an answer in time, or with one Git refuses as a branch name, the first name stays. A name already taken gets `-2` to `-99`.
 - The checks of a plain start run first. A failed creation fails with its own error, such as `not_a_repository`, `branch_exists`, `invalid_branch` or `fetch_failed`, and leaves no session, worktree, folder or branch behind.
 - A worktree belongs to one session. Its folder and its branch are not given to another until it is `removed`, also while it is `missing`: a formed name gets the next suffix, and a given one fails with `branch_exists`, "The branch <name> belongs to another session's worktree."
 - A base that does not have the project's folder fails with `not_found`, "The chosen base does not have the project's folder, so a session cannot start there."
@@ -2705,6 +2776,7 @@ A server that announces the `dictation` feature transcribes speech with a local 
 | `dictation.cancelDownload` | `model`: a model's id.                                                      | An empty object, also when no download of it runs.                                    |
 | `dictation.deleteModel`    | `model`: a model's id.                                                      | An empty object.                                                                      |
 | `dictation.resetGpu`       | None.                                                                       | An empty object.                                                                      |
+| `dictation.unload`         | None.                                                                       | An empty object.                                                                      |
 
 | Event               | Data                                                                   |
 | ------------------- | ---------------------------------------------------------------------- |
@@ -2719,6 +2791,13 @@ The dictation state has these fields:
 - `gpu`: its `state` is `available`; `none` when the library reports no GPU; or `failed` with the remembered `message`, when a GPU failure is remembered and the CPU is used instead.
 - `dictating`: true while a dictation runs on the machine, whichever connection began it. It is sent to every subscriber.
 - `cloud` is absent on older servers. It holds `provider`, `cloudFallback`, `customAddress`, the detector's download state in `voiceDetection`, and a `providers` array. Each entry gives `id`, `model`, `keySet`, `consented` and, where a key is shared, `keySharing`; see [Shared keys](#shared-keys). The custom model is `null` until set.
+
+With `dictation-options`, the state includes the following settings. Pass any of them independently to `dictation.configure`. An omitted field keeps its value.
+
+- `language` is a lowercase language code or `null` for automatic detection (the default). Each model's `languageCodes` lists its explicit choices. An empty list means no choice.
+- `translateToEnglish` defaults to false. A model with `canTranslateToEnglish` can produce English directly. Incompatible explicit choices give `invalid_params`. Changing models resets incompatible choices.
+- `filterSilence`, `removeFillers` and `liveText` default to true. A preview also requires the model's `liveText` capability. Recognition options are taken at `dictation.begin`.
+- `unloadAfterMinutes` takes 0 (immediate), 2, 5, 10, 15 (default), 60 or `null` (never). `dictation.unload` stops an idle engine and succeeds if already stopped. It returns `dictation_busy` while loading or in use. The optional state field `engineBusy` includes work finishing after cancellation.
 
 ### Cloud dictation
 
@@ -2777,11 +2856,17 @@ A model id that is not in the list is `invalid_params`. A model id is at most 64
 
 The machine setting `cleanUp` is a boolean in `dictation.configure`, the subscription result and `dictation.changed`. It defaults to false, including when absent. Changing it takes effect on the next recording and leaves the engine and cloud consent alone.
 
-At `dictation.begin` the server takes the personal list and the list for the optional `project` (1 to 200 characters), with project terms first. The optional `agent` is the session agent id, 1 to 64 lowercase ASCII letters or digits starting with a letter. With clean-up on and a non-empty list, the server sends each piece immediately as `dictation.text` after rule correction. It then asks the current `titleWriter` (the session agent if unset) to correct that piece alone. The list stays on the server for this check.
+At `dictation.begin` the server takes the personal list and the list for the optional `project` (1 to 200 characters), with project terms first. The optional `agent` is the session agent id, 1 to 64 lowercase ASCII letters or digits starting with a letter. With `dictation-corrections`, `dictation.configure`, the subscription result and `dictation.changed` include optional strings `cleanUpInstructions` (2,000 Unicode characters) and `correctionPhrase` (100). Empty strings restore built-in instructions and ordinary correction cues. The transcribing computer saves these settings for subsequent recordings.
+
+With both sides announcing this feature and clean-up enabled, a client can send `finalCleanUp: true` in `dictation.begin` and optionally `context: {before, after}`. Each side is at most 250 Unicode characters of read-only draft. After disclosing this use, clients supply context only for enabled clean-up. The writer receives text, never audio. The server sends the original numbered pieces after word-list substitutions and no `dictation.revised`. Once transcribed, it queues one revision for the whole transcript, even with an empty list. Above 4,000 characters the original stands. The writer has 20 seconds including queue time within the 60-second finish limit.
+
+The owning connection receives `dictation.cleaning` with `{dictation}` while waiting and can send `dictation.skipCleanUp` with the same object for an empty reply. Skip stops that job and finishes successfully with the original words. Cancel still withdraws delivery. On success `dictation.ended` may include `replacement`, a nonempty string of at most 4,000 characters. Apply it once to contiguous, untouched speech only. A replacement can adjust punctuation, case and spoken corrections across pieces. Uncertain changes, replies and invented words are discarded. The clean-up counts below refer to one job in this mode. A timeout or writer failure can set `failure` without failing transcription.
+
+Without final clean-up, with the switch on and a non-empty list, the server sends each piece immediately as `dictation.text` after rule correction. It then asks the current dictation writer to correct that piece alone. The list stays on the server for this check.
 
 A `dictation.revised` can follow once per piece, before `dictation.ended`, only on the originating connection. Every change must replace up to four words with an exact listed term. Changes to preferred spellings, numbers, negations or punctuation, extra words and replies invalidate the whole answer. The server allows 20 seconds per piece from the original event, including queue time. Without a revision the original text stands.
 
-For every end reason, `dictation.ended.cleanUp` is absent on older servers and defaults to `null`. It is `null` when clean-up is off or the list was empty. Otherwise `revised`, `unchanged`, `discarded` and `skipped` are non-negative safe integers counting each original text event once. Unusable answers count as discarded. Pieces without an answer, including cancelled and expired work, count as skipped. The field `failure` is `null`, “No clean-up agent is available” or “The agent could not clean up the text”. A failed call stops further clean-ups for the recording and leaves transcription running. If no agent was available, a later piece can use a newly selected writer.
+For every end reason, `dictation.ended.cleanUp` is absent on older servers and defaults to `null`. It is `null` when clean-up is off or piece-by-piece mode has an empty list. Otherwise `revised`, `unchanged`, `discarded` and `skipped` are non-negative safe integers counting each original text event once. Unusable answers count as discarded. Pieces without an answer, including cancelled and expired work, count as skipped. In piece-by-piece mode the field `failure` is `null`, “No clean-up agent is available” or “The agent could not clean up the text”. A failed call stops further clean-ups for the recording and leaves transcription running. If no agent was available, a later piece can use a newly selected writer.
 
 ## Read aloud
 
@@ -3162,18 +3247,33 @@ The name is shown to people and given to the agent, and is never used alone as a
 
 ### Limits
 
+The table applies to session messages when both sides announce `large-attachments`.
+Otherwise one message takes 10 attachments, each image up to 5 MiB, each file up to 20 MiB
+and up to 50 MiB together. A recording stays at 5 MiB. The limits for question answers and
+mission library files stay the same.
+
+The client can prepare a smaller copy of a still picture of up to 50 MiB. The sizes below
+count the bytes sent. The client keeps selection order in the attachment IDs, including on
+`sessions.editQueued`. A phone may save the files and message locally and upload on reconnect.
+It reuses the message key and the IDs of successful uploads. A missing upload can be replaced
+from the local copy before retrying the message. An agent can have a smaller input limit.
+
+Without the feature, queue and timeline replies and events show the first ten attachments and
+say how many more there are in the text. This view leaves the stored text and order intact.
+A client with that view cannot replace the message or remove the queue entry for editing.
+
 | Limit                                                          | Value                                           |
 | -------------------------------------------------------------- | ----------------------------------------------- |
-| An image                                                       | at most 5 MiB                                   |
-| A file                                                         | at most 20 MiB                                  |
-| Attachments on one message                                     | at most 10                                      |
-| All attachments on one message together                        | at most 50 MiB                                  |
+| An image                                                       | at most 10 MiB                                  |
+| A file                                                         | at most 50 MiB                                  |
+| Attachments on one message                                     | at most 100                                     |
+| All attachments on one message together                        | at most 100 MiB                                 |
 | Uploads open at once on one connection                         | at most 4                                       |
 | Uploads open at once on the server                             | at most 16                                      |
 | One upload                                                     | done within 10 minutes of its request's arrival |
 | Everything stored on the machine, uploads in progress included | at most 2 GiB                                   |
 
-- A request whose `size` passes the file limit fails at once with `invalid_params`. Bytes that turn out to be an image larger than 5 MiB fail with `invalid_params` once the kind is known, and its message names the limit.
+- A request whose `size` passes the file limit fails at once with `invalid_params`. Bytes that turn out to be an image larger than the negotiated picture limit fail with `invalid_params` once the kind is known, and its message names the limit.
 - A request over the open uploads limits fails at once with `too_many_uploads`, and its frames are skipped.
 - More bytes than declared fail the upload with `invalid_params`.
 - An upload not done within 10 minutes fails with `timed_out`.
@@ -3196,7 +3296,7 @@ Attachments live in `attachments/` in the server's data folder. An attachment ha
 ### Sending with attachments
 
 - `sessions.send` takes an optional `again`, which can only be `true`: it sends an earlier message again, as after a sign-in. Its attachments may be those that are already on that message. An older server ignores it and refuses them with `already_sent`.
-- `sessions.send` takes an optional `attachments`: 0 to 10 attachment ids. With at least one, `text` may be empty or only white space.
+- `sessions.send` takes an optional `attachments`: 0 to 100 attachment ids (10 without `large-attachments`). With at least one, `text` may be empty or only white space.
 - The server checks every attachment before it changes anything: each id names a stored attachment, else `not_found`; each is `pending`, or already sent when `again` is `true`, else `already_sent`; the limits on count and total size hold, else `invalid_params`; and the session's agent takes each kind, else `unsupported`.
 - Each attachment then becomes `queued` or `sent`, as the message goes to the queue or to the agent.
 - The `user` item and the queue entry gain the field `attachments`, present only when the message has at least one: each with `id`, `kind`, `name`, `size` and `mediaType`, in the order sent.
@@ -3358,6 +3458,34 @@ nor a price. A group with more than one source, including unpriced usage, has
 `priced` set to `mixed`. The optional `priceOverrides` setting holds up to 200
 distinct prices. Missing or empty overrides use the shipped table.
 
+With `usage-pricing`, figures containing explicitly fast usage include an optional
+`speed` object. `standardCostMicros` and `fastCostMicros` split known spending.
+History without a recorded speed retains its standard estimate. The server prices
+the four token kinds separately by speed before rounding. For comparable fast
+requests, `extraCostMicros` is the difference between the fast and standard
+estimates for the same tokens, already included in estimated spending. It is
+null when no comparison is possible. `partial` marks incomplete comparisons.
+All three amounts use the same integer or decimal string encoding as costs.
+Reported amounts keep their value. A missing speed breakdown from an older
+server provides no evidence of a zero premium. Model rows may have
+`customPrice: true` when a personal rate contributes. Trend tuples and the
+number of price overrides in `overridden` keep their existing meanings.
+
+A machine announcing `usage-pricing` accepts the optional setting `modelAliases`
+in `settings.update`. Its up to 200 entries each have `agent` (an agent id or
+null for any agent), `model` and `countAs` (model ids). Missing or empty settings
+mean no mappings. A write omitting the setting leaves existing mappings alone.
+Use `changed.modelAliases` to merge by source, using the same agent, slash and
+lowercase model key as `priceEntryName`. Prices and mappings can be saved
+atomically with the same sharing scope. Duplicate sources, self references and
+cycles across general and specific entries are invalid, including after merging.
+
+Reports follow agent-specific then general mappings at each step, ignoring
+model id case, before grouping and ranking. Only the final model supplies rates.
+The same rule applies to permitted outside usage and `missions.usage`.
+Unidentified models and original records are unchanged. A mapping leaves the
+source price available after reset. Send only ordinary price fields to older servers.
+
 With `scope: "all"` the report also counts what agents saved by themselves on
 that computer, outside Whaleshark. A server that announces `usage-choice` opens
 only the files of agents with a yes in the setting `usageSources`, a record from
@@ -3371,6 +3499,56 @@ devices can answer at once. An older server has no such setting and reads all.
 conversations, and `limits` that its installed program can report plan limits. An
 agent with neither is left out, and so is one that is turned off and was not
 answered. The call opens no conversation and asks no agent for its limits.
+
+### Custom limits
+
+With `custom-limits` negotiated, a person can set one address per computer in **Settings →
+Agents → Custom limits** on desktop. These methods are independent of agent history consent
+and `usage.limits`. Older connections use only the existing plan limits.
+
+- `usage.limitSource` takes `{}` and returns `{ address, name, keySet, enabled }`. The first two
+  are null before setup. The booleans start false.
+- `usage.setLimitSource` takes `address`, optional `name` (1–100 nonblank characters, default
+  host including port) and optional `key`. Omitting the key retains it only at the unchanged
+  address. Null clears it. The server checks the entire response before saving and enabling
+  the source. A failed check leaves the old settings and reading intact.
+- `usage.enableLimitSource` takes a boolean `enabled`. When off, the server stops fetching.
+- `usage.disconnectLimitSource` takes `{}`, disables the source and clears the key. The name
+  and address remain. All three changes return `{}` on success.
+- `usage.customLimits` takes optional boolean `refresh`. It returns `{ source: null }` when
+  inactive. Otherwise `source` contains `name`, `state` (`ok`, `waiting` or `failed`), `accounts`,
+  `readAt` (last success in Unix milliseconds) and `message` (failure reason or null).
+  The initial check supplies the first reading. Concurrent reads share a request. On failure
+  the last good accounts and time remain, or an empty array and null before a successful read.
+
+The selected server keeps the key in its own private file and never sends it to clients or
+other computers. It makes a GET to the exact HTTPS or loopback HTTP service address, without
+redirects, cookies or session data. The only optional credential is `Authorization: Bearer …`.
+The response must be successful JSON within 10 seconds and 256 KiB.
+
+```json
+{
+  "accounts": [
+    {
+      "id": "engineering",
+      "label": "Engineering",
+      "windows": [
+        {
+          "id": "week",
+          "label": "Weekly allowance",
+          "percentUsed": 34.5,
+          "resetsAt": 1800230400000
+        }
+      ]
+    }
+  ]
+}
+```
+
+Return 1–16 accounts, each with 1–16 windows. Both use stable IDs of 1–64 printable ASCII
+characters unique among siblings and nonblank labels of at most 100 characters. The percentage
+used is a number from 0 to 100 with at most one decimal place. Reset times are Unix milliseconds
+or null. Any invalid field invalidates the whole reading.
 
 ### Plan limits
 

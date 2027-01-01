@@ -8,19 +8,33 @@ import {
   noDeviceVoice,
   piecesAhead,
   sentencesOf,
+  webAudioOutput,
   type AudioOutput,
 } from "./player";
+import { spokenUnits } from "./speech";
 import type { ReadAloudSource } from "./source";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function fakeOutput() {
-  const queued: { onStart: () => void; onEnd: () => void; length: number }[] = [];
+  const queued: {
+    onStart: () => void;
+    onEnd: () => void;
+    progress: (fraction: number) => void;
+    length: number;
+  }[] = [];
   const output = {
     queued,
-    play: vi.fn((samples: Float32Array, onStart: () => void, onEnd: () => void) => {
-      queued.push({ onStart, onEnd, length: samples.length });
-    }),
+    play: vi.fn(
+      (
+        samples: Float32Array,
+        onStart: () => void,
+        onEnd: () => void,
+        progress: (fraction: number) => void = vi.fn(),
+      ) => {
+        queued.push({ onStart, onEnd, progress, length: samples.length });
+      },
+    ),
     pause: vi.fn(),
     resume: vi.fn(),
     close: vi.fn(),
@@ -174,7 +188,13 @@ test("after a long pause, a reading the server ended goes on from the next sente
     Promise.resolve(ok({ reading: "r2", pieces: [{ start: 0, end: text.length }] })),
   );
   const { player, output } = setup(source);
-  player.play({ target, units, from: "local", voice: null, speed: 1 });
+  player.play({
+    target,
+    units: spokenUnits("One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.", true),
+    from: "local",
+    voice: null,
+    speed: 1,
+  });
   await flush();
   output.queued[0]!.onStart();
   player.pause();
@@ -186,6 +206,13 @@ test("after a long pause, a reading the server ended goes on from the next sente
   expect(asked.at(-1)).toEqual({ reading: "r2" });
   output.queued.at(-1)!.onStart();
   expect(player.state()).toMatchObject({ status: "playing", unit: 3, failure: null });
+  output.queued.at(-1)!.progress(0.9);
+  expect(player.state()).toMatchObject({
+    unit: 4,
+    leaf: 4,
+    word: { renderStart: 0, renderEnd: 4 },
+  });
+  player.stop();
 });
 
 test("pause, resume and stop reach the output and end the reading", async () => {
@@ -407,6 +434,140 @@ test("a device that stays paused on cancel can read the next reply", async () =>
     expect(player.state().status).toBe("playing");
     player.stop();
   } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("PCM progress starts at its scheduled time and tracks the audio clock at 24 kHz", () => {
+  vi.useFakeTimers();
+  let time = 0;
+  const start = vi.fn();
+  const progress = vi.fn();
+  vi.stubGlobal(
+    "AudioContext",
+    class {
+      state = "running";
+      get currentTime() {
+        return time;
+      }
+      createBuffer(_channels: number, length: number, rate: number) {
+        return { duration: length / rate, copyToChannel: vi.fn() };
+      }
+      createBufferSource() {
+        return { connect: vi.fn(), start: vi.fn() };
+      }
+      close() {}
+    },
+  );
+  const speaker = webAudioOutput()!;
+  try {
+    speaker.play(new Float32Array(24000), start, vi.fn(), progress);
+    speaker.play(new Float32Array(12000), start, vi.fn(), progress);
+    vi.advanceTimersByTime(60);
+    expect(start).not.toHaveBeenCalled();
+    time = 0.55;
+    vi.advanceTimersByTime(60);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(progress).toHaveBeenLastCalledWith(0.5);
+    time = 1.3;
+    vi.advanceTimersByTime(60);
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(progress).toHaveBeenLastCalledWith(0.5);
+  } finally {
+    speaker.close();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("only the playing piece moves the word, and jumping discards queued speech", async () => {
+  const { source, start } = fakeSource();
+  const { player, output } = setup(source);
+  const parts = spokenUnits("Again again, finish.\n\nLast words.", true);
+  player.play({ target, units: parts, from: "local", voice: "chosen", speed: 1 });
+  await flush();
+  expect(player.state().word).toBeNull();
+  const [first, second] = output.queued;
+  first!.onStart();
+  expect(player.state().word?.renderStart).toBe(0);
+  first!.progress(0.35);
+  expect(player.state().word?.renderStart).toBe(6);
+  player.pause();
+  first!.progress(0.95);
+  expect(player.state().word?.renderStart).toBe(6);
+  player.resume();
+  first!.progress(0.95);
+  expect(player.state().word?.renderStart).toBe(13);
+  player.follow(false);
+  player.setSpeed(2);
+  player.jump({ unit: 0, offset: 6 });
+  expect(player.state()).toMatchObject({ word: null, leaf: null, following: true });
+  await flush();
+  expect(start.mock.calls.at(-1)?.[0]).toEqual({
+    text: "again, finish.\nLast words.",
+    voice: "chosen",
+    speed: 2,
+  });
+  second!.onStart();
+  first!.onEnd();
+  expect(player.state().word).toBeNull();
+  output.queued[2]!.onStart();
+  second!.progress(1);
+  expect(player.state().word?.renderStart).toBe(6);
+  output.queued[2]!.onEnd();
+  output.queued[3]!.onStart();
+  expect(player.state()).toMatchObject({ leaf: 1, word: { renderStart: 0 } });
+  output.queued[3]!.onEnd();
+  await flush();
+  expect(player.state().word).toBeNull();
+});
+
+test("device boundaries take precedence and a new sentence estimates at its own speed without paused time", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("SpeechSynthesisUtterance", class {});
+  const spoken: SpeechSynthesisUtterance[] = [];
+  const speech = {
+    getVoices: () => [{ voiceURI: "v1" }],
+    speak: (u: SpeechSynthesisUtterance) => spoken.push(u),
+    cancel: vi.fn(),
+    pause: vi.fn(),
+    resume: vi.fn(),
+  } as unknown as SpeechSynthesis;
+  const { player } = setup(fakeSource().source, speech);
+  try {
+    player.play({
+      target,
+      units: spokenUnits("Go go now. Go go now.", true),
+      from: deviceVoice,
+      voice: "v1",
+      speed: 1,
+    });
+    const first = spoken[0]!;
+    const event = { name: "word", charIndex: 3 } as SpeechSynthesisEvent;
+    first.onstart?.(event);
+    first.onboundary?.(event);
+    vi.advanceTimersByTime(1000);
+    expect(player.state().word?.renderStart).toBe(3);
+    player.setSpeed(2);
+    first.onend?.(event);
+    await Promise.resolve();
+    const next = spoken[1]!;
+    next.onstart?.(event);
+    expect(next.rate).toBe(2);
+    player.pause();
+    vi.advanceTimersByTime(2000);
+    expect(player.state().word?.renderStart).toBe(11);
+    player.resume();
+    vi.advanceTimersByTime(200);
+    expect(player.state().word?.renderStart).toBe(14);
+    player.jump({ unit: 0, offset: 3 });
+    next.onboundary?.(event);
+    expect(player.state().word).toBeNull();
+    spoken[2]!.onstart?.(event);
+    expect(player.state().word?.renderStart).toBe(3);
+  } finally {
+    player.stop();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   }
 });

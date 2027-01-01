@@ -1,6 +1,11 @@
+import { computerUseFeature, sessionServersFeature } from "@whaleshark/protocol";
+import { InUseNow } from "../settings";
+import { setSummaryRows, showSummaryRows } from "../test/summary";
+import { useFastClock } from "../test/fast-clock";
+import { stubTerminalScreen } from "../test/terminal-screen";
 import { markWords } from "../test/selection";
-import { act, screen, waitFor, within } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { commandById } from "../commands";
 import {
   agentWith,
@@ -12,6 +17,7 @@ import {
 import {
   createMockGitSource,
   createMockSource,
+  createMockTerminalSource,
   currentView,
   getHistory,
   newSessionView,
@@ -19,11 +25,12 @@ import {
   setWindowSize,
 } from "../test/app";
 import { openSession } from "../test/git";
+import { friendsSource } from "../test/missions";
 import { hour, project, session, T0, useFakeClock } from "../test/sessions";
 import { toolItem, userItem } from "../test/timeline";
 import { messageTime, type TimelineItem } from "../timeline";
-import { failed, ok } from "../sessions";
-import { writeSavedSetting } from "../saved-settings";
+import { SourceProvider, failed, ok, showSession } from "../sessions";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { placeFor } from "./SummaryPage";
 
 const todoTool = (todos: { content: string; status: string }[]) =>
@@ -67,15 +74,17 @@ const card = () => screen.queryByRole("complementary", { name: "Session summary"
 const toggle = () => screen.getByRole("button", { name: "Session summary" });
 const selectedTool = () => screen.getByRole("tab", { selected: true }).textContent;
 
-test("a quiet session says only where it runs", async () => {
+test("a quiet session shows its computer, folder and file action", async () => {
   start();
   await openSession("s1");
   expect(card()!.textContent).toContain("This server");
   expect(card()!.textContent).toContain("shop");
+  expect(within(card()!).getByRole("button", { name: "Open in Files" })).toBeTruthy();
   expect(card()!.textContent).not.toMatch(/To do|Changes|Started|Subagents|PRs|Context|left/);
 });
 
-test("the plan is first and shows the step it is on, opens to every step, and moves down when it is done", async () => {
+test("the enabled plan keeps its place when expanded and completed", async () => {
+  showSummaryRows("plan");
   const { user, source } = start({}, [
     userItem(1),
     toolItem(
@@ -89,7 +98,7 @@ test("the plan is first and shows the step it is on, opens to every step, and mo
   await openSession("s1");
   const plan = await within(card()!).findByRole("button", { name: /To do/ });
   expect(plan.textContent).toBe("To do 0 of 2");
-  expect(within(card()!).getAllByRole("button")[0]).toBe(plan);
+  expect(card()!.textContent).toMatch(/^This server.*To do 0 of 2/);
   const steps = () =>
     within(card()!)
       .getAllByRole("listitem")
@@ -188,6 +197,14 @@ test("Details in the menu of the session brings the card back", async () => {
 test("the button hides the card for every session, warns while the context is nearly full, and the choice is kept", async () => {
   const { user } = start({ context: { used: 80, limit: 100 } }, undefined, [session("s2")]);
   await openSession("s1");
+  expect(within(card()!).queryByRole("button", { name: /^Context: / })).toBeNull();
+  fireEvent.contextMenu(card()!.querySelector("[data-summary-section]")!);
+  const usage = choice("Context usage");
+  expect(usage.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(usage);
+  expect(usage.getAttribute("aria-checked")).toBe("true");
+  fireEvent.keyDown(usage, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   const context = await within(card()!).findByRole("button", { name: "Context: 80% used" });
   expect(context.textContent).toContain("80% used");
   expect(toggle().getAttribute("aria-pressed")).toBe("true");
@@ -209,6 +226,7 @@ function showLimits(
   delay?: Promise<void>,
   model: string | null = null,
 ) {
+  showSummaryRows("limits");
   const source = createMockSource({
     projects: [project("p1")],
     sessions: [session("s1", { agent: "claudecode", model })],
@@ -369,6 +387,13 @@ test.each(["open", "no", undefined] as const)(
       return;
     }
     await waitFor(() => expect(button()).toBeTruthy());
+    const update = vi.spyOn(source, "updateSettings");
+    fireEvent.contextMenu(card()!);
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "Usage limits" }));
+    expect(button()).toBeNull();
+    await user.click(screen.getByRole("menuitemcheckbox", { name: "Usage limits" }));
+    await user.keyboard("{Escape}");
+    expect(update).not.toHaveBeenCalled();
     await user.click(button()!);
     expect(
       (await screen.findByRole("button", { name: "Limits" })).getAttribute("aria-pressed"),
@@ -434,7 +459,7 @@ test("without go-on support a reported continuation is read-only and snooze make
   expect(card()!.textContent).not.toContain("goes on");
 });
 
-test("the header tracks the conversation when the summary needs room, including at 125% zoom", async () => {
+function stubResizeObserver() {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -443,6 +468,33 @@ test("the header tracks the conversation when the summary needs room, including 
       disconnect() {}
     },
   );
+}
+
+test.each([
+  { width: 1600, role: "complementary", saved: true },
+  { width: 700, role: "dialog", saved: false },
+])(
+  "sidebar Details opens the summary on a new session page at $width px",
+  async ({ width, role, saved }) => {
+    stubResizeObserver();
+    const size = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(width);
+    onTestFinished(() => {
+      size.mockRestore();
+      vi.unstubAllGlobals();
+    });
+    writeSavedSetting("session.summary", false);
+    const { user } = start();
+    expect(currentView(getHistory()).kind).not.toBe("session");
+    fireEvent.contextMenu(await screen.findByRole("button", { name: /^Alpha,/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Details" }));
+    expect(currentView(getHistory())).toEqual({ kind: "session", id: "s1" });
+    expect(await screen.findByRole(role, { name: "Session summary" })).toBeTruthy();
+    expect(readSavedSetting("session.summary")).toBe(saved);
+  },
+);
+
+test("the header tracks the conversation when the summary needs room, including at 125% zoom", async () => {
+  stubResizeObserver();
   const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1374);
   try {
     const { user } = start();
@@ -475,14 +527,7 @@ test("in a page with no room the button opens the same over the page, the menu h
     "beside, text moved",
     "beside",
   ]);
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  );
+  stubResizeObserver();
   try {
     const { user } = start();
     await openSession("s1");
@@ -490,6 +535,11 @@ test("in a page with no room the button opens the same over the page, the menu h
     await user.click(toggle());
     const popup = await screen.findByRole("dialog", { name: "Session summary" });
     expect(popup.textContent).toContain("This server");
+    fireEvent.contextMenu(popup.firstElementChild!);
+    await user.click(choice("Computer"));
+    expect(popup.textContent).not.toContain("This server");
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "Session summary" })).toBe(popup);
     await user.keyboard("{Escape}");
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Session summary" })).toBeNull(),
@@ -515,10 +565,15 @@ test("in a page with no room the button opens the same over the page, the menu h
 });
 
 test("the current step quotes the plan in the message the agent gets", async () => {
+  showSummaryRows("plan");
   const { source, user } = start({ plan: [{ text: "Map the route", state: "doing" }] });
   const send = vi.spyOn(source, "send");
   await openSession("s1");
-  markWords(await within(card()!).findByText("Map the route"));
+  const step = await within(card()!).findByText("Map the route");
+  markWords(step);
+  fireEvent.contextMenu(step);
+  expect(screen.queryByRole("menuitemcheckbox")).toBeNull();
+  expect(document.getSelection()?.toString()).toBe("Map the route");
   expect(screen.getByRole("button", { name: "Ask in side chat" })).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Ask about this" }));
   expect(screen.getByRole("group", { name: "Words from the plan" })).toBeTruthy();
@@ -539,3 +594,320 @@ test.each([null, "default"])(
     expect(card()!.textContent).toContain("Other 0% left");
   },
 );
+
+function withRepository() {
+  const source = createMockSource({
+    projects: [project("p1", "shop")],
+    sessions: [session("s1")],
+    timelines: { s1: [userItem(1), edit(2, ["added"])] },
+  });
+  const git = createMockGitSource({
+    repositories: { s1: { branch: "topic", root: "/code/shop", folder: "/code/shop/src" } },
+  });
+  return renderApp({ source, git });
+}
+
+const grip = (name: string) => within(card()!).getByRole("button", { name: "Move " + name });
+const order = (kind: "row" | "section") =>
+  Array.from(card()!.querySelectorAll(`[data-summary-${kind}]`), (node) =>
+    node.getAttribute("data-summary-" + kind),
+  );
+const choice = (name: string) => screen.getByRole("menuitemcheckbox", { name });
+
+test("keyboard moves Changes, then the repository section, retaining focus and hidden slots", async () => {
+  const { user } = withRepository();
+  await openSession("s1");
+  await within(card()!).findByRole("button", { name: "Branch topic" });
+  const changes = grip("Changes");
+  const initial = order("row");
+  changes.focus();
+  await user.keyboard(" {ArrowUp}{ArrowUp}{Escape}");
+  expect(order("row")).toEqual(initial);
+  expect(document.activeElement).toBe(changes);
+  await user.keyboard(" {ArrowUp}{ArrowUp} ");
+  expect(order("row").slice(3, 6)).toEqual(["changes", "branch", "repository"]);
+  expect(document.activeElement).toBe(changes);
+  const group = grip("Repository section");
+  group.focus();
+  await user.keyboard(" {ArrowUp} ");
+  expect(order("section")[0]).toBe("repository");
+  expect(document.activeElement).toBe(group);
+  expect(card()!.querySelector("[aria-live]")?.textContent).toMatch(/Repository, position 1 of/);
+  expect(screen.queryByRole("tab", { name: "Changes", selected: true })).toBeNull();
+  fireEvent.contextMenu(card()!);
+  await user.click(choice("Git actions"));
+  expect(order("row").slice(0, 4)).toEqual(["changes", "git", "branch", "repository"]);
+  await user.click(choice("Changes"));
+  await user.click(choice("Changes"));
+  expect(order("row")[0]).toBe("changes");
+  await user.click(screen.getByRole("menuitem", { name: "Restore defaults" }));
+  expect(order("row")).toEqual(initial);
+  expect(order("section")[0]).toBe("workspace");
+});
+
+test("pointer drag previews a line and never runs a row action", async () => {
+  withRepository();
+  await openSession("s1");
+  await within(card()!).findByRole("button", { name: "Branch topic" });
+  const before = order("row");
+  const drag = (button: HTMLElement) => {
+    fireEvent.pointerDown(button, { button: 0, pointerId: 1, clientY: 150 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientY: -1 });
+    expect(card()!.querySelector("[data-summary-drop]")).toBeTruthy();
+  };
+  drag(grip("Changes"));
+  fireEvent.pointerCancel(window, { pointerId: 1 });
+  expect(order("row")).toEqual(before);
+  drag(grip("Changes"));
+  fireEvent.pointerUp(window, { pointerId: 1 });
+  drag(grip("Repository section"));
+  fireEvent.pointerUp(window, { pointerId: 1 });
+  expect(order("row")[0]).toBe("changes");
+  expect(screen.queryByRole("tab", { name: "Changes", selected: true })).toBeNull();
+});
+
+test("computer and folder have their own copy menus and separate choices", async () => {
+  const { user } = withRepository();
+  await openSession("s1");
+  const summary = within(card()!);
+  fireEvent.contextMenu(summary.getByText("This server"));
+  await user.click(screen.getByRole("menuitem", { name: "Copy computer name" }));
+  expect(await navigator.clipboard.readText()).toBe("This server");
+  fireEvent.contextMenu(await summary.findByRole("button", { name: "Folder" }));
+  await user.click(screen.getByRole("menuitem", { name: "Copy path" }));
+  expect(await navigator.clipboard.readText()).toBe("/code/shop/src");
+  fireEvent.contextMenu(card()!);
+  await user.click(choice("Computer"));
+  expect(card()!.textContent).not.toContain("This server");
+  expect(card()!.textContent).toContain("/code/shop/src");
+  await user.click(choice("Folder or worktree"));
+  await user.keyboard("{Escape}");
+  await user.click(summary.getByRole("button", { name: "Open in Files" }));
+  expect(selectedTool()).toBe("Files");
+});
+
+test("even with every row off a warning, Undo and a way to restore the card remain", async () => {
+  const { user } = start({
+    context: { used: 90, limit: 100 },
+    plan: [{ state: "doing", text: "Do something" }],
+    limitWait: { action: "continue", resetsAt: null },
+  });
+  await openSession("s1");
+  expect(toggle().getAttribute("aria-description")).toBe("the context is nearly full");
+  expect(card()!.textContent).not.toMatch(/Do something|90%/);
+  fireEvent.contextMenu(card()!);
+  const checked = screen.getAllByRole("menuitemcheckbox", { checked: true });
+  expect(checked).toHaveLength(11);
+  for (const item of checked) await user.click(item);
+  await user.keyboard("{Escape}");
+  expect(order("section")).toEqual([]);
+  const summary = within(card()!);
+  await user.click(summary.getByRole("button", { name: "Undo" }));
+  await user.click(summary.getByRole("button", { name: "Choose contents" }));
+  await user.click(await screen.findByRole("menuitemcheckbox", { name: "Running servers" }));
+  expect(order("section")).toEqual([]);
+  await user.click(choice("To-do list"));
+  expect(order("section")).toEqual(["agent"]);
+  await user.click(screen.getByRole("menuitem", { name: "Restore defaults" }));
+  expect(order("section")[0]).toBe("workspace");
+});
+
+test("a low limit still warns when its meter is hidden", async () => {
+  useFakeClock();
+  showLimits(96, T0 + hour);
+  act(() => setSummaryRows(false, "limits"));
+  await openSession("s1");
+  await waitFor(() =>
+    expect(toggle().getAttribute("aria-description")).toBe("a limit is nearly used up"),
+  );
+  expect(card()!.textContent).not.toContain("4% left");
+});
+
+test("reading computer activity starts on demand, shares the monitor and stops when hidden", async () => {
+  useFastClock();
+  const source = createAgentSource({ sessions: [session("s1")], features: [computerUseFeature] });
+  const read = vi.spyOn(source, "computerUse").mockResolvedValue(
+    ok({
+      processor: 15,
+      memory: 42,
+      disk: 81,
+      lowDisk: false,
+      lowMemory: false,
+      sessions: [],
+      other: {},
+    }),
+  );
+  const { user } = renderApp({ source });
+  await openSession("s1");
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.contextMenu(card()!);
+  await user.click(choice("Processor, memory and disk usage"));
+  expect(card()!.textContent).toMatch(/15%.*42%.*81%/);
+  const second = render(
+    <SourceProvider source={source}>
+      <InUseNow machine="local" />
+    </SourceProvider>,
+  );
+  expect(read).toHaveBeenCalledTimes(1);
+  second.unmount();
+  await user.click(choice("Processor, memory and disk usage"));
+  await act(() => vi.advanceTimersByTimeAsync(4000));
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+test("the summary shares server discovery, previews three addresses and honours disconnection", async () => {
+  const source = createAgentSource({
+    sessions: [session("s1")],
+    features: [sessionServersFeature],
+  });
+  const read = vi
+    .spyOn(source, "listPorts")
+    .mockResolvedValue(ok([3100, 3200, 3300, 3400].map((port) => ({ port }))));
+  const { user } = renderApp({ source });
+  await openSession("s1");
+  const summary = within(card()!);
+  expect(await summary.findAllByRole("button", { name: /^localhost:/ })).toHaveLength(3);
+  expect(read).toHaveBeenCalledExactlyOnceWith("s1");
+  await user.click(summary.getByRole("button", { name: "1 more" }));
+  expect(summary.getByRole("button", { name: "localhost:3400" }).hasAttribute("disabled")).toBe(
+    true,
+  );
+  act(() => source.disconnect());
+  expect(summary.queryByText("Running servers")).toBeNull();
+});
+
+test("the repository root, Git actions and the side chat use this session", async () => {
+  showSummaryRows("git");
+  const { user } = withRepository();
+  await openSession("s1");
+  const summary = within(card()!);
+  await summary.findByTitle("/code/shop");
+  await user.click(summary.getByRole("button", { name: "Git actions" }));
+  expect(selectedTool()).toBe("Git");
+  await user.click(summary.getByRole("button", { name: "Open side chat" }));
+  expect(selectedTool()).toBe("Side chat");
+});
+
+function folderCommand() {
+  stubTerminalScreen();
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  return { name: "Run shop", line: "make shop" };
+}
+
+test("folder commands follow the project and keep their place while a parent worktree is missing", async () => {
+  const parent = (state: "ready" | "missing") =>
+    session("s2", { worktree: { branch: "shop", state } });
+  const { source, user } = start({ parent: "s2" }, [userItem(1)], [parent("ready")]);
+  await openSession("s1");
+  expect(order("row")).not.toContain("commands");
+  const command = { name: "Check shop", line: "make check" };
+  act(() => source.put({ projects: [{ ...project("p1"), commands: [command] }] }));
+  grip("Folder commands").focus();
+  await user.keyboard(" {ArrowUp} ");
+  expect(order("row").slice(0, 4)).toEqual(["computer", "folder", "commands", "files"]);
+  act(() => source.put({ sessions: [parent("missing")] }));
+  expect(order("row")).not.toContain("commands");
+  act(() => source.put({ sessions: [parent("ready")] }));
+  expect(order("row").slice(0, 4)).toEqual(["computer", "folder", "commands", "files"]);
+  await user.click(within(card()!).getByRole("button", { name: "Folder commands" }));
+  expect(await screen.findByRole("menuitem", { name: /Check shop/ })).toBeTruthy();
+});
+
+test.each([1400, 600])(
+  "a folder command from a project thread starts in the open bottom pane at %i px",
+  async (width) => {
+    const command = folderCommand();
+    const source = friendsSource();
+    source.put({ projects: [{ ...project("p1"), commands: [command] }] });
+    const terminals = createMockTerminalSource(source);
+    const { user } = renderApp({ source, terminals, width });
+    await user.keyboard("{Control>}`{/Control}");
+    await screen.findByText("Open a session to use a terminal");
+    act(() => showSession(source, "laptop"));
+    const thread = within(await screen.findByRole("region", { name: /^Thread: / }));
+    await user.click(await thread.findByRole("button", { name: "Session summary" }));
+    await user.click(await screen.findByRole("button", { name: "Folder commands" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Run shop/ }));
+    expect(currentView(getHistory())).toEqual({ kind: "session", id: "laptop" });
+    await act(() => vi.dynamicImportSettled());
+    await screen.findByLabelText(command.name, { selector: "[data-terminal-input]" });
+    expect(await terminals("local", 0, "laptop").list()).toMatchObject({
+      value: { terminals: [{ command }] },
+    });
+  },
+);
+
+test("folder commands use the existing terminal and remain running after hiding the row", async () => {
+  const command = folderCommand();
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1600);
+  const source = createMockSource({
+    projects: [{ ...project("p1"), commands: [command] }],
+    sessions: [session("s1")],
+  });
+  const { user } = renderApp({ source });
+  await openSession("s1");
+  await user.click(await within(card()!).findByRole("button", { name: "Folder commands" }));
+  await user.click(await screen.findByRole("menuitem", { name: /Run shop/ }));
+  const terminal = await screen.findByRole("tab", { name: "Run shop" });
+  await act(() => vi.dynamicImportSettled());
+  const input = await screen.findByLabelText(command.name, { selector: "[data-terminal-input]" });
+  act(() => setSummaryRows(false, "commands"));
+  expect(within(card()!).queryByRole("button", { name: "Folder commands" })).toBeNull();
+  expect(input.isConnected).toBe(true);
+  expect(terminal.isConnected).toBe(true);
+});
+
+test("Side chats shows the newest three questions and opens the rest in the pane", async () => {
+  const { source, user } = start();
+  await openSession("s1");
+  expect(card()!.textContent).not.toContain("Side chats");
+  for (const text of ["One", "Two", "Three", "Four"]) {
+    await act(async () => {
+      const chat = await source.openSideChat("s1", undefined, undefined, { create: true });
+      if (!chat.ok) throw new Error(chat.failure.message);
+      await source.askSideChat(chat.value.id, text);
+      await source.stopSideChat(chat.value.id);
+    });
+  }
+  await within(card()!).findByText("Side chats");
+  expect(card()!.textContent).toMatch(/Four StoppedThree StoppedTwo Stopped1 more/);
+  await user.click(within(card()!).getByText("1 more"));
+  const list = await screen.findByRole("region", { name: "Side chats" });
+  await user.click(within(list).getByText("One"));
+  expect(await screen.findByRole("tab", { name: "One", selected: true })).toBeTruthy();
+});
+
+test("the summary popover can reopen a side conversation", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  try {
+    const { source, user } = start();
+    await openSession("s1");
+    await act(async () => {
+      const chat = await source.openSideChat("s1", undefined, undefined, { create: true });
+      if (!chat.ok) throw new Error(chat.failure.message);
+      await source.askSideChat(chat.value.id, "Where is the guide?");
+      await source.stopSideChat(chat.value.id);
+    });
+    await user.click(toggle());
+    const popup = await screen.findByRole("dialog", { name: "Session summary" });
+    await user.click(await within(popup).findByText("Where is the guide?"));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Session summary" })).toBeNull(),
+    );
+    expect(
+      await screen.findByRole("tab", { name: "Where is the guide?", selected: true }),
+    ).toBeTruthy();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

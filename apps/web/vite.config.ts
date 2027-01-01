@@ -15,6 +15,17 @@ export default defineConfig({
   },
   build: {
     assetsInlineLimit: 0,
+    rollupOptions: {
+      output: {
+        assetFileNames({ names }) {
+          if (names.includes("pdf.worker.min.mjs")) return "assets/[name]-[hash].js";
+          // PDF.js imports the fallback modules by their exact filenames.
+          if (names.some((name) => name.endsWith("_nowasm_fallback.js")))
+            return "assets/[name][extname]";
+          return "assets/[name]-[hash].[ext]";
+        },
+      },
+    },
     // Browsers with native light-dark(), so the build keeps it instead of lowering it.
     cssTarget: ["chrome123", "edge123", "firefox120", "safari17.5"],
   },

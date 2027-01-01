@@ -1,3 +1,4 @@
+import { folderMode } from "./private-files.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -21,9 +22,20 @@ import {
 import { dirname, join, relative } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createDeflate, deflateSync } from "node:zlib";
-import { errorCode, isBranchName, maxBranchNameBytes } from "@whaleshark/protocol";
+import {
+  errorCode,
+  hostPathKey,
+  isInsideHostFolder,
+  isBranchName,
+  maxBranchNameBytes,
+} from "@whaleshark/protocol";
 import { MethodError } from "./method-error.ts";
-import { isInside } from "./folders.ts";
+import { programs } from "./program.ts";
+import { localFolder } from "./host-paths.ts";
+import { windowsWorktreeFiles } from "./windows-worktree-files.ts";
+import { blocked, WindowsRemoval, windowsOwnership } from "./worktree-removal.ts";
+import { systemSessionClock } from "./timeline.ts";
+import { operationFiles } from "./git-status.ts";
 import { isSystemError } from "./exit.ts";
 import { statAt, type BlobEntry } from "./git-move-files.ts";
 import { MoveGit } from "./git-move-trees.ts";
@@ -50,7 +62,14 @@ import { heldWorktreeNames, type StoredWorktree } from "./session-store.ts";
 import { createPartial, writeBytes } from "./stored-files.ts";
 import { suffixed } from "./worktree-names.ts";
 import { markFile } from "./worktree-presence.ts";
-import { directBranch, findRecord, lockReason, isLinked } from "./worktrees.ts";
+import {
+  cleanUpTimeLimitMs,
+  branchDeletion,
+  directBranch,
+  findRecord,
+  lockReason,
+  isLinked,
+} from "./worktrees.ts";
 
 const header = /^([a-f0-9]{40}|[a-f0-9]{64}) (commit|tree|blob) (0|[1-9]\d*)$/;
 
@@ -336,14 +355,17 @@ export async function prepareCheckout(
   signal: AbortSignal,
 ): Promise<Checkout> {
   const { source } = place;
+  const system = options.system ?? programs;
+  const parent = localFolder(options.worktreeFolder(), system);
+  localFolder(source.common, system);
+  localFolder(source.root, system);
   const prepared = move.code
     ? await prepareFiles(place, reader, dir, signal)
     : await defaultBase(place, options, signal);
   const id = randomUUID();
-  const parent = options.worktreeFolder();
-  check(!isInside(parent, source.root));
-  await mkdir(parent, { recursive: true, mode: 0o700 });
-  check((await realpath(parent)) === parent);
+  check(!isInsideHostFolder(parent, source.root));
+  await mkdir(parent, { recursive: true, mode: folderMode(parent) });
+  check(hostPathKey(await realpath(parent)) === hostPathKey(parent));
   const folder = join(parent, id);
   return {
     root: source.root,
@@ -372,6 +394,7 @@ export async function chooseBranch(
   signal: AbortSignal,
 ) {
   const { root, plan } = checkout;
+  checkPaths(options, checkout);
   const { id, folder } = plan;
   const git = new MoveGit(moveRun(options, signal), root);
   const held = heldWorktreeNames(options.db);
@@ -468,24 +491,30 @@ async function installFiles(
   }
 }
 
+function checkPaths(options: MovePackingOptions, { root, plan }: Checkout) {
+  for (const path of [root, plan.folder, plan.sessionFolder, plan.repository])
+    localFolder(path, options.system ?? programs);
+}
+
 export async function installCheckout(
   options: MovePackingOptions,
   checkout: Checkout,
   signal: AbortSignal,
 ) {
   const { plan, root, files } = checkout;
+  checkPaths(options, checkout);
+  const system = options.system ?? programs;
   const { folder, branch, baseCommit, id } = plan;
   const git = new MoveGit(moveRun(options, signal), root);
   check(
-    (await realpath(options.projectFolder(plan.project))) ===
-      join(root, relative(folder, plan.sessionFolder)),
+    hostPathKey(await realpath(localFolder(options.projectFolder(plan.project), system))) ===
+      hostPathKey(join(root, relative(folder, plan.sessionFolder))),
   );
-  check((await realpath(dirname(folder))) === dirname(folder));
-  check(
-    (await git.command(["rev-parse", "--path-format=absolute", "--git-common-dir"]))
-      .toString()
-      .trimEnd() === plan.repository,
-  );
+  check(hostPathKey(await realpath(dirname(folder))) === hostPathKey(dirname(folder)));
+  const reported = (await git.command(["rev-parse", "--path-format=absolute", "--git-common-dir"]))
+    .toString()
+    .trimEnd();
+  check(hostPathKey(localFolder(reported, system)) === hostPathKey(plan.repository));
   if (files) {
     await requireHistory(new MoveGit(git.run, files.temp), baseCommit, git);
     await promote(files.temp, plan.repository, signal);
@@ -503,8 +532,11 @@ export async function installCheckout(
     folder,
     ...(orphan ? [] : [baseCommit]),
   ]);
-  const metadata = await findRecord(plan);
-  check(metadata && (await isLinked(plan)));
+  const owned = system.windows
+    ? windowsOwnership(options.windowsFiles ?? windowsWorktreeFiles, plan, lockReason(id), markFile)
+    : undefined;
+  const metadata = owned ? owned.record : await findRecord(plan);
+  check(metadata && (owned ? owned.linked && owned.lock === lockReason(id) : await isLinked(plan)));
   await chmod(folder, 0o755 & ~process.umask());
   await writeFile(join(metadata, markFile), id, { flag: "wx" });
   if (files) {
@@ -516,7 +548,7 @@ export async function installCheckout(
     );
     await installFiles(await incoming.entries("", files.work), files.staged, folder, signal);
     await new MoveGit(git.run, folder).command(["update-index", "-q", "--refresh"]);
-  } else check((await realpath(plan.sessionFolder)) === plan.sessionFolder);
+  } else check(hostPathKey(await realpath(plan.sessionFolder)) === hostPathKey(plan.sessionFolder));
   if (!orphan) {
     const ref = "refs/heads/" + branch;
     await git.command([
@@ -536,19 +568,77 @@ export async function installCheckout(
 
 export async function undoCheckout(options: MovePackingOptions, checkout: Checkout) {
   const { plan, root } = checkout;
-  const git = new MoveGit(moveRun(options), root);
-  check((await realpath(plan.repository)) === plan.repository);
-  const record = await findRecord(plan);
-  if (record) {
-    check(await isLinked(plan));
-    await git.command([
-      "worktree",
-      "remove",
-      "--force",
-      "--force",
-      "--end-of-options",
-      plan.folder,
-    ]);
+  checkPaths(options, checkout);
+  const system = options.system ?? programs;
+  const clock = options.clock ?? { ...systemSessionClock, now: options.now };
+  const end = clock.now() + cleanUpTimeLimitMs;
+  const run = system.windows
+    ? moveRun({
+        ...options,
+        git: (command) => {
+          const remaining = end - clock.now();
+          if (remaining <= 0) throw blocked(plan.folder);
+          return options.git({ ...command, timeLimitMs: Math.min(remaining, command.timeLimitMs) });
+        },
+      })
+    : moveRun(options);
+  const git = new MoveGit(run, root);
+  check(hostPathKey(await realpath(plan.repository)) === hostPathKey(plan.repository));
+  if (system.windows) {
+    const common = (await git.command(["rev-parse", "--path-format=absolute", "--git-common-dir"]))
+      .toString()
+      .trimEnd();
+    if (hostPathKey(localFolder(common, system)) !== hostPathKey(plan.repository))
+      throw blocked(plan.folder);
+    const files = options.windowsFiles ?? windowsWorktreeFiles;
+    const removal = new WindowsRemoval(plan.folder, {
+      files,
+      clock,
+      end,
+    });
+    const lock = lockReason(plan.id);
+    const inspect = () => removal.attempt(() => windowsOwnership(files, plan, lock, markFile));
+    const owned = await inspect();
+    if (owned.folder && !owned.linked) throw blocked(plan.folder);
+    if (owned.record) {
+      const record = owned.record;
+      await removal.remove(owned, async () => {
+        if (
+          JSON.stringify(await inspect()) !== JSON.stringify(owned) ||
+          (owned.lock !== null && owned.lock !== lock)
+        )
+          throw blocked(plan.folder);
+        for (const [file] of operationFiles)
+          if (await statAt(join(record, file))) throw blocked(plan.folder);
+        if (await statAt(join(record, "index.lock"))) throw blocked(plan.folder, true);
+        const head = await git.run({
+          cwd: root,
+          args: ["--git-dir=" + record, "rev-parse", "--verify", "-q", "HEAD"],
+          maxStdout: 100,
+          overflow: "fail",
+        });
+        if (
+          /^0+$/.test(plan.baseCommit)
+            ? head.code !== 1
+            : head.code !== 0 || head.stdout.toString().trim() !== plan.baseCommit
+        )
+          throw blocked(plan.folder);
+        return true;
+      });
+    }
+  } else {
+    const record = await findRecord(plan);
+    if (record) {
+      check(await isLinked(plan));
+      await git.command([
+        "worktree",
+        "remove",
+        "--force",
+        "--force",
+        "--end-of-options",
+        plan.folder,
+      ]);
+    }
   }
   if (await directBranch(git.run, root, plan.branch)) {
     const ref = "refs/heads/" + plan.branch;
@@ -562,7 +652,11 @@ export async function undoCheckout(options: MovePackingOptions, checkout: Checko
     const last = await git.command(["reflog", "show", "-1", "--format=%gs", ref, "--"]);
     if (last.toString().trim() !== lockReason(plan.id)) return;
     const users = await git.records(["worktree", "list", "--porcelain", "-z"]);
-    if (!users.includes("branch " + ref))
-      await git.command(["update-ref", "--no-deref", "-d", ref, plan.baseCommit]);
+    if (users.includes("branch " + ref)) return;
+    if (system.windows) {
+      if (heldWorktreeNames(options.db).branch(plan.repository, plan.branch, plan.id)) return;
+      const deletion = await branchDeletion(git.run, root, plan.branch, plan.baseCommit, false);
+      if (deletion) await git.run(deletion);
+    } else await git.command(["update-ref", "--no-deref", "-d", ref, plan.baseCommit]);
   }
 }

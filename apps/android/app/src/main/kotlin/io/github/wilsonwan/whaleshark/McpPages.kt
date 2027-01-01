@@ -186,6 +186,30 @@ internal fun McpRow(
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                val command = server.transport as? McpTransport.Program
+                if (command != null) {
+                    val directory by book.machine.link.directory.snapshot.collectAsState()
+                    val rules = directory.mcp()?.choices(server.id).orEmpty()
+                    val only =
+                        rules.singleOrNull()?.takeIf {
+                            !server.enabled && it.on && it.scope == McpScope.PROJECT
+                        }
+                    val access =
+                        when {
+                            only != null ->
+                                "Only in " +
+                                    (directory.projectChoosers().find { it.id == only.id }?.name
+                                        ?: only.id)
+                            rules.isNotEmpty() -> "Custom access"
+                            server.enabled -> "All folders"
+                            else -> "Off"
+                        }
+                    val keys =
+                        command.secretEnv.joinToString("") {
+                            " · " + it.name + if (it.set) " set" else " not set"
+                        }
+                    Text(access + keys, style = MaterialTheme.typography.bodyMedium)
+                }
                 if (place?.isHub == true && place.shared(server.id) != null)
                     Text(
                         "For other computers too",

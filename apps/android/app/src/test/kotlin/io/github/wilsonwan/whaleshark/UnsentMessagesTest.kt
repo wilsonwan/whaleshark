@@ -1,10 +1,16 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.util.concurrent.Executor
+import java.util.zip.CRC32
+import java.util.zip.DeflaterOutputStream
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
@@ -16,6 +22,176 @@ import org.junit.rules.TemporaryFolder
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class UnsentMessagesTest {
+    private fun pixel(red: Int): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        val png = DataOutputStream(bytes)
+        fun chunk(name: String, data: ByteArray) {
+            val body = name.encodeToByteArray() + data
+            png.writeInt(data.size)
+            png.write(body)
+            png.writeInt(CRC32().apply { update(body) }.value.toInt())
+        }
+        png.write(byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10))
+        chunk("IHDR", byteArrayOf(0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0))
+        val scanline = ByteArrayOutputStream()
+        DeflaterOutputStream(scanline).use {
+            it.write(byteArrayOf(0, red.toByte(), 90, 128.toByte()))
+        }
+        chunk("IDAT", scanline.toByteArray())
+        chunk("IEND", byteArrayOf())
+        return bytes.toByteArray()
+    }
+
+    private fun checkPhotos(order: List<Int>) {
+        assertEquals(order.size, machine.uploaded.size)
+        order.forEachIndexed { index, red ->
+            assertArrayEquals(pixel(red), machine.uploaded[index])
+        }
+    }
+
+    private suspend fun TestScope.photos(count: Int): DraftFiles {
+        open(MESSAGE_KEYS, LARGE_ATTACHMENTS)
+        machine.capabilities("images", "files")
+        machine.uploadMediaType = "image/png"
+        val files = DraftFiles { phone.root }
+        follow(files = files)
+        away()
+        val pictures =
+            List(count) { i ->
+                val bytes = pixel(i)
+                PickedFile("$i.png", bytes.size.toLong(), true) { bytes.inputStream() }
+            }
+        assertTrue(controls.input.add(*pictures.toTypedArray()))
+        rest()
+        assertTrue(controls.send(null, controls.draft, "fake", SendAction.SEND))
+        rest()
+        assertTrue(controls.draft.empty)
+        return files
+    }
+
+    @Test
+    fun thirtyPhotosSurviveUndoAndRestartAndArriveOnceInOrder() = runTest {
+        val files = photos(30)
+        val original = held.single()
+        controls.held.remove(original, 6000)
+        rest()
+        assertTrue(held.isEmpty())
+        controls.held.undo(original)
+        rest()
+        assertEquals(original.key, load()[place].single().key)
+        follow(files = files)
+        assertTrue(sends.isEmpty())
+        back()
+        checkPhotos((0 until 30).toList())
+        val ids = sends.single().getValue("attachments").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(List(30) { "upload-${it + 1}" }, ids)
+        assertEquals(listOf(original.key), keys())
+        assertTrue(held.isEmpty())
+        away()
+        back()
+        assertEquals(1, sends.size)
+    }
+
+    @Test
+    fun aLostUploadReplyAndSendReplyKeepOneMessageKey() = runTest {
+        val files = photos(2)
+        val key = held.single().key
+        val first = machine.hold("attachments.upload")
+        val second = machine.hold("attachments.upload")
+        back()
+        first.complete(Unit)
+        rest()
+        assertEquals("upload-1", load()[place].single().content.files.first().attachment.id)
+        away()
+        second.complete(Unit)
+        follow(files = files)
+        val reply = machine.hold("sessions.send")
+        back()
+        checkPhotos(listOf(0, 1, 1))
+        away()
+        reply.complete(Unit)
+        back()
+        assertTrue(held.isEmpty())
+        assertEquals(setOf(key), keys().toSet())
+        assertEquals(1, arrived().count { it.first == key })
+    }
+
+    @Test
+    fun expiredPendingFilesAreUploadedAgainFromTheSameCopies() = runTest {
+        photos(2)
+        val message = held.single()
+        val first = message.content.files.first()
+        val expired = first.copy(attachment = first.attachment.copy(id = "expired"), since = 1)
+        assertTrue(outbox.store(place) { listOf(message.withFile(0, expired)) })
+        back()
+        checkPhotos(listOf(0, 1))
+        assertEquals(listOf(message.key), keys())
+        assertTrue(held.isEmpty())
+    }
+
+    @Test
+    fun reconnectingToAnOlderComputerReturnsTheWholeSelectionBeforeUploading() = runTest {
+        photos(11)
+        machine.features = listOf(MESSAGE_KEYS)
+        back()
+        assertTrue(machine.uploaded.isEmpty())
+        assertTrue(sends.isEmpty())
+        assertEquals(List(11) { "$it.png" }, controls.draft.chips.map { it.name })
+    }
+
+    @Test
+    fun aMissingCopyNeverSendsOnlyWords() = runTest {
+        val files = photos(1)
+        val saved = held.single()
+        files.copies.file(checkNotNull(saved.content.files.single().local)).delete()
+        owner.unsent.replace("s", saved.key, saved.content.copy(text = "keep")) {}
+        rest()
+        back()
+        assertTrue(sends.isEmpty())
+        assertEquals("keep", controls.draft.text)
+        assertEquals("0.png", controls.draft.chips.single().name)
+    }
+
+    @Test
+    fun theBoxKeepsItsFilesIfThereIsNoRoomForTheWaitingMessage() = runTest {
+        open(MESSAGE_KEYS, LARGE_ATTACHMENTS)
+        machine.capabilities("files")
+        follow(files = DraftFiles { phone.root })
+        away()
+        phone.newFile("outbox")
+        controls.input.add(picked("keep"))
+        rest()
+        assertTrue(controls.send(null, controls.draft, "fake", SendAction.SEND))
+        rest()
+        assertEquals("keep", controls.draft.chips.single().name)
+        assertNotNull(owner.drafts.warnings[place])
+        assertTrue(held.isEmpty())
+    }
+
+    @Test
+    fun aMessageSavedAfterAnOfflineArchiveSurvivesAndGoesOutOnce() = runTest {
+        open(MESSAGE_KEYS, CHECKED_SESSION_LIST_WRITES)
+        machine.change(listComputer())
+        val files = ListChangeFiles { phone.root }
+        owner.listChanges.start(files, StandardTestDispatcher(testScheduler))
+        rest()
+        away()
+        val target = owner.listChanges.rowOn(machine.directory.snapshot.value)
+        owner.listChanges.choose(target, RowAction.ARCHIVE)
+        rest()
+        assertEquals(1, files.read("test").size)
+        write("Deliver once")
+        assertEquals(1, held.size)
+        follow()
+        owner.listChanges.start(files, StandardTestDispatcher(testScheduler))
+        rest()
+        back()
+        assertEquals(1, sends.size)
+        assertTrue(held.isEmpty())
+        assertTrue(machine.params("sessions.archive").isEmpty())
+        assertTrue(files.read("test").isEmpty())
+    }
+
     @Test
     fun anAgentSwitchDoesNotReturnADeliveredMessage() = runTest {
         open()
@@ -81,6 +257,7 @@ class UnsentMessagesTest {
         files: DraftFiles? = null,
         loaded: Outbox? = null,
         selected: String = "s",
+        last: KeptList? = null,
     ) {
         app?.cancel()
         val scope = CoroutineScope(backgroundScope.coroutineContext + Job())
@@ -100,6 +277,7 @@ class UnsentMessagesTest {
                         )
                         .also { if (files != null) it.load() },
             )
+        owner.last = last
         owner.selected.value = selected
         rest()
     }
@@ -969,6 +1147,55 @@ class UnsentMessagesTest {
         assertEquals("keep me", controls.draft.text)
         back()
         assertTrue(sends.isEmpty())
+    }
+
+    @Test
+    fun offlineDictationWaitsForSendAndSurvivesRestartInTheIntendedSession() = runTest {
+        open()
+        val last = KeptList("test", KeptLists { phone.root }, owner.shownDirectory().forTheList())
+        away()
+        machine =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.session("s"), FakeMachine.session("o")),
+            )
+        machine.features = listOf(MESSAGE_KEYS)
+        follow(last = last)
+        assertNull(controls.epoch)
+        val speech = TestRecognition()
+        val dictation = owner.dictation
+        dictation.togglePhone(controls, speech) { true }
+        speech.last.words.preview("discarded preview")
+        dictation.stop(controls)
+        speech.last.words.result("Check the list")
+        rest()
+        assertTrue(held.isEmpty())
+        controls.input.change(TextFieldValue("Check the new list", TextRange(18)))
+        dictation.togglePhone(controls, speech) { true }
+        speech.last.words.preview("more preview")
+        dictation.finishAndSend(controls) { controls.sendWritten(SendAction.SEND) { 0 } }
+        rest()
+        assertTrue(held.isEmpty())
+        speech.last.words.result("today")
+        speech.last.words.result("twice")
+        rest()
+        val text = "Check the new list today"
+        assertEquals(text, held.single().text)
+        assertEquals(UnsentState.WAITING, held.single().state)
+        assertTrue(controls.draft.empty)
+        assertFalse(kept().single().contains("preview"))
+        val key = held.single().key
+        follow(selected = "o", last = last)
+        assertEquals(text, held.single().text)
+        assertTrue(sends.isEmpty())
+        back()
+        away()
+        back()
+        assertEquals(listOf(key), keys())
+        assertEquals("s", sends.single().getValue("session").jsonPrimitive.content)
+        assertEquals(listOf(key to text), arrived())
+        assertTrue(held.isEmpty())
+        assertTrue(machine.calls.none { it.method.startsWith("dictation.") })
     }
 
     @Test

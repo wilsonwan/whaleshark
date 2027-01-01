@@ -1,9 +1,10 @@
+import { envNameSchema, mcpNameSchema } from "./mcp.ts";
 import { sessionMoveItemSchema } from "./session-move.ts";
 import { agentIdSchema, agentText } from "./agent-identity.ts";
 import { z } from "zod";
 import {
   attachmentIdSchema,
-  maxMessageAttachments,
+  legacyAttachmentLimits,
   messageAttachmentsSchema,
 } from "./attachments.ts";
 import { maxAwaySessionLength } from "./away-sessions.ts";
@@ -258,6 +259,17 @@ export const approvalSchema = z
       .object({ mission: missionIdSchema, title: missionTitleSchema })
       .optional()
       .catch(undefined),
+    folderChoice: z
+      .object({
+        id: z.literal("allow-folder"),
+        allows: z.literal(true),
+        reach: z.literal("always"),
+        label: boundedText(maxChoiceLabelLength),
+        words: boundedText(maxChoiceLabelLength),
+        project: entityIdSchema,
+        path: boundedText(maxPathLength),
+      })
+      .optional(),
     choices: z.array(approvalChoiceSchema).min(minChoices).max(maxChoices),
   })
   .superRefine((approval, context) => {
@@ -269,7 +281,9 @@ export const approvalSchema = z
         message: "expected a choice that allows and a choice that denies",
       });
     }
-    if (new Set(choices.map((choice) => choice.id)).size !== choices.length) {
+    const ids = choices.map((choice) => choice.id);
+    if (approval.folderChoice) ids.push(approval.folderChoice.id);
+    if (new Set(ids).size !== ids.length) {
       context.addIssue({ code: "custom", path: ["choices"], message: "expected unique ids" });
     }
   });
@@ -285,6 +299,13 @@ export const questionSchema = z
     text: boundedText(maxQuestionTextLength),
     /** UTF-16 offset of the field after a form message. */
     fieldStart: z.int().positive().optional(),
+    piDialog: z
+      .object({
+        method: z.enum(["confirm", "select", "input", "editor"]),
+        titleLength: z.int().positive(),
+        placeholder: boundedText(maxQuestionTextLength).optional(),
+      })
+      .optional(),
     header: boundedText(maxQuestionHeaderLength).nullable(),
     options: z.array(questionOptionSchema).max(maxOptions),
     multiple: z.boolean(),
@@ -293,7 +314,13 @@ export const questionSchema = z
     written: z.boolean(),
   })
   .superRefine((question, context) => {
-    const { fieldStart, text } = question;
+    const { fieldStart, text, piDialog } = question;
+    if (piDialog && piDialog.titleLength !== text.length && text[piDialog.titleLength] !== "\n")
+      context.addIssue({
+        code: "custom",
+        path: ["piDialog", "titleLength"],
+        message: "expected the end of the title",
+      });
     if (fieldStart !== undefined && (fieldStart >= text.length || text[fieldStart - 1] !== "\n")) {
       context.addIssue({
         code: "custom",
@@ -329,11 +356,19 @@ export const trustRequestSchema = z.object({
 export const maxSecretLabelLength = 100;
 export const maxSecretReasonLength = 1000;
 
-/** A person answers with a secret, which is never stored. */
+/** The answer is never part of a request item. */
 export const secretRequestSchema = z.object({
   kind: z.literal("secret"),
   label: boundedText(maxSecretLabelLength),
   reason: boundedText(maxSecretReasonLength).nullable(),
+  mcp: z
+    .strictObject({
+      name: mcpNameSchema,
+      scope: z.enum(["project", "all"]),
+      variable: envNameSchema,
+    })
+    .optional(),
+  mcpSaveFailed: z.literal(true).optional(),
 });
 
 export const requestDetailsSchema = z.discriminatedUnion("kind", [
@@ -355,7 +390,7 @@ const answerWords = z.object({
 });
 
 export const questionAnswerSchema = answerWords.extend({
-  attachments: z.array(attachmentIdSchema).min(1).max(maxMessageAttachments).optional(),
+  attachments: z.array(attachmentIdSchema).min(1).max(legacyAttachmentLimits.count).optional(),
 });
 
 export type QuestionAnswer = z.output<typeof questionAnswerSchema>;
@@ -490,6 +525,8 @@ export const requestItemSchema = z
 export const subagentLimits = {
   name: 100,
   description: 1000,
+  task: 4000,
+  steps: 64,
   lastTool: 200,
   summary: 400,
   result: 16_000,
@@ -508,6 +545,20 @@ export const subagentSchema = z
     child: boundedText(200).optional(),
     name: boundedText(subagentLimits.name).nullable(),
     description: displayText(subagentLimits.description),
+    task: displayText(subagentLimits.task).optional(),
+    model: boundedText(subagentLimits.lastTool).optional(),
+    steps: z
+      .array(
+        z.object({
+          label: boundedText(subagentLimits.lastTool),
+          status: z.enum(["running", "done", "failed", "stopped"]),
+        }),
+      )
+      .max(subagentLimits.steps)
+      .optional(),
+    stepsCut: z.literal(true).optional(),
+    /** The parent is waiting for this run during its turn. */
+    awaited: z.literal(true).optional(),
     status: z.enum(["running", "done", "failed", "stopped"]),
     progress: z
       .object({
@@ -694,6 +745,7 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("thinking"), text: z.string(), streaming: z.boolean() }),
   z.object({
     kind: z.literal("notice"),
+    cacheCleanup: entityIdSchema.optional(),
     text: boundedText(maxNoticeLength),
     browserPage: z
       .string()

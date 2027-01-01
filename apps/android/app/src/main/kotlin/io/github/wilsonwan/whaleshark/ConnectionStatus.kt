@@ -20,7 +20,8 @@ internal fun Machine.directory() =
 internal fun Machine.shownDirectory(): DirectorySnapshot {
     val directory = directory()
     val last = sessions?.last?.snapshot?.collectAsState()?.value
-    return if (directory.cursor == null && last != null) last else directory
+    val confirmed = if (directory.cursor == null && last != null) last else directory
+    return sessions?.listChanges?.shown(confirmed) ?: confirmed
 }
 
 @Composable internal fun Machine.state() = sessions?.link?.state?.collectAsState()?.value

@@ -44,8 +44,22 @@ internal data class UnsentMessage(
     val returnToNew: Boolean? = null,
     val agent: String? = null,
 ) {
+    val localFiles
+        get() = content.files.any { it.local != null }
+
+    fun withFile(index: Int, file: SavedFile): UnsentMessage {
+        val files = content.files.toMutableList()
+        files[index] = file
+        return copy(content = content.copy(files = files))
+    }
+
     val text
-        get() = content.excerpts.with(content.text, content.command)
+        get() =
+            (content.excerpts +
+                    content.files.mapNotNull { file ->
+                        file.pageNote?.let { pictureNote(file.attachment.name, it) }
+                    })
+                .with(content.text, content.command)
 
     /** Whether the server has it as this. A server without keys gives it an id itself. */
     fun isAs(id: String, text: String, at: Long, attachments: List<Attachment>) =
@@ -72,6 +86,7 @@ internal class Outbox(
     private val files: OutboxFiles? = null,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    val progress = mutableStateMapOf<String, String>()
     private var entries by mutableStateOf<Map<DraftKey, List<UnsentMessage>>>(emptyMap())
     private var arriving by mutableStateOf<Map<DraftKey, List<UnsentMessage>>>(emptyMap())
     private var written = emptyMap<DraftKey, List<UnsentMessage>>()
@@ -84,6 +99,8 @@ internal class Outbox(
     fun arriving(key: DraftKey) = arriving[key].orEmpty()
 
     fun has(key: DraftKey, message: String?) = this[key].any { it.key == message }
+
+    fun copies() = entries.values.flatten().flatMap { it.content.files }.mapNotNull { it.local }
 
     fun places(machine: String) = entries.keys.filter { it.machine == machine }
 

@@ -24,7 +24,7 @@ const inputSchema = z.strictObject({
   notices: z.array(z.unknown()),
 });
 
-function parseInput(line: string | undefined) {
+export function parseInput(line: string | undefined) {
   if (line === undefined) return undefined;
   try {
     return inputSchema.safeParse(JSON.parse(line)).data;

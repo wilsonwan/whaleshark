@@ -1,17 +1,17 @@
 import { LoaderCircle, X } from "lucide-react";
 import { useEffect, useRef } from "react";
-import { listAgents, listModels } from "../new-session";
+import { checkAgentUpdatesNow, listModels } from "../new-session";
 import type { Agent } from "../sessions";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { installWords, type Look } from "./InstallNote";
 import type { Setups } from "./runs";
-import { offers, titleFor, unattended, type Action } from "./setup";
+import { updating, offers, titleFor, unattended, type Action } from "./setup";
 import type { Selection } from "./SetupDialog";
 
 export function checkAgent(setups: Setups, agent: Agent) {
-  listAgents(setups.source, true, true);
+  checkAgentUpdatesNow(setups.source);
   if (agent.capabilities.models || agent.acp) void listModels(setups.source, agent.id, "now");
 }
 
@@ -115,11 +115,7 @@ export function SetupActions({
       {check}
       {install &&
         (install.command ? (
-          start(
-            "install",
-            agent.state === "outdated" ? "Update" : "Install",
-            agent.state === "outdated",
-          )
+          start("install", updating(agent) ? "Update" : "Install", updating(agent))
         ) : (
           <a className="text-small underline" href={install.docs} target="_blank" rel="noreferrer">
             How to install {agent.name}

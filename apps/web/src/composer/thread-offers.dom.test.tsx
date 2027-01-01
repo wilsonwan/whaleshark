@@ -100,7 +100,7 @@ test("the threads come first, the last active on top, and tell how they stand", 
     "Thread Cups page",
     "Thread Tea poemResolved",
     "Thread The big tillWorking",
-    "tea.tssrc",
+    "File tea.tssrc",
   ]);
   expect(list()).toBeTruthy();
 });
@@ -119,7 +119,7 @@ test("with words, titles that begin with them come before other words and the re
       "Thread TEA for two",
       "Thread A teapot",
       "Thread Instead of cups",
-      "tea.tssrc",
+      "File tea.tssrc",
     ]),
   );
 });
@@ -237,7 +237,7 @@ test("a project without threads has its files", async () => {
   await open([]);
   write("@");
   await screen.findByRole("option", { name: /tea.ts/ });
-  expect(rows()).toEqual(["tea.tssrc"]);
+  expect(rows()).toEqual(["File tea.tssrc"]);
 });
 
 test("the plus menu offers a thread or a file", async () => {

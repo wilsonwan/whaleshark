@@ -8,6 +8,8 @@ import io.github.wilsonwan.whaleshark.protocol.LinkAdmission
 import io.github.wilsonwan.whaleshark.protocol.LinkSwitch
 import io.github.wilsonwan.whaleshark.protocol.LinkedTo
 import io.github.wilsonwan.whaleshark.protocol.NamedComputer
+import io.github.wilsonwan.whaleshark.protocol.ShareTurn
+import io.github.wilsonwan.whaleshark.protocol.WorkSetting
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -38,6 +40,7 @@ data class LinkedPicture(
     val failed: Map<String, List<JoinProblem>> = emptyMap(),
     /** Presses that failed. */
     val refused: Map<String, String> = emptyMap(),
+    val saving: Set<String> = emptySet(),
 ) {
     /** Whether another connected computer lists [at] as linked. */
     fun isListed(at: SwitchAt) = states.any { it.value.lists(at) }
@@ -84,6 +87,7 @@ class LinkedComputers(
     private val mutablePicture = MutableStateFlow(LinkedPicture())
     val picture: StateFlow<LinkedPicture> = mutablePicture.asStateFlow()
 
+    private var saving = emptySet<String>()
     private var changing = emptyMap<SwitchAt, Boolean>()
     /** Switches that a computer agreed to turn on, until its state says so too. */
     private var agreed = emptySet<SwitchAt>()
@@ -159,6 +163,7 @@ class LinkedComputers(
                 refused
                     .filter { (id, over) -> connected[id]?.connected === over.first }
                     .mapValues { it.value.second },
+                saving,
             )
     }
 
@@ -392,10 +397,89 @@ class LinkedComputers(
         if (!answer.replyLost && answer.message != AWAY) refused[computer] = on to answer.message
     }
 
+    /** Null on success, otherwise the reason the one-time change could not be confirmed. */
+    suspend fun copySetting(
+        computer: String,
+        expected: ComputerLinkState,
+        setting: WorkSetting,
+    ): String? {
+        val skipped = "Skipped because the connection or work settings changed"
+        val hub = hub ?: return skipped
+        val one = ready()[computer] ?: return skipped
+        val state = one.state ?: return skipped
+        if (
+            state != expected ||
+                state.hub != hub ||
+                !state.offersSharing ||
+                hubs.picture.value.states[computer]?.hub != hub ||
+                members(hub)?.contains(computer) == false ||
+                computer in saving ||
+                changing.keys.any { it.computer == computer }
+        )
+            return skipped
+        val takesWork = state.takes || (state.uses && state.shares == true)
+        val eligible =
+            when (setting) {
+                is WorkSetting.Shares -> state.uses && state.shares != setting.on
+                is WorkSetting.Turn -> takesWork && state.turn != setting.turn
+                is WorkSetting.AtOnce ->
+                    takesWork &&
+                        state.turn != ShareTurn.NEVER &&
+                        setting.count != null &&
+                        setting.count != (state.atOnce?.chosen ?: state.atOnce?.bySize)
+                is WorkSetting.Most -> false
+            }
+        if (!eligible) return skipped
+        refused -= computer
+        saving = saving + computer
+        publish()
+        try {
+            return when (val answer = one.answer(ComputerLinks.switch(hub, setting))) {
+                is SessionResult.Success -> null
+                is SessionResult.Failure ->
+                    when {
+                        answer.message == AWAY -> skipped
+                        answer.replyLost || answer.message == UNREADABLE -> "Save unconfirmed"
+                        else -> "Refused · ${answer.message}"
+                    }
+            }
+        } finally {
+            saving = saving - computer
+            publish()
+        }
+    }
+
+    fun change(computer: String, setting: WorkSetting) {
+        val hub = hub ?: return
+        val one = talking()[computer] ?: return
+        val on = one.connected ?: return
+        val state = one.state ?: return
+        if (
+            state.hub != hub ||
+                !state.offersSharing ||
+                computer in saving ||
+                changing.keys.any { it.computer == computer }
+        )
+            return
+        refused -= computer
+        saving = saving + computer
+        publish()
+        scope.launch {
+            try {
+                if (one.connected !== on || this@LinkedComputers.hub != hub) return@launch
+                val answer = one.answer(ComputerLinks.switch(hub, setting))
+                if (answer is SessionResult.Failure) refuse(computer, on, answer)
+            } finally {
+                saving = saving - computer
+                publish()
+            }
+        }
+    }
+
     /** The person pressed a switch. One that is away can only be switched off. */
     fun switch(at: SwitchAt, on: Boolean) {
         val hub = hub ?: return
-        if (at in changing) return
+        if (at in changing || at.computer in saving) return
         refused -= at.computer
         if (on) return switchOn(at, hub)
         notes.forget { it == at }

@@ -14,6 +14,7 @@ internal data class KnownComputer(
     val sessionTitle: String?,
     val connected: Boolean,
     val away: Boolean,
+    val needsYou: Boolean,
 ) {
     val canStop
         get() = hasSession && connected
@@ -35,6 +36,8 @@ internal fun knownComputer(on: SubagentPlace): KnownComputer? {
                         session?.let(source.directory::sessionRow)?.title,
                         source.connected != null,
                         source.away,
+                        session?.let(source.directory::sessionRow)?.session?.subagentState ==
+                            SubagentState.ASKS,
                     )
                 }
             }

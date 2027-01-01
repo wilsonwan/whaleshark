@@ -171,6 +171,15 @@ test.each(Object.keys(requests) as (Read | Write)[])(
   },
 );
 
+test("a composer in a session asks for pull requests in its working folder", async () => {
+  const fake = fakeServer();
+  const forge = createForgeServerSource(fake.server, project, undefined, "session/1");
+  const pending = forge.pullRequest({ number: 42 });
+  expect(fake.requests[0]?.params).toEqual({ target: { session: "session/1" }, number: 42 });
+  fake.reply({ outcome: "error", code: "not_found", message: "No repository" });
+  expect(await pending).toMatchObject({ ok: false, failure: { message: "No repository" } });
+});
+
 test("only servers that support check reruns get the pull request number", async () => {
   for (const supported of [true, false]) {
     const fake = fakeServer(connectedState(1));
@@ -263,6 +272,10 @@ test("routes opaque projects and linked ids once, rejecting malformed and retire
   expect((await read(machine + "/" + "😀".repeat(200)).account({})).ok).toBe(true);
   const view = read(machine + "/" + project);
   expect(forge).toHaveBeenLastCalledWith(project);
+  routeForge(machine + "/" + project, () => part, machine + "/local/a/b");
+  expect(forge).toHaveBeenLastCalledWith(project, "local/a/b");
+  const mixed = routeForge(machine + "/" + project, () => part, "local/elsewhere");
+  expect((await mixed.pullRequests({})).ok).toBe(false);
   const sessions = [machine + "/local/a/b"];
   expect(await view.pullRequests({ limit: 1 })).toMatchObject({ value: { items: [{ sessions }] } });
   expect(await view.pullRequest({ number: 100 })).toMatchObject({
@@ -1013,7 +1026,7 @@ test.each(Object.keys(pullRequests) as PullWrite[])(
   async (key) => {
     const fake = fakeServer(connectedState(1));
     const project = "🌊".repeat(200);
-    const source = createForgeServerSource(fake.server, project);
+    const source: ForgeSource = createForgeServerSource(fake.server, project);
     const sample = createMockForgeSource("a/b");
     const id = Number.MAX_SAFE_INTEGER;
     const pad = <T extends object>(data: T, mib: number) => {
@@ -1207,3 +1220,36 @@ test.each([true, false])(
     expect((await pending).ok).toBe(!supported);
   },
 );
+
+test("stack calls are negotiated and a lost write reply is uncertain", async () => {
+  const fake = fakeServer(connectedState(1));
+  const request = vi.spyOn(fake.server, "request");
+  const old = createForgeServerSource(fake.server, project);
+  expect(old.stackMerge).toBe(false);
+  expect(await old.previewStackMerge(pull)).toMatchObject({ ok: false });
+  expect(fake.requests).toHaveLength(0);
+  const source = createForgeServerSource(
+    fake.server,
+    project,
+    (feature) => feature === "github-stack-merge",
+  );
+  expect(source.stackMerge).toBe(true);
+  const preview = source.previewStackMerge(pull);
+  expect(fake.requests.at(-1)?.options?.timeoutMs).toBe(45_000);
+  const plan = methods["forge.previewStackMerge"].result.parse({
+    method: "merge",
+    layers: [
+      { number: 100, title: "Grid", head: "a", base: "main", headCommit: head, action: "merge" },
+      { number: 101, title: "Layout", head: "b", base: "a", headCommit: head, action: "merge" },
+    ],
+  });
+  fake.replyTo("forge.previewStackMerge", result(plan));
+  expect(await preview).toEqual(ok(plan));
+  const pending = source.mergeStack({ ...pull, ...plan });
+  expect(fake.requests.at(-1)?.options?.timeoutMs).toBe(600_000);
+  expect(fake.requests.at(-1)?.params).toEqual({ ...pull, ...plan, target });
+  fake.replyTo("forge.mergeStack", { outcome: "failure", reason: "connection_lost" });
+  expect(await pending).toMatchObject({ failure: { code: "uncertain" } });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(fake.requests).toHaveLength(0);
+});

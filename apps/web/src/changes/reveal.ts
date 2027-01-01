@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { currentView, getHistory, subscribeHistory } from "../history/history";
 import { getToolsTab, showToolsTab, subscribeToolsTab } from "../shell/tools-tab";
+import type { BranchCommits } from "../git";
 import type { ChangeRange } from "./model";
 
 /** How long a request to show a file waits for Changes to show it. */
@@ -11,6 +12,7 @@ export interface Reveal {
   session: string | null;
   path: string;
   range: ChangeRange;
+  commit?: BranchCommits["commits"][number];
   /** Counts the requests, so asking for the same file again scrolls to it again. */
   round: number;
 }
@@ -39,13 +41,14 @@ let stopWaiting = () => {};
  * Opens the Changes tab on `range` and scrolls to the file at `path`, in the session shown now.
  * The request ends after `revealWaitMs`, or when another view or tools tab is shown.
  */
-export function showInChanges(path: string, range: ChangeRange) {
+export function showInChanges(path: string, range: ChangeRange, commit?: Reveal["commit"]) {
   stopWaiting();
   const view = currentView(getHistory());
   const request: Reveal = {
     session: view.kind === "session" ? view.id : null,
     path,
     range,
+    ...(commit && { commit }),
     round: ++round,
   };
   wanted = request;

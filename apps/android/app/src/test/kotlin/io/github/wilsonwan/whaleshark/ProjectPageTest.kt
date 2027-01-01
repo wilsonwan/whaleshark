@@ -9,10 +9,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.AGENT_BROWSER_ACCESS
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_AGENTS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_ORDER
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.FolderMark
+import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_PULL
 import io.github.wilsonwan.whaleshark.protocol.GIT_TEXT_RULES
 import io.github.wilsonwan.whaleshark.protocol.LETTER_ICON
 import io.github.wilsonwan.whaleshark.protocol.MAX_FOLDER_COMMANDS
@@ -184,6 +187,50 @@ class ProjectPageTest : ComputersFixture() {
         }
     }
 
+    @Test
+    fun folderVariablesStayOnTheChosenComputerAndReplaceSecretsWithAnEmptyField() = runTest {
+        val all =
+            shown(
+                "laptop" to listOf(atlas("a")),
+                "office" to
+                    listOf(
+                        atlas("b") {
+                            putJsonArray("env") {
+                                addJsonObject {
+                                    put("name", "TOKEN")
+                                    put("secret", true)
+                                }
+                            }
+                        }
+                    ),
+            ) {
+                features += "changed-variables"
+                answers("projects.setVariables") { buildJsonObject {} }
+            }
+        scrollTo("folder-variables-b").performClick()
+        settle()
+        tag("variable-edit-TOKEN").performScrollTo().performClick()
+        tag("variable-save").assertIsNotEnabled()
+        tag("variable-value").performTextInput("abc")
+        tag("variable-save").assertIsNotEnabled()
+        tag("variable-value").performTextInput("d")
+        tag("variable-save").performScrollTo().performClick()
+        settle()
+        val office = all.getValue("office")
+        assertEquals(JsonPrimitive("b"), office.params("projects.setSecret").single()["project"])
+        assertTrue(all.getValue("laptop").params("projects.setSecret").isEmpty())
+        tag("variable-add").performScrollTo().performClick()
+        tag("variable-name").performTextInput("ZONE")
+        tag("variable-secret").performScrollTo().performClick()
+        tag("variable-value").performTextInput("west")
+        tag("variable-save").performScrollTo().performClick()
+        settle()
+        val sent = office.params("projects.setVariables").single()
+        assertEquals(JsonArray(listOf(JsonPrimitive("ZONE"))), sent["changed"])
+        assertTrue("abcd" !in sent.toString())
+        assertTrue(all.getValue("laptop").params("projects.setVariables").isEmpty())
+    }
+
     private fun scrollTo(name: String) =
         tag("project-rows").performScrollToNode(hasTestTag(name)).let { tag(name) }
 
@@ -215,6 +262,98 @@ class ProjectPageTest : ComputersFixture() {
         put("name", "Dev")
         put("line", "make dev")
         if (page != null || asked) put("page", page)
+    }
+
+    @Test
+    fun reviewComparesWholeCommandsAndNeverEditsPersonalCommands() = runTest {
+        val line = "build " + "x".repeat(900) + "\u200b"
+        val proposed = buildJsonObject {
+            put("name", "Prepare")
+            put("line", line)
+            put("setup", true)
+            put("waitForSetup", true)
+            put("page", "http://localhost:3000/")
+        }
+        fun offers(state: String) =
+            atlas("a") {
+                putJsonObject("repositoryDefaults") {
+                    put("icon", "")
+                    put("worktreeByDefault", true)
+                    putJsonArray("commands") {
+                        addJsonObject {
+                            put("command", proposed)
+                            put("state", state)
+                            if (state == "changed") put("previous", command("Prepare", "make old"))
+                        }
+                        addJsonObject {
+                            put("command", command("Build", "make"))
+                            put("state", "blocked")
+                            put("reason", "A personal command has this name.")
+                        }
+                    }
+                }
+            }
+        val method = "projects.reviewRepositoryCommand"
+        val laptop =
+            shown("laptop" to listOf(offers("changed"))) {
+                    features += listOf("folder-commands", "repository-defaults")
+                    answers(method) { buildJsonObject {} }
+                    answers("worktrees.bases") {
+                        bases().changed {
+                            putJsonObject("defaults") {
+                                put("worktreeByDefault", false)
+                                put("worktreeByDefaultSource", "personal")
+                            }
+                        }
+                    }
+                    answers("projects.setWorktreeSettings") { buildJsonObject {} }
+                }
+                .getValue("laptop")
+        scrollTo("icon-source").assertTextContains("Icon · whaleshark.json")
+        scrollTo("place-source").assertTextContains("Work in · Personal")
+        open("place-source")
+        compose.onNodeWithText("✓ Personal · The folder").assertExists()
+        press("reset-place-source")
+        assertEquals(
+            JsonNull,
+            laptop.params("projects.setWorktreeSettings").last()["worktreeByDefault"],
+        )
+        scrollTo("review-commands").assertTextContains("Review repository commands (1)")
+        open("review-commands")
+        for (text in
+            listOf(
+                "Previously approved",
+                "make old",
+                "Proposed",
+                line.marked(),
+                "Setup · agent waits",
+                "http://localhost:3000/",
+                "A personal command has this name.",
+            )) compose.onNodeWithText(text).assertExists()
+        compose.onNodeWithText("Not now").performScrollTo().performClick()
+        settle()
+        assertTrue(laptop.params(method).isEmpty())
+        open("review-commands")
+        tag("review-command-0").performScrollTo().assertTextContains("Allow").performClick()
+        settle()
+        assertEquals(proposed, laptop.params(method).single()["command"])
+        assertEquals(JsonPrimitive(true), laptop.params(method).single()["allow"])
+        laptop.change(offers("approved"))
+        settle()
+        tag("review-command-0").performScrollTo().assertTextContains("Revoke").performClick()
+        settle()
+        assertEquals(JsonPrimitive(false), laptop.params(method).last()["allow"])
+        assertTrue(laptop.chosen().isEmpty())
+    }
+
+    @Test
+    fun olderServersKeepThePersonalCommandEditor() = runTest {
+        shown("laptop" to listOf(folder())) { features += "folder-commands" }
+        scrollTo("add-command").assertExists()
+        tag("review-commands").assertDoesNotExist()
+        scrollTo("project-place").assertExists()
+        tag("place-source").assertDoesNotExist()
+        tag("icon-source").assertDoesNotExist()
     }
 
     private val withPages = listOf("folder-commands", "command-pages")
@@ -260,6 +399,41 @@ class ProjectPageTest : ComputersFixture() {
     }
 
     @Test
+    fun cleanupTransfersOnSaveAndEditingTheLineDisablesIt() = runTest {
+        val stop = JsonObject(command("Stop", "make stop") + ("cleanup" to JsonPrimitive(true)))
+        val laptop =
+            shown("laptop" to listOf(folder(stop))) {
+                    features += listOf("folder-commands", "worktree-archive-command")
+                }
+                .getValue("laptop")
+        scrollTo("command-0").assertTextContains("Cleanup")
+        open("add-command")
+        tag("command-cleanup").assertIsOff().assertIsNotEnabled()
+        tag("command-name").performTextInput("Down")
+        tag("command-line").performTextInput("make down")
+        tag("command-preview").assertTextEquals("make down")
+        tag("command-cleanup").performScrollTo().performClick()
+        compose.onNodeWithText("Saving replaces Stop as the cleanup command.").assertExists()
+        assertTrue(laptop.chosen().isEmpty())
+        tag("save-command").performScrollTo()
+        press("save-command")
+        val sent = laptop.chosen().single()
+        assertEquals(JsonArray(listOf(stop)), sent["expectedCommands"])
+        val commands = sent.getValue("commands").jsonArray
+        assertEquals(JsonPrimitive(false), commands.first().jsonObject["cleanup"])
+        assertEquals(JsonPrimitive(true), commands.last().jsonObject["cleanup"])
+        laptop.change(folder(*commands.map { it.jsonObject }.toTypedArray()))
+        settle()
+        open("command-1")
+        tag("command-cleanup").assertIsOn()
+        tag("command-line").performTextReplacement("make new")
+        tag("command-cleanup").assertIsOff()
+        compose
+            .onNodeWithText("Turn on cleanup again to approve the changed command.")
+            .assertExists()
+    }
+
+    @Test
     fun setupTransfersOnSaveAndTheNewLineNeedsApproval() = runTest {
         val page = "http://localhost:5173/"
         val dev = JsonObject(dev(page) + ("setup" to JsonPrimitive(true)))
@@ -272,6 +446,7 @@ class ProjectPageTest : ComputersFixture() {
         open("add-command")
         tag("command-setup").assertIsOff().assertIsNotEnabled()
         tag("command-wait").assertDoesNotExist()
+        tag("command-cleanup").assertDoesNotExist()
         tag("command-name").performTextInput("Install")
         val line = "make install --prefix=local"
         tag("command-line").performTextInput(line)
@@ -615,6 +790,85 @@ class ProjectPageTest : ComputersFixture() {
     }
 
     @Test
+    fun automaticUpdatesStayOnTheChosenComputerAndShowTheLatestResult() = runTest {
+        fun settings(on: Boolean) = FakeMachine.settings("gitAutoPull" to JsonPrimitive(on))
+        val all =
+            shown(
+                "laptop" to listOf(atlas("a"), settings(true)),
+                "office" to listOf(atlas("b"), settings(false)),
+            ) {
+                features += GIT_AUTO_PULL
+            }
+        val laptop = all.getValue("laptop")
+        val office = all.getValue("office")
+        val row = "project-auto-pull-a"
+        scrollTo("project-auto-pull-b").assertTextContains("Use computer setting (Off)")
+        scrollTo(row).assertTextContains("Use computer setting (On)")
+        press(row)
+        tag("auto-pull-inherit").assertIsSelected()
+        press("auto-pull-false")
+        assertEquals(JsonPrimitive(false), laptop.chosen().single()["gitAutoPull"])
+        laptop.change(settings(false))
+        settle()
+        scrollTo(row).assertTextContains("Off")
+        press(row)
+        press("auto-pull-true")
+        assertEquals(JsonPrimitive(true), laptop.chosen().last()["gitAutoPull"])
+        laptop.change(
+            atlas("a") {
+                put("gitAutoPull", true)
+                putJsonObject("gitAutoPullStatus") {
+                    put("state", "skipped")
+                    put("behind", 1)
+                    put("reason", "agent-working")
+                }
+            }
+        )
+        settle()
+        tag("project-rows")
+            .performScrollToNode(hasText("1 commit behind · An agent is working here"))
+        laptop.change(
+            atlas("a") {
+                put("gitAutoPull", true)
+                putJsonObject("gitAutoPullStatus") {
+                    put("state", "updated")
+                    put("branch", "trunk")
+                }
+            }
+        )
+        settle()
+        tag("project-rows").performScrollToNode(hasText("trunk was advanced"))
+        open(row)
+        press("auto-pull-inherit")
+        assertEquals(JsonNull, laptop.chosen().last()["gitAutoPull"])
+        scrollTo(row).assertTextContains("Use computer setting (Off)")
+        assertTrue(office.chosen().isEmpty())
+    }
+
+    @Test
+    fun browserAccessInheritsOverridesAndResetsOnOneComputer() = runTest {
+        val laptop =
+            shown(
+                    "laptop" to
+                        listOf(
+                            atlas("a"),
+                            FakeMachine.settings("agentBrowserAccess" to JsonPrimitive(false)),
+                        )
+                ) {
+                    features += AGENT_BROWSER_ACCESS
+                }
+                .getValue("laptop")
+        val access = "project-browser-access-a"
+        scrollTo(access).assertIsOff()
+        open(access)
+        assertEquals(JsonPrimitive(true), laptop.chosen().single()["agentBrowserAccess"])
+        scrollTo(access).assertIsOn()
+        open("project-browser-reset-a")
+        assertEquals(JsonNull, laptop.chosen().last()["agentBrowserAccess"])
+        scrollTo(access).assertIsOff()
+    }
+
+    @Test
     fun titleInstructionsOverrideAndReturnToTheComputerEvenWithoutGit() = runTest {
         val laptop =
             shown(
@@ -789,6 +1043,22 @@ class ProjectPageTest : ComputersFixture() {
         }
         scrollTo("project-trust").assertExists()
         tag("project-git-text").assertDoesNotExist()
+        tag("project-auto-pull-a").assertDoesNotExist()
+    }
+
+    @Test
+    fun aPreferredAgentCanBeTurnedOffWithoutBeingMissing() = runTest {
+        val folder = atlas("a") { startsWith("one", "b") }
+        shown("laptop" to listOf(folder, FakeMachine.settings())) {
+            features = features + FOLDER_AGENTS
+        }
+        open("folder-agent-a-one")
+        scrollTo("project-agent")
+        val hint = "The preferred agent is turned off for this folder on laptop."
+        compose.onNodeWithText(hint, useUnmergedTree = true).assertExists()
+        open("reset-folder-agent-a-one")
+        scrollTo("project-agent")
+        compose.onNodeWithText(hint, useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test
@@ -884,6 +1154,61 @@ class ProjectPageTest : ComputersFixture() {
     }
 
     @Test
+    fun switchesAndResetApplyOnlyOnTheChosenComputer() = runTest {
+        val all =
+            shown("laptop" to listOf(atlas("a")), "office" to listOf(atlas("b"))) {
+                features = features + FOLDER_AGENTS
+            }
+        val office = all.getValue("office")
+        val toggle = "folder-agent-b-two"
+        scrollTo(toggle).assertIsOn()
+        open(toggle)
+        scrollTo(toggle).assertIsOff()
+        val change = office.chosen().single()
+        assertEquals(JsonPrimitive("b"), change["project"])
+        assertEquals(JsonPrimitive(false), change.getValue("agentOverride").jsonObject["enabled"])
+        open("reset-folder-agent-b-two")
+        scrollTo(toggle).assertIsOn()
+        assertEquals(
+            JsonNull,
+            office.chosen().last().getValue("agentOverride").jsonObject["enabled"],
+        )
+        assertTrue(all.getValue("laptop").chosen().isEmpty())
+        office.failNext("projects.setChoices", "failed", "Could not save.")
+        open(toggle)
+        tag("project-rows").performScrollToNode(hasText("Could not save."))
+        scrollTo(toggle).assertIsOn()
+    }
+
+    @Test
+    fun allOffKeepsTheDraftAndOpensTheSwitchesForThisFolder() = runTest {
+        val all =
+            shown("laptop" to listOf(atlas("a"), FakeMachine.project("b", "Zoo"))) {
+                features = features + FOLDER_AGENTS
+            }
+        press("new-session-here")
+        tag("message").performTextReplacement("Keep this")
+        all.getValue("laptop")
+            .change(
+                atlas("a") {
+                    putJsonObject("agentOverrides") {
+                        put("one", false)
+                        put("two", false)
+                    }
+                }
+            )
+        testScheduler.runCurrent()
+        tag("start").assertIsNotEnabled()
+        tag("message").assertTextContains("Keep this")
+        press("choose-folder-agents")
+        tag("folder-agent-a-one").assertIsDisplayed().assertIsOff()
+        press("folder-agent-a-one")
+        open("new-session-here")
+        tag("message").assertTextContains("Keep this")
+        tag("start").assertIsEnabled()
+    }
+
+    @Test
     fun aNewSessionStartsInTheProject() = runTest {
         shown("laptop" to listOf(FakeMachine.project("z", "zoo", "/z"), atlas("a")))
         press("new-session-here")
@@ -901,10 +1226,13 @@ class ProjectPageTest : ComputersFixture() {
         tag("new-session-here").assertExists()
         scrollTo("project-trust").assertExists()
         for (name in
-            listOf("project-agent", "project-permissions", "project-place", "add-command")) tag(
-                name
-            )
-            .assertDoesNotExist()
+            listOf(
+                "project-agent",
+                "project-permissions",
+                "project-place",
+                "add-command",
+                "folder-agent-a-one",
+            )) tag(name).assertDoesNotExist()
         press("menu-Atlas")
         tag("change-icon").assertDoesNotExist()
         tag("pin-folder").assertDoesNotExist()

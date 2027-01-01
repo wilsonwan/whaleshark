@@ -520,8 +520,9 @@ class WordSearchTest : ConversationFixture() {
         val saved = SessionPlace("s", "u40", 40, 8)
         sessions.place = saved
         repeat(4) { settle() }
-        compose.onNodeWithTag("retry-timeline").performClick()
+        compose.onNodeWithTag("retry-timeline").assertIsEnabled().performClick()
         repeat(12) { settle() }
+        assertNull(sessions.place)
         assertEquals(saved, sessions.reading)
     }
 

@@ -7,7 +7,7 @@ import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { plainText } from "../git";
-import { PictureActions } from "./PictureActions";
+import { PictureActions, usePictureActions } from "./PictureActions";
 import type { PictureRef } from "./store";
 import { paperOf, usePicture } from "./use-picture";
 
@@ -95,6 +95,7 @@ export function PictureViewer({
   const [zoom, setZoom] = useState<Zoom | null>(null);
   const area = useRef<HTMLDivElement>(null);
   const named = pictures[index]!;
+  const actions = usePictureActions(named, named.name, close);
   const picture = usePicture(named);
   const several = pictures.length > 1;
   function go(step: number) {
@@ -117,7 +118,11 @@ export function PictureViewer({
     <Dialog.Root open onOpenChange={(open) => !open && close()}>
       <Dialog.Portal>
         <Dialog.Popup
-          onKeyDown={onKeyDown}
+          onContextMenu={actions.events.onContextMenu}
+          onKeyDown={(event) => {
+            actions.events.onKeyDown?.(event);
+            onKeyDown(event);
+          }}
           className="no-drag fixed inset-0 z-50 flex scheme-dark flex-col bg-window text-primary"
         >
           <div className="flex items-center gap-1 px-3 py-2">
@@ -157,6 +162,7 @@ export function PictureViewer({
               onClick={toggleZoom}
             />
             <PictureActions
+              actions={actions}
               key={named.id}
               name={named.name}
               url={picture.state === "shown" ? picture.url : undefined}

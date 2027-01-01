@@ -22,6 +22,8 @@ import {
   EngineClosed,
   EngineError,
   type EngineDevice,
+  type SpeechTask,
+  type Transcript,
   type EngineErrorCode,
   type EngineSystem,
   type LoadedModel,
@@ -157,14 +159,17 @@ export class ChildEngine implements SpeechEngine {
     return this.#call({ op: "resetVoice" }, () => callLimitMs);
   }
 
-  transcribe(pcm: Int16Array, options: TranscribeOptions): Promise<string> {
+  transcribe(pcm: Int16Array, options: TranscribeOptions): Promise<Transcript> {
     const audioMs = pcm.length / samplesPerMs;
     const limit = Math.ceil(Math.max(transcribeMinLimitMs, transcribeAudioFactor * audioMs));
-    return this.#call({ op: "transcribe", pcm: pcm, wordList: [...options.wordList] }, () => limit);
+    return this.#call(
+      { op: "transcribe", pcm, ...options, wordList: [...options.wordList] },
+      () => limit,
+    );
   }
 
-  startPreview(): Promise<void> {
-    return this.#call({ op: "startPreview" }, () => callLimitMs);
+  startPreview(options: SpeechTask = {}): Promise<void> {
+    return this.#call({ op: "startPreview", ...options }, () => callLimitMs);
   }
 
   feedPreview(pcm: Int16Array): Promise<PreviewText> {

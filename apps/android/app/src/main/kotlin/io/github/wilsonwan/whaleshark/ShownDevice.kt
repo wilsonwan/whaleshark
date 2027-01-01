@@ -120,6 +120,9 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
     var control by mutableStateOf<DesktopControl?>(null)
         private set
 
+    var conditionTransfer by mutableStateOf<Pair<Connected, Long>?>(null)
+        private set
+
     private var followers = 0
     private var followed: Connected? = null
     private var streaming: Job? = null
@@ -283,6 +286,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                         if (desktop && DESKTOP_CONTROL in connection.features)
                             control = DesktopControl(connection, transfer)
                         input = connection to transfer
+                        if (!desktop) conditionTransfer = input
                         launch {
                             place.filterNotNull().collect {
                                 val answer = DeviceAnswers.shown(it.width, it.height)
@@ -313,6 +317,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                     }
                 }
             } finally {
+                conditionTransfer = null
                 input = null
                 coroutineContext.cancelChildren()
                 if (!desktop && size != null) pauseInput()

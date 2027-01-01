@@ -1,7 +1,26 @@
+import {
+  canHaveSideChat,
+  chatState,
+  listTab,
+  openSideChat,
+  showChatTab,
+  tabForChat,
+  useChatList,
+} from "../side-chat";
 import { chooseDesktopHere, useSessionDesktop } from "../devices";
-import { goOnFeature } from "@whaleshark/protocol";
+import { useSavedSetting } from "../saved-settings";
+import { PathText, plainText, useSessionFolderStatus } from "../git";
+import { goneWorktree } from "../worktrees";
+import { Arrange } from "./Arrange";
+import { knownLayout, useSummaryMenu } from "./Choices";
+import { useServices } from "./Services";
+import { goOnFeature, type SummaryLayout, type SummaryRow } from "@whaleshark/protocol";
 import { SelectionArea } from "../composer";
 import {
+  Files,
+  FolderGit2,
+  GitFork,
+  MessagesSquare,
   Webhook,
   CalendarClock,
   Check,
@@ -16,7 +35,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { contextLevel, contextPercent, ContextMeter } from "../agent-line";
 import { useEditTotals } from "../changes";
-import { ConnectionIcon, useMachineName } from "../machines";
+import { ConnectionIcon, useMachineName, useComputerReading } from "../machines";
 import { useCapabilities } from "../new-session";
 import { useScheduleLabel } from "../schedules";
 import {
@@ -25,9 +44,7 @@ import {
   useConnection,
   useMinuteClock,
   type LinkedItem,
-  isWithoutFolder,
   linkedItemIcons,
-  projectName,
   type Session,
   showDetails,
   useAskedDetails,
@@ -41,6 +58,7 @@ import { PageHeader, showToolsTab, type ToolTab, useShortHeader } from "../shell
 import {
   subagentEntries,
   type SubagentEntry,
+  showSubagents,
   showTask,
   type SubagentState,
   useSubagents,
@@ -56,25 +74,22 @@ import { ChooseLimits, isLow, LimitMeter, usable, useSessionLimits } from "../us
 import { Branch } from "./Branch";
 import { Line, LineButton } from "./Line";
 import { latestPlan, type Plan } from "./plan";
-import { openSteps, ToDo } from "./ToDo";
+import { ToDo } from "./ToDo";
 
 const name = "Session summary";
 /** How many rows a list on the card shows before it says how many more there are. */
 const rowsShown = 3;
 
-function Where({ session }: { session: Session }) {
+function Computer({ session }: { session: Session }) {
   const machine = useMachineName(session.machine);
-  const project = useFromSource((state) => projectName(state, session.project));
   return (
-    <Line
-      icon={<ConnectionIcon machine={session.machine} />}
-      end={
-        <span title={project}>
-          <Revealed text={project} />
-        </span>
-      }
-    >
-      <span title={machine}>
+    <Line icon={<ConnectionIcon machine={session.machine} />}>
+      <span
+        data-summary-copy={machine}
+        data-copy-label="Copy computer name"
+        title={machine}
+        className="select-text"
+      >
         <Revealed text={machine} />
       </span>
     </Line>
@@ -172,8 +187,22 @@ function Subagents({
   showAll: () => void;
 }) {
   return (
-    <>
-      <SectionHeading level={3} className="px-2">
+    <div>
+      <SectionHeading
+        level={3}
+        className="px-2"
+        end={
+          <Button
+            variant="quiet"
+            size="small"
+            onClick={showAll}
+            aria-label={`Show ${entries.length} ${entries.length === 1 ? "subagent" : "subagents"}`}
+          >
+            {entries.length}
+            {!counted && "+"}
+          </Button>
+        }
+      >
         Subagents
       </SectionHeading>
       {entries.slice(0, rowsShown).map(({ key, name, state, says, open }) => (
@@ -188,7 +217,7 @@ function Subagents({
         </LineButton>
       ))}
       <More all={entries.length} counted={counted} onClick={showAll} />
-    </>
+    </div>
   );
 }
 
@@ -256,12 +285,6 @@ function Continuation({ session }: { session: Session }) {
   );
 }
 
-function Group({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex flex-col border-line py-1 not-first:border-t empty:hidden">{children}</div>
-  );
-}
-
 function useFacts(session: Session) {
   const source = useSource();
   const subagents = useSubagents(session);
@@ -275,7 +298,9 @@ function useFacts(session: Session) {
     totals: useEditTotals(subagents.items),
     whole: !subagents.hasOlder,
     subagents: subagentEntries(subagents, source, (id) => showBeside(() => showTask(id))),
-    links: useLinkedItems(session),
+    sideChat: canHaveSideChat(session, capabilities),
+    hasContext:
+      capabilities.contextUsage && !!session.context && contextPercent(session.context) !== null,
     ...useSessionLimits(session),
     contextLow:
       capabilities.contextUsage &&
@@ -289,31 +314,50 @@ function Content({
   session,
   facts,
   close,
+  layout,
+  shown,
 }: {
   session: Session;
   facts: ReturnType<typeof useFacts>;
   close: () => void;
+  layout: SummaryLayout;
+  shown: Set<SummaryRow>;
 }) {
-  const { plan, totals, whole, subagents, links, limit, isUnanswered } = facts;
-  const withoutFolder = useFromSource((state) => isWithoutFolder(state, session.project));
-  const working = openSteps(plan);
-  const desktop = useSessionDesktop(session);
+  const { plan, totals, whole, subagents, limit, isUnanswered } = facts;
+  const project = useFromSource((state) =>
+    state?.projects.find((item) => item.id === session.project),
+  );
+  const withoutFolder = project?.withoutFolder;
+  const gone = useFromSource((state) => goneWorktree(session, state?.sessions));
+  const desktop = useSessionDesktop(shown.has("computer") ? session : null);
+  const reading = useComputerReading(shown.has("resources"));
+  const services = useServices(session, shown.has("servers"), close);
+  const links = useLinkedItems(session);
+  const { chats } = useChatList(facts.sideChat && shown.has("sideChat") ? session.id : undefined);
+  const {
+    folder: path,
+    root,
+    branch,
+    worktree,
+  } = useSessionFolderStatus(
+    session,
+    !withoutFolder &&
+      (shown.has("branch") || shown.has("folder") || shown.has("repository") || shown.has("git")),
+  );
+  const folder = path ?? (worktree ? null : (project?.path ?? null));
   const showBeside = useShowBeside(session);
-  const showTab = (tab: ToolTab) => showBeside(() => showToolsTab(tab));
-  return (
-    <>
-      {plan && working && (
-        <Group>
-          <ToDo plan={plan} />
-        </Group>
-      )}
-      <Group>
-        <Where session={session} />
+  const showTab = (tab: ToolTab) => {
+    close();
+    showBeside(() => showToolsTab(tab));
+  };
+  const content: Record<SummaryRow, ReactNode> = {
+    computer: (
+      <>
+        <Computer session={session} />
         {desktop && (
           <LineButton
             icon={<Monitor />}
             onClick={() => {
-              close();
               chooseDesktopHere(session);
               showTab("device");
             }}
@@ -322,33 +366,131 @@ function Content({
             Linux desktop
           </LineButton>
         )}
-        {!withoutFolder && <Branch session={session} />}
-        {!withoutFolder && totals && (
-          <Changes totals={whole ? totals : null} onClick={() => showTab("changes")} />
-        )}
+      </>
+    ),
+    folder: !withoutFolder && (folder || (worktree && project)) && (
+      <Branch session={session} folder={folder} worktree={worktree} project={project?.name} />
+    ),
+    files: !withoutFolder && !gone && (
+      <LineButton icon={<Files />} onClick={() => showTab("files")}>
+        Open in Files
+      </LineButton>
+    ),
+    commands: !withoutFolder && services.commands,
+    branch: !withoutFolder && (branch || links.length > 0) && (
+      <>
+        {branch && <Branch session={session} folder={folder} branch={branch} worktree={worktree} />}
+        {links.length > 0 && <Links items={links} show={() => showTab("pull-request")} />}
+      </>
+    ),
+    git: !withoutFolder && !gone && root && (
+      <LineButton icon={<GitFork />} onClick={() => showTab("git")}>
+        Git actions
+      </LineButton>
+    ),
+    repository: !withoutFolder && root && (
+      <Line icon={<FolderGit2 />}>
+        <span title={plainText(root)} className="select-text">
+          <PathText text={root} />
+        </span>
+      </Line>
+    ),
+    changes: !withoutFolder && totals && (
+      <Changes totals={whole ? totals : null} onClick={() => showTab("changes")} />
+    ),
+    servers: services.servers,
+    automations: (session.schedule || session.webhook) && (
+      <>
         {session.webhook && <Line icon={<Webhook />}>Started by a webhook</Line>}
         {session.schedule && <StartedByAutomation id={session.schedule} />}
+      </>
+    ),
+    origin: (session.parent || session.startedBy || subagents.length > 0) && (
+      <>
         <StartedBySession session={session} />
-        {plan && !working && <ToDo plan={plan} />}
-      </Group>
-      {!withoutFolder && links.length > 0 && (
-        <Group>
-          <Links items={links} show={() => showTab("pull-request")} />
-        </Group>
-      )}
-      {subagents.length > 0 && (
-        <Group>
-          <Subagents entries={subagents} counted={whole} showAll={() => showTab("subagents")} />
-        </Group>
-      )}
-      <Group>
-        {session.limitWait?.action === "continue" && (
-          <Continuation key={`continue-${session.id}`} session={session} />
+        {subagents.length > 0 && (
+          <Subagents
+            entries={subagents}
+            counted={whole}
+            showAll={() => {
+              close();
+              showBeside(showSubagents);
+            }}
+          />
         )}
-        <ContextMeter key={session.agent} session={session} />
-        {limit && <LimitMeter key={session.id} limit={limit} />}
-        {isUnanswered && <ChooseLimits />}
-      </Group>
+      </>
+    ),
+    sideChat: facts.sideChat && (
+      <>
+        <LineButton
+          aria-label="Open side chat"
+          icon={<MessagesSquare />}
+          onClick={() => {
+            close();
+            showBeside(openSideChat);
+          }}
+        >
+          Side chat
+        </LineButton>
+        {!!chats?.length && (
+          <>
+            <SectionHeading level={3} className="px-2">
+              Side chats
+            </SectionHeading>
+            {chats.slice(0, rowsShown).map(({ id, title, state }) => (
+              <LineButton
+                key={id}
+                icon={<MessageSquare />}
+                title={title}
+                end={chatState[state]}
+                onClick={() => {
+                  close();
+                  showBeside(() => showChatTab(tabForChat(session, id)));
+                }}
+              >
+                <bdi>{title}</bdi>
+              </LineButton>
+            ))}
+            <More
+              all={chats.length}
+              onClick={() => {
+                close();
+                showBeside(() => showChatTab(listTab));
+              }}
+            />
+          </>
+        )}
+      </>
+    ),
+    plan: plan && <ToDo plan={plan} />,
+    limits: limit ? (
+      <LimitMeter key={session.id} limit={limit} />
+    ) : (
+      isUnanswered && <ChooseLimits />
+    ),
+    context: facts.hasContext && <ContextMeter key={session.agent} session={session} />,
+    resources: reading &&
+      (reading.processor !== undefined ||
+        reading.memory !== undefined ||
+        reading.disk !== undefined) && (
+        <div className="flex justify-between gap-1 px-2 py-1 text-meta text-muted tabular-nums">
+          {(["processor", "memory", "disk"] as const).map((key) => (
+            <div key={key} className="flex flex-col capitalize">
+              {key}
+              <span className="text-small text-primary">
+                {reading[key] === undefined ? "—" : reading[key] + "%"}
+              </span>
+            </div>
+          ))}
+        </div>
+      ),
+  };
+  return (
+    <>
+      {session.limitWait?.action === "continue" && (
+        <Continuation key={session.id} session={session} />
+      )}
+      <Arrange layout={layout} content={content} />
     </>
   );
 }
@@ -384,11 +526,21 @@ export function SessionSummary({
   }, [asked, beside, wanted, setWanted]);
   const facts = useFacts(session);
   const shown = beside && wanted;
+  const [layout] = useSavedSetting("session.summaryLayout");
+  const visible = new Set(
+    knownLayout(layout).flatMap((section) =>
+      section.rows.filter((row) => row.shown).map((row) => row.id),
+    ),
+  );
+  const choices = useSummaryMenu();
   const low = [
-    facts.contextLow && "the context is nearly full",
-    facts.limit?.tightest && isLow(facts.limit.tightest.left) && "a limit is nearly used up",
+    (!shown || !visible.has("context")) && facts.contextLow && "the context is nearly full",
+    (!shown || !visible.has("limits")) &&
+      facts.limit?.tightest &&
+      isLow(facts.limit.tightest.left) &&
+      "a limit is nearly used up",
   ].filter(Boolean);
-  const warns = low.length > 0 && !shown;
+  const warns = low.length > 0;
   const menuButton = useShortHeader();
   const button = {
     label: name,
@@ -409,10 +561,21 @@ export function SessionSummary({
   };
   const content = (
     <SelectionArea session={session} close={beside ? undefined : () => setOver(false)}>
-      <Content session={session} facts={facts} close={() => setOver(false)} />
+      <Content
+        layout={layout}
+        shown={visible}
+        session={session}
+        facts={facts}
+        close={() => setOver(false)}
+      />
+      {choices.menu}
     </SelectionArea>
   );
-  const layer = <div className="-m-2 max-h-[70dvh] overflow-y-auto">{content}</div>;
+  const layer = (
+    <div onContextMenu={choices.open} className="-m-2 max-h-[70dvh] overflow-y-auto">
+      {content}
+    </div>
+  );
   return (
     <>
       <PageHeader>
@@ -444,6 +607,7 @@ export function SessionSummary({
       </PageHeader>
       {shown && (
         <aside
+          onContextMenu={choices.open}
           ref={card}
           aria-label={name}
           className="absolute top-2 right-4 min-[1920px]:right-[max(4*var(--spacing),50%-500px-70*var(--spacing))] z-10 max-h-[calc(100%-1.5rem)] w-66 overflow-y-auto rounded-card bg-fill p-1.5"

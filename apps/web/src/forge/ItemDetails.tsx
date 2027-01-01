@@ -9,6 +9,7 @@ import {
   GitPullRequestClosed,
   GitPullRequestDraft,
 } from "lucide-react";
+import { StackMerge, type StackProps } from "./StackMerge";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { useContext, useState, useRef, type KeyboardEvent, type ReactNode } from "react";
@@ -357,6 +358,7 @@ export function ClosingDetails({ row }: { row: ForgeIssue | ForgePullRequest }) 
                 showView({
                   ...view,
                   tab,
+                  answerUrl: undefined,
                   item: String(item.number),
                   job: undefined,
                   redirected: undefined,
@@ -370,30 +372,38 @@ export function ClosingDetails({ row }: { row: ForgeIssue | ForgePullRequest }) 
     </DetailSection>
   );
 }
-export function PullChain({ pull, repository }: { pull: ForgePullRequest; repository: string }) {
+export function PullChain({ pull, repository, ...props }: StackProps & { repository: string }) {
   const { view } = useForge();
-  if (!pull.chain) return null;
   return (
-    <nav aria-label="Pull request chain" className="flex flex-wrap items-center gap-1 text-muted">
-      {pull.chain.map((item) => (
-        <RelatedRow
-          key={item.number}
-          item={item}
-          pull
-          current={item.number === pull.number}
-          onOpen={() =>
-            showView({
-              ...view,
-              repository,
-              origin: undefined,
-              item: String(item.number),
-              job: undefined,
-              redirected: undefined,
-            })
-          }
-        />
-      ))}
-    </nav>
+    <>
+      {pull.chain && (
+        <nav
+          aria-label="Pull request chain"
+          className="flex flex-wrap items-center gap-1 text-muted"
+        >
+          {pull.chain.map((item) => (
+            <RelatedRow
+              key={item.number}
+              item={item}
+              pull
+              current={item.number === pull.number}
+              onOpen={() =>
+                showView({
+                  ...view,
+                  repository,
+                  origin: undefined,
+                  answerUrl: item.number === pull.number ? view.answerUrl : undefined,
+                  item: String(item.number),
+                  job: undefined,
+                  redirected: undefined,
+                })
+              }
+            />
+          ))}
+        </nav>
+      )}
+      <StackMerge pull={pull} {...props} />
+    </>
   );
 }
 

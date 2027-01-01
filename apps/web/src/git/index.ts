@@ -2,6 +2,8 @@ export { PathText } from "./PathText";
 export { plainText, splitPath } from "./paths";
 export {
   type Account,
+  type BranchChoice,
+  type BranchCommits,
   type DiffSide,
   type GitSource,
   type GitStatus,

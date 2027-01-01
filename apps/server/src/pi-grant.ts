@@ -14,6 +14,30 @@ export function extensionExists(path: string) {
   }
 }
 
+export type SetSpeed = (fast: boolean) => Promise<boolean>;
+
+export function speedControl(pipe: Duplex | undefined, clock: SessionClock): SetSpeed {
+  let pending = false;
+  return (fast) =>
+    new Promise<boolean>((resolve) => {
+      if (pending || !pipe?.writable || !pipe.readable) return resolve(false);
+      pending = true;
+      const timeout = clock.setTimeout(() => pipe.destroy(), 3000);
+      const closed = () => finish(false);
+      const reply = (bytes: Buffer) => finish(bytes.length === 1 && bytes[0] === 1);
+      function finish(accepted: boolean) {
+        pending = false;
+        clock.clearTimeout(timeout);
+        pipe?.off("close", closed);
+        pipe?.off("data", reply);
+        resolve(accepted);
+      }
+      pipe.once("close", closed);
+      pipe.once("data", reply);
+      pipe.write(Buffer.from([Number(fast)]));
+    });
+}
+
 export function giveTools(
   pipe: Duplex,
   { url, token, servers, confirmServers }: AdapterTools,

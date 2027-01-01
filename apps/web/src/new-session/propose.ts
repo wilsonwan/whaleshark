@@ -5,9 +5,11 @@ import { getMemory, memoryFor, remember, selectTarget, type WorktreeChoice } fro
 
 /** Why the New session view cannot take another message now, or nothing when it can. */
 export function proposalBlocked(machine: string) {
+  const target = memoryFor(machine);
+  if (getMemory().starting || target.starting) return "Wait for the outstanding session to start.";
+  if (target.incoming?.reserved())
+    return "A message is waiting for a clone. Wait for it to send or press Edit in New session.";
   const state = draftFor(newSessionKey, machine).read();
-  if (getMemory().starting || memoryFor(machine).starting)
-    return "Wait for the outstanding session to start.";
   if (state.chips.length) return "Finish or remove attachments in New session first.";
   if (
     state.taking ||
@@ -33,6 +35,7 @@ export function proposeMessage(
     Partial<Pick<ReturnType<Draft["read"]>, "issue" | "from" | "base">>,
   choice?: WorktreeChoice,
 ) {
+  if (proposalBlocked(machine)) return;
   selectTarget(machine, project);
   if (choice) remember({ choice });
   draftFor(newSessionKey, machine).update({

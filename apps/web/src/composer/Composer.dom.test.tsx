@@ -4,10 +4,12 @@ import {
   maxMessageAttachmentBytes,
   maxMessageLength,
   maxFileBytes,
+  type ComputerLinks,
   type Attachment,
   errorCode,
   type SessionsCommandsResult,
   savedSettingsFeature,
+  composerReferencesFeature,
   queueEditsFeature,
   quotePlacesFeature,
   skillsFeature,
@@ -18,6 +20,7 @@ import {
 } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { writeSavedSetting } from "../saved-settings";
+import { directoryOffers } from "./reference-search";
 import { useFastClock } from "../test/fast-clock";
 import {
   type Agent,
@@ -43,7 +46,7 @@ import {
 } from "../test/agents";
 import { newSessionView, renderApp } from "../test/app";
 import { approvalRequest, requestOf } from "../test/requests";
-import { needing, openItem, project, session } from "../test/sessions";
+import { onComputer, needing, openItem, project, session } from "../test/sessions";
 import { agentItem, turnEndItem, userItem } from "../test/timeline";
 import { hoverForTooltip } from "../test/tooltip";
 import { removePrompt, savedPrompts, savePrompt } from "./saved-prompts";
@@ -77,6 +80,24 @@ function start(
   const source = createMockSource({ projects, sessions }, quietAgent);
   return { ...renderApp({ source }), source };
 }
+
+test("Pi status stays immediately above the box, yielding to a docked question until answered", async () => {
+  const { source } = start([session("a", { agent: "pi", piStatus: ["Reading", "Waiting"] })]);
+  await openSession();
+  const status = () => screen.queryByRole("status", { name: "Pi status" });
+  expect(status()?.textContent).toBe("PiReadingWaiting");
+  expect(status()?.nextElementSibling?.contains(field())).toBe(true);
+  act(() =>
+    source.put({
+      sessions: [needing("a", "question", undefined, { agent: "pi", piStatus: ["New"] })],
+    }),
+  );
+  expect(status()).toBeNull();
+  act(() => source.put({ sessions: [session("a", { agent: "pi", piStatus: ["New"] })] }));
+  expect(status()?.textContent).toBe("PiNew");
+  act(() => source.put({ sessions: [session("a", { agent: "pi" })] }));
+  expect(status()).toBeNull();
+});
 
 const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 const button = (name: string) => screen.queryByRole("button", { name });
@@ -1742,7 +1763,10 @@ describe("suggestions", () => {
   const selected = () =>
     document.getElementById(messageField().getAttribute("aria-activedescendant")!);
   const startTwo = () =>
-    startApp({ sessions: [session("a"), session("b")], features: [skillsFeature] });
+    startApp({
+      sessions: [session("a"), session("b")],
+      features: [skillsFeature, "large-attachments"],
+    });
   afterEach(() => {
     for (const { id } of savedPrompts()) removePrompt(id);
   });
@@ -1772,6 +1796,69 @@ describe("suggestions", () => {
     canInsertText: true as const,
   });
   const instructions = "Check the names.\nRead the summary.\nList the changes.";
+
+  test("without a folder only slash looks up the added agent's defaults", async () => {
+    const agent = { ...agentWith("acpink", { commands: true }), name: "Ink", acp: { auth: [] } };
+    const source = createMockSource({ projects: [], sessions: [] }, { agents: [agent] });
+    const lookup = vi.spyOn(source, "acpOffers").mockResolvedValue(
+      ok({
+        options: [],
+        auth: [],
+        known: true,
+        commands: [{ name: "mix", description: null, hint: "colors" }],
+      }),
+    );
+    const files = vi.spyOn(source, "findFiles");
+    const { user } = renderApp({ source });
+    await waitFor(() => expect(newSessionView()).toBeTruthy());
+    typeInto("/");
+    await screen.findByText("Ink · colors");
+    expect(lookup).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: "acpink", target: undefined }),
+    );
+    await user.keyboard("{Enter}");
+    expect(messageField().value).toBe("/mix ");
+    typeInto("@");
+    expect(files).not.toHaveBeenCalled();
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  test("the first slash shows added-agent commands and skills, then replaces the list", async () => {
+    const agent = { ...agentWith("acpink", { commands: true }), name: "Ink", acp: { auth: [] } };
+    const { source, user } = startApp({
+      sessions: [],
+      agents: [agent],
+      features: ["acp-offers", skillsFeature],
+    });
+    const lookup = vi
+      .spyOn(source, "acpOffers")
+      .mockResolvedValueOnce(
+        ok({
+          options: [],
+          auth: [],
+          known: true,
+          commands: [
+            { name: "mix", description: null, hint: "colors" },
+            { name: "draw", description: "Draw", hint: null, skill: true as const },
+          ],
+        }),
+      )
+      .mockResolvedValue(ok({ options: [], auth: [], commands: [], known: true }));
+    await waitFor(() => expect(newSessionView()).toBeTruthy());
+    typeInto("/");
+    await screen.findAllByRole("option");
+    expect(names()).toEqual(["/draw", "/mix"]);
+    expect(screen.getByText("Ink · colors")).toBeTruthy();
+    expect(lookup).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: "acpink", target: { project: "p1" } }),
+    );
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(messageField().value).toBe("/mix ");
+    typeInto("/");
+    await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText("/mix")).toBeNull());
+    expect(messageField().value).toBe("/");
+  });
 
   test("long descriptions give way to the names of skills, prompts, commands and files", async () => {
     const { source } = withText();
@@ -2426,6 +2513,318 @@ describe("suggestions", () => {
     expect(screen.queryByText("Cannot list commands")).toBeNull();
   });
 
+  test("a single word finds conversations, folders, models and files in order", async () => {
+    const { source, user } = startApp({
+      sessions: [
+        session("a", { title: "Shop now" }),
+        session("old", { title: "Shop", lastActivity: 1 }),
+        session("new", { title: "Shop", lastActivity: 2 }),
+        session("other", { title: "My shop", lastActivity: 9 }),
+      ],
+      features: [composerReferencesFeature],
+      models: {
+        "sample-ready": [
+          {
+            id: "shop-id",
+            name: "Shop",
+            description: null,
+            isDefault: false,
+            levels: [],
+            provider: "Harbour",
+          },
+        ],
+      },
+    });
+    act(() =>
+      source.put({
+        projects: [
+          project("p2", "shop", "/one/shop"),
+          project("p3", "shop", "/two work/shop"),
+          { ...project("p4", "shop"), folderMissing: true },
+        ],
+      }),
+    );
+    const find = vi
+      .spyOn(source, "findFiles")
+      .mockResolvedValue(ok({ paths: ["shop.ts"], folders: ["shop docs"], complete: true }));
+    vi.spyOn(source, "findChats").mockResolvedValue(
+      ok({ chats: [{ id: "side", session: "old", title: "Shop hours?" }] }),
+    );
+    await openSession();
+    typeInto("Read @sHoP now", 10);
+    await screen.findByRole("option", { name: /shop.ts/ });
+    expect(names()).toEqual([
+      "Shop",
+      "Shop",
+      "My shop",
+      "Shop hours?",
+      "shop",
+      "shop",
+      "Shop",
+      "shop docs",
+      "shop.ts",
+    ]);
+    expect(selected()?.textContent).toContain("new");
+    expect(find).toHaveBeenCalledWith({ session: "a" }, "sHoP", true);
+    await user.keyboard("{Tab}");
+    expect(messageField().value).toBe('Read Shop (session_read {"session":"new"})  now');
+    expect(messageField().selectionStart).toBe(messageField().value.indexOf("  now") + 1);
+    typeInto("@shop");
+    await user.click(await screen.findByRole("option", { name: /\/two work\/shop/ }));
+    expect(messageField().value).toBe('@"/two work/shop" ');
+    typeInto("@shop:SAMPLE");
+    await user.click(await screen.findByRole("option", { name: /Harbour/ }));
+    expect(messageField().value).toBe(
+      'Shop (subagent_start {"agent":"sample-ready","model":"shop-id"}) ',
+    );
+    expect(find).not.toHaveBeenCalledWith({ session: "a" }, "shop:SAMPLE", true);
+    expect(source.setModel).not.toHaveBeenCalled();
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("project chats and threads omit sessions belonging to other projects", () => {
+    const state = createMockSource({
+      projects: [project("p1")],
+      sessions: [
+        session("chat", { title: "Work plan", mission: { id: "one" } }),
+        session("thread", { mission: { id: "one", part: "work" } }),
+        session("elsewhere", { title: "Work chat", mission: { id: "two" } }),
+        session("other-thread", { title: "Work thread", mission: { id: "two", part: "work" } }),
+        session("child", { title: "Work helper", parent: "other-thread" }),
+        session("regular", { title: "Work log" }),
+      ],
+    }).getState()!;
+    const names = (id: string) =>
+      directoryOffers(state, "local", "p1", id, "work").sessions.map((row) => row.name);
+    expect(names("chat")).toEqual(["Work log"]);
+    expect(names("thread").sort()).toEqual(["Work log", "Work plan"]);
+    expect(names("regular")).toContain("Work chat");
+  });
+
+  test("a linked session uses the original id and an unlinked one offers a transcript", () => {
+    const here = "fbb9ea12-bd31-4780-83dc-82b9e5d11910";
+    const there = "bc78bc6e-c0d7-4aa3-bbba-9d2b154cd731";
+    const machine = "123456789abc";
+    const id = machine + "/original";
+    const state = onComputer(
+      createMockSource({
+        sessions: [session(id, { machine, title: "Workshop" })],
+        projects: [project("p1")],
+      }),
+    ).getState()!;
+    const local = state.machines[0]!;
+    const machines = [
+      { ...local, serverId: here },
+      { ...local, id: machine, name: "Desk", serverId: there },
+    ];
+    const states = new Map<string, ComputerLinks>();
+    const choices = () =>
+      directoryOffers({ ...state, machines }, "local", "p1", undefined, "work", { states })
+        .sessions;
+    expect(choices()).toMatchObject([
+      { about: expect.stringContaining("Desk"), transcript: { machine, id } },
+    ]);
+    const base = { hub: here, uses: true, takes: true, to: [], from: [], out: [] };
+    const key = "a".repeat(64);
+    states.set(here, { ...base, to: [{ computer: there, key, name: "Desk", state: "open" }] });
+    states.set(there, { ...base, from: [{ computer: here, key, name: "Home", lastAt: null }] });
+    expect(choices()[0]?.insertion).toBe(
+      'Workshop (session_read {"session":"away-for:' + there + ':original"}) ',
+    );
+    expect(choices()[0]?.transcript).toBeUndefined();
+  });
+
+  test("a conversation cannot start an upload if the current agent does not accept files", async () => {
+    const { source, user } = startApp({
+      sessions: [session("a")],
+      agents: [agentWith("sample-ready", { ...allCapabilities, files: false })],
+      features: [composerReferencesFeature],
+    });
+    await openSession();
+    vi.spyOn(source, "findChats").mockResolvedValue(
+      ok({ chats: [{ id: "aside", session: "a", title: "Ask about tea" }] }),
+    );
+    const upload = vi.spyOn(source, "upload");
+    typeInto("Read @ask");
+    await user.click(await screen.findByRole("option", { name: /Attach Side chat/ }));
+    await screen.findByText("The agent does not take files.");
+    expect(messageField().value).toBe("Read @ask");
+    expect(upload).not.toHaveBeenCalled();
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("a side chat is attached only after a complete upload, even after cancellation and retry", async () => {
+    const { source, user } = startApp({
+      sessions: [session("a")],
+      features: [composerReferencesFeature],
+    });
+    await openSession();
+    vi.spyOn(source, "findChats").mockResolvedValue(
+      ok({ chats: [{ id: "aside", session: "a", title: "Ask about tea" }] }),
+    );
+    vi.spyOn(source, "findFiles").mockResolvedValue(files());
+    const fetch = vi.spyOn(source, "fetchTimeline").mockImplementation(async (_id, before) =>
+      before === undefined
+        ? {
+            items: [
+              agentItem(3, "Green", { author: "Guide" }),
+              userItem(4, "Check the price", { from: { session: "planner" } }),
+              userItem(5, "Include tax", { from: { session: "planner" }, forwarded: {} }),
+              agentItem(6, "Five", { author: "Guide" }),
+              userItem(7, "Check the price again", { automatic: "schedule" }),
+              agentItem(8, "Still five", { author: "Guide" }),
+            ],
+            hasOlder: true,
+          }
+        : {
+            items: [
+              userItem(1, "Tea?"),
+              { ...userItem(2), kind: "thinking" as const, streaming: false, text: "omit" },
+            ],
+            hasOlder: false,
+          },
+    );
+    const gate = deferred<Outcome<Attachment>>();
+    const upload = vi
+      .spyOn(source, "upload")
+      .mockReturnValueOnce(gate.promise)
+      .mockResolvedValueOnce(failure("Upload interrupted"))
+      .mockResolvedValue(
+        ok({ id: "file", name: "Side chat.txt", size: 42, kind: "file", mediaType: null }),
+      );
+    const select = async () =>
+      user.click(await screen.findByRole("option", { name: /Attach Side chat.*Ask about tea/ }));
+    typeInto("Read @ask");
+    await select();
+    await waitFor(() => expect(upload).toHaveBeenCalledOnce());
+    await user.keyboard("{Enter}{Escape}");
+    expect(upload.mock.calls[0]![2]?.aborted).toBe(true);
+    await act(async () => gate.resolve(failure("Cancelled")));
+    expect(messageField().value).toBe("Read @ask");
+    typeInto("Read @askz");
+    typeInto("Read @ask");
+    await select();
+    await screen.findByText("Upload interrupted");
+    expect(messageField().value).toBe("Read @ask");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(messageField().value).toBe("Read Ask about tea "));
+    expect(fetch).toHaveBeenCalledWith("aside", 3);
+    expect(upload.mock.calls[2]![1]).toEqual(
+      new TextEncoder().encode(
+        "Ask about tea\n\nUser:\nTea?\n\nGuide:\nGreen" +
+          "\n\nSession planner:\nCheck the price\n\nUser:\nInclude tax\n\nGuide:\nFive" +
+          "\n\nAutomation:\nCheck the price again\n\nGuide:\nStill five",
+      ),
+    );
+    expect(sessionDraft(source, "a").read().chips).toMatchObject([
+      { state: "ready", file: { id: "file" } },
+    ]);
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("an issue number is a nonmatching pull request and Enter sends the message", async () => {
+    const { source, user } = startTwo();
+    const exact = vi
+      .spyOn(source.forge("p1"), "pullRequest")
+      .mockResolvedValue(failed("#42 is an issue.", errorCode.notFound));
+    await openSession();
+    typeInto("Please fix #42");
+    await screen.findByText("No pull request matches.");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    await user.keyboard("{Enter}");
+    expect(source.send).toHaveBeenCalledWith("a", "Please fix #42", "start");
+    expect(exact).toHaveBeenCalledOnce();
+  });
+
+  test.each(["#todo", "@zebra", "#missing"])(
+    "Enter sends after a failed lookup for %s",
+    async (word) => {
+      const { source, user } = startTwo();
+      const missing = word === "#missing";
+      vi.spyOn(source.forge("p1"), "pullRequests").mockResolvedValue(
+        missing
+          ? failed("No remote", errorCode.notOnForge)
+          : failed("Service busy", errorCode.forgeBusy),
+      );
+      vi.spyOn(source, "findFiles").mockResolvedValue(failure("Service busy"));
+      await openSession();
+      typeInto("Check " + word);
+      await screen.findByRole("button", { name: "Retry" });
+      expect(
+        screen.getByText(missing ? /supported repository.*No remote/ : "Service busy"),
+      ).toBeTruthy();
+      await user.keyboard("{Enter}");
+      expect(source.send).toHaveBeenCalledWith("a", "Check " + word, "start");
+    },
+  );
+
+  test("pull requests use exact numbers or the updated search across states and stay in the draft", async () => {
+    const { source, user } = startTwo();
+    const forge = source.forge("p1");
+    const exact = vi.spyOn(forge, "pullRequest");
+    const search = vi.spyOn(forge, "pullRequests");
+    await openSession();
+    typeInto("https://example.org/page#104");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    typeInto("See #104");
+    await screen.findByRole("option", { name: /#104.*merged/ });
+    expect(exact).toHaveBeenCalledWith({ number: 104 });
+    await user.keyboard("{Enter}");
+    expect(messageField().value).toMatch(/^See https:.*\/pull\/104 $/u);
+    typeInto("#sidebar");
+    await screen.findAllByRole("option");
+    expect(search).toHaveBeenCalledWith({
+      filter: { query: "sidebar", state: "all", sort: "updated" },
+    });
+    await user.keyboard("{Escape}");
+    search.mockResolvedValueOnce(failed("No remote", errorCode.noRemote));
+    typeInto("#");
+    await screen.findByText(/supported repository.*No remote/);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(selected()?.textContent).toContain("#100"));
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("late results after an edit do not replace a partial result from an older server", async () => {
+    const { source, user } = startTwo();
+    const first = deferred<Outcome<FilesFindResult>>();
+    const find = vi
+      .spyOn(source, "findFiles")
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(failure("Folder busy"));
+    const chats = vi.spyOn(source, "findChats");
+    await openSession();
+    typeInto("@old");
+    await waitFor(() => expect(find).toHaveBeenCalledWith({ session: "a" }, "old"));
+    typeInto("@small");
+    await screen.findByText("Folder busy");
+    await act(async () => first.resolve(files("obsolete")));
+    expect(names()).toEqual(["Small model"]);
+    expect(chats).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(messageField().value).toContain("subagent_start");
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("reconnecting drops the old lookup and keeps the draft when no new result matches", async () => {
+    const { source, user } = startTwo();
+    await openSession();
+    const gate = deferred<Outcome<FilesFindResult>>();
+    const find = vi
+      .spyOn(source, "findFiles")
+      .mockReturnValueOnce(gate.promise)
+      .mockResolvedValue(files());
+    typeInto("Read @zebra");
+    await waitFor(() => expect(find).toHaveBeenCalledOnce());
+    act(() => source.reconnect());
+    await screen.findByText("No matches.");
+    await act(async () => gate.resolve(files("zebra.txt")));
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    await user.keyboard("{Escape}");
+    expect(messageField().value).toBe("Read @zebra");
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
   test("Enter waits for file suggestions before picking a mention", async () => {
     const { source, user } = startTwo();
     const result = deferred<Outcome<FilesFindResult>>();
@@ -2452,7 +2851,7 @@ describe("suggestions", () => {
     await openSession();
     typeInto("@a");
     await screen.findAllByRole("option");
-    expect(names()).toEqual(["apple.ts", "banana.ts"]);
+    expect(names()).toEqual(["Small model", "Large model", "apple.ts", "banana.ts"]);
     typeInto("@ap");
     typeInto("@app");
     expect(names()).toEqual(["apple.ts"]);
@@ -2565,7 +2964,10 @@ describe("attachments", () => {
     id: "dot",
   };
   const startTwo = () =>
-    startApp({ sessions: [session("a"), session("b")], features: [skillsFeature] });
+    startApp({
+      sessions: [session("a"), session("b")],
+      features: [skillsFeature, "large-attachments"],
+    });
   afterEach(() => {
     for (const { id } of savedPrompts()) removePrompt(id);
   });
@@ -2756,7 +3158,7 @@ describe("attachments", () => {
     const { source } = startTwo();
     const upload = vi.spyOn(source, "upload");
     await openSession();
-    const sizes = [maxFileBytes, maxFileBytes, maxMessageAttachmentBytes - 2 * maxFileBytes - 6000];
+    const sizes = [maxFileBytes, maxMessageAttachmentBytes - maxFileBytes - 6000];
     act(() =>
       sessionDraft(source, "a").update({
         chips: uploaded(sizes.map((size, index) => ({ ...stored, size, id: String(index) }))),
@@ -2853,9 +3255,54 @@ describe("attachments", () => {
     expect(upload).toHaveBeenCalledOnce();
   });
 
-  test("ten files upload four at a time and send in selection order", async () => {
+  test("prepares a still picture locally and rejects oversized files before upload", async () => {
+    const { source } = startTwo();
+    const upload = vi.spyOn(source, "upload").mockResolvedValue(ok(picture));
+    const close = vi.fn();
+    vi.stubGlobal("createImageBitmap", vi.fn().mockResolvedValue({ width: 80, height: 40, close }));
+    const drawImage = vi.fn();
+    const canvas = HTMLCanvasElement.prototype;
+    const context = vi
+      .spyOn(canvas, "getContext")
+      .mockReturnValue({ drawImage, fillRect: vi.fn() } as unknown as CanvasRenderingContext2D);
+    const blob = vi.spyOn(canvas, "toBlob").mockImplementation((done) => done(new Blob(["fit"])));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      context.mockRestore();
+      blob.mockRestore();
+    });
+    await openSession();
+    fireEvent.change(field(), { target: { value: "keep" } });
+    const photo = new File([new Uint8Array([255, 216, 255])], "large.jpg", { type: "image/jpeg" });
+    Object.defineProperty(photo, "size", { value: 11 * 1024 * 1024 });
+    const movie = note("movie.mp4", "video/mp4");
+    Object.defineProperty(movie, "size", { value: maxFileBytes + 1 });
+    drop(movie, photo);
+    await chip(/dot.png.*ready/);
+    expect(screen.getByText(/movie.mp4:.*50 MiB/)).toBeTruthy();
+    expect(field().value).toBe("keep");
+    expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 80, 40);
+    expect(close).toHaveBeenCalledOnce();
+    expect(upload).toHaveBeenCalledOnce();
+    const [name, bytes] = upload.mock.calls[0]!;
+    expect(name).toBe("large.jpg");
+    expect(bytes instanceof Uint8Array && Array.from(bytes)).toEqual([102, 105, 116]);
+  });
+
+  test("an older connection refuses the eleventh file and files over 20 MiB", async () => {
+    const { source } = startApp({ sessions: [session("a")], features: [] });
+    const upload = vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
+    await openSession();
+    const big = note("movie");
+    Object.defineProperty(big, "size", { value: 21 * 1024 * 1024 });
+    drop(big, ...Array.from({ length: 11 }, (_, i) => note(String(i))));
+    expect(screen.getByText(/movie:.*20 MiB.*10:.*10 attachments/)).toBeTruthy();
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(10));
+  });
+
+  test("thirty files upload four at a time and send in selection order", async () => {
     const { source, user } = startTwo();
-    const replies = Array.from({ length: 10 }, () => deferred<void>());
+    const replies = Array.from({ length: 30 }, () => deferred<void>());
     const bytes = new Uint8Array(2 * 1024 * 1024);
     const files = replies.map((_, index) => new File([bytes], String(index)));
     const names = files.map((file) => file.name);
@@ -3047,7 +3494,7 @@ describe("attachments", () => {
     expect(control("Send").getAttribute("aria-description")).toMatch(/Choose an agent/);
   });
 
-  test("a failed send restores chips and text in an empty draft and marks the expired chips, which the next message goes without", async () => {
+  test("a failed send restores chips and text in an empty draft and blocks sending until missing files are removed", async () => {
     const { source, user } = startTwo();
     vi.spyOn(source, "upload")
       .mockResolvedValueOnce(ok(picture))
@@ -3070,6 +3517,9 @@ describe("attachments", () => {
     await chip(/extra.txt.*ready/);
     expect(messageField().value).toBe("A");
     expect(screen.getAllByText(expiredAttachmentText).length).toBeGreaterThan(0);
+    enter();
+    expect(source.send).toHaveBeenCalledOnce();
+    await user.click(control("Remove dot.png"));
     enter();
     expect(source.send).toHaveBeenLastCalledWith("a", "A", "start", ["notes", "extra"]);
     await chip(/notes.txt.*no longer on the server/);
@@ -3203,18 +3653,215 @@ describe("a pasted key", () => {
     });
   }
 
-  async function start() {
-    const app = startApp({ sessions: [session("a")] });
+  async function start(before = "use  now") {
+    const app = startApp({ sessions: [session("a")], features: ["message-secrets"] });
     await openSession();
-    fireEvent.change(messageField(), { target: { value: "use  now" } });
+    fireEvent.change(messageField(), { target: { value: before } });
     messageField().setSelectionRange(4, 4);
     return app;
   }
 
-  test("only a lone key asks; storing it saves a project secret and puts $NAME where the paste went, and Paste as is puts it in unchanged", async () => {
+  test("a temporary lock inserted before a word keeps its name and value", async () => {
+    const { source, user } = await start("use now");
+    paste("TOKEN=" + key);
+    await user.click(within(await dialog()).getByRole("button", { name: "Add secret" }));
+    expect(messageField().value).toBe("use 🔒TOKEN now");
+    fireEvent.keyDown(messageField(), { key: "Enter" });
+    await waitFor(() => expect(source.send).toHaveBeenCalledOnce());
+    expect(vi.mocked(source.send).mock.lastCall?.at(-1)).toEqual([{ name: "TOKEN", value: key }]);
+  });
+
+  test("typing against a temporary lock keeps the value and the caret with the new word", async () => {
+    const { source, user } = await start();
+    paste("TOKEN=" + key);
+    await user.click(within(await dialog()).getByRole("button", { name: "Add secret" }));
+    await user.click(messageField());
+    const at = "use 🔒TOKEN".length;
+    messageField().setSelectionRange(at, at);
+    await user.keyboard("x{Backspace}go");
+    expect(messageField().value).toBe("use 🔒TOKEN go now");
+    expect(messageField().selectionStart).toBe("use 🔒TOKEN go".length);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(source.send).toHaveBeenCalledOnce());
+    expect(vi.mocked(source.send).mock.lastCall?.at(-1)).toEqual([{ name: "TOKEN", value: key }]);
+  });
+
+  test("a reviewed paste right after a lock stays separate from its name and keeps its value", async () => {
+    const { source, user } = await start("use now");
+    paste("TOKEN=" + key);
+    await user.click(within(await dialog()).getByRole("button", { name: "Add secret" }));
+    const at = "use 🔒TOKEN".length;
+    messageField().setSelectionRange(at, at);
+    paste("and deploy with\nOTHER=" + key);
+    await user.click(within(await dialog()).getByRole("button", { name: "Add secret" }));
+    expect(messageField().value).toBe("use 🔒TOKEN and deploy with\n🔒OTHER now");
+    messageField().setSelectionRange(at, at);
+    paste("THIRD=" + key);
+    await user.click(within(await dialog()).getByRole("button", { name: "Paste as is" }));
+    await user.click(screen.getByRole("button", { name: "Paste literal value" }));
+    expect(messageField().value).toBe(`use 🔒TOKEN THIRD=${key} and deploy with\n🔒OTHER now`);
+    expect(screen.queryByText(/Add the secret value again/)).toBeNull();
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("a folder lock stays separate from existing and newly typed text", async () => {
+    const { user } = await start("use now");
+    paste("TOKEN=" + key);
+    await user.click(within(await dialog()).getByLabelText("Keep for this folder"));
+    await user.click(screen.getByRole("button", { name: "Store as variable" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(messageField().value).toBe("use 🔒$TOKEN now");
+    await user.click(messageField());
+    const at = "use 🔒$TOKEN".length;
+    messageField().setSelectionRange(at, at);
+    await user.keyboard("2");
+    expect(messageField().value).toBe("use 🔒$TOKEN 2 now");
+  });
+
+  test("replacing a selected lock with a longer name drops its value", async () => {
+    const { user } = await start("use ");
+    paste("TOKEN=" + key);
+    await user.click(within(await dialog()).getByRole("button", { name: "Add secret" }));
+    await user.click(messageField());
+    messageField().setSelectionRange(4, messageField().value.length);
+    await user.paste("🔒TOKEN_TWO");
+    expect(messageField().value).toBe("use 🔒TOKEN_TWO");
+    expect(screen.getByText(/Add the secret value again/)).toBeTruthy();
+  });
+
+  test("a restored temporary reference needs its value again, unlike a folder variable", async () => {
+    const { source } = await start();
+    fireEvent.change(messageField(), { target: { value: "use 🔒TOKEN now" } });
+    fireEvent.keyDown(messageField(), { key: "Enter" });
+    expect(source.send).not.toHaveBeenCalled();
+    expect(screen.getByText(/Add the secret value again/)).toBeTruthy();
+    fireEvent.change(messageField(), { target: { value: "use 🔒$TOKEN now" } });
+    fireEvent.keyDown(messageField(), { key: "Enter" });
+    await waitFor(() => expect(source.send).toHaveBeenCalledOnce());
+  });
+
+  test("a value in the message blocks sending and similarly named locks do not share values", async () => {
+    const { source, user } = await start();
+    paste(key);
+    await user.click(within(await dialog()).getByRole("button", { name: "Add secret" }));
+    fireEvent.change(messageField(), { target: { value: key + " 🔒OPENROUTER_API_KEY" } });
+    fireEvent.keyDown(messageField(), { key: "Enter" });
+    expect(source.send).not.toHaveBeenCalled();
+    expect(screen.getByText(/Remove the secret value/)).toBeTruthy();
+    fireEvent.change(messageField(), { target: { value: "🔒OPENROUTER_API_KEY_TWO" } });
+    expect(screen.queryByRole("button", { name: "OPENROUTER_API_KEY" })).toBeNull();
+    expect(screen.getByText(/Add the secret value again/)).toBeTruthy();
+  });
+
+  test("the plus menu and slash command share validation and keep surrounding words", async () => {
+    const { user, source } = await start();
+    await user.click(screen.getByRole("button", { name: "Add to the message" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Add secret" }));
+    const form = await screen.findByRole("dialog", { name: "Add secret" });
+    const secret = within(form).getByLabelText("Secret value");
+    expect(secret).toHaveProperty("type", "password");
+    const add = within(form).getByRole("button", { name: "Add secret" });
+    await user.type(secret, "abc");
+    await user.type(within(form).getByLabelText("Variable name"), "1bad");
+    expect(add).toHaveProperty("disabled", true);
+    await user.keyboard("{Escape}");
+    expect(messageField().value).toBe("use  now");
+    fireEvent.change(messageField(), {
+      target: { value: "use /secret now", selectionStart: 11, selectionEnd: 11 },
+    });
+    await user.click(await screen.findByRole("option", { name: /secret/i }));
+    const again = await screen.findByRole("dialog", { name: "Add secret" });
+    await user.type(within(again).getByLabelText("Secret value"), "made-up value");
+    await user.type(within(again).getByLabelText("Variable name"), "TOKEN");
+    await user.click(within(again).getByRole("button", { name: "Add secret" }));
+    expect(messageField().value).toBe("use 🔒TOKEN now");
+    expect(document.querySelector("[data-named-words] svg.text-green-600")).toBeTruthy();
+    expect(JSON.stringify(localStorage)).not.toContain("made-up value");
+    fireEvent.keyDown(messageField(), { key: "Enter" });
+    await waitFor(() => expect(source.send).toHaveBeenCalled());
+    expect(vi.mocked(source.send).mock.lastCall?.at(-1)).toEqual([
+      { name: "TOKEN", value: "made-up value" },
+    ]);
+  });
+
+  test("a protected send keeps a refused value in memory and retries with the same key", async () => {
+    const { source, user } = await start();
+    vi.mocked(source.send).mockResolvedValueOnce({ ok: false, failure: { message: key } });
+    paste(key);
+    await user.click(within(await dialog()).getByRole("button", { name: "Add secret" }));
+    fireEvent.keyDown(messageField(), { key: "Enter" });
+    await screen.findByText(/Could not send the protected message/);
+    expect(document.body.textContent).not.toContain(key);
+    expect(JSON.stringify(localStorage)).not.toContain(key);
+    expect(messageField().value).toBe("use 🔒OPENROUTER_API_KEY now");
+    fireEvent.keyDown(messageField(), { key: "Enter" });
+    await waitFor(() => expect(messageField().value).toBe(""));
+    const attempts = vi.mocked(source.send).mock.calls;
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0]?.[5]).toBeTruthy();
+    expect(attempts[1]).toEqual(attempts[0]);
+  });
+
+  test("older servers offer a folder variable and plain paste skips review", async () => {
+    const { user, source } = startApp({ sessions: [session("a")], features: [] });
+    await openSession();
+    for (const modifier of ["ctrlKey", "metaKey"]) {
+      fireEvent.keyDown(messageField(), { key: "v", shiftKey: true, [modifier]: true });
+      expect(paste(key)).toBe(true);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+    paste(key);
+    const form = await dialog();
+    expect(within(form).getByLabelText("24 hours")).toHaveProperty("disabled", true);
+    expect(form.textContent).toContain("Update the server");
+    const save = vi.spyOn(source, "setProjectSecret");
+    await user.click(within(form).getByRole("button", { name: "Store as variable" }));
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(messageField().value).toBe("🔒$OPENROUTER_API_KEY");
+  });
+  test("reviewing three keys precedes attachment conversion, blocks Enter and resolves duplicates", async () => {
+    const { source, user } = await start();
+    paste(
+      [
+        "begin",
+        "ONE=" + key,
+        "ONE=" + key + "1",
+        "TWO=" + key,
+        "end",
+        ...Array(82).fill("line"),
+      ].join("\n"),
+    );
+    fireEvent.keyDown(messageField(), { key: "Enter" });
+    expect(source.send).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Protect all (3)" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    await user.click(screen.getByRole("button", { name: /ONE · duplicate/ }));
+    await user.click(within(await dialog()).getByRole("button", { name: "Replace" }));
+    await user.click(screen.getByRole("button", { name: "Protect all (2)" }));
+    expect(messageField().value).toContain("begin\n🔒ONE\n🔒TWO\nend");
+    expect(JSON.stringify(localStorage)).not.toContain(key);
+  });
+  test("a refused folder save keeps the form for retry", async () => {
+    const { source, user } = await start();
+    vi.spyOn(source, "setProjectSecret").mockResolvedValueOnce({
+      ok: false,
+      failure: { message: key },
+    });
+    paste(key);
+    await user.click(within(await dialog()).getByLabelText("Keep for this folder"));
+    await user.click(screen.getByRole("button", { name: "Store as variable" }));
+    expect((await screen.findByRole("alert")).textContent).not.toContain(key);
+    expect(messageField().value).toBe("use  now");
+    await user.click(screen.getByRole("button", { name: "Store as variable" }));
+    await waitFor(() => expect(messageField().value).toContain("🔒$OPENROUTER_API_KEY"));
+  });
+
+  test("saving a key inserts a folder reference and a literal paste needs confirmation", async () => {
     const { source, user } = await start();
     const store = vi.spyOn(source, "setProjectSecret");
-    for (const text of [`${key}\n${key}`, `export KEY=${key}`, "hello world"]) {
+    for (const text of [`export KEY=${key}`, "hello world"]) {
       expect(paste(text)).toBe(true);
       expect(screen.queryByRole("dialog")).toBeNull();
     }
@@ -3226,15 +3873,18 @@ describe("a pasted key", () => {
       "value",
       "OPENROUTER_API_KEY",
     );
+    await user.click(within(shown).getByLabelText("Keep for this folder"));
     await user.click(within(shown).getByRole("button", { name: "Store as variable" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(store).toHaveBeenCalledExactlyOnceWith("p1", "OPENROUTER_API_KEY", key);
-    expect(messageField().value).toBe("use $OPENROUTER_API_KEY now");
-    expect(messageField().selectionStart).toBe("use $OPENROUTER_API_KEY".length);
+    expect(store).toHaveBeenCalledExactlyOnceWith("p1", "OPENROUTER_API_KEY", key, undefined, true);
+    expect(messageField().value).toBe("use 🔒$OPENROUTER_API_KEY now");
+    expect(messageField().selectionStart).toBe("use 🔒$OPENROUTER_API_KEY".length);
 
     paste(` ${key}`);
     await user.click(within(await dialog()).getByRole("button", { name: "Paste as is" }));
-    expect(messageField().value).toBe(`use $OPENROUTER_API_KEY ${key} now`);
+    expect(messageField().value).not.toContain(key);
+    await user.click(screen.getByRole("button", { name: "Paste literal value" }));
+    expect(messageField().value).toBe(`use 🔒$OPENROUTER_API_KEY ${key} now`);
     expect(store).toHaveBeenCalledOnce();
   });
 
@@ -3247,9 +3897,10 @@ describe("a pasted key", () => {
     const store = vi.spyOn(source, "setProjectSecret");
     await waitFor(() => expect(newSessionView()).toBeTruthy());
     paste(key);
+    await user.click(within(await dialog()).getByLabelText("Keep for this folder"));
     await user.click(within(await dialog()).getByRole("button", { name: "Store as variable" }));
-    await waitFor(() => expect(messageField().value).toBe("$OPENROUTER_API_KEY"));
-    expect(store).toHaveBeenCalledExactlyOnceWith("p2", "OPENROUTER_API_KEY", key);
+    await waitFor(() => expect(messageField().value).toBe("🔒$OPENROUTER_API_KEY"));
+    expect(store).toHaveBeenCalledExactlyOnceWith("p2", "OPENROUTER_API_KEY", key, undefined, true);
   });
 });
 

@@ -29,6 +29,7 @@ export type SignInEnvironment = (
 export interface AgentChecksOptions {
   adapters: readonly AgentAdapter[];
   modes: AgentModes;
+  autoRefresh?: () => boolean;
   /** Never rejects. */
   environment: (reason?: "check") => Promise<AgentEnvironment>;
   system?: Programs;
@@ -77,6 +78,11 @@ export class AgentChecks {
   #forgetCheck(id: string) {
     const held = this.#held.get(id);
     if (held) held.forgotten = true;
+  }
+
+  refresh(adapter: AgentAdapter) {
+    this.#forgetCheck(adapter.id);
+    return this.get(adapter);
   }
 
   /** Never rejects. */
@@ -184,7 +190,13 @@ export class AgentChecks {
       scrub = run.scrub;
       controller.signal.throwIfAborted();
       program = adapter.setup?.signIn?.program(run.env, system);
-      return adapter.check({ system, env: run.env, clean: run.clean, signal: controller.signal });
+      return adapter.check({
+        system,
+        env: run.env,
+        clean: run.clean,
+        signal: controller.signal,
+        refreshCatalogue: this.#options.autoRefresh?.(),
+      });
     })();
     try {
       const check = await Promise.race([checked, timedOut]);

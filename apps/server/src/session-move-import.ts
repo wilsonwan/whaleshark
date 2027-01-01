@@ -1,3 +1,4 @@
+import { folderMode, fileMode } from "./private-files.ts";
 import { randomUUID } from "node:crypto";
 import { closeSync, createReadStream, createWriteStream, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -129,7 +130,7 @@ export class ImportConversation {
       if (!m.parent || !m.choice) continue;
       signal.throwIfAborted();
       const child = accepted.get(m.id);
-      const wanted = { agent: m.agent, mode: m.mode, ...m.choice };
+      const wanted = { agent: m.agent, mode: m.mode, ...m.choice, project: this.#move.project };
       if (this.#move.children && (wanted.fast || wanted.ultracode)) {
         check(
           child &&
@@ -153,8 +154,8 @@ export class ImportConversation {
     for (const part of this.#read(reader, false, header)) {
       signal.throwIfAborted();
       const file = join(this.#dir, "media", part.path);
-      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-      const target = createWriteStream(file, { flags: "wx", mode: 0o600 });
+      mkdirSync(dirname(file), { recursive: true, mode: folderMode(dirname(file)) });
+      const target = createWriteStream(file, { flags: "wx", mode: fileMode(file) });
       await pipeline(
         part.size ? createReadStream(reader.path, { start: part.start, end: part.end }) : [],
         target,
@@ -459,6 +460,7 @@ export class ImportConversation {
         id,
         new GivenSecrets(),
         this.#options.usualAgentName,
+        true,
       );
       const agent = (id: string) => ({
         id,

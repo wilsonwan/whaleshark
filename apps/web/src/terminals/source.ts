@@ -21,6 +21,7 @@ export interface TerminalPort {
   attach(
     terminal: string,
     receive: (frame: Frame) => void,
+    openPage?: (url: string) => void,
   ): {
     reply: Promise<Outcome<Result<"terminals.attach">>>;
     detach(): Promise<Outcome<unknown>>;
@@ -91,7 +92,7 @@ export function createTerminalServerSource(server: DesktopServer): TerminalSourc
             change(event.data.terminal);
           if (event.name === "terminals.removed") change(event.data.terminal);
         }),
-      attach(terminal, receive) {
+      attach(terminal, receive, openPage) {
         if (!server.onData)
           return {
             reply: Promise.resolve(failed<never>(updateServer, "unknown_method")),
@@ -109,6 +110,13 @@ export function createTerminalServerSource(server: DesktopServer): TerminalSourc
         });
         const stopEvents = server.onEvent((event) => {
           if (event.kind === "invalid") receive(null);
+          else if (
+            event.connection === connection &&
+            event.name === "terminals.openPage" &&
+            event.data.terminal === terminal &&
+            event.data.transfer === transfer
+          )
+            openPage?.(event.data.url);
           else if (
             event.connection === connection &&
             event.name === "terminals.resync" &&

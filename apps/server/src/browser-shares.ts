@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   BrowserReadError,
   browserFilmFeature,
+  browserScreenshotFeature,
   browserOpenInUse,
   browserOpenInput,
   DevicePictures,
@@ -339,6 +340,39 @@ export class BrowserShares {
       if (route.actions !== !!page.document) throw new BrowserReadError();
       route.document = page.document;
       return page;
+    });
+  }
+
+  screenshot(
+    session: string,
+    document: string,
+    signal: AbortSignal,
+    approve: (active: AbortSignal) => Promise<unknown>,
+    check: () => void,
+  ) {
+    if (this.#stopped.has(session)) throw stopped();
+    return this.#withShare(session, signal, async (route, active) => {
+      const { requester, generation } = route;
+      if (!route.opened || !route.actions)
+        throw new BrowserOpenRefused(
+          errorCode.notAllowed,
+          "Only a page you opened with browser_open can be pictured.",
+        );
+      if (route.document !== document) throw new BrowserReadError("not_found");
+      if (!requester.features.includes(browserScreenshotFeature) || !requester.screenshot)
+        throw new BrowserOpenRefused(
+          errorCode.browserUnavailable,
+          "Update the desktop app that opened this page and reconnect it to take pictures.",
+        );
+      await approve(active);
+      active.throwIfAborted();
+      check();
+      const result = await requester.screenshot({ session, generation, document }, active);
+      active.throwIfAborted();
+      check();
+      if (route.document !== document || this.#routes.get(session) !== route)
+        throw new BrowserReadError("not_found");
+      return result;
     });
   }
 

@@ -113,6 +113,35 @@ test.each([
   },
 );
 
+test.each([true, false])("preparation is sent only when negotiated (%s)", async (supported) => {
+  const { source, fake } = await liveSource({
+    state: connectedState(1, "1", supported ? ["worktree-preparation"] : []),
+  });
+  if (!supported) expect((await source.updateSettings({ prepareWorktrees: true })).ok).toBe(false);
+  const preparation = crypto.randomUUID();
+  const preparing = source.prepareWorktree("p1", base, preparation);
+  if (supported) {
+    expect(fake.requests[0]?.params).toEqual({ project: "p1", base, preparation });
+    fake.replyTo("worktrees.prepare", result({ accepted: true }));
+  }
+  await preparing;
+  const start = source.startSession({ ...request, worktree: { base, preparation } });
+  expect(fake.requests[0]?.params).toEqual({
+    project: "p1",
+    agent: "fake",
+    worktree: { base, hint: request.text, ...(supported && { preparation }) },
+  });
+  fake.reply({ outcome: "error", code: "git_failed", message: "Failed" });
+  await start;
+  const released = source.releaseWorktree("p1", preparation);
+  if (supported) {
+    expect(fake.requests[0]?.params).toEqual({ preparation });
+    fake.replyTo("worktrees.release", result({}));
+  }
+  await released;
+  expect(fake.waiting()).toEqual([]);
+});
+
 test("an older server never gets a first message in the wrong folder", async () => {
   const { source, fake } = await liveSource({ entities: [sessionEntity("old", 1)] });
   expect(source.getState()?.sessions[0]?.worktree).toBeNull();
@@ -336,6 +365,39 @@ test("a move sends only the opaque id and optional branch, keeps transport failu
   expect(await wrong).toMatchObject({ ok: false, failure: { code: "invalid" } });
 });
 
+test("cache cleanup sends only the review and session IDs, and reinstall needs both features", async () => {
+  const selection = { plan: "review", sessions: ["s"] };
+  const { source, fake } = await liveSource({
+    state: connectedState(1, "1", ["worktree-cache-cleanup", "worktree-setup"]),
+  });
+  const clean = source.cleanCaches(selection);
+  expect(fake.requests[0]).toMatchObject({ method: "worktrees.cleanCaches", params: selection });
+  fake.reply(result({ results: [{ session: "s", outcome: "changed" }] }));
+  expect(await clean).toMatchObject({ ok: true, value: { results: [{ outcome: "changed" }] } });
+  const read = source.cleanupSetup("s");
+  expect(fake.requests[0]).toMatchObject({
+    method: "sessions.worktreeSetup",
+    params: { session: "s" },
+  });
+  fake.reply(result({ setup: null, pendingCleanup: "id" }));
+  expect(await read).toMatchObject({ ok: true, value: { pendingCleanup: "id" } });
+  const run = source.setupAfterCleanup("s", "id");
+  expect(fake.requests[0]).toMatchObject({
+    method: "sessions.setupAfterCleanup",
+    params: { session: "s", cacheCleanup: "id" },
+  });
+  fake.reply({ outcome: "error", code: "conflict", message: "Already used." });
+  expect(await run).toMatchObject({ ok: false, failure: { code: "conflict" } });
+  for (const feature of ["worktree-setup", "worktree-cache-cleanup"]) {
+    const older = await liveSource({ state: connectedState(1, "1", [feature]) });
+    expect((await older.source.setupAfterCleanup("s", "id")).ok).toBe(false);
+    expect((await older.source.cleanupSetup("s")).ok).toBe(false);
+    if (feature === "worktree-setup")
+      expect((await older.source.cleanCaches(selection)).ok).toBe(false);
+    expect(older.fake.waiting()).toEqual([]);
+  }
+});
+
 test("setup is negotiated per connection and terminal reads carry the owning session", async () => {
   const { source, fake } = await liveSource({
     state: connectedState(1, "1", ["worktree-setup", "terminal-read"]),
@@ -384,8 +446,12 @@ test.each([true, false])(
     const commands = [{ ...command, setup: true }];
     const expectedCommands = [{ ...command, setup: false }];
     const save = source.setProjectChoices("p", {
-      commands: commands.map((row) => ({ ...row, waitForSetup: true })),
-      expectedCommands: expectedCommands.map((row) => ({ ...row, waitForSetup: false })),
+      commands: commands.map((row) => ({ ...row, waitForSetup: true, cleanup: true })),
+      expectedCommands: expectedCommands.map((row) => ({
+        ...row,
+        waitForSetup: false,
+        cleanup: false,
+      })),
     });
     expect(fake.requests[0]?.params).toStrictEqual({
       project: "p",

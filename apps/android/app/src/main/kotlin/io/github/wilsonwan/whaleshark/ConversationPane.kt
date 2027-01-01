@@ -337,6 +337,14 @@ private fun ConversationBody(
                 val move = row?.session?.move
                 val moving = sessions?.moving
                 if (
+                    sessions != null &&
+                        moving != null &&
+                        row != null &&
+                        !move.blocksWriting &&
+                        (row.session.moveProposal != null || id in moving.preparing)
+                )
+                    MoveProposalCard(sessions, row, connection) { menu = MenuStep.MOVE }
+                if (
                     moving != null &&
                         (move != null || moving.busy(id) || moving.failure(id) != null)
                 )
@@ -377,6 +385,16 @@ private fun ConversationBody(
                             val ring =
                                 if (pause?.holds == true) null
                                 else rememberUsageRing(sessions, row, openSession)
+                            val book = side?.book
+                            if (side != null && book != null && book.chats.isNotEmpty())
+                                Action("Side chats (${book.chats.size})", "side-chat-count") {
+                                    book.list()
+                                    side.sheet.show()
+                                }
+                            if (!asked && summary == null && subagents != null)
+                                SubagentWait(session, subagents) {
+                                    subagentsView = SubagentsView()
+                                }
                             Composer(
                                 controls,
                                 session,
@@ -397,6 +415,7 @@ private fun ConversationBody(
                                     )
                                 else null,
                                 ring,
+                                details = { menu = MenuStep.DETAILS },
                             ) {
                                 store?.snapshot?.value?.items?.lastOrNull()?.seq ?: 0
                             }
@@ -649,6 +668,11 @@ private fun rememberSessionFolder(
                 Unit
             }
                 .takeIf { opensFiles },
+            { upload: PdfUpload ->
+                toPage?.invoke(upload.route)
+                Unit
+            }
+                .takeIf { opensFiles },
         )
     }
 }
@@ -683,18 +707,25 @@ private fun subagentsShown(
     val places = remember(runs) { runs.mapNotNullTo(LinkedHashSet()) { it.content.on } }
     val computers =
         places.mapNotNull { on -> key(on) { knownComputer(on) }?.let { on to it } }.toMap()
-    return remember(children, runs, book, timeline, connection, stopsTasks, computers) {
-        SubagentsShown(
-            children,
-            runs,
-            book,
-            sessions.agents,
-            timeline,
-            connection,
-            stopsTasks,
-            computers,
-        )
+    val hidden = rememberHiddenSubagents(sessions, id)
+    val shown =
+        remember(children, runs, book, timeline, connection, stopsTasks, computers, hidden) {
+            SubagentsShown(
+                children,
+                runs,
+                book,
+                sessions.agents,
+                timeline,
+                connection,
+                stopsTasks,
+                hidden,
+                computers,
+            )
+        }
+    LaunchedEffect(shown, hidden.loaded) {
+        if (hidden.loaded) shown.list.filterNot { it.finished }.forEach(hidden::restore)
     }
+    return shown
 }
 
 internal val TimelineSnapshot.subagents
@@ -733,6 +764,13 @@ private fun Place(
         Arrangement.spacedBy(5.dp),
         Alignment.CenterVertically,
     ) {
+        if (row.session.neverAutoArchive)
+            Icon(
+                LineIcons.shield,
+                contentDescription = "Never archive automatically",
+                Modifier.size(14.dp).testTag("conversation-archive-exempt"),
+                tint = colors.onSurfaceVariant,
+            )
         if (run != null)
             Icon(
                 LineIcons.calendarClock,
@@ -793,8 +831,11 @@ private fun ColumnScope.ConversationHistory(
 ) {
     val settings = LocalSettingsPlace.current
     val store = sessions?.timeline?.collectAsState()?.value?.takeIf { it.session == id }
-    // The same object while only its steps change, which the messages do not show.
-    val session = row?.session?.copy(plan = emptyList()).let { remember(it) { it } }
+    val finding = sessions?.conversationFind?.session == id
+    val session =
+        row?.session
+            ?.let { if (finding) it else it.copy(plan = emptyList()) }
+            .let { remember(it) { it } }
     val coordinates = (row?.owner as? MissionOf)?.takeIf { it.part == null && it.session == id }
     val beginning =
         if (sessions == null || coordinates == null) null

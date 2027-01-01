@@ -1,4 +1,9 @@
-import type { Attachment, ChoiceReach } from "@whaleshark/protocol";
+import type {
+  Attachment,
+  ChoiceReach,
+  Question as WireQuestion,
+  RequestDetails as WireDetails,
+} from "@whaleshark/protocol";
 import { placed, type Hunk, type FileChange } from "../diff";
 import { lineChanges } from "../git/line-diff";
 import { count } from "../ui/count";
@@ -78,6 +83,7 @@ export interface ApprovalDetails {
   installs?: "device-tools" | undefined;
   /** The project that a yes writes to. The input of `subject` is then the message to it. */
   message?: { mission: string; title: string } | undefined;
+  folderChoice?: Extract<WireDetails, { kind: "approval" }>["folderChoice"];
   choices: ApprovalChoices;
 }
 
@@ -89,6 +95,7 @@ export interface QuestionOption {
 /** A question with no options takes a written answer only. */
 export type Question = {
   text: string;
+  piDialog?: WireQuestion["piDialog"];
   fieldStart?: number | undefined;
   header: string | null;
   multiple: boolean;
@@ -99,6 +106,11 @@ export type Question = {
   | { options: readonly []; written: true }
 );
 
+export const questionTitle = (question: Question) =>
+  question.text.slice(0, question.piDialog?.titleLength);
+export const questionBody = (question: Question) =>
+  question.piDialog ? question.text.slice(question.piDialog.titleLength + 1) : "";
+
 export interface QuestionDetails {
   kind: "question";
   questions: readonly [Question, ...Question[]];
@@ -108,6 +120,8 @@ export interface SecretDetails {
   kind: "secret";
   what: string;
   why: string | null;
+  mcp?: Extract<WireDetails, { kind: "secret" }>["mcp"];
+  mcpSaveFailed?: true;
 }
 
 export interface TrustDetails {
@@ -238,7 +252,9 @@ export function requestTitle(details: RequestDetails, agent: string): string {
       return length === 1 ? `${agent} has a question` : `${agent} has ${length} questions`;
     }
     case "secret":
-      return `Give ${agent} a secret?`;
+      return details.mcp
+        ? `Save ${details.mcp.variable} for ${details.mcp.name}?`
+        : `Give ${agent} a secret?`;
     case "trust":
       return "Trust this folder?";
   }
@@ -271,7 +287,7 @@ export function requestGist(details: RequestDetails): string | null {
       return subject.changes.map((change) => change.path).join(", ");
     }
     case "question":
-      return details.questions.length === 1 ? details.questions[0].text : null;
+      return details.questions.length === 1 ? questionTitle(details.questions[0]) : null;
     case "secret":
       return details.what;
     case "trust":
@@ -347,6 +363,13 @@ function messageWords(
 /** How a request that no longer waits ended, as one sentence. A question another session answered has no name in it. */
 export function endedWords(record: Exclude<RequestRecord, { outcome: "open" }>): string {
   const { details } = record;
+  if (details.kind === "secret" && details.mcp) {
+    const { variable } = details.mcp;
+    if (details.mcpSaveFailed) return `${variable} could not be saved`;
+    if (record.outcome === "cancelled") return `${variable} request cancelled`;
+    if (record.outcome === "declined") return `${variable} declined`;
+    return `${variable} saved privately`;
+  }
   const questions =
     details.kind === "question" && details.questions.length > 1
       ? `${details.questions.length} questions`
@@ -367,6 +390,8 @@ export function endedWords(record: Exclude<RequestRecord, { outcome: "open" }>):
   if ("choice" in record) {
     const { allows } = record.choice;
     const label = withoutEcho(record.choice);
+    if (allows && record.details.folderChoice?.label === record.choice.label)
+      return `You allowed ${approvalWords(record.details)} in this folder`;
     if (record.details.installs)
       return allows ? "You accepted the Android tools" : "You did not want the Android tools now";
     if (record.details.message) {
@@ -388,7 +413,10 @@ export function endedWords(record: Exclude<RequestRecord, { outcome: "open" }>):
 */
 export function closeRecord(details: RequestDetails, answer: Answer): ClosedRecord | null {
   if (details.kind === "approval" && answer.kind === "approval") {
-    const choice = details.choices.find((candidate) => candidate.id === answer.choice);
+    const choice =
+      details.folderChoice?.id === answer.choice
+        ? details.folderChoice
+        : details.choices.find((candidate) => candidate.id === answer.choice);
     if (!choice || (choice.allows && answer.instead)) return null;
     return {
       details,

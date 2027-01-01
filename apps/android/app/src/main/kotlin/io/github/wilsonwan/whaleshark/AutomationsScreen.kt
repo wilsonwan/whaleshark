@@ -151,7 +151,7 @@ internal fun AutomationsScreen(
 ) {
     var webhooks by rememberSaveable { mutableStateOf(false) }
     if (webhooks) {
-        WebhooksScreen(sources, openSession) { webhooks = false }
+        WebhooksScreen(sources, openSession, refresh) { webhooks = false }
         return
     }
     val forms = sources.firstNotNullOfOrNull { it.sessions }?.drafts?.automations

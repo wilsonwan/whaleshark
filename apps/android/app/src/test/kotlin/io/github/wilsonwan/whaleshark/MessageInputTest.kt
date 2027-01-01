@@ -4,6 +4,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
+import io.github.wilsonwan.whaleshark.protocol.COMPOSER_REFERENCES
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.SKILLS
@@ -64,6 +65,8 @@ class MessageInputTest {
         quotes: Boolean = false,
         agent: String = "fake",
         insert: Boolean = false,
+        references: Boolean = false,
+        secondAgent: Boolean = false,
     ) {
         val entities =
             if (projects)
@@ -80,6 +83,16 @@ class MessageInputTest {
         if (skills) fake.features = listOf(SKILLS)
         if (insert) fake.features = listOf(SKILLS, SKILL_TEXT)
         if (quotes) fake.features = listOf(QUOTE_PLACES)
+        if (references) {
+            fake.capabilities("models", "files")
+            fake.features = listOf(COMPOSER_REFERENCES)
+            fake.models["fake"] = listing(model("shop"))
+            if (secondAgent) {
+                fake.agents =
+                    catalogue(capable("fake", "models", "files"), capable("other", "models"))
+                fake.models["other"] = listing(model("shop-two"))
+            }
+        }
         fake.connect()
         worker = ComposerRulesTest.PausableWorker(StandardTestDispatcher(testScheduler))
         owner =
@@ -669,6 +682,312 @@ class MessageInputTest {
     }
 
     @Test
+    fun oneWordNamesConversationsFoldersAndModelsWithoutSwitchingOrSending() = runTest {
+        open(references = true)
+        fake.change(FakeMachine.session("other").sessionData { put("title", "Shop plan") })
+        fake.change(FakeMachine.project("b", "shop", "/work files/shop"))
+        fake.change(FakeMachine.project("c", "shop", "/archive/shop", archived = true))
+        fake.foundChats = buildJsonArray {
+            addJsonObject {
+                put("session", "other")
+                put("id", "aside")
+                put("title", "Shop cost?")
+            }
+        }
+        fake.foundFiles = fileReply("shop.md").changed { putJsonArray("folders") { add("shop") } }
+        testScheduler.runCurrent()
+        edit("Read @SHOP")
+        testScheduler.runCurrent()
+        assertEquals(
+            listOf("SESSION", "SIDE", "PROJECT", "MODEL", "FOLDER", "FILE"),
+            shown.rows.map { it.kind.name },
+        )
+        assertEquals(JsonPrimitive(true), fake.params("files.find").single()["folders"])
+        assertTrue(shown.rows[1].conversation!!.attach)
+        assertTrue(shown.rows[1].about!!.contains("Shop plan"))
+        assertEquals("@\"/work files/shop\" ", shown.rows[2].insertion)
+        field.pick(shown, shown.rows.first())
+        assertEquals("Read Shop plan (session_read {\"session\":\"other\"}) ", field.value.text)
+        edit("Use @shop:FAK")
+        delay(150)
+        testScheduler.runCurrent()
+        assertEquals(SuggestionKind.MODEL, shown.rows.single().kind)
+        field.pick(shown, shown.rows.single())
+        assertEquals(
+            "Use Name shop (subagent_start {\"agent\":\"fake\",\"model\":\"shop\"}) ",
+            field.value.text,
+        )
+        assertTrue(fake.params("sessions.setModel").isEmpty())
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun typingAReferenceLetterByLetterHighlightsTheFirstMatch() = runTest {
+        open(references = true)
+        fake.change(FakeMachine.session("other").sessionData { put("title", "Shop plan") })
+        fake.foundFiles = fileReply("shop.md")
+        testScheduler.runCurrent()
+        edit("@")
+        testScheduler.runCurrent()
+        assertEquals(SuggestionKind.FILE, shown.rows.single().kind)
+        for (word in listOf("@s", "@sh")) {
+            edit(word)
+            delay(150)
+            testScheduler.runCurrent()
+            assertEquals(
+                listOf(SuggestionKind.SESSION, SuggestionKind.MODEL, SuggestionKind.FILE),
+                shown.rows.map { it.kind },
+            )
+            assertEquals(0, shown.active)
+        }
+        field.pick(shown, shown.rows[shown.active])
+        assertEquals("Shop plan (session_read {\"session\":\"other\"}) ", field.value.text)
+    }
+
+    @Test
+    fun movingBackToTheFirstFileKeepsItHighlightedWhenModelsArrive() = runTest {
+        open(references = true)
+        val models = fake.hold("agents.models")
+        fake.foundFiles = fileReply("shop.md", "shop.txt")
+        edit("@sh")
+        testScheduler.runCurrent()
+        assertTrue(shown.move(1))
+        assertTrue(shown.move(-1))
+        models.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(SuggestionKind.MODEL, shown.rows.first().kind)
+        assertEquals("shop.md", shown.rows[shown.active].label)
+    }
+
+    @Test
+    fun filesStayUsableAndTheNextWordSearchesWhileModelsAndChatsArePending() = runTest {
+        open(references = true, secondAgent = true)
+        val models = fake.hold("agents.models")
+        val chats = fake.hold("sideChats.find")
+        fake.foundFiles = fileReply("shop.md")
+        edit("@shop")
+        testScheduler.runCurrent()
+        assertTrue(shown.loading)
+        assertEquals(listOf(SuggestionKind.MODEL, SuggestionKind.FILE), shown.rows.map { it.kind })
+        assertEquals("shop.md", shown.rows.last().label)
+        val moreChats = fake.hold("sideChats.find")
+        fake.foundFiles = fileReply("shopper.md")
+        edit("@shopper")
+        delay(150)
+        testScheduler.runCurrent()
+        assertEquals(listOf("shop", "shopper"), queries)
+        assertTrue(shown.loading)
+        models.complete(Unit)
+        chats.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("shopper.md", shown.rows.single().label)
+        field.pick(shown, shown.rows.single())
+        moreChats.complete(Unit)
+        testScheduler.runCurrent()
+        assertNull(field.suggestions)
+        assertEquals("@shopper.md ", field.value.text)
+    }
+
+    @Test
+    fun aThreadCannotOfferAnotherProjectsChatForReading() = runTest {
+        open()
+        fake.change(fake.missions.add("shop"))
+        fake.change(fake.missions.add("garden", session = "other"))
+        fake.change(
+            FakeMachine.session("s").sessionData {
+                putJsonObject("mission") {
+                    put("id", ScriptedMissions.id("shop"))
+                    put("part", ScriptedMissions.id("cart"))
+                }
+            }
+        )
+        fake.change(
+            FakeMachine.session("other").sessionData {
+                put("title", "Garden notes")
+                putJsonObject("mission") { put("id", ScriptedMissions.id("garden")) }
+            }
+        )
+        fake.change(FakeMachine.session("log").sessionData { put("title", "Garden log") })
+        testScheduler.runCurrent()
+        edit("@garden")
+        testScheduler.runCurrent()
+        assertEquals("Garden log", shown.rows.single().label)
+    }
+
+    @Test
+    fun olderServersStillFindProjectFoldersAndExactOrFilteredPullRequests() = runTest {
+        open()
+        edit("name@Other https://example.org/#52")
+        assertNull(field.suggestions)
+        edit("@oth")
+        testScheduler.runCurrent()
+        assertFalse("folders" in fake.params("files.find").single())
+        assertTrue(fake.params("sideChats.find").isEmpty())
+        assertEquals("Other", shown.rows.first().label)
+        edit("#52")
+        delay(150)
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive(52), fake.params("forge.pullRequest").single()["number"])
+        assertTrue(shown.rows.single().label.startsWith("#52 "))
+        edit("#Shop")
+        delay(150)
+        testScheduler.runCurrent()
+        val call = fake.params("forge.pullRequests").single()
+        assertEquals(buildJsonObject { put("session", "s") }, call["target"])
+        assertEquals(
+            buildJsonObject {
+                put("state", "all")
+                put("sort", "updated")
+                put("query", "Shop")
+            },
+            call["filter"],
+        )
+        assertTrue(shown.rows.any { it.about == "merged" })
+        fake.failNext("forge.pullRequest", "not_found", "#42 is an issue.")
+        edit("#42")
+        delay(150)
+        testScheduler.runCurrent()
+        assertEquals("No pull request matches.", shown.message)
+        assertNull(shown.failure)
+        fake.failNext("forge.pullRequests", "forge_busy", "Service busy")
+        edit("#todo")
+        delay(150)
+        testScheduler.runCurrent()
+        assertEquals("Service busy", shown.failure)
+        fake.failNext("forge.pullRequests", "no_remote", "No remote")
+        edit("#")
+        delay(150)
+        testScheduler.runCurrent()
+        assertTrue(shown.failure!!.contains("supported repository"))
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun aRemoteConversationUsesItsOriginalIdOrAttachesOnlyAfterUpload() = runTest {
+        open(references = true)
+        val entry = FakeMachine.session("original").sessionData { put("title", "Distant") }
+        val question = buildJsonObject {
+            put("kind", "user")
+            put("id", "question")
+            put("seq", 1)
+            put("rev", 1)
+            put("time", 1)
+            put("text", "How much? 🐋")
+        }
+        val thought = question.changed {
+            put("id", "thought")
+            put("kind", "thinking")
+            put("seq", 2)
+            put("rev", 2)
+            put("text", "private")
+            put("streaming", false)
+        }
+        val answer = thought.changed {
+            put("id", "answer")
+            put("kind", "agent")
+            put("seq", 3)
+            put("rev", 3)
+            put("author", "Helper")
+            put("model", JsonNull)
+            put("text", "Five")
+        }
+        val task = question.changed {
+            put("id", "task")
+            put("seq", 4)
+            put("text", "Check the price")
+            putJsonObject("from") { put("session", "planner") }
+        }
+        val forwarded = task.changed {
+            put("id", "forwarded")
+            put("seq", 5)
+            put("text", "Include tax")
+            putJsonObject("forwarded") {}
+        }
+        val scheduled = question.changed {
+            put("id", "scheduled")
+            put("seq", 6)
+            put("automatic", "schedule")
+            put("text", "Check the price again")
+        }
+        val update = answer.changed {
+            put("id", "update")
+            put("seq", 7)
+            put("text", "Still five")
+        }
+        val items = listOf(question, thought, answer, task, forwarded, scheduled, update)
+        val remote =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), entry),
+                mapOf("original" to items),
+            )
+        remote.connect()
+        val other = MachineSessions(remote, "Desk", backgroundScope, MutableStateFlow(null), worker)
+        owner.computers = { listOf(owner, other) }
+        val server = "dfaba3f4-654d-48fd-914a-ea164596df35"
+        owner.linkedServer = { server }
+        testScheduler.runCurrent()
+        edit("@dist")
+        testScheduler.runCurrent()
+        field.pick(shown, shown.rows.single())
+        assertTrue(field.value.text.contains("away-for:$server:original"))
+        owner.linkedServer = { null }
+        edit("Read @dist")
+        delay(150)
+        testScheduler.runCurrent()
+        assertTrue(shown.rows.single().conversation!!.attach)
+        val held = fake.hold("attachments.upload")
+        field.pick(shown, shown.rows.single())
+        testScheduler.runCurrent()
+        assertTrue(shown.loading)
+        field.dismiss()
+        held.complete(Unit)
+        testScheduler.runCurrent()
+        assertTrue(field.draft.chips.isEmpty())
+        assertEquals("Read @dist", field.value.text)
+        edit("Read @distant")
+        delay(150)
+        testScheduler.runCurrent()
+        fake.failNext("attachments.upload", "unsupported", "Cannot upload")
+        field.pick(shown, shown.rows.single())
+        testScheduler.runCurrent()
+        assertEquals("Cannot upload", shown.failure)
+        assertEquals("Read @distant", field.value.text)
+        field.retry(shown)
+        testScheduler.runCurrent()
+        assertEquals("Read Distant ", field.value.text)
+        assertEquals("Conversation.txt", field.draft.chips.single().ready!!.name)
+        assertEquals(
+            "Distant\n\nUser:\nHow much? 🐋\n\nHelper:\nFive" +
+                "\n\nSession planner:\nCheck the price\n\nUser:\nInclude tax" +
+                "\n\nAutomation:\nCheck the price again\n\nHelper:\nStill five",
+            fake.uploaded.last().decodeToString(),
+        )
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun appActionsComeBeforeCommandsAndTakeOnlyTheInvokingWord() = runTest {
+        open()
+        val names = listOf("/model", "/side", "/fork", "/compact")
+        val taken = mutableListOf<String>()
+        field.appActions = names.associateWith { name -> { taken += name } }
+        fake.commands = commandReply("more")
+        edit("/")
+        testScheduler.runCurrent()
+        assertEquals(names + "/more", shown.rows.map { it.label })
+        for (name in names) {
+            edit("Keep $name this", TextRange(5 + name.length))
+            testScheduler.runCurrent()
+            field.pick(shown, shown.rows.first())
+            assertEquals("Keep  this", field.value.text)
+            assertEquals(TextRange(5), field.value.selection)
+        }
+        assertEquals(names, taken)
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
     fun filesFoundBeforeStayWhileTheNextSearchRuns() = runTest {
         open()
         fake.foundFiles = fileReply("src/apple.ts", "banana.ts")
@@ -818,8 +1137,8 @@ class MessageInputTest {
     }
 
     @Test
-    fun anAgentChangeRestartOrReplacedMachineInvalidatesBothPicks() = runTest {
-        for (symbol in listOf("/", "@")) {
+    fun anAgentChangeRestartOrReplacedMachineInvalidatesPicks() = runTest {
+        for (symbol in listOf("/", "@", "#52")) {
             for (change in listOf("agent", "restart", "replacement", "draft")) {
                 open()
                 fake.commands = commandReply("run")

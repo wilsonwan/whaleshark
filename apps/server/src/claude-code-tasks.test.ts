@@ -1,3 +1,4 @@
+import { subagentSchema } from "@whaleshark/protocol";
 import { plainText } from "./clean-text.ts";
 import { expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
@@ -107,7 +108,10 @@ test("a background run survives a turn and only a later run id can replace it", 
   start({ run_id: "a" });
   send("task_updated", { patch: { is_backgrounded: true } });
   tasks.endTurn(false);
-  expect(contents()).toHaveLength(1);
+  expect(contents().map((item) => item.kind === "subagent" && item.awaited)).toEqual([
+    true,
+    undefined,
+  ]);
   notify("completed", { run_id: "a" });
   start({ run_id: "b", is_backgrounded: true }, false);
   expect(events.at(-1)).toMatchObject({
@@ -119,7 +123,7 @@ test("a background run survives a turn and only a later run id can replace it", 
   progress(3);
   notify("completed", { run_id: "a" });
   notify("failed");
-  expect(contents()).toHaveLength(3);
+  expect(contents()).toHaveLength(4);
   progress(4, { run_id: "b" });
   notify("failed", { run_id: "b" });
   expect(contents().at(-1)).toMatchObject({
@@ -288,4 +292,39 @@ test("an idle resume identifies its tool without holding a call for the next tur
   });
   tasks.endTurn(false);
   expect(shown).toBe(true);
+});
+
+test("background steps pair by call through the end of the turn, trim in start order and reset on resume", () => {
+  const { tasks, start, contents, notify } = setup();
+  const tool = "delegate";
+  const file = "/work/private/report";
+  tasks.hold(tool, () => {}, "Check test-task and " + file);
+  const read = (id: string, path = id + ".txt") =>
+    tasks.nested(
+      tool,
+      [{ type: "tool_use", name: "Read", id: "call-" + id, input: { file_path: path } }],
+      true,
+    );
+  read("early");
+  start({ tool_use_id: tool, run_id: "first", is_backgrounded: true, output_file: file });
+  tasks.endTurn(false);
+  for (let i = 0; i < 64; i++) read(String(i));
+  tasks.nested(tool, [{ type: "tool_result", tool_use_id: "call-63", content: "private" }], false);
+  tasks.nested(tool, [{ type: "tool_result", tool_use_id: "call-62", is_error: true }], false);
+  notify("completed", { run_id: "first", summary: "**Full** report" });
+  const last = subagentSchema.parse(contents().at(-1));
+  expect(last.task).toBe("Check … and …");
+  expect(last.stepsCut).toBe(true);
+  expect(last.steps).toHaveLength(64);
+  expect(last.steps?.[0]).toEqual({ label: "Read 0.txt", status: "stopped" });
+  expect(last.steps?.slice(-2)).toEqual([
+    { label: "Read 62.txt", status: "failed" },
+    { label: "Read 63.txt", status: "done" },
+  ]);
+  expect(last.result).toBe("**Full** report");
+  start({ tool_use_id: "next", run_id: "second", is_backgrounded: true }, false);
+  read("late");
+  expect(contents().at(-1)).not.toHaveProperty("steps");
+  expect(JSON.stringify(contents())).not.toMatch(/private|call-63|test-task/);
+  tasks.close();
 });

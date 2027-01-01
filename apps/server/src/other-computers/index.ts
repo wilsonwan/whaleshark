@@ -1,3 +1,4 @@
+import type { BuiltInSsh } from "../phones/built-in-ssh.ts";
 import { readLinuxRelease } from "../linux-systems.ts";
 import { userInfo } from "node:os";
 import type { ListedComputer } from "@whaleshark/protocol";
@@ -31,7 +32,7 @@ export interface OtherComputersOptions {
   log: (line: string) => void;
   shown: () => { name: string; icon?: string | undefined };
   /** How this account's computer is reached. Without it the server says nothing about itself. */
-  account?: { ssh?: Ssh; user?: string } | undefined;
+  account?: { builtInSsh?: BuiltInSsh; ssh?: Ssh; user?: string } | undefined;
 }
 
 export function otherComputers(options: OtherComputersOptions): {
@@ -53,7 +54,8 @@ export function otherComputers(options: OtherComputersOptions): {
     account &&
     new ComputerDescription({
       id: options.id,
-      user: account.user ?? userInfo().username,
+      builtInSsh: account.builtInSsh,
+      user: account.builtInSsh?.user ?? account.user ?? userInfo().username,
       shown: options.shown,
       ssh: account.ssh ?? systemSsh,
       outside: new OutsideAddresses(dataDir, log),

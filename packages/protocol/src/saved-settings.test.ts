@@ -3,6 +3,17 @@ import { savedSettings, type SavedSettingName } from "./saved-settings.ts";
 
 const names = Object.keys(savedSettings) as SavedSettingName[];
 
+test("Git links default to the app on each device", () => {
+  const setting = savedSettings["reader.gitLinks"];
+  expect([setting.belongs, setting.initial, setting.values]).toEqual([
+    "device",
+    "app",
+    ["app", "browser"],
+  ]);
+  expect(setting.read("browser")).toBe("browser");
+  expect(setting.read("pane")).toBeUndefined();
+});
+
 test("every setting allows its own default", () => {
   for (const name of names) {
     const setting = savedSettings[name];
@@ -16,6 +27,7 @@ describe("a value that is not allowed", () => {
     ["composer.showSkillsInSlash", ["true", 0, null]],
     ["sessions.openAtLastMessage", ["true", 0, null]],
     ["reader.mode", ["Compact", null, 1]],
+    ["reader.foldReports", ["true", 1]],
     ["reader.expandReasoning", ["true", 1]],
     ["theme", ["sepia", null, 1]],
     ["ask.archive", ["on", 0]],
@@ -37,6 +49,21 @@ describe("a value that is not allowed", () => {
   ])("of %s is not read", (name, values) => {
     for (const value of values) expect(savedSettings[name].read(value)).toBeUndefined();
   });
+});
+
+test("session pin positions follow the person and keep only the first occurrence", () => {
+  const order = savedSettings["sidebar.sessionPinOrder"];
+  expect([order.belongs, order.initial]).toEqual(["everywhere", []]);
+  const a = "ab000000-0000-0000-0000-000000000000/100/a/b";
+  const b = a.replace("/100/", "/123/");
+  expect(order.read([a, b, a])).toEqual([a, b]);
+  const full = Array.from({ length: 1024 }, (_, i) => a + i);
+  expect(order.read(full)).toEqual(full);
+  expect(order.read([...full, b])).toBeUndefined();
+  expect(order.read([a.padEnd(512)])).toEqual([a.padEnd(512)]);
+  expect(order.read([a.padEnd(513)])).toBeUndefined();
+  for (const invalid of [1, "local/1/s", a.replace("/100/", "/-1/"), a.slice(0, -3)])
+    expect(order.read([invalid])).toBeUndefined();
 });
 
 test("the folder order and mode follow the person independently of pins", () => {
@@ -199,4 +226,84 @@ describe("the snooze choices", () => {
   ])("with %j among them are not read", (time) => {
     expect(read([{ after: 60 }, time])).toBeUndefined();
   });
+});
+
+describe("the session summary layout", () => {
+  const setting = savedSettings["session.summaryLayout"];
+  test("one layout on this device starts with eleven of sixteen rows", () => {
+    expect([setting.belongs, setting.perComputer]).toEqual(["device", false]);
+    const rows = setting.initial.flatMap((s) => s.rows);
+    expect(rows).toHaveLength(16);
+    expect(rows.filter((r) => !r.shown).map((r) => r.id)).toEqual([
+      "git",
+      "plan",
+      "limits",
+      "context",
+      "resources",
+    ]);
+    expect(setting.read([])).toEqual(setting.initial);
+    expect(savedSettings["session.summary"].initial).toBe(true);
+  });
+  test("invalid structures fall back through the store", () => {
+    for (const bad of [
+      null,
+      true,
+      "folder",
+      {},
+      [{}],
+      [{ id: "workspace", rows: [{ id: "computer", shown: 1 }] }],
+      [{ id: "", rows: [] }],
+    ])
+      expect(setting.read(bad)).toBeUndefined();
+  });
+  test("the first occurrence wins, missing defaults return and future entries survive an edit", () => {
+    const newer = { id: "more", shown: true };
+    const future = { id: "newSection", rows: [newer] };
+    const changes = { id: "changes", shown: false };
+    const layout = setting.read([
+      future,
+      {
+        id: "repository",
+        rows: [changes, newer, { ...changes, shown: true }, { id: "branch", shown: true }],
+      },
+      { id: "repository", rows: [] },
+      future,
+    ])!;
+    expect(layout.filter((s) => s.id === "newSection")).toEqual([future]);
+    expect(layout.filter((s) => s.id === "repository")).toEqual([
+      {
+        id: "repository",
+        rows: [
+          changes,
+          newer,
+          { id: "branch", shown: true },
+          { id: "git", shown: false },
+          { id: "repository", shown: true },
+        ],
+      },
+    ]);
+    expect(layout.find((s) => s.id === "workspace")).toEqual(setting.initial[0]);
+    expect(setting.read(layout)).toEqual(layout);
+  });
+});
+
+test("browser search choices and unfinished templates stay on the device", () => {
+  const engine = savedSettings["browser.searchEngine"];
+  expect([engine.belongs, engine.initial, engine.read("elsewhere")]).toEqual([
+    "device",
+    "duckduckgo",
+    undefined,
+  ]);
+  for (const value of ["duckduckgo", "google", "bing", "brave", "kagi", "ecosia", "custom"])
+    expect(engine.read(value)).toBe(value);
+  const url = savedSettings["browser.searchUrl"];
+  expect([url.belongs, url.initial, url.read("unfinished")]).toEqual(["device", "", "unfinished"]);
+  expect(url.read("a".repeat(512))).toHaveLength(512);
+  expect(url.read("a".repeat(513))).toBeUndefined();
+  expect(url.read(42)).toBeUndefined();
+});
+
+test("folding reports is a device-only choice that starts off", () => {
+  const setting = savedSettings["reader.foldReports"];
+  expect([setting.belongs, setting.initial, setting.read(true)]).toEqual(["device", false, true]);
 });

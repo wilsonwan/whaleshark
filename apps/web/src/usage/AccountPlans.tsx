@@ -1,3 +1,4 @@
+import type { CustomEntries } from "./custom";
 import { Eye, EyeOff } from "lucide-react";
 import type { LimitWindow } from "@whaleshark/protocol";
 import { Button } from "../ui/Button";
@@ -317,7 +318,7 @@ function WindowLeft({
   window: w,
   now,
 }: {
-  agent: string;
+  agent?: string;
   window: LimitWindow;
   now: number;
 }) {
@@ -325,7 +326,7 @@ function WindowLeft({
   return (
     <span className="block">
       <span className="flex flex-wrap items-center gap-2">
-        <span>{windowName(agent, w)}</span>
+        <span>{agent ? windowName(agent, w) : w.label}</span>
         <span className="ml-auto text-small text-muted" title={exact(w.resetsAt)}>
           {usable(w.resetsAt) && w.resetsAt > now ? "↻ " + duration(w.resetsAt - now) : null}
         </span>
@@ -391,11 +392,55 @@ function PlanCard({
   );
 }
 
-export default function AccountPlans({ plans, onSpend }: { plans: Plan[]; onSpend: Spend }) {
+function CustomCards({ entries, now }: { entries: CustomEntries; now: number }) {
+  return entries.map(({ machine, reading, error }) => {
+    const warning = error ?? reading?.message;
+    const age = reading?.readAt == null ? "" : duration(Math.max(0, now - reading.readAt));
+    if (!reading?.accounts.length)
+      return warning ? (
+        <p key={machine.id} role="alert" className="text-error">
+          {machine.name} · {reading?.name ?? "Custom limits"} · {warning}
+        </p>
+      ) : null;
+    return reading.accounts.map((account) => (
+      <article
+        key={JSON.stringify([machine.id, reading.name, account.id])}
+        className="flex min-w-0 flex-col gap-3.5 rounded-card border border-line p-4 wrap-anywhere"
+      >
+        <h2 className="font-semibold">
+          {reading.name} · {account.label}
+        </h2>
+        {account.windows.map((window) => (
+          <WindowLeft
+            key={window.id}
+            now={now}
+            window={{ ...window, lengthMs: null, scope: null }}
+          />
+        ))}
+        {warning && (
+          <p role="alert" className="text-small text-error">
+            {warning} Last read {age ? age + " ago" : "just now"}.
+          </p>
+        )}
+        <span className="mt-auto text-small text-muted">{machine.name}</span>
+      </article>
+    ));
+  });
+}
+
+export default function AccountPlans({
+  plans,
+  custom,
+  onSpend,
+}: {
+  plans: Plan[];
+  custom: CustomEntries;
+  onSpend: Spend;
+}) {
   const now = useMinuteClock();
   const [key, select] = useState(plans[0]?.key);
   const chosen = plans.find((p) => p.key === key) ?? plans[0];
-  if (!chosen) return null;
+
   return (
     <div className="grid grid-cols-1 gap-6">
       <div className={plansLook}>
@@ -408,8 +453,9 @@ export default function AccountPlans({ plans, onSpend }: { plans: Plan[]; onSpen
             onChoose={() => select(plan.key)}
           />
         ))}
+        <CustomCards entries={custom} now={now} />
       </div>
-      <AccountDetail key={chosen.key} plan={chosen} now={now} onSpend={onSpend} />
+      {chosen && <AccountDetail key={chosen.key} plan={chosen} now={now} onSpend={onSpend} />}
     </div>
   );
 }

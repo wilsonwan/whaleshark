@@ -1,4 +1,5 @@
-import { closeSync, constants, fsyncSync, openSync, readFileSync, writeSync } from "node:fs";
+import { openPrivateSync } from "./private-files.ts";
+import { closeSync, constants, fsyncSync, readFileSync, writeSync } from "node:fs";
 
 const bytesPerStop = Buffer.byteLength("00000000-0000-0000-0000-000000000000\n");
 
@@ -15,7 +16,7 @@ export class PendingStops {
   load(limit: number): Set<string> {
     let bytes: Buffer;
     try {
-      const fd = openSync(this.#path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const fd = openPrivateSync(this.#path, constants.O_RDONLY);
       try {
         bytes = readFileSync(fd);
       } finally {
@@ -58,7 +59,7 @@ export class PendingStops {
   }
 
   #write(bytes: Buffer, offset: number, flags = 0): void {
-    const fd = openSync(this.#path, constants.O_WRONLY | constants.O_NOFOLLOW | flags, 0o600);
+    const fd = openPrivateSync(this.#path, constants.O_WRONLY | flags);
     try {
       if (writeSync(fd, bytes, 0, bytes.length, offset) !== bytes.length)
         throw new Error("Incomplete write of pending stops");

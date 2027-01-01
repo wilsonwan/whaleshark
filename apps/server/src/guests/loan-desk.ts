@@ -1,8 +1,8 @@
-import type { Socket } from "node:net";
+import type { Duplex } from "node:stream";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { LineReader } from "../hub/mcp-requests.ts";
-import { MemberDoor, type Caller } from "../hub/member-door.ts";
+import { endOnEof, MemberDoor, type MemberDoors, type Caller } from "../hub/member-door.ts";
 import { guestsSocketName } from "../hub/program.ts";
 import { MethodError } from "../method-error.ts";
 import type { SessionClock } from "../timeline.ts";
@@ -180,6 +180,7 @@ export class LentSession {
 const overText = "The computer does not lend this session any more. Lend it again.";
 
 export interface LoanDeskOptions {
+  doors?: MemberDoors | undefined;
   dataDir: string;
   clock: SessionClock;
   log: (line: string) => void;
@@ -201,6 +202,7 @@ export class LoanDesk {
     this.#options = options;
     const { dataDir, clock, log, computerOf } = options;
     this.#door = new MemberDoor({
+      doors: options.doors,
       path: join(dataDir, guestsSocketName),
       clock,
       log,
@@ -300,7 +302,7 @@ interface LenderOptions extends Pick<LoanDeskOptions, "clock" | "log"> {
 
 /** One computer on the line, with its limits. */
 class Lender {
-  readonly #socket: Socket;
+  readonly #socket: Duplex;
   readonly #options: LenderOptions;
   readonly #reader = new LineReader(maxLoanLineBytes);
   #isEnded = false;
@@ -311,7 +313,7 @@ class Lender {
   #resting: unknown;
   #knowing: unknown;
 
-  constructor(socket: Socket, options: LenderOptions) {
+  constructor(socket: Duplex, options: LenderOptions) {
     this.#socket = socket;
     this.#options = options;
     socket.on("data", (chunk: Buffer) => this.receive(chunk));
@@ -320,7 +322,7 @@ class Lender {
       this.#stalled = undefined;
       this.sync();
     });
-    socket.once("end", () => this.end());
+    endOnEof(socket, () => this.end());
     socket.once("close", () => this.end());
     this.#heard();
     this.#know();

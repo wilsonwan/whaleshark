@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 
 /** The colours of added and removed lines, as the setting names them. */
 internal enum class ChangeColours(val word: String) {
@@ -22,10 +23,21 @@ internal data class ColourTheme(
     val accent: Int,
     val border: Int,
     val terminal: List<Int?> = emptyList(),
+    val selection: Int? = null,
+    val syntax: Map<ColorToken, Int> = emptyMap(),
+    val italicComments: Boolean = false,
 ) {
-    val colors by lazy { WhalesharkColors(dark, derive(this), terminal) }
+    val colors by lazy {
+        WhalesharkColors(dark, derive(this), terminal, italicComments = italicComments)
+    }
     private val blueAndOrange by lazy {
-        WhalesharkColors(dark, derive(this, ChangeColours.BLUE_ORANGE), terminal, colors)
+        WhalesharkColors(
+            dark,
+            derive(this, ChangeColours.BLUE_ORANGE),
+            terminal,
+            colors,
+            italicComments,
+        )
     }
 
     fun colors(changes: ChangeColours) =
@@ -45,7 +57,24 @@ private fun JsonElement?.hexColour() =
         ?.drop(1)
         ?.toInt(16)
 
-internal fun readTheme(value: JsonElement, terminal: JsonElement? = null): ColourTheme? {
+private val syntaxTokens =
+    with(ColorTokens) {
+        mapOf(
+            "keyword" to synKw,
+            "function" to synFn,
+            "string" to synStr,
+            "type" to synType,
+            "number" to synNum,
+            "comment" to synComment,
+        )
+    }
+
+internal fun readTheme(
+    value: JsonElement,
+    terminal: JsonElement? = null,
+    selection: JsonElement? = null,
+    syntax: JsonElement? = null,
+): ColourTheme? {
     if (value !is JsonObject || value.size != 7) return null
     fun word(key: String) = (value[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
     val name = word("name")?.trim() ?: return null
@@ -56,6 +85,8 @@ internal fun readTheme(value: JsonElement, terminal: JsonElement? = null): Colou
             "dark" -> true
             else -> return null
         }
+    val code = syntax as? JsonObject
+    val italic = code?.get("italicComments") as? JsonPrimitive
     return ColourTheme(
         name,
         dark,
@@ -65,6 +96,11 @@ internal fun readTheme(value: JsonElement, terminal: JsonElement? = null): Colou
         value["accent"].hexColour() ?: return null,
         value["border"].hexColour() ?: return null,
         (terminal as? JsonArray)?.takeIf { it.size == 16 }?.map { it.hexColour() }.orEmpty(),
+        selection.hexColour(),
+        syntaxTokens
+            .mapNotNull { (key, token) -> code?.get(key).hexColour()?.let { token to it } }
+            .toMap(),
+        italic != null && !italic.isString && italic.booleanOrNull == true,
     )
 }
 

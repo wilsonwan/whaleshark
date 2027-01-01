@@ -178,3 +178,18 @@ describe("a connection", () => {
     expect(sent.at(-1)).toMatchObject({ type: "reply", id: 1, result: { attachment: shown } });
   });
 });
+
+test("the short queue and timeline views leave all ordered attachments recoverable", () => {
+  const attachments = Array.from({ length: 30 }, (_, i) => ({ ...image, id: String(i) }));
+  const entry = { text: "", attachments, reused: ["1", "12"] };
+  const data = { entries: [entry], items: [{ ...entry, kind: "user" }] };
+  const old = forFeatures(data, []);
+  for (const row of [...old.entries, ...old.items]) {
+    expect(row.attachments).toEqual(attachments.slice(0, 10));
+    expect(row.text).toContain("20 more attachments");
+    expect(row.reused).toEqual(["1"]);
+  }
+  expect(forFeatures(data, ["large-attachments"])).toBe(data);
+  expect(data.entries[0]?.attachments).toHaveLength(30);
+  expect(entry.text).toBe("");
+});

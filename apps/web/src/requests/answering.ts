@@ -15,7 +15,7 @@ import {
 } from "../composer";
 import { newKey, ready, type Failure, type SessionSource } from "../sessions";
 import type { TimelineItem } from "../timeline";
-import type { Question, RequestSummary } from "./model";
+import { questionBody, type Question, type RequestSummary } from "./model";
 
 export interface AnswerState {
   open: boolean;
@@ -68,7 +68,7 @@ function recover(answer: SavedAnswer, box: Draft, place: Answering["place"], sen
   if (!writeAnswer(place, answer)) return;
   const files = answer.files?.flat().filter(({ file }) => !sent.has(file.id)) ?? [];
   if (files.length) box.update({ chips: [...box.read().chips, ...files] });
-  const words = answer.fields.filter((text) => text.trim()).join("\n");
+  const words = answer.prefilled ? "" : answer.fields.filter((text) => text.trim()).join("\n");
   const reason = answer.questions === null ? closedApprovalText : closedText;
   if (words) keepWords(box, words, { note: `${reason} ${keptText}` });
 }
@@ -92,6 +92,7 @@ export class Answering {
   #sent = sentFiles();
   #project: string | undefined;
   #questions: string | null = null;
+  #prefills = new Map<Draft, string>();
   readonly request: Placed;
   readonly place: { machine: string; session: string };
 
@@ -133,7 +134,14 @@ export class Answering {
   get hasUnsentWriting() {
     return (
       !this.#state.wordsTaken &&
-      (this.#instead?.occupied || this.#fields.some((field) => field.occupied))
+      (this.#instead?.occupied ||
+        this.#fields.some((field) => {
+          const { text, chips } = field.read();
+          return (
+            field.occupied &&
+            (text !== this.#prefills.get(field) || chips.length > 0 || !!activeRecording(field))
+          );
+        }))
     );
   }
 
@@ -232,7 +240,10 @@ export class Answering {
     const { chosen } = this.#state;
     const files = this.#fields.map((field) => answerFiles(field.read().chips));
     const hasFiles = files.some((row) => row.length);
-    if (!hasFiles && !fields.some(Boolean) && !chosen.some((row) => row.length)) {
+    const unchanged = fields.every(
+      (text, i) => text === (this.#prefills.get(this.#fields[i]!) ?? ""),
+    );
+    if (!hasFiles && unchanged && !chosen.some((row) => row.length)) {
       if (this.#stored && !writeAnswer(this.place, this.#stored)) return;
       this.#stored = undefined;
       this.#knownFiles.clear();
@@ -247,6 +258,7 @@ export class Answering {
       questions: this.#questions,
       chosen,
       fields: fields.map(hideKeys),
+      ...(unchanged && this.#prefills.size > 0 && { prefilled: true }),
       ...(hasFiles && { files }),
     };
     if (writeAnswer(this.place, this.request, answer)) {
@@ -262,6 +274,11 @@ export class Answering {
     this.#questions = hideKeys(JSON.stringify(questions));
     this.#fields = questions.map((question, index) => {
       const field = new Draft(undefined, maxWrittenLength);
+      if (question.piDialog?.method === "editor" && questionBody(question)) {
+        const text = questionBody(question).replace(/\r\n?/g, "\n");
+        this.#prefills.set(field, text);
+        field.update({ text });
+      }
       let displaced: readonly number[] | undefined;
       field.subscribe(() => {
         const { text, chips } = field.read();
@@ -340,7 +357,9 @@ export class Answering {
         return;
       }
       const written = fields
-        .filter((field) => !closeBox(field, reason))
+        .filter(
+          (field) => !closeBox(field, reason) && field.read().text !== this.#prefills.get(field),
+        )
         .map((field) => field.read().text)
         .filter((text) => text.trim());
       const box = this.#messageBox();

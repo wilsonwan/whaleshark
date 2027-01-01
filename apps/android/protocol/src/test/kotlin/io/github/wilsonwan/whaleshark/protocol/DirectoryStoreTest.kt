@@ -413,6 +413,26 @@ class DirectoryStoreTest {
         """{"kind":"session","id":"$id","seq":$seq,"data":{"project":"p","agent":"a","title":"s","state":"$state","created":1,"lastActivity":1}}"""
 
     @Test
+    fun aWriteSeesOnlyTheFirstChangeToItsSessionFromTheExpectedRevision() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        server.send(changed(1, 2, session(2, "idle")))
+        val original = Cursor("e", 2)
+        val (_, first) =
+            store.withSessionChange("s", original) {
+                server.send(changed(2, 3, session(3, "idle", "other")))
+                server.send(changed(3, 4, session(4, "idle")), changed(4, 5, session(5, "idle")))
+            }
+        assertEquals(Cursor("e", 4), first)
+        assertEquals(5L, store.snapshot.value.session("s")?.seq)
+        val (_, stale) =
+            store.withSessionChange("s", original) {
+                server.send(changed(5, 6, session(6, "idle")))
+            }
+        assertEquals(null, stale)
+    }
+
+    @Test
     fun aBriefBusyIntervalCountsEvenWhenTheReplyCoversBothEvents() = runTest {
         val store = store()
         subscribedAt(store, 1)

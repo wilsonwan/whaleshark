@@ -12,7 +12,7 @@ import { cx } from "../ui/classes";
 import { usePageVisible } from "../ui/usePageVisible";
 import { listenToPerson } from "./input";
 import { showScreen, type OpenScreen } from "./screen";
-import type { DevicePort } from "./source";
+import type { DevicePort, ShownScreen } from "./source";
 
 /** How long a picture may take before the wait is told. */
 const quietMs = 1_500;
@@ -48,6 +48,7 @@ export function DeviceScreen({
   device,
   takesInput,
   onLive,
+  onScreen,
   ref,
 }: {
   port: DevicePort;
@@ -56,6 +57,7 @@ export function DeviceScreen({
   takesInput: boolean;
   /** Tells whether the screen can be touched now. */
   onLive: (isLive: boolean) => void;
+  onScreen: (screen: ShownScreen | undefined) => void;
   ref: Ref<ScreenHandle>;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -79,25 +81,31 @@ export function DeviceScreen({
     };
     const shown = showScreen(port, id, canvas.current!, {
       size: (width, height) => setSize({ width, height }),
-      drawn: (video) => {
+      drawn: (video, screen) => {
+        onScreen(screen);
         setPhase("shown");
         setVideo(video);
       },
       restarting: () => {
+        onScreen(undefined);
         rememberTyping();
         setPhase("waiting");
       },
-      ended: () => setPhase("ended"),
+      ended: () => {
+        onScreen(undefined);
+        setPhase("ended");
+      },
     });
     open.current = shown;
     return () => {
+      onScreen(undefined);
       clearTimeout(timer);
       open.current = undefined;
       shown.close();
       rememberTyping();
       setPhase((now) => (now === "shown" ? "waiting" : now));
     };
-  }, [port, id, isVisible, tries]);
+  }, [port, id, isVisible, tries, onScreen]);
   useEffect(() => {
     onLive(isLive);
     const doc = canvas.current!.ownerDocument;

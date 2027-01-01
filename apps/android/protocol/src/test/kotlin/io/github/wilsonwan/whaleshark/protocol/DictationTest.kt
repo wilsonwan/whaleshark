@@ -22,6 +22,67 @@ class DictationTest {
     }
 
     @Test
+    fun recognitionOptionsAndUnload() {
+        val original = example("changed")
+        fun parse(value: JsonObject) = SessionMethods.dictationSubscribe.result(value)
+        val old = parse(original)
+        assertNull(old.language)
+        assertFalse(old.translateToEnglish)
+        assertTrue(old.filterSilence && old.removeFillers && old.liveText)
+        assertEquals(15, old.unloadAfterMinutes)
+        val change =
+            DictationChange(
+                language = "fr",
+                translateToEnglish = true,
+                filterSilence = false,
+                removeFillers = false,
+                liveText = false,
+                neverUnload = true,
+            )
+        val options = configureDictation(change).params
+        val model =
+            original
+                .getValue("models")
+                .jsonArray
+                .first()
+                .jsonObject
+                .with("languageCodes", JsonArray(listOf(JsonPrimitive("fr"), JsonPrimitive("en"))))
+                .with("canTranslateToEnglish", JsonPrimitive(true))
+        val updated = JsonObject(original + options).with("models", JsonArray(listOf(model)))
+        val current = parse(updated)
+        assertEquals(current, (read("changed", updated) as DictationEvent.Changed).state)
+        assertEquals("fr", current.language)
+        assertTrue(current.translateToEnglish && current.models.single().canTranslateToEnglish)
+        assertEquals(listOf("fr", "en"), current.models.single().languageCodes)
+        assertFalse(current.filterSilence || current.removeFillers || current.liveText)
+        assertNull(current.unloadAfterMinutes)
+        assertEquals(
+            buildJsonObject {
+                put("language", JsonNull)
+                put("translateToEnglish", false)
+                put("unloadAfterMinutes", 0)
+            },
+            configureDictation(
+                    DictationChange(
+                        automaticLanguage = true,
+                        translateToEnglish = false,
+                        unloadAfterMinutes = 0,
+                    )
+                )
+                .params,
+        )
+        invalid { parse(original.with("language", "FR")) }
+        invalid { parse(original.with("liveText", JsonNull)) }
+        invalid { parse(original.with("unloadAfterMinutes", JsonPrimitive(4))) }
+        refused { configureDictation(DictationChange(unloadAfterMinutes = 4)) }
+        refused { configureDictation(DictationChange(language = "en-US")) }
+        val call = unloadDictation()
+        assertEquals("dictation.unload", call.method.name)
+        assertTrue(call.params.isEmpty())
+        assertEquals(Unit, call.method.result(JsonObject(emptyMap())))
+    }
+
+    @Test
     fun allRecordingEventsReachTheConnectionAndUnknownEventsPassBy() {
         val server = FakeServer().apply { accept() }
         val received = mutableListOf<KnownEvent>()
@@ -30,7 +91,8 @@ class DictationTest {
         server.receive(encodeMessage(future))
         assertNull(readDictationEvent(future))
         assertTrue(received.isEmpty())
-        for (type in listOf("changed", "text", "revised", "preview", "notice", "ended")) {
+        for (type in
+            listOf("changed", "text", "cleaning", "revised", "preview", "notice", "ended")) {
             val name = "dictation.$type"
             for (raw in events.objects(name)) {
                 val event = Event(name, raw.with("unknown", "future"))
@@ -47,6 +109,7 @@ class DictationTest {
                         assertEquals(raw.num("piece"), result.piece)
                         assertEquals(raw.str("text"), result.text)
                     }
+                    is DictationEvent.Cleaning -> assertEquals("cleaning", type)
                     is DictationEvent.Revised -> {
                         assertEquals("revised", type)
                         assertEquals(raw.num("piece"), result.piece)
@@ -106,6 +169,7 @@ class DictationTest {
             refused { finishDictation(id) }
             refused { dictationAudio(id, 0, "AAA=") }
             invalid { SessionMethods.dictationBegin.result(begin.with("dictation", id)) }
+            invalid { read("cleaning", example("cleaning").with("dictation", id)) }
             invalid { read("ended", example("ended").with("dictation", id)) }
         }
         val model = "a.-0".repeat(16)
@@ -182,6 +246,7 @@ class DictationTest {
     fun endMessagesAndCleanUp() {
         fun end(data: JsonObject) = read("ended", data) as DictationEvent.Ended
         val success = example("ended")
+        lengths(1, 4000) { assertEquals(it, end(success.with("replacement", it)).replacement) }
         val failure = success.with("reason", "failed")
         val future = success.with("reason", "new".repeat(1000))
         assertEquals("failed", end(future).reason)

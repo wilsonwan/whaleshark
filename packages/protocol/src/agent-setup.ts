@@ -1,3 +1,4 @@
+import { acpAuthentication } from "./custom-acp.ts";
 import { z } from "zod";
 import { agentStateSchema, httpsAddress, maxAgents } from "./agents.ts";
 import { agentIdSchema, modelIdSchema } from "./directory.ts";
@@ -162,12 +163,18 @@ export const setupMethods = {
     result: z.object({ providers: setupProviderList }),
   },
   "agents.setupStart": {
-    params: z.object({
-      agent: agentIdSchema,
-      action,
-      apiKey: z.literal(true).optional(),
-      provider: z.string().optional(),
-    }),
+    params: z
+      .object({
+        agent: agentIdSchema,
+        action,
+        apiKey: z.literal(true).optional(),
+        provider: z.string().optional(),
+        acpMethod: acpAuthentication.shape.id.optional(),
+      })
+      .refine(
+        (row) =>
+          row.acpMethod === undefined || (row.action === "signIn" && !row.provider && !row.apiKey),
+      ),
     result: changed,
   },
   "agents.setupInput": {

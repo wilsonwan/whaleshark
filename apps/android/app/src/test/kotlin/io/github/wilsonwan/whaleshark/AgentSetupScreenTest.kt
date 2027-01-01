@@ -53,11 +53,67 @@ class AgentSetupScreenTest : ShellFixture() {
     private fun secure() = compose.activity.window.attributes.flags and FLAG_SECURE != 0
 
     @Test
+    fun optionalUpdateDoesNotReplaceSignIn() = runTest {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    FakeMachine.session("s1"),
+                    FakeMachine.settings(
+                        "updateAgents" to JsonPrimitive(false),
+                        "checkAgentUpdates" to JsonPrimitive(true),
+                    ),
+                ),
+                agents = setupAgents("signed-out", unattended = true, newer = true),
+            )
+        fake.features += listOf("agent-updates", "agent-update-checks")
+        fake.keepsSettings()
+        fake.setupStart = setupRun(action = INSTALL)
+        openList(fake)
+        openSettings("agents")
+        loaded("check-agent-updates")
+        testScheduler.runCurrent()
+        tag("check-agent-updates").assertIsOn()
+        tap("check-agent-updates")
+        testScheduler.runCurrent()
+        assertEquals(
+            JsonPrimitive(false),
+            fake.params("settings.update").last()["checkAgentUpdates"],
+        )
+        tag("agents-check-updates").assertIsNotEnabled()
+        tap("check-agent-updates")
+        testScheduler.runCurrent()
+        tap("agents-check-updates")
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive(true), fake.params("agents.list").last()["checkUpdates"])
+        tag("agent-list").performScrollToNode(hasTestTag("agent-future7"))
+        tag("agent-future7").assert(hasContentDescription("Update available", substring = true))
+        tap("agent-future7")
+        compose.onNodeWithText("Installed 2.5.1 · Latest 2.6.7").assertExists()
+        tag("setup-signIn-future7").assertExists()
+        tag("setup-install-future7").assertTextEquals("Update")
+        tap("setup-install-future7")
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive("install"), fake.params("agents.setupStart").single()["action"])
+        fake.agents = setupAgents("signed-out", unattended = true, newer = false)
+        fake.setupChange(setupRun(action = INSTALL, state = "succeeded"))
+        testScheduler.runCurrent()
+        compose.onNodeWithText("Installed 2.7.0 · Latest 2.6.7").assertExists()
+        tag("setup-install-future7").assertDoesNotExist()
+        tag("setup-signIn-future7").assertExists()
+        tap("back")
+        tag("agent-list").performScrollToNode(hasText("Last checked", substring = true))
+        compose.onNodeWithText("information unavailable", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun onePressInstallBackAndFreshSignIn() = runTest {
         val fake = open {
             agents = setupAgents("outdated", command = "fixture update")
             setupStart = setupRun(action = INSTALL)
         }
+        tag("check-agent-updates").assertDoesNotExist()
         tag("setup-install-future7")
             .assertTextEquals("Update")
             .assertHeightIsAtLeast(48.dp)
@@ -532,6 +588,39 @@ class AgentSetupScreenTest : ShellFixture() {
         }
 
     @Test
+    fun addServiceChecksTheAddressAndModelsThenStartsKeySignIn() = runTest {
+        val fake = open {
+            agents = setupAgents("signed-out", provider = true, steps = true, canAdd = true)
+            setupStart = setupRun()
+        }
+        tap("setup-signIn-future7")
+        tap("setup-others")
+        testScheduler.runCurrent()
+        tap("provider-add")
+        tag("service-id").performTextInput("studio")
+        tag("service-url").performTextInput("https://user@example.org")
+        tag("service-models").performTextInput("one,one")
+        tag("service-save").assertIsNotEnabled()
+        tag("service-url").performTextReplacement("https://example.org/v1")
+        tag("service-save").assertIsNotEnabled()
+        tag("service-models").performTextReplacement("one,two")
+        fake.setupProviders = listOf(provider("studio", null, account = false, apiKey = true))
+        tag("service-save").performScrollTo().performClick()
+        repeat(2) { flush() }
+        val change = fake.params("agents.setupProviders").last()
+        assertEquals(JsonPrimitive("add"), change["action"])
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"id":"studio","baseUrl":"https://example.org/v1","api":"openai-completions","models":["one","two"]}"""
+            ),
+            change["provider"],
+        )
+        val login = fake.params("agents.setupStart").single()
+        assertEquals(JsonPrimitive(true), login["apiKey"])
+        assertEquals(JsonPrimitive("studio"), login["provider"])
+    }
+
+    @Test
     fun aProviderIsChosenByAButtonOrFromAListWithASearch() = runTest {
         val fake = open {
             agents = setupAgents("signed-out", provider = true, steps = true)
@@ -569,6 +658,7 @@ class AgentSetupScreenTest : ShellFixture() {
         compose.onNodeWithText("Not now").assertExists()
         tap("providers-again")
         testScheduler.runCurrent()
+        tag("provider-add").assertDoesNotExist()
         tag("provider-local").assertDoesNotExist()
         tag("provider-studio").assertExists()
         tag("provider-search").performTextInput("MIST")

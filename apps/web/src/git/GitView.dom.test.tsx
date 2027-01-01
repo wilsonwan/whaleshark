@@ -83,6 +83,21 @@ test.each(["push", "publish"] as const)(
   },
 );
 
+test("an automatic advance refreshes the open Git view without moving focus", async () => {
+  const { git, sessions } = await startOpen();
+  await loaded();
+  const count = statusReads(git).length;
+  const focus = document.activeElement;
+  const project = sessions.getState()!.projects[0]!;
+  act(() => {
+    sessions.put({
+      projects: [{ ...project, gitAutoPullStatus: { state: "updated", branch: "trunk" } }],
+    });
+  });
+  await waitFor(() => expect(statusReads(git)).toHaveLength(count + 1));
+  expect(document.activeElement).toBe(focus);
+});
+
 test("offers creation last, validates as you type and creates with Enter", async () => {
   const { git, user } = await startOpen();
   await loaded();

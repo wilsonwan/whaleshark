@@ -80,6 +80,12 @@ function ask(script: string, hold = false) {
   const dialogs = questions(script);
   const replies = new Map<string, string>();
   const ids = dialogs.map((_, i) => "question-" + i);
+  if (script === "ask")
+    send("extension_ui_request", {
+      method: "setStatus",
+      statusKey: "progress",
+      statusText: "Awaiting feedback",
+    });
   dialogs.forEach((dialog, i) => send("extension_ui_request", { ...dialog, id: ids[i] }));
   let expired = false;
   const timer =

@@ -1,12 +1,13 @@
 import { useFollowUpDelivery } from "../delivery";
 import { useSendKey } from "./return-key";
-import { AgentPicker } from "../agent-line";
-import { withNotes, joinExcerpts, hasComment } from "./excerpts";
+import { Button } from "../ui/Button";
+import { AgentPicker, SwitchAgentButton } from "../agent-line";
+import { quoteLinks, withNotes, joinExcerpts, hasComment } from "./excerpts";
 import { useBoxSend } from "./comment";
 import { HeldMessages, heldRows, nameOfHeld } from "./HeldMessages";
 import { tooLong } from "./length";
 import { answerFromBox, type BoxAnswer } from "./box-answer";
-import { arrivedAs, useUnsent } from "./unsent";
+import { fullText, arrivedAs, useUnsent } from "./unsent";
 import type { UnsentMessage } from "./unsent-store";
 import { Menu, MenuItem } from "../ui/Menu";
 import { ArrowRight, ArrowUp, ChevronDown, Clock, MessageSquare, Square } from "lucide-react";
@@ -76,7 +77,7 @@ import {
 } from "./drafts";
 import { blockedBy } from "./attachments";
 import { isBusyReason } from "./busy";
-import { worktreeBlock } from "./worktree-block";
+import { canRestoreWorktree, worktreeBlock } from "./worktree-block";
 import { DictationControls } from "./DictationControls";
 import { useEarlierMessages } from "./earlier-messages";
 import { EditingSent } from "./EditingSent";
@@ -92,6 +93,7 @@ import {
   useStartConversation,
 } from "../conversation";
 import { Revealed } from "../ui/Revealed";
+import { SubagentWait } from "../subagents";
 import { WaitingMessages } from "./WaitingMessages";
 import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
 
@@ -129,6 +131,7 @@ export function Composer({
   timeline,
   stoppedEnd,
   FolderDialog,
+  chooseFolderAgents,
   answer,
   addsAlso,
   children,
@@ -147,6 +150,7 @@ export function Composer({
   stoppedEnd?: string | undefined;
   /** Shows the folders of the computer, to name one in the message. */
   FolderDialog: typeof FolderList;
+  chooseFolderAgents: (() => void) | undefined;
   /** Answers a question with what is sent from the box, instead of sending a message. */
   answer?: BoxAnswer | undefined;
   /** More entries of the plus menu, after those for files. */
@@ -212,6 +216,9 @@ export function Composer({
     state?.projects.find((row) => row.id === session.project),
   );
   const hasFolder = !project?.withoutFolder;
+  const agentReason = chooseFolderAgents
+    ? session.agentName + " is turned off for this folder. Choose another agent or enable it here."
+    : undefined;
   const startConversation = useStartConversation(id);
   const hasRunningBelow = useFromSource(
     (state) => runningBelow(families(state?.sessions), id).length > 0,
@@ -220,7 +227,7 @@ export function Composer({
   const commented = hasComment(excerpts);
   const { recovery, state: recovering } = useFolderRecovery(session);
   const blocked =
-    worktreeBlock(session) ??
+    (!replaces && canRestoreWorktree(session, connection) ? undefined : worktreeBlock(session)) ??
     (folderBlocked(recovering)
       ? recovering?.phase === "sending"
         ? "Resuming the message…"
@@ -235,20 +242,37 @@ export function Composer({
       ? !!recovering.attempt.retry
       : recovering.attempt.original());
   const retryTurn = resume && recovering.attempt.kind === "turn";
-  const canSend = () => {
+  const canSend = (ordinary = false, answering = false) => {
     const current = source.getState()?.sessions.find((item) => item.id === id);
     return (
+      (answering || !agentReason) &&
       !folderBlocked(recovery.read()) &&
       current?.agent === session.agent &&
       isCurrentDraft(machine, id, draft) &&
       machineOf(source.getConnection()) === machine &&
-      (!current.worktree || current.worktree.state === "ready")
+      (!current.worktree ||
+        current.worktree.state === "ready" ||
+        (ordinary && canRestoreWorktree(current, source.getConnection())))
     );
   };
+  const secretWarning = draft.secrets.textProblem(
+    text,
+    draft.secrets.values.length
+      ? fullText({ text: message, command, excerpts, files: readyFiles(chips) })
+      : message,
+  );
+  const secretProblem =
+    secretWarning ??
+    draft.secrets.problem(
+      connection,
+      running || archived || resume || !!replaces || !!answers || !!sentBefore(chips)?.length,
+    );
   const reason =
+    secretProblem ??
     blocked ??
+    (!answers ? agentReason : undefined) ??
     (resume && offline ? "Reconnect before resuming." : undefined) ??
-    (!retryTurn ? blockedBy(sending ? [] : chips, capabilities) : undefined) ??
+    (!retryTurn ? blockedBy(sending ? [] : chips, capabilities, source) : undefined) ??
     (answers?.isBusy && !taking ? "An answer is on its way" : undefined) ??
     (!retryTurn && !speaking && !message && !commented && !usableChips(chips).length
       ? "Write a message"
@@ -332,6 +356,51 @@ export function Composer({
     next = false,
     spoken?: (failure: string | null) => void,
   ) => {
+    if (draft.secrets.busy) return;
+    const warning = draft.secrets.textProblem(text, text);
+    if (warning) {
+      spoken?.(warning);
+      return;
+    }
+    if (draft.secrets.values.length) {
+      if (secretProblem || delivery !== "start" || again?.length || replaces || spoken) return;
+      const body = fullText({ text, command, excerpts, files });
+      const secrets = draft.secrets;
+      const key = secrets.retry?.text === body ? secrets.retry.key : newKey();
+      secrets.retry = { key, text: body };
+      secrets.sending = true;
+      draft.update({ taking: "send", failure: null });
+      const links = quoteLinks(excerpts, command);
+      void source
+        .send(
+          id,
+          body,
+          "start",
+          files.length ? files.map((f) => f.id) : undefined,
+          undefined,
+          key,
+          undefined,
+          links.length ? links : undefined,
+          undefined,
+          secrets.values,
+        )
+        .catch(() => ({ ok: false }))
+        .then((result) => {
+          secrets.sending = false;
+          if (!result.ok) {
+            draft.update({
+              taking: null,
+              failure: "Could not send the protected message. Check the session and retry.",
+            });
+            return;
+          }
+          secrets.retry = undefined;
+          draft.update({ taking: null, text: "", chips: [], excerpts: [], failure: null });
+          onSent();
+          if (next) openAfterSend(session);
+        });
+      return;
+    }
     const at = Date.now();
     const recordings = draft.read().chips.filter((chip) => chip.clip);
     const saved = unsent.add(
@@ -433,6 +502,8 @@ export function Composer({
   };
 
   const sendSpoken = async (text: string) => {
+    if (draft.secrets.busy || draft.secrets.values.length)
+      return "Finish reviewing and sending the secrets first.";
     const state = recovery.read();
     if (folderBlocked(state)) return keepSpoken(text, "Check the session’s folder before sending.");
     if (state?.phase === "ready" && state.attempt.kind === "turn" && state.attempt.retry)
@@ -442,7 +513,11 @@ export function Composer({
     if (current) draft.update({ text: "" });
     const now = source.getState()?.sessions.find((item) => item.id === id);
     if (!now) return keepSpoken(text, "The session is gone.");
-    if (now.worktree && now.worktree.state !== "ready")
+    if (
+      now.worktree &&
+      now.worktree.state !== "ready" &&
+      !canRestoreWorktree(now, source.getConnection())
+    )
       return keepSpoken(text, worktreeBlock(now) ?? "The worktree is not ready yet.");
     const delivery = agentRunning(now) ? followUp : "start";
     return new Promise<string | null>((resolve) => {
@@ -454,7 +529,12 @@ export function Composer({
     const { text, command, chips, spans, excerpts, replaces } = draft.read();
     const current = messageText(text);
     const isEmpty = !current && !hasComment(excerpts) && !usableChips(chips).length;
-    if (!canSend() || isEmpty || blockedBy(chips, capabilities)) return;
+    if (
+      !canSend(delivery === "start" && !replaces) ||
+      isEmpty ||
+      blockedBy(chips, capabilities, source)
+    )
+      return;
     const files = readyFiles(chips);
     const failure = tooLong(current, withNotes(excerpts, files), command);
     if (failure) {
@@ -479,7 +559,7 @@ export function Composer({
     const { text, chips, excerpts } = draft.read();
     const current = messageText(text);
     const isEmpty = !current && !hasComment(excerpts) && !usableChips(chips).length;
-    if (!canSend() || isEmpty || blockedBy(chips, capabilities)) return;
+    if (!canSend(false, true) || isEmpty || blockedBy(chips, capabilities, source)) return;
     if (!to.takes(chips)) {
       draft.update({ failure: "This recording cannot go with an answer." });
       return;
@@ -493,7 +573,15 @@ export function Composer({
 
   const submit = (delivery: Delivery, next = false, to = answers) => {
     const current = draft.read();
-    if (current.taking || to?.isBusy || blocked || folderBlocked(recovery.read())) return;
+    if (
+      draft.secrets.busy ||
+      secretProblem ||
+      current.taking ||
+      to?.isBusy ||
+      blocked ||
+      folderBlocked(recovery.read())
+    )
+      return;
     if (resume) {
       if (offline || recovery.read() !== recovering) return;
       if (retryTurn) {
@@ -506,7 +594,7 @@ export function Composer({
       if (recovering.attempt.kind !== "draft" || !recovering.attempt.original()) return;
       to = null;
     }
-    if (blockedBy(current.chips, capabilities)) return;
+    if (blockedBy(current.chips, capabilities, source)) return;
     if (isBusyReason(current.failure)) draft.update({ failure: null });
     if (current.dictation && !micBusy(current.dictation) && (current.text || current.chips.length))
       draft.update({ dictation: undefined });
@@ -700,6 +788,15 @@ export function Composer({
   return (
     <div className="flex flex-col">
       {children}
+      {agentReason && !offline && (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-small text-muted">
+          {agentReason}
+          <SwitchAgentButton session={session} />
+          <Button size="small" onClick={chooseFolderAgents}>
+            Choose folder agents
+          </Button>
+        </div>
+      )}
       {recovering?.phase === "ready" && recovering.problem && (
         <p role="alert" className="text-small text-error wrap-anywhere">
           {recovering.problem}
@@ -733,7 +830,7 @@ export function Composer({
         queue={queue}
         draft={draft}
         capabilities={capabilities}
-        sendBlocked={blocked}
+        sendBlocked={worktreeBlock(session) ?? blocked}
         taking={{ pending, take }}
         editNewest={editNewest}
         onSent={onSent}
@@ -744,7 +841,7 @@ export function Composer({
         onBusy={setHeldBusy}
         key={JSON.stringify(["held", machine, id])}
         unsent={unsent}
-        sendBlocked={blocked}
+        sendBlocked={worktreeBlock(session) ?? blocked}
         messages={held}
         capabilities={capabilities}
         entries={entries}
@@ -771,11 +868,33 @@ export function Composer({
         />
       )}
       {replaces && <EditingSent draft={draft} onStopped={() => field.current?.focus()} />}
+      {!!session.piStatus?.length && session.request?.kind !== "question" && (
+        <div
+          role="status"
+          aria-label="Pi status"
+          className="flex max-h-36 items-start gap-2 overflow-y-auto px-2 text-small leading-6 text-muted"
+        >
+          <span className="text-meta font-medium leading-6">Pi</span>
+          <ul className="min-w-0 wrap-anywhere">
+            {session.piStatus.map((line, index) => (
+              <li key={index}>
+                <Revealed text={line} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {!answer && !archived && (session.state === "working" || session.state === "done") && (
+        <SubagentWait key={session.id} session={session} />
+      )}
       <MessageField
+        secretWarning={secretWarning}
         key={machine}
         draft={draft}
         target={{ session: id }}
         agent={session.agent}
+        offerName={session.agentName}
+        offerModel={session.model}
         capabilities={capabilities}
         focusKey={id}
         fieldRef={field}

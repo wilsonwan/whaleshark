@@ -31,7 +31,7 @@ function measured({ size }: ZipEntry): Transform {
   });
 }
 
-async function unpackFile(
+export async function unpackFile(
   file: FileHandle,
   archive: string,
   entry: ZipEntry,
@@ -40,12 +40,12 @@ async function unpackFile(
 ): Promise<void> {
   const mode = (entry.mode & 0o111 ? 0o755 : 0o644) & ~process.umask();
   await mkdir(dirname(to), { recursive: true });
+  const start = entry.packed === 0 ? 0 : await dataStart(file, entry);
   const output = createWriteStream(to, { flags: "wx", mode });
   if (entry.packed === 0) {
     await pipeline([], measured(entry), output, { signal });
     return;
   }
-  const start = await dataStart(file, entry);
   const input = createReadStream(archive, { start, end: start + entry.packed - 1 });
   if (entry.isDeflated)
     await pipeline(input, createInflateRaw(), measured(entry), output, { signal });

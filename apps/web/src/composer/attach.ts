@@ -1,8 +1,7 @@
-import { maxMessageAttachments } from "@whaleshark/protocol";
 import { useCallback } from "react";
 import { capabilitiesOf, ensureAgents, useCapabilities } from "../new-session";
 import { ready, type Session, type SessionSource, useConnection, useSource } from "../sessions";
-import { addFiles, fileKind } from "./attachments";
+import { addFiles, fileKind, limitsFor } from "./attachments";
 import { busyReason } from "./busy";
 import { isCurrentDraft, machineOf, sessionDraft, usableChips } from "./drafts";
 import { focusComposer } from "./focus";
@@ -55,7 +54,7 @@ export function canDropFiles(
   if ((session.archivedAt !== null && !onItsPage) || !ready(source.getConnection())) return false;
   const draft = sessionDraft(source, session.id);
   const hasRoom = () =>
-    !busyReason(draft) && usableChips(draft.read().chips).length < maxMessageAttachments;
+    !busyReason(draft) && usableChips(draft.read().chips).length < limitsFor(source).count;
   if (!hasRoom()) return false;
   const kinds = Array.from(items ?? [])
     .filter((item) => item.kind === "file")

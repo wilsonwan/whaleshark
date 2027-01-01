@@ -28,7 +28,11 @@ import io.github.wilsonwan.whaleshark.theme.rowCorner
 private const val SHOWN_AT_FIRST = 10
 
 /** The sessions of the project on all its computers, in the order of the list of sessions. */
-internal fun JoinedProject.sessions(sources: List<HomeSource>, now: Long): List<HomeRow> {
+internal fun JoinedProject.sessions(
+    sources: List<HomeSource>,
+    now: Long,
+    saved: List<String> = emptyList(),
+): List<HomeRow> {
     val rows = sources.flatMap { source ->
         val id = on(source.id)?.id
         if (id == null) emptyList()
@@ -38,7 +42,7 @@ internal fun JoinedProject.sessions(sources: List<HomeSource>, now: Long): List<
                 .filter { it.session.project == id }
                 .map { HomeRow(source.id, it) }
     }
-    return homeList(rows, now, across = sources.across()).all
+    return homeList(rows, now, across = sources.across(), pins = sources.pinOrder(saved)).all
 }
 
 @Composable

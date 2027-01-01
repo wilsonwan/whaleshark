@@ -28,6 +28,8 @@ describe("messages from the child", () => {
       ["resetVoice", undefined],
       ["loadVoiceDetection", undefined],
       ["transcribe", "text"],
+      ["transcribe", { text: "Bonjour", language: "fr" }],
+      ["load", { ...loaded, languageCodes: ["fr"], canTranslateToEnglish: true }],
       ["startPreview", undefined],
       ["feedPreview", preview],
       ["endPreview", undefined],

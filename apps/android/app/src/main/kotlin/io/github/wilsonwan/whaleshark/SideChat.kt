@@ -35,6 +35,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -63,10 +64,12 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_LIST
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlin.math.roundToInt
 
@@ -80,7 +83,11 @@ private const val COSTS_MORE =
     "The first answer reads this long conversation again, so it costs more."
 
 /** What an open conversation can do with its side chat. Null where its agent cannot have one. */
-internal class SideChatEntry(val sheet: SideChatSheet, val ask: (String) -> Unit)
+internal class SideChatEntry(
+    val sheet: SideChatSheet,
+    val book: SideChatBook?,
+    val ask: (String) -> Unit,
+)
 
 internal val LocalSideChat = staticCompositionLocalOf<SideChatEntry?> { null }
 
@@ -105,6 +112,20 @@ internal fun WithSideChat(
     val ends = row?.session?.archivedAt != null || agent != null && !offers
     LaunchedEffect(ends) { if (ends) sheet.close() }
     val state = sessions.sideChat(session)
+    var multiple by remember(sessions, session) { mutableStateOf(false) }
+    LaunchedEffect(connection) {
+        if (connection != null) multiple = SIDE_CHAT_LIST in connection.features
+    }
+    val book =
+        if (connection?.let { SIDE_CHAT_LIST in it.features } ?: multiple)
+            sessions.chatBook(session)
+        else null
+    if (book != null && connection != null && offers) {
+        DisposableEffect(book, connection) {
+            val following = book.follow(connection)
+            onDispose { following.cancel() }
+        }
+    }
     LaunchedEffect(state, state.showRequested, offers) {
         if (state.showRequested && offers) {
             state.showRequested = false
@@ -113,16 +134,15 @@ internal fun WithSideChat(
     }
     val speaker = row?.agentName(sessions.agents).orEmpty()
     val entry =
-        remember(sheet, state, offers, speaker) {
+        remember(sheet, state, offers, speaker, book) {
             if (!offers) null
             else
-                SideChatEntry(sheet) {
-                    state.ask(Excerpt(ExcerptKind.QUOTE, speaker, it))
-                    sheet.show()
+                SideChatEntry(sheet, book) {
+                    sessions.askAside(session, Excerpt(ExcerptKind.QUOTE, speaker, it))
                 }
         }
     CompositionLocalProvider(LocalSideChat provides entry) {
-        UnderSheet(sheet, state, link, speaker, page)
+        UnderSheet(sheet, state, book, link, speaker, page)
     }
 }
 
@@ -147,6 +167,7 @@ private fun rememberSheet(session: String): SideChatSheet {
 private fun UnderSheet(
     sheet: SideChatSheet,
     state: SideChatState,
+    book: SideChatBook?,
     link: MachineState?,
     agent: String,
     page: @Composable () -> Unit,
@@ -161,8 +182,13 @@ private fun UnderSheet(
     }
     if (sheet.open) {
         LaunchedEffect(state) { if (!state.wantsFocus) focus.clearFocus() }
-        LaunchedEffect(state, connection) { state.show(connection) }
-        DisposableEffect(state) { onDispose { state.hide() } }
+        LaunchedEffect(state, book, connection) {
+            if (book == null) state.show(connection)
+            else if (connection != null) book.show(connection)
+        }
+        DisposableEffect(state, book) {
+            onDispose { if (book == null) state.hide() else book.hide() }
+        }
     }
     val window = LocalWindowInfo.current
     val keyboard = WindowInsets.ime
@@ -181,8 +207,8 @@ private fun UnderSheet(
     }
     if (sheet.visible)
         OverWindow(alone = sheet.open) {
-            Sheet(sheet, state, link, agent, window.containerDpSize.height)
-            BackHandler(sheet.open) { sheet.close() }
+            Sheet(sheet, book?.current ?: state, book, link, agent, window.containerDpSize.height)
+            BackHandler(sheet.open) { if (book?.back() != true) sheet.close() }
         }
 }
 
@@ -190,6 +216,7 @@ private fun UnderSheet(
 private fun Sheet(
     sheet: SideChatSheet,
     state: SideChatState,
+    book: SideChatBook?,
     link: MachineState?,
     agent: String,
     room: Dp,
@@ -211,7 +238,7 @@ private fun Sheet(
                 .testTag("side-chat")
                 .pointerInput(Unit) { detectTapGestures {} }
                 .semantics {
-                    paneTitle = "Side chat"
+                    paneTitle = book?.title ?: "Side chat"
                     isTraversalGroup = true
                     dismiss {
                         sheet.close()
@@ -226,8 +253,14 @@ private fun Sheet(
                     Modifier.fillMaxSize()
                         .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
                 ) {
-                    Top(sheet, state, link is MachineState.Connected)
-                    if (sheet.open) Body(sheet, state, link, agent, room)
+                    val connected = link is MachineState.Connected
+                    Top(sheet, state, book, connected)
+                    book?.failure?.let { MessageLine(it) }
+                    if (sheet.open) {
+                        if (book != null && book.listing) ChatRows(book, connected)
+                        else if (book == null || book.current != null)
+                            key(state) { Body(sheet, state, book, link, agent, room) }
+                    }
                 }
             }
         }
@@ -244,7 +277,12 @@ private fun Modifier.standsAt(sheet: SideChatSheet) = layout { measurable, const
 }
 
 @Composable
-private fun Top(sheet: SideChatSheet, state: SideChatState, connected: Boolean) {
+private fun Top(
+    sheet: SideChatSheet,
+    state: SideChatState,
+    book: SideChatBook?,
+    connected: Boolean,
+) {
     Column(
         Modifier.fillMaxWidth()
             .draggable(
@@ -278,31 +316,101 @@ private fun Top(sheet: SideChatSheet, state: SideChatState, connected: Boolean) 
         ) {
             IconAction(LineIcons.x, "Close", "close-side-chat", onClick = sheet::close)
             Text(
-                "Side chat",
+                book?.title ?: "Side chat",
                 Modifier.weight(1f).semantics { heading() },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.titleMedium,
             )
             Box(Modifier.size(touchTarget)) {
                 val chat = state.chat
-                if (chat != null && !chat.empty && !chat.deleted) More(state, connected)
+                if (book != null || chat != null && !chat.empty && !chat.deleted)
+                    More(state, book, connected)
             }
         }
     }
 }
 
 @Composable
-private fun More(state: SideChatState, connected: Boolean) {
+private fun More(state: SideChatState, book: SideChatBook?, connected: Boolean) {
+    var confirming by remember(state) { mutableStateOf(false) }
+    if (confirming && book != null)
+        Confirm("Archive “${book.title}”?", "Archive side chat", { confirming = false }) {
+            confirming = false
+            state.delete()
+        }
     var open by remember { mutableStateOf(false) }
     IconAction(LineIcons.ellipsisVertical, "Side chat menu", "side-chat-menu") { open = true }
     RoundMenu(open, { open = false }) {
+        if (book != null)
+            MenuItem("Side chats", LineIcons.listChecks, "switch-side-chat") {
+                open = false
+                book.list()
+            }
         MenuItem("New side chat", LineIcons.plus, "new-side-chat", enabled = connected) {
             open = false
-            state.renew()
+            if (book == null) state.renew() else book.choose()
         }
-        MenuItem("Delete side chat", LineIcons.trash, "delete-side-chat", enabled = connected) {
-            open = false
-            state.delete()
+        if (book == null)
+            MenuItem("Delete side chat", LineIcons.trash, "delete-side-chat", enabled = connected) {
+                open = false
+                state.delete()
+            }
+        else if (book.current?.chat?.let { !it.empty && !it.deleted } == true)
+            MenuItem(
+                "Archive side chat",
+                LineIcons.archive,
+                "archive-side-chat",
+                enabled = connected,
+            ) {
+                open = false
+                confirming = true
+            }
+    }
+}
+
+@Composable
+private fun ColumnScope.ChatRows(book: SideChatBook, connected: Boolean) {
+    val rows = if (book.archived) book.archives else book.chats
+    Column(
+        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp)
+    ) {
+        Action(
+            if (book.archived) "Side chats" else "Archived side chats",
+            "side-chat-archives",
+            enabled = connected,
+        ) {
+            book.list(!book.archived)
+        }
+        val drafts = if (book.archived) emptyList() else book.drafts
+        if (rows.isEmpty() && drafts.isEmpty())
+            Words(if (book.archived) "No archived side chats" else "No side chats yet")
+        for (id in drafts) {
+            val preview = book.state(id).draft.message.lineSequence().firstOrNull().orEmpty()
+            Action("Draft · " + preview.take(40), "draft-$id", enabled = connected) {
+                book.choose(id)
+            }
+        }
+        for (row in rows) {
+            val state =
+                when (row.state) {
+                    "working" -> "Answering"
+                    "done" -> "Finished"
+                    "stopped" -> "Stopped"
+                    "interrupted" -> "Interrupted"
+                    else -> "Failed"
+                }
+            Action(
+                "side-chat-${row.id}",
+                connected,
+                Look.OUTLINED,
+                Modifier.fillMaxWidth(),
+                { book.choose(row.id) },
+            ) {
+                Text(row.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (book.archived) "$state · Restore" else state)
+            }
         }
     }
 }
@@ -311,6 +419,7 @@ private fun More(state: SideChatState, connected: Boolean) {
 private fun ColumnScope.Body(
     sheet: SideChatSheet,
     state: SideChatState,
+    book: SideChatBook?,
     link: MachineState?,
     agent: String,
     room: Dp,
@@ -323,13 +432,16 @@ private fun ColumnScope.Body(
         when {
             chat?.deleted == true ->
                 Middle {
-                    Words("Side chat deleted", announced = true)
+                    Words(
+                        if (book == null) "Side chat deleted" else "Side chat archived",
+                        announced = true,
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Action("Undo", "undo-side-chat", enabled = connected) {
                             state.restore(chat.id)
                         }
                         Action("New side chat", "another-side-chat", enabled = connected) {
-                            state.renew()
+                            if (book == null) state.renew() else book.choose()
                         }
                     }
                 }
@@ -429,11 +541,12 @@ private fun Question(state: SideChatState, link: MachineState?, room: Dp) {
                 "Send",
                 "send-side-chat",
                 disabled =
-                    when {
-                        offline != null -> offline.text
-                        !listening && !draft.sendable -> "Enter a question."
-                        else -> null
-                    },
+                    state.input.secretProblem()
+                        ?: when {
+                            offline != null -> offline.text
+                            !listening && !draft.sendable -> "Enter a question."
+                            else -> null
+                        },
                 effect = "end dictation and send".takeIf { listening },
                 working = state.sending || state.sendsWhenWritten,
             ) {

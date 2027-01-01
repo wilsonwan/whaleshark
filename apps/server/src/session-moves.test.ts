@@ -172,6 +172,7 @@ async function pair(agent = "test") {
                         "quickReplies" in value
                       ) {
                         const { familyDetails: _details, quickReplies: _replies, ...old } = value;
+                        if ("resume" in old) delete old.resume;
                         return send(old);
                       }
                       return send(value);
@@ -213,8 +214,9 @@ async function pair(agent = "test") {
     if (result.state !== "ready") throw new Error(result.reason);
     return { session: params.session, computer: desk, ticket: result.ticket, code: params.code };
   };
-  const begin = (params: Awaited<ReturnType<typeof ask>> & { compareHistory?: boolean }) =>
-    sender.handlers["sessions.startMove"](params, call);
+  const begin = (
+    params: Awaited<ReturnType<typeof ask>> & { compareHistory?: boolean; proposal?: string },
+  ) => sender.handlers["sessions.startMove"](params, call);
   const progress = () => old.directory.get("session", session)?.data.move;
   const restart = async (side: "sender" | "receiver") => {
     if (side === "sender") {
@@ -1205,4 +1207,116 @@ test("the receiver reports a failure to save the incoming move before publishing
     .poll(p.progress, { timeout: 3000 })
     .toMatchObject({ step: "failed", message: "The other computer could not save the move." });
   expect(p.receipts.size).toBe(0);
+});
+
+async function proposal({ queued = false, accepted = true } = {}) {
+  const p = await pair();
+  const { session, old } = p;
+  p.offer.wanted.mode = "accept-edits";
+  old.sessions.send({ session, text: "Continue on Desk" });
+  await tick();
+  if (queued) old.sessions.send({ session, text: "Next task", delivery: "queue" });
+  old.sessions
+    .conversation()
+    .proposeMove(session, "More space", desk, new AbortController().signal);
+  const id = old.directory.get("session", session)!.data.moveProposal!.id;
+  const accept = () =>
+    p.sender.handlers["sessions.decideMove"](
+      { session, id, decision: "accept", computer: desk },
+      call,
+    );
+  if (accepted) await accept();
+  expect(old.directory.get("session", session)?.data.moveProposal?.state).toBe(
+    accepted ? "accepted" : "offered",
+  );
+  expect(old.sessions.moveRefusal(session)?.reason).toBe("turn");
+  expect(old.sessions.moveLive(session, true).changing).toBe(false);
+  expect(await p.sender.handlers["sessions.inspectMove"]({ session }, call)).toMatchObject({
+    state: "ready",
+  });
+  return { p, accept, id };
+}
+
+test("an accepted proposal waits, rejects repeated approval and a new message cancels it", async () => {
+  const { p, accept, id } = await proposal();
+  const { old, session } = p;
+  expect(accept).toThrow();
+  old.sessions.send({ session, text: "Stay here", delivery: "queue" });
+  expect(old.directory.get("session", session)?.data.moveProposal).toBeUndefined();
+  expect(
+    old.items(session).some((i) => i.kind === "notice" && i.text.includes("cancelled the move")),
+  ).toBe(true);
+  expect(() => old.sessions.claimComputerMove(session, id, desk)).toThrow();
+  expect(p.state.contacts).toBe(0);
+});
+
+test("a lost receipt never repeats a continuation and a used proposal cannot start again", async () => {
+  const { p, id } = await proposal();
+  p.old.report({ type: "turn-ended", outcome: "done" });
+  await tick();
+  const params = { ...(await p.ask({ ...p.offer, resume: true })), proposal: id };
+  p.state.at = (step) => {
+    if (step === "finished") p.state.break();
+  };
+  await p.begin(params);
+  expect(() => p.begin(params)).toThrow();
+  await expect.poll(() => p.progress()?.step, { timeout: 3000 }).toBe("done");
+  const [arrived] = p.receipts.values();
+  expect(p.next.items(arrived!).filter((i) => i.kind === "user")).toHaveLength(1);
+});
+
+test("a manual invitation cannot automatically resume an approved move", async () => {
+  const { p, id } = await proposal();
+  p.old.report({ type: "turn-ended", outcome: "done" });
+  await tick();
+  await p.begin({ ...(await p.ask()), proposal: id });
+  await expect.poll(() => p.progress()?.step).toBe("failed");
+  expect(p.receipts.size).toBe(0);
+});
+
+test("an interrupted turn withdraws the decision", async () => {
+  const { p, id } = await proposal();
+  p.old.report({ type: "turn-ended", outcome: "failed", error: "Could not finish" });
+  await tick();
+  expect(p.old.directory.get("session", p.session)?.data.moveProposal).toBeUndefined();
+  expect(() => p.old.sessions.claimComputerMove(p.session, id, desk)).toThrow();
+});
+test("a receiver that does not confirm continuation never receives the proposed move", async () => {
+  const { p, id } = await proposal();
+  p.old.report({ type: "turn-ended", outcome: "done" });
+  await tick();
+  p.state.olderReceiver = true;
+  await p.begin({ ...(await p.ask({ ...p.offer, resume: true })), proposal: id });
+  await expect.poll(() => p.progress()?.step).toBe("failed");
+  expect(p.state.packed).toBe(0);
+});
+
+test("an unanswered move offer lets the next queued message start", async () => {
+  const { p } = await proposal({ queued: true, accepted: false });
+  const { old, session } = p;
+  old.report({ type: "turn-ended", outcome: "done" });
+  await tick();
+  expect(old.sessions.queue({ session }).entries).toEqual([]);
+  expect(old.items(session).filter((item) => item.kind === "user")).toMatchObject([
+    { text: "Continue on Desk" },
+    { text: "Next task" },
+  ]);
+});
+
+test.each(["space", "stopped"])("an approved move releases the queue after %s", async (reason) => {
+  const { p, id } = await proposal({ queued: true });
+  const { old, session } = p;
+  old.report({ type: "turn-ended", outcome: "done" });
+  await tick();
+  expect(old.sessions.queue({ session }).entries).toHaveLength(1);
+  const params = { ...(await p.ask({ ...p.offer, resume: true })), proposal: id };
+  if (reason === "space") p.state.space = false;
+  await p.begin(params);
+  if (reason === "stopped") await p.sender.handlers["sessions.stopMove"]({ session }, call);
+  await expect.poll(p.progress).toMatchObject({ step: "failed", reason });
+  expect(old.sessions.queue({ session }).entries).toEqual([]);
+  expect(old.items(session).filter((item) => item.kind === "user")).toMatchObject([
+    { text: "Continue on Desk" },
+    { text: "Next task" },
+  ]);
 });

@@ -1,6 +1,7 @@
 import { MessageSquare, PenLine, Quote, SquareTerminal, X } from "lucide-react";
 import { useState } from "react";
 import { showAnswer } from "../sessions";
+import { Popover } from "../ui/Popover";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import type { Draft } from "./drafts";
@@ -39,6 +40,28 @@ function Words({ excerpt }: { excerpt: Excerpt }) {
   );
 }
 
+function Comments({ excerpt, look }: { excerpt: Excerpt; look: string }) {
+  const [opened, setOpened] = useState(false);
+  return (
+    <Popover
+      label="Comments"
+      size="large"
+      align="start"
+      open={opened}
+      onOpenChange={setOpened}
+      trigger={
+        <button type="button" aria-label={`Review ${excerpt.source}`} className={look}>
+          <Words excerpt={excerpt} />
+        </button>
+      }
+    >
+      <div className="whitespace-pre-wrap wrap-anywhere select-text">
+        <Revealed text={excerpt.text} />
+      </div>
+    </Popover>
+  );
+}
+
 export function ExcerptChips({
   box,
   session,
@@ -73,7 +96,9 @@ export function ExcerptChips({
                 className="inline-flex min-h-7 max-w-full min-w-0 items-center gap-1.5 rounded-row border border-line bg-fill-strong pl-2 text-small"
               >
                 <Icon aria-hidden className="size-3.5 shrink-0 text-muted" />
-                {place && conversation !== undefined ? (
+                {excerpt.kind === "comments" ? (
+                  <Comments excerpt={excerpt} look={look} />
+                ) : place && conversation !== undefined ? (
                   <button
                     type="button"
                     title="Go to answer"

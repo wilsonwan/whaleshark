@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.hub.SessionAt
+import io.github.wilsonwan.whaleshark.protocol.AUTOMATIC_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.DeletionCheck
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NOTICES
@@ -41,7 +42,9 @@ import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PRIVATE_FILES
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.RESTART_AGENT
+import io.github.wilsonwan.whaleshark.protocol.SESSION_FOLDER_MOVE
 import io.github.wilsonwan.whaleshark.protocol.START_ANEW
+import io.github.wilsonwan.whaleshark.protocol.TIMELINE_FIND
 import io.github.wilsonwan.whaleshark.protocol.fitsTitleInput
 import io.github.wilsonwan.whaleshark.protocol.folderName
 import io.github.wilsonwan.whaleshark.protocol.hideKeys
@@ -69,6 +72,7 @@ private val tiles = SessionView.entries - SessionView.LINKED
 
 internal enum class MenuStep(val title: String?) {
     MAIN(null),
+    AUTO_ARCHIVE("Automatic archive"),
     ARCHIVE("Archive this session and its subagents?"),
     MOVE("Move to another computer"),
     PROJECT("Move into a project"),
@@ -77,6 +81,7 @@ internal enum class MenuStep(val title: String?) {
     DELETE("Delete session?"),
     RENAME("Rename"),
     FOLDER("Make it a folder"),
+    MOVE_FOLDER("Move to folder"),
     SNOOZE("Snooze"),
     SNOOZE_UNTIL("Snooze until"),
     DETAILS("Details"),
@@ -144,17 +149,24 @@ internal fun SessionMenu(
     inside: OpenSessionMenu? = null,
     start: MenuStep = MenuStep.MAIN,
     select: (() -> Unit)? = null,
+    arrange: (() -> Unit)? = null,
     dismiss: () -> Unit,
 ) {
     val phone = LocalPhoneSettings.current
     val original = target?.row ?: row
     val actions = target?.machine?.rowActions
+    val movingFolder = sessions?.folderMoves?.containsKey(row.id) == true
+    val offline = if (target == null) sessions?.listChanges?.target(row) else null
+    val offlineChoices =
+        if (sessions?.rowActions?.busy(row.id) == true) emptyList() else offline?.choices.orEmpty()
     val enabled =
         target != null &&
+            !movingFolder &&
             target.connection === target.machine.connection &&
             !target.machine.rowActions.busy(row.id) &&
             !row.session.move.blocksWriting &&
             !target.machine.moving.busy(row.id)
+    val snoozeEnabled = enabled || RowAction.SNOOZE in offlineChoices
     val agent = target?.let { it.machine.agents.agent(it.connection, row.session.agent) }
     val thread = rememberOwnThread(sessions, row)
     fun act(act: ThreadAct) {
@@ -164,10 +176,14 @@ internal fun SessionMenu(
         dismiss()
         if (action == RowAction.SUGGEST && thread != null) return act(ThreadAct.SUGGEST)
         if (target != null) actions?.choose(target, action, title, until, inside != null)
+        else if (offline != null && action in offlineChoices)
+            sessions?.listChanges?.choose(offline, action, until, inside != null)
     }
     val leave = {
-        sessions?.projectMoves?.close(row.id)
-        dismiss()
+        if (!movingFolder) {
+            sessions?.projectMoves?.close(row.id)
+            dismiss()
+        }
     }
     val controls = inside?.controls
     val canStart =
@@ -182,6 +198,7 @@ internal fun SessionMenu(
     Sheet(title ?: original.title, leave, heading = false) {
         val back = {
             when {
+                movingFolder -> {}
                 step == MenuStep.MESSAGES -> dismiss()
                 step == MenuStep.SNOOZE_UNTIL -> go(MenuStep.SNOOZE)
                 step == MenuStep.PROJECT && sessions?.projectMoves?.back(row.id) == true -> {}
@@ -200,6 +217,7 @@ internal fun SessionMenu(
                     sessions,
                     target,
                     enabled,
+                    offlineChoices,
                     open,
                     inside,
                     thread,
@@ -211,9 +229,12 @@ internal fun SessionMenu(
                     { go(MenuStep.MESSAGES) },
                     if (canStart) ({ go(MenuStep.ANEW) }) else null,
                     { go(MenuStep.FOLDER) },
+                    { go(MenuStep.MOVE_FOLDER) },
                     { go(MenuStep.PROJECT) },
                     { go(MenuStep.MOVE) },
+                    { go(MenuStep.AUTO_ARCHIVE) },
                     select,
+                    arrange,
                 ) {
                     when (it) {
                         RowAction.ARCHIVE ->
@@ -228,6 +249,11 @@ internal fun SessionMenu(
                     }
                 }
             MenuStep.MESSAGES -> YourMessages(sessions, row.id, target?.connection, dismiss)
+            MenuStep.AUTO_ARCHIVE ->
+                Rows {
+                    if (target != null)
+                        ArchiveChoices(target, row.session.neverAutoArchive, enabled, dismiss)
+                }
             MenuStep.ARCHIVE ->
                 Rows {
                     target?.archiveWarning()?.let { Text(it) }
@@ -273,6 +299,7 @@ internal fun SessionMenu(
             MenuStep.MOVE -> Rows { MoveSheet(row, target, dismiss) }
             MenuStep.PROJECT -> if (sessions != null) IntoProject(row, sessions, leave)
             MenuStep.FOLDER -> if (sessions != null) MakeFolder(sessions, row.id, dismiss)
+            MenuStep.MOVE_FOLDER -> MoveFolder(target, enabled, dismiss)
             MenuStep.DELETE ->
                 Rows {
                     val preview by
@@ -360,15 +387,15 @@ internal fun SessionMenu(
                 Rows {
                     SnoozeChoices(
                         phone.snoozeTimes,
-                        manual = target?.manualWake == true,
-                        enabled,
+                        manual = target?.manualWake == true || offline?.access?.manual == true,
+                        snoozeEnabled,
                         own = { go(MenuStep.SNOOZE_UNTIL) },
                     ) {
                         submit(RowAction.SNOOZE, until = it)
                     }
                 }
             MenuStep.SNOOZE_UNTIL ->
-                Rows { OwnSnoozeTime(enabled) { submit(RowAction.SNOOZE, until = it) } }
+                Rows { OwnSnoozeTime(snoozeEnabled) { submit(RowAction.SNOOZE, until = it) } }
             MenuStep.DETAILS ->
                 SessionDetails(row, name, sessions, agent, inside?.controls, dismiss)
         }
@@ -384,6 +411,7 @@ private fun ColumnScope.Main(
     sessions: MachineSessions?,
     target: RowTarget?,
     enabled: Boolean,
+    offlineChoices: List<RowAction>,
     open: (SessionView) -> Unit,
     inside: OpenSessionMenu?,
     thread: ThreadShown?,
@@ -392,9 +420,12 @@ private fun ColumnScope.Main(
     messages: () -> Unit,
     anew: (() -> Unit)?,
     promote: () -> Unit,
+    moveFolder: () -> Unit,
     intoProject: () -> Unit,
     move: () -> Unit,
+    automaticArchive: () -> Unit,
     select: (() -> Unit)?,
+    arrange: (() -> Unit)?,
     choose: (RowAction?) -> Unit,
 ) {
     val original = target?.row ?: row
@@ -444,6 +475,11 @@ private fun ColumnScope.Main(
                     dismiss()
                     select()
                 }
+            if (arrange != null)
+                MenuRow("Arrange sessions", LineIcons.gripVertical, "arrange-sessions") {
+                    dismiss()
+                    arrange()
+                }
             if (thread != null) ThreadRows(thread, act)
             inside?.nextRequest?.let { next ->
                 MenuRow(
@@ -466,6 +502,20 @@ private fun ColumnScope.Main(
                     row.session.parent == null
             )
                 MenuRow("Make it a folder", LineIcons.folder, "make-folder", enabled) { promote() }
+            if (
+                target != null &&
+                    SESSION_FOLDER_MOVE in target.connection.features &&
+                    row.session.ownsFolderChoice
+            )
+                MenuRow(
+                    "Move to folder…",
+                    LineIcons.folder,
+                    "move-folder",
+                    enabled && row.session.folderWait == null,
+                    detail = row.session.folderWait,
+                ) {
+                    moveFolder()
+                }
             if (
                 !privateFolder &&
                     (sessions?.links?.supported == true || sessions != null && linked != null)
@@ -501,10 +551,23 @@ private fun ColumnScope.Main(
             for (action in original.choices(section, target)) {
                 if (action == RowAction.ARCHIVE && row.session.running) continue
                 if (thread != null && !thread.keeps(action)) continue
-                MenuRow(action.label, action.icon, "menu-${action.label}", enabled) {
+                MenuRow(
+                    action.label,
+                    action.icon,
+                    "menu-${action.label}",
+                    enabled || action in offlineChoices,
+                ) {
                     choose(action)
                 }
             }
+            if (target != null && AUTOMATIC_ARCHIVE in target.connection.features)
+                MenuRow(
+                    "Automatic archive",
+                    LineIcons.archive,
+                    "menu-auto-archive",
+                    enabled,
+                    choose = automaticArchive,
+                )
             MenuRow("Copy session ID", LineIcons.copy, "menu-copy-session-id") {
                 dismiss()
                 announce(
@@ -529,8 +592,7 @@ private fun ColumnScope.Main(
             if (
                 target != null &&
                     section != Section.ARCHIVED &&
-                    target.machine.moving.supports(target.connection) &&
-                    LocalServers.current.otherMachines(target.machine).isNotEmpty()
+                    target.machine.moving.supports(target.connection)
             )
                 MenuRow(MOVE_LABEL, LineIcons.arrowRight, "menu-move", enabled, choose = move)
             if (inside != null) {
@@ -540,6 +602,16 @@ private fun ColumnScope.Main(
                     "menu-your-messages",
                     choose = messages,
                 )
+                if (target != null && TIMELINE_FIND in target.connection.features)
+                    MenuRow("Find in conversation", LineIcons.search, "menu-find") {
+                        val machine = target.machine
+                        val find = machine.conversationFind
+                        if (find?.session == row.id) find.selectQuery()
+                        else
+                            machine.conversationFind =
+                                ConversationFind(row.id, inside.controls?.input?.focused == true)
+                        dismiss()
+                    }
                 val supported =
                     target?.let { RESTART_AGENT in it.connection.features }
                         ?: (sessions?.restartSupported == true)

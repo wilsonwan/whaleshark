@@ -138,7 +138,15 @@ class ChangeColoursTest : ShellFixture() {
         for (item in Json.parseToJsonElement(source).jsonArray) {
             val example = item.jsonObject
             val expected = example["blueAndOrange"]?.jsonObject ?: continue
-            val theme = checkNotNull(readTheme(example.getValue("theme")))
+            val theme =
+                checkNotNull(
+                    readTheme(
+                        example.getValue("theme"),
+                        example["terminal"],
+                        example["selection"],
+                        example["syntax"],
+                    )
+                )
             val redAndGreen = example.getValue("tokens").jsonObject
             val colors = theme.colors(ChangeColours.BLUE_ORANGE)
             for ((name, value) in expected) {

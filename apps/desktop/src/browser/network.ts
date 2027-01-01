@@ -1,3 +1,4 @@
+import { websiteAddress } from "@whaleshark/protocol";
 import type { Session, WebContents } from "electron";
 import { once } from "node:events";
 import { createServer } from "node:net";
@@ -88,20 +89,30 @@ export function restrictHeaders(headers: Record<string, string[]> = {}, origin: 
 }
 export function requests(
   partition: Session,
-  origin: string,
+  origin: string | undefined,
   live: () => boolean,
   blocked: () => void,
 ) {
+  function allowed({ url, resourceType }: { url: string; resourceType: string }) {
+    if (!live()) return false;
+    if (origin) return destination(url, origin, resourceType === "webSocket");
+    if (resourceType === "webSocket") url = url.replace(/^ws(s?):/, "http$1:");
+    return !!websiteAddress(url, resourceType !== "mainFrame");
+  }
   partition.webRequest.onBeforeRequest((details, done) => {
-    const cancel =
-      !live() || !destination(details.url, origin, details.resourceType === "webSocket");
+    const cancel = !allowed(details);
     if (cancel && details.resourceType === "mainFrame") blocked();
     done({ cancel });
   });
   partition.webRequest.onHeadersReceived((details, done) => {
-    if (!live() || !destination(details.url, origin, details.resourceType === "webSocket"))
-      return done({ cancel: true });
-    done({ responseHeaders: restrictHeaders(details.responseHeaders, origin) });
+    if (!allowed(details)) return done({ cancel: true });
+    if (origin) return done({ responseHeaders: restrictHeaders(details.responseHeaders, origin) });
+    const headers = Object.fromEntries(
+      Object.entries(details.responseHeaders ?? {}).filter(
+        ([key]) => !["alt-svc", "x-dns-prefetch-control"].includes(key.toLowerCase()),
+      ),
+    );
+    done({ responseHeaders: { ...headers, "X-DNS-Prefetch-Control": ["off"] } });
   });
 }
 // Electron 45 emits a Node warning containing the URL between its provisional
@@ -133,6 +144,7 @@ export function guard(
   wc: WebContents,
   allowed: (url: string) => boolean,
   report: (state: "blocked" | "certificate" | "login") => void,
+  mainRequest: (url: string) => boolean = () => true,
 ) {
   const check = (event: Electron.Event & { url: string; isMainFrame: boolean }) => {
     if (!allowed(event.url)) {
@@ -149,21 +161,21 @@ export function guard(
   wc.on("will-navigate", check);
   wc.on("will-frame-navigate", check);
   wc.on("will-redirect", check);
-  wc.on("login", (event, _details, _info, callback) => {
+  wc.on("login", (event, details, _info, callback) => {
     event.preventDefault();
     callback();
-    report("login");
+    if (mainRequest(details.url)) report("login");
   });
-  wc.on("certificate-error", (event, _url, _error, _cert, callback) => {
+  wc.on("certificate-error", (event, url, _error, _cert, callback) => {
     event.preventDefault();
     callback(false);
-    report("certificate");
+    if (mainRequest(url)) report("certificate");
   });
-  wc.on("select-client-certificate", (event, _url, _list, callback) => {
+  wc.on("select-client-certificate", (event, url, _list, callback) => {
     event.preventDefault();
     // Electron accepts an omitted certificate to cancel selection, although its declaration requires one.
     Reflect.apply(callback, undefined, []);
-    report("certificate");
+    if (mainRequest(url)) report("certificate");
   });
 }
 

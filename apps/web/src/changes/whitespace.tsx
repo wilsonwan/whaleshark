@@ -1,4 +1,4 @@
-import { gitWhitespaceOnlyFeature } from "@whaleshark/protocol";
+import { gitWhitespaceOnlyFeature, type GitComparison } from "@whaleshark/protocol";
 import { useEffect, useState } from "react";
 import { useGitConnection, useGitSource, type DiffSide } from "../git";
 import { hasFeature, useConnection } from "../sessions";
@@ -62,6 +62,7 @@ function useWhitespaceOnly(
   commit: string | undefined,
   asOf: object | null,
   ignored: boolean,
+  comparison?: GitComparison,
 ) {
   const source = useGitSource();
   const connection = useGitConnection();
@@ -70,7 +71,7 @@ function useWhitespaceOnly(
   if (connection !== null && supported !== offered) setSupported(offered);
   const [attempt, setAttempt] = useState(0);
   const [last, setLast] = useState<Answer>();
-  const key = JSON.stringify([session, commit, sides]);
+  const key = JSON.stringify([session, commit, sides, comparison]);
   const answer = last?.key === key && last.connection === connection ? last : undefined;
   const wanted = ignored && supported;
   const answered = answer?.asOf === asOf && answer?.attempt === attempt;
@@ -79,7 +80,11 @@ function useWhitespaceOnly(
     let live = true;
     const [id, one, all] = JSON.parse(key) as [string, string | null, DiffSide[]];
     const reads = all.map(async (side) => {
-      const outcome = await source.whitespaceOnly(id, { side, ...(one && { commit: one }) });
+      const outcome = await source.whitespaceOnly(id, {
+        side,
+        ...(comparison && { comparison }),
+        ...(one && { commit: one }),
+      });
       return outcome.ok ? outcome.value.paths.map((path) => fileKey(side, path)) : null;
     });
     void Promise.all(reads).then((read) => {
@@ -90,7 +95,7 @@ function useWhitespaceOnly(
     return () => {
       live = false;
     };
-  }, [source, wanted, connection, asOf, answered, key, attempt]);
+  }, [source, wanted, connection, asOf, answered, key, attempt, comparison]);
   const failed = wanted && (connection === null || answer?.files === null);
   return {
     files: (wanted && answer?.files) || none,
@@ -109,17 +114,19 @@ export function useHiddenFiles<File>(
     session,
     sides,
     commit,
+    comparison,
     asOf,
     choice,
   }: {
     session: string;
     sides: readonly DiffSide[];
     commit?: string;
+    comparison?: GitComparison;
     asOf: object | null;
     choice: WhitespaceChoice;
   },
 ) {
-  const only = useWhitespaceOnly(session, sides, commit, asOf, choice.ignored);
+  const only = useWhitespaceOnly(session, sides, commit, asOf, choice.ignored, comparison);
   const isHidden = (file: File) => {
     const { side, path } = read(file);
     return only.files.has(fileKey(side, path));

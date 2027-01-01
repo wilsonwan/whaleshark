@@ -72,7 +72,8 @@ export function DictatedField({
   const canAttach = capabilities?.images || capabilities?.files;
   const add = (files: FileList | null) => {
     if (!files?.length || disabled || !capabilities) return;
-    draft.update({ failure: addFiles(source, draft, files, capabilities) || null });
+    const error = addFiles(source, draft, files, capabilities, undefined, undefined, true);
+    draft.update({ failure: error || null });
     field.current?.focus();
   };
   const voice = useDictationSource();

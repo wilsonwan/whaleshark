@@ -76,6 +76,9 @@ internal class ComposerDictation(private val machine: MachineSessions) {
     var missing by mutableStateOf<SpeechProblem?>(null)
         private set
 
+    var phoneFailure by mutableStateOf<String?>(null)
+        private set
+
     private var target = machine
     private var home: Connected? = null
     private var chosen = LOCAL_ENGINE
@@ -191,13 +194,13 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             if (!it.shown || it.place == null) endWait()
         }
         active?.let {
-            if (!it.valid()) it.recording.cancel() else if (!it.owner.shown) leave(it.owner)
+            if (!it.valid()) it.invalidate() else if (!it.owner.shown) leave(it.owner)
         }
     }
 
     fun stop(owner: Dictated) {
         if (waiting === owner) endWait()
-        current(owner)?.recording?.stop()
+        current(owner)?.stop()
     }
 
     /** Ends with the words in the draft, even if sending was already requested. */
@@ -220,7 +223,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         }
         val attempt = current(owner) ?: return
         if (onEnd == null && attempt.send == null) attempt.sendTo(owner.place, send)
-        attempt.recording.stop()
+        attempt.stop()
     }
 
     /** Ends the dictation and calls [close] then, also when nothing was heard. */
@@ -228,7 +231,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         if (waiting === owner) endWait()
         val attempt = current(owner) ?: return close()
         if (onEnd == null && attempt.send == null) attempt.close = close
-        attempt.recording.stop()
+        attempt.stop()
     }
 
     /** Dictation asked for before the message box could start it. */
@@ -258,7 +261,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             return it.left()
         }
         if (waiting === owner) endWait()
-        current(owner)?.recording?.stop()
+        current(owner)?.let { if (it.onPhone) it.cancel() else it.stop() }
     }
 
     fun shutdown() {
@@ -401,6 +404,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
 
     private fun takePress(owner: Dictated, conversation: Boolean = false): Long {
         missing = null
+        phoneFailure = null
         owner.failure = null
         firstTalk = null
         talkReady = null
@@ -481,6 +485,21 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         return voice?.let { ComputerSpeaker(ServerVoice(target, it), machine.speakers()) }
     }
 
+    fun togglePhone(owner: Dictated, recognition: PhoneRecognition, visible: () -> Boolean) {
+        if (!enabled || owner.conversation != null) return
+        if (locked(owner)) return stop(owner)
+        if (busy || !owner.canDictate || !owner.shown || owner.place == null || !visible()) return
+        if (machine.closing()) {
+            owner.failure = CLOSING
+            return
+        }
+        takePress(owner)
+        val attempt = Attempt(owner)
+        waiting = null
+        active = attempt
+        attempt.start(recognition)
+    }
+
     fun toggle(
         owner: Dictated,
         connection: Connected,
@@ -514,7 +533,15 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                             "Dictation failed."
                         }
                 else -> {
-                    val attempt = Attempt(owner, on, place.agent, engine ?: state.provider, engine)
+                    val attempt =
+                        Attempt(
+                            owner,
+                            on,
+                            place.agent,
+                            engine ?: state.provider,
+                            engine,
+                            state.cleanUp == true && "dictation-corrections" in on.features,
+                        )
                     waiting = null
                     active = attempt
                     if (owner.conversation == null)
@@ -581,11 +608,13 @@ internal class ComposerDictation(private val machine: MachineSessions) {
     @Stable
     inner class Attempt(
         val owner: Dictated,
-        private val connection: Connected,
-        private val agent: String?,
-        provider: String,
-        engine: String?,
+        private val connection: Connected? = null,
+        private val agent: String? = null,
+        provider: String = LOCAL_ENGINE,
+        engine: String? = null,
+        private val finalCleanUp: Boolean = false,
     ) {
+        val onPhone = connection == null
         private var expected = owner.draft
         val talking = owner.conversation != null
         private var destination: DictationPlace? = null
@@ -605,6 +634,13 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         /** Closes what the words are written in, once they are. */
         var close: (() -> Unit)? = null
         private var understood = false
+        var cleaning by mutableStateOf(false)
+            private set
+
+        fun skipCleanUp() {
+            if (cleaning) recording?.skipCleanUp()
+        }
+
         var finishing by mutableStateOf(false)
         var model by mutableStateOf(if (provider == "local") "" else "cloud.$provider")
         var notice by mutableStateOf<String?>(null)
@@ -617,7 +653,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         val levels = loudness.asStateFlow()
 
         fun start(microphone: Microphone, session: Connected, project: String, cleanUp: Boolean) =
-            recording.start(
+            checkNotNull(recording).start(
                 { chunk, failed ->
                     microphone.start(
                         { samples ->
@@ -640,24 +676,164 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             }
 
         val recording =
-            Recording(
-                machine.scope,
-                target.actions.dictation,
-                connection,
-                listening = {
-                    if (cancelled?.first == it.dictation) cancelled = null
-                    model = it.model
-                    liveText = it.liveText
-                },
-                finishing = {
-                    finishing = true
-                    if (it != null) owner.failure = it
-                },
-                event = ::receive,
-                closed = ::ended,
-                cancelling = { if (source === connection) cancelled = it to owner },
-                engine = engine,
-            )
+            if (connection == null) null
+            else
+                Recording(
+                    machine.scope,
+                    target.actions.dictation,
+                    connection,
+                    listening = {
+                        if (cancelled?.first == it.dictation) cancelled = null
+                        model = it.model
+                        liveText = it.liveText
+                    },
+                    finishing = {
+                        finishing = true
+                        if (it != null) owner.failure = it
+                    },
+                    event = ::receive,
+                    closed = ::ended,
+                    cancelling = { if (source === connection) cancelled = it to owner },
+                    engine = engine,
+                    context =
+                        if (finalCleanUp)
+                            owner.input.value.let {
+                                val left = it.text.substring(0, it.selection.min)
+                                val right = it.text.substring(it.selection.max)
+                                DictationContext(
+                                    left.substring(
+                                        Character.offsetByCodePoints(
+                                            left,
+                                            left.length,
+                                            -minOf(250, left.codePointCount(0, left.length)),
+                                        )
+                                    ),
+                                    right.substring(
+                                        0,
+                                        Character.offsetByCodePoints(
+                                            right,
+                                            0,
+                                            minOf(250, right.codePointCount(0, right.length)),
+                                        ),
+                                    ),
+                                )
+                            }
+                        else null,
+                )
+
+        private var listener: PhoneListener? = null
+        private var deadline: Job? = null
+        private var heard = ""
+
+        fun start(recognition: PhoneRecognition) {
+            model = "This phone"
+            if (!recognition.available()) return phoneEnded(NO_RECOGNITION)
+            val opened =
+                try {
+                    recognition.open()
+                } catch (_: RuntimeException) {
+                    return phoneEnded(NO_RECOGNITION)
+                }
+            listener = opened
+            fun show(text: String) {
+                val next = if (heard.isEmpty() || text.isBlank()) text else " $text"
+                preview =
+                    if (heard.isEmpty() && next.isBlank()) null
+                    else DictationEvent.Preview("phone", 0, heard, next)
+            }
+            show("")
+            try {
+                opened.start(
+                    object : PhoneWords {
+                        override fun preview(text: String) {
+                            if (listener === opened) show(text)
+                        }
+
+                        override fun level(value: Float) {
+                            if (listener === opened)
+                                loudness.update { (it + value).takeLast(MAX_LEVELS) }
+                        }
+
+                        override fun finishing() {
+                            if (listener === opened) waitForWords()
+                        }
+
+                        override fun result(text: String) {
+                            if (listener !== opened) return
+                            if (!valid() || !owner.shown) return cancel()
+                            heard = "$heard $text".trim()
+                            if (
+                                finishing ||
+                                    heard.codePointCount(0, heard.length) > owner.input.limit
+                            )
+                                return phoneEnded()
+                            releasePhone()
+                            start(recognition)
+                        }
+
+                        override fun failed(message: String) {
+                            if (listener !== opened) return
+                            if (message == NO_SPEECH) result("") else phoneEnded(message)
+                        }
+                    }
+                )
+            } catch (_: RuntimeException) {
+                if (listener === opened) phoneEnded(NO_RECOGNITION)
+            }
+        }
+
+        private fun waitForWords() {
+            if (deadline != null) return
+            deadline =
+                machine.scope.launch {
+                    delay(15.seconds)
+                    if (listener != null) phoneEnded("The phone took too long to finish dictation.")
+                }
+        }
+
+        fun stop() {
+            if (recording != null) return recording.stop()
+            val opened = listener ?: return
+            if (finishing) return
+            finishing = true
+            if (deadline != null) return
+            waitForWords()
+            try {
+                opened.stop()
+            } catch (_: RuntimeException) {
+                if (listener === opened) phoneEnded("The phone could not finish dictation.")
+            }
+        }
+
+        private fun releasePhone() {
+            val opened = listener
+            listener = null
+            deadline?.cancel()
+            deadline = null
+            preview = null
+            opened?.close()
+        }
+
+        private fun phoneEnded(failure: String? = null) {
+            releasePhone()
+            finishing = true
+            if (!valid() || !owner.shown) return cancel()
+            if (heard.isNotEmpty()) {
+                if (owner.input.value.composition != null) {
+                    complete = { phoneEnded(failure) }
+                    return awaitCommit()
+                }
+                write(heard)
+            }
+            unlock()
+            if (heard.isEmpty()) deliver(failure ?: NO_SPEECH.takeIf { close == null }, false)
+            else deliver(writingFailure ?: failure ?: warning(expected), failure == null)
+            if (failure != null && writingFailure == null) phoneFailure = owner.failure
+        }
+
+        fun invalidate() {
+            if (recording != null) recording.cancel() else cancel()
+        }
 
         fun valid() = owner.place != null && owner.draft === expected && !owner.reserved
 
@@ -681,6 +857,12 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             send = null
             close = null
             preview = null
+            if (recording == null) {
+                releasePhone()
+                complete = null
+                pause?.cancel()
+                return unlock()
+            }
             withdrawn = !talking && connection === target.connection && home === machine.connection
             pending.clear()
             recording.cancel()
@@ -725,7 +907,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
 
         private fun receive(value: DictationEvent.Recording) {
             if (withdrawn || writingFailure != null) return
-            if (!valid()) return recording.cancel()
+            if (!valid()) return invalidate()
             if (
                 (value is DictationEvent.Text || value is DictationEvent.Revised) &&
                     owner.input.value.composition != null
@@ -748,14 +930,17 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                     if (value.piece > insertion.next)
                         return fail("A piece of dictation is missing.")
                     preview = null
-                    select()
-                    val edit = insertion.insert(value.text)
-                    if (insertion.wroteWords) {
-                        understood = true
-                        apply(edit)
+                    write(value.text)
+                }
+                is DictationEvent.Cleaning -> {
+                    if (finalCleanUp) {
+                        cleaning = true
+                        finishing = true
+                        preview = null
                     }
                 }
                 is DictationEvent.Revised -> {
+                    if (finalCleanUp) return
                     select()
                     insertion.revise(value.piece, value.text)?.let { apply(it) }
                 }
@@ -763,9 +948,18 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             }
         }
 
+        private fun write(text: String) {
+            select()
+            val edit = insertion.insert(text)
+            if (insertion.wroteWords) {
+                understood = true
+                apply(edit)
+            }
+        }
+
         private fun fail(message: String) {
             writingFailure = message
-            recording.cancel(message)
+            recording?.cancel(message)
         }
 
         private fun warning(draft: Draft) =
@@ -809,8 +1003,20 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                 val edit = insertion.cancel()
                 if (expected.text != edit.text) apply(edit, restoring = true)
             }
-            active = null
-            finishDeferred()
+            if (
+                !withdrawn &&
+                    finalCleanUp &&
+                    valid() &&
+                    writingFailure == null &&
+                    end != null &&
+                    (end.reason == "finished" || end.reason == "limit")
+            ) {
+                end.replacement?.let {
+                    select()
+                    insertion.reviseAll(it)?.let { edit -> apply(edit) }
+                }
+            }
+            unlock()
             if (withdrawn) return
             end?.cleanUp?.failure?.let { owner.cleanUpFailure = it.dictationMessage() }
             val problem = writingFailure ?: problem(message, code, end) ?: warning(expected)
@@ -821,14 +1027,22 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                     apply(insertion.insert(words))
                 }
             }
+            deliver(problem, end?.reason == "finished")
+        }
+
+        private fun unlock() {
+            active = null
+            finishDeferred()
+        }
+
+        private fun deliver(problem: String?, finished: Boolean) {
             val send = send
             when {
                 problem != null -> owner.failure = if (send == null) problem else unsent(problem)
                 close != null && firstTalk?.owner !== owner -> close?.invoke()
-                send == null && !understood && !talking && end?.reason == "finished" ->
-                    owner.failure = "No speech was recognised."
+                send == null && !understood && !talking && finished -> owner.failure = NO_SPEECH
                 send == null || firstTalk?.owner === owner -> Unit
-                end?.reason != "finished" || !valid() || owner.place != destination ->
+                !finished || !valid() || owner.place != destination ->
                     owner.failure = "The message changed, so nothing was sent."
                 !understood -> owner.failure = NOTHING_UNDERSTOOD
                 !send() -> owner.failure = owner.failure ?: "The message could not be sent."
@@ -837,7 +1051,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
 
         private fun problem(message: String?, code: String?, end: DictationEvent.Ended?): String? =
             when {
-                connection !== target.connection -> lost
+                connection == null || connection !== target.connection -> lost
                 code == "dictation_busy" -> busyMessage
                 code == "cloud_consent_needed" || code == "cloud_key_missing" -> {
                     unready = owner

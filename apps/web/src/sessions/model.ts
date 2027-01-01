@@ -3,10 +3,12 @@ import type {
   AgentVariable,
   FolderMark,
   SavedCommand,
+  RepositoryDefaults,
   SessionSearch,
   LinksSummary,
   NewSessionAgent,
   NoCommit,
+  GitAutoPullStatus,
   ProjectGitText,
   SessionBackground,
   SessionEntity,
@@ -51,9 +53,14 @@ export interface Project {
   startAgent?: NewSessionAgent;
   /** The permission mode chosen for its new sessions, for this computer alone. */
   startMode?: string;
+  agentOverrides?: Record<string, boolean>;
   commands?: SavedCommand[];
+  repositoryDefaults?: RepositoryDefaults;
   /** How its commits and pull requests are written. Absent while the computer's settings count. */
   gitText?: ProjectGitText;
+  gitAutoPull?: boolean;
+  gitAutoPullStatus?: GitAutoPullStatus;
+  agentBrowserAccess?: boolean;
   titleInstructions?: string;
   /** The picture chosen as its icon, by its path, or empty for its letter. */
   icon?: string;
@@ -88,6 +95,8 @@ export const sessionStates = ["needs-you", "error", "working", "done", "stopped"
 export type SessionState = (typeof sessionStates)[number];
 
 interface SessionFields {
+  comparison?: { id: string; agent: string; model: string };
+  moveProposal?: SessionEntity["data"]["moveProposal"];
   move?: SessionEntity["data"]["move"];
   machine: string;
   id: string;
@@ -120,6 +129,7 @@ interface SessionFields {
   unread: boolean;
   unreadRevision?: number;
   pinnedAt: number | null;
+  neverAutoArchive?: boolean;
   snoozedUntil: number | null;
   archivedAt: number | null;
   /** When its snooze last ended by the clock. Absent otherwise, and from older servers. */
@@ -135,8 +145,11 @@ interface SessionFields {
   model: string | null;
   /** The chosen thinking level's id, or null for the model's default. */
   thinkingLevel: string | null;
+  contextTier?: string | null;
+  copilotAgent?: string | null;
   ultracode?: boolean;
   fast?: boolean;
+  piStatus?: readonly string[];
   /** Null until the agent reports it, and when the source does not say. */
   context: ContextFigure | null;
   /** The agent's latest plan. Absent while it has reported none, and from older servers. */
@@ -155,7 +168,7 @@ interface SessionFields {
   line?: SessionLine;
   /** The agents that ran it before, the latest first. Absent while there are none. */
   earlierAgents?: readonly { id: string; name: string }[];
-  worktree: { branch: string; state: WorktreeState } | null;
+  worktree: { branch: string; state: WorktreeState; cleaned?: true } | null;
   pullRequest: PullRequestSummary | null;
   /** Absent when its server keeps only one pull request for a session. */
   links?: LinksSummary;

@@ -55,6 +55,139 @@ internal val itemExamples
 
 class SessionExamplesTest {
     @Test
+    fun gitStatusKeepsLocalAbsoluteFoldersAndRoots() {
+        val status = ExportedExamples.table("methods").obj("git.status").objects("result").first()
+        fun read(folder: String, root: String): GitStatus {
+            val repo = status.obj("repository").with("root", root)
+            val json = status.with("folder", folder).with("repository", repo)
+            return readGitStatus(Fields(json, "result"))
+        }
+        for (path in listOf("/home/code", "//a/b\\c", "C:\\Code", "d:/Code", "\\\\?\\C:\\Code")) {
+            val result = read(path, path)
+            assertEquals(path, result.folder)
+            assertEquals(path, result.repository?.root)
+        }
+        for (path in
+            listOf(
+                "Code",
+                "C:Code",
+                "\\Code",
+                "~/Code",
+                "~\\Code",
+                "\\\\host\\share",
+                "\\\\.\\C:\\Code",
+                "\\\\?\\C:\\..\\Code",
+                "/" + "a".repeat(4096),
+            )) {
+            assertThrows(JsonReadException::class.java) { read(path, "/code") }
+            assertThrows(JsonReadException::class.java) { read("/code", path) }
+        }
+    }
+
+    @Test
+    fun protectedValuesNeverAppearInTheRequestDescriptionOrReplyErrors() {
+        val secret = MessageSecret("TOKEN", "a made up value")
+        for (call in
+            listOf(
+                sendWithSecrets(
+                    "s",
+                    "use 🔒TOKEN",
+                    "80bc97bd-fa23-4e55-a004-42237331e603",
+                    null,
+                    emptyList(),
+                    listOf(secret),
+                ),
+                setProjectSecret("p", secret.name, secret.value, true),
+            )) {
+            val request = Request(1L, call.method.name, call.params)
+            assertTrue(request.secret)
+            assertTrue(secret.value !in request.toString())
+        }
+    }
+
+    @Test
+    fun findJoinsSoftWrapsOnlyInsideMarkdownParagraphs() {
+        val text =
+            "A line\nwrapped here\r\n  again\n\n## Title\nNext  \nline\n- one\n- two\n~~~\na\nb\n~~~"
+        val content = ItemContent.Agent("Helper", null, text, false)
+        val words = timelineWords(TimelineItem("a", 1, 2, 3, content, 0)).single()
+        assertEquals("A line wrapped here again\n\nTitle\nNext  \nline\none\ntwo\n\na\nb\n", words)
+        assertEquals(listOf(2), occurrences(words, "line wrapped").toList())
+    }
+
+    @Test
+    fun findJoinsWrappedLinesWithinEachListItemAndQuoteParagraph() {
+        val text =
+            "- item one\n  wrapped here\n- next\n10. step ten\n    continued\n11. end\n" +
+                "> quote a\n> quote b\n>\n> another  \n> line\n\n~~~\n> raw\n- code\n~~~"
+        val content = ItemContent.Agent("Helper", null, text, false)
+        val words = timelineWords(TimelineItem("a", 1, 2, 3, content, 0)).single()
+        assertEquals(
+            "item one wrapped here\nnext\nstep ten continued\nend\nquote a quote b\n\nanother  \nline\n\n\n> raw\n- code\n",
+            words,
+        )
+    }
+
+    @Test
+    fun findReadsPunctuationAndDisplayedTextInOrder() {
+        val content =
+            ItemContent.Agent("Helper", null, "A **reef** [map](hidden)\n~~~\n*raw*\n~~~", false)
+        val words = timelineWords(TimelineItem("a", 1, 2, 3, content, 0)).single()
+        assertEquals("port map", toolOutputText("old\r\u001b[31mport\u001b[0m map").text)
+        assertEquals(listOf(2), occurrences(words, "REEF map").toList())
+        assertEquals(listOf(0, 2), occurrences("a.a.a", "A.").toList())
+        assertEquals(1, occurrences(words, "*raw*").count())
+        assertEquals(0, occurrences(words, "hidden").count())
+        assertThrows(IllegalArgumentException::class.java) { findTimeline("s", "  ") }
+        assertThrows(IllegalArgumentException::class.java) { findTimeline("s", "a".repeat(201)) }
+        assertEquals("timeline.find", findTimeline("s", "🐋".repeat(200)).method.name)
+    }
+
+    @Test
+    fun subagentStepsKeepUnicodeLabelsAndRejectExcess() {
+        val old = itemExamples.first { it.str("kind") == "subagent" && it.str("status") == "done" }
+        assertNull((old.item().content as ItemContent.Subagent).steps)
+        val label = "🐋".repeat(200)
+        val task = "🐋".repeat(4000)
+        val step = buildJsonObject {
+            put("label", label)
+            put("status", "done")
+        }
+        val full =
+            old.with("task", task)
+                .with("steps", JsonArray(List(64) { step }))
+                .with("stepsCut", JsonPrimitive(true))
+        val content = full.item().content as ItemContent.Subagent
+        assertEquals(task, content.task)
+        assertTrue(content.stepsCut)
+        assertEquals(List(64) { SubagentStep(label, SubagentStatus.DONE) }, content.steps)
+        for (bad in
+            listOf(
+                full.with("task", task + "x"),
+                full.with("steps", JsonArray(List(65) { step })),
+                full.with("steps", JsonArray(listOf(step.with("label", label + "x")))),
+                full.with("steps", JsonArray(listOf(step.with("status", "unknown")))),
+                full.with("stepsCut", JsonPrimitive(false)),
+            )) assertEquals(ItemContent.Unknown, bad.item().content)
+    }
+
+    @Test
+    fun linkedFileLimits() {
+        val path = "/" + "a".repeat(ProtocolLimits.MAX_PATH_LENGTH - 1)
+        assertEquals("files.readLinked", readLinkedFile("s", "i", path).method.name)
+        for (bad in
+            listOf(
+                path + "a",
+                "relative",
+                "//remote/file",
+                "/dir/../file",
+                "/.git/config",
+            )) assertThrows(IllegalArgumentException::class.java) { readLinkedFile("s", "i", bad) }
+        assertThrows(IllegalArgumentException::class.java) { readLinkedFile("s", "i", path, -1) }
+        assertThrows(IllegalArgumentException::class.java) { readLinkedFile("s", "", path) }
+    }
+
+    @Test
     fun thePhoneReadsBothBrowserNoticesWithoutFollowingTheDesktopPage() {
         val notice = itemExamples.first { it.str("kind") == "notice" }
         val opened = "The agent opened a page on port 5050 in Browser."
@@ -375,10 +508,16 @@ class SessionExamplesTest {
     private fun compareFields(raw: JsonElement?, value: Any?) {
         when (value) {
             null -> assertTrue("$raw", raw == null || raw == JsonNull)
+            is JsonObject -> assertEquals(raw, value)
             is String -> assertEquals(JsonPrimitive(value), raw)
             is Number -> assertEquals(JsonPrimitive(value), raw)
             is NoticeSubject -> assertEquals(JsonPrimitive(value.id), raw)
             is Boolean -> assertEquals(JsonPrimitive(value), raw)
+            is Map<*, *> -> {
+                val fields = raw?.jsonObject ?: JsonObject(emptyMap())
+                assertEquals(fields.keys, value.keys)
+                value.forEach { (key, item) -> compareFields(fields[key], item) }
+            }
             is SetupAction -> assertEquals(JsonPrimitive(value.wire), raw)
             is Enum<*> -> assertEquals(JsonPrimitive(value.name.lowercase().replace('_', '-')), raw)
             is List<*> -> {
@@ -402,6 +541,9 @@ class SessionExamplesTest {
                                     JsonPrimitive("watch" in fields)
                                 value is WorktreeSetup && it.name == "waitForSetup" ->
                                     fields[it.name] ?: JsonPrimitive(false)
+                                value is ItemContent.Subagent &&
+                                    it.name in listOf("stepsCut", "awaited") ->
+                                    fields[it.name] ?: JsonPrimitive(false)
                                 value is FullWatch && it.name == "summary" -> fields
                                 field is ToolOutput ||
                                     field is ForgeTask ||
@@ -419,6 +561,8 @@ class SessionExamplesTest {
                                 value is MissionNews && it.name == "moreFiles" ->
                                     fields[it.name] ?: JsonPrimitive(0)
                                 value is QuestionAnswer && it.name == "attachments" ->
+                                    fields[it.name] ?: JsonArray(emptyList())
+                                value is FoundFiles && it.name == "folders" ->
                                     fields[it.name] ?: JsonArray(emptyList())
                                 value is PullDetail &&
                                     it.name in listOf("requestedTeams", "chain") ->
@@ -474,12 +618,29 @@ class SessionExamplesTest {
                                 (value is MovePreview || value is MoveTicket) &&
                                     it.name == "children" ->
                                     fields["children"] ?: JsonArray(emptyList())
+                                value is EntityData.Project && it.name == "secretVariables" ->
+                                    JsonArray(
+                                        fields["env"]
+                                            ?.jsonArray
+                                            .orEmpty()
+                                            .filter { row ->
+                                                row.jsonObject["secret"] == JsonPrimitive(true)
+                                            }
+                                            .map { row -> row.jsonObject.getValue("name") }
+                                    )
                                 value is EntityData.Project && it.name == "variables" ->
                                     JsonArray(
                                         fields["env"]?.jsonArray?.map { row ->
                                             row.jsonObject.getValue("name")
                                         } ?: emptyList()
                                     )
+                                value is EntityData.Project && it.name == "env" ->
+                                    fields["env"] ?: JsonArray(emptyList())
+                                value is EnvironmentVariable && it.name == "others" ->
+                                    JsonObject(fields - "name" - "value" - "secret")
+                                value is SignInOffer && it.name == "canAdd" ->
+                                    fields["providerMethods"]?.jsonObject?.get("canAdd")
+                                        ?: JsonPrimitive(false)
                                 value is EntityData.Session &&
                                     it.name == "search" &&
                                     field != null -> {
@@ -501,11 +662,23 @@ class SessionExamplesTest {
                                 }
                                 (value is SessionMove || value is ItemContent.SessionMove) &&
                                     it.name == "computer" -> fields
+                                value is EntityData.Session && it.name == "worktreeCleaned" ->
+                                    (fields["worktree"] as? JsonObject)?.get("cleaned")
+                                        ?: JsonPrimitive(false)
+                                value is WorktreeSetup && it.name == "fromStart" ->
+                                    fields["fromStart"] ?: JsonPrimitive(false)
                                 value is EntityData.Session && it.name == "worktree" ->
                                     fields["worktree"]?.jsonObject?.get("state")
                                 else -> fields[it.name]
                             }
-                        compareFields(source, field)
+                        try {
+                            compareFields(source, field)
+                        } catch (e: AssertionError) {
+                            throw AssertionError(
+                                "${value::class.simpleName}.${it.name}: ${e.message}",
+                                e,
+                            )
+                        }
                     }
             }
         }
@@ -562,6 +735,15 @@ class SessionExamplesTest {
     private fun params(name: String, p: JsonObject): SessionCall<*>? {
         if (name.startsWith("forge.")) return forgeParams(name, p)
         fun session() = p.str("session")
+        fun comparison(fields: JsonObject = p) =
+            fields["comparison"]?.let {
+                if (it == JsonPrimitive("auto")) GitComparison()
+                else
+                    GitComparison(
+                        it.jsonObject.str("name"),
+                        it.jsonObject["remote"]?.jsonPrimitive?.contentOrNull,
+                    )
+            }
         fun size() = TerminalSize(p.num("cols").toInt(), p.num("rows").toInt())
         fun target() =
             p.obj("target").let {
@@ -638,6 +820,7 @@ class SessionExamplesTest {
             "readAloud.next" -> if ("speed" in p) null else nextPiece(p.str("reading"))
             "readAloud.stop" -> stopReading(p.str("reading"))
             "dictation.subscribe" -> subscribeDictation()
+            "dictation.unload" -> unloadDictation()
             "dictation.begin" ->
                 beginDictation(
                     p["project"]?.jsonPrimitive?.content,
@@ -695,6 +878,7 @@ class SessionExamplesTest {
                     p["address"]?.jsonPrimitive?.content,
                 )
             "dictation.audio" -> dictationAudio(p.str("dictation"), p.num("seq"), p.str("pcm"))
+            "dictation.skipCleanUp" -> skipDictationCleanUp(p.str("dictation"))
             "dictation.finish" -> finishDictation(p.str("dictation"))
             "dictation.cancel" -> cancelDictation(p.str("dictation"))
             "dictation.download" -> downloadDictation(p.str("model"))
@@ -755,6 +939,8 @@ class SessionExamplesTest {
             "clones.subscribe" -> subscribeClones()
             "clones.cancel" -> cancelClone(p.str("clone"))
             "projects.places" -> projectPlaces()
+            "sessions.moveToFolder" ->
+                moveToFolder(p.str("session"), p.str("project"), p.str("destination"))
             "sessions.continueWithoutFolder" ->
                 continueWithoutFolder(p.str("session"), p.str("project"))
             "projects.missing" -> projectMissing(p.str("project"))
@@ -777,6 +963,12 @@ class SessionExamplesTest {
             }
             "projects.setApart" ->
                 setProjectApart(p.str("project"), p.getValue("apart").jsonPrimitive.boolean)
+            "projects.reviewRepositoryCommand" ->
+                reviewRepositoryCommand(
+                    p.str("project"),
+                    readFolderCommand(Fields(p.getValue("command").jsonObject, "command")),
+                    p.getValue("allow").jsonPrimitive.boolean,
+                )
             "projects.setChoices" ->
                 when (p.keys - "project") {
                     setOf("icon") -> setProjectIcon(p.str("project"), p.str("icon"))
@@ -816,6 +1008,21 @@ class SessionExamplesTest {
                     p.str("project"),
                     ProjectTrust.entries.single { it.wire == p.str("trust") },
                 )
+            "agents.getLaunch" -> getLaunch(p.str("agent"))
+            "agents.setLaunch" -> setLaunch(p.str("agent"), readLaunch(Fields(p, "params")))
+            "agents.setSecret" ->
+                setAgentSecret(
+                    p.str("agent"),
+                    p.str("name"),
+                    p.getValue("value").jsonPrimitive.contentOrNull,
+                    p["replace"]?.jsonPrimitive?.content,
+                )
+            "projects.setVariables" ->
+                setProjectVariables(
+                    p.str("project"),
+                    Fields(p, "params").environment(),
+                    p["changed"]?.jsonArray?.map { it.jsonPrimitive.content },
+                )
             "projects.setSecret" ->
                 setProjectSecret(
                     p.str("project"),
@@ -843,6 +1050,7 @@ class SessionExamplesTest {
                         p["displayIcon"]?.jsonPrimitive?.content,
                     )
                 else settingsChange(p)?.let(::changeSettings)
+            "settings.checkWindowsShells" -> checkWindowsShells()
             "settings.follow" ->
                 followSharedSettings(
                     p.getValue("names").jsonArray.map {
@@ -888,7 +1096,24 @@ class SessionExamplesTest {
             "agents.setupRuns" -> setupRuns()
             "agents.acp" -> acpRegistry()
             "agents.setupProviders" ->
-                if (p.str("action") == "list") setupProviders(p.str("agent")) else null
+                when (p.str("action")) {
+                    "list" -> setupProviders(p.str("agent"))
+                    "add" -> {
+                        val config = p.obj("provider")
+                        addProvider(
+                            p.str("agent"),
+                            ProviderConfig(
+                                config.str("id"),
+                                config.str("baseUrl"),
+                                config.str("api"),
+                                config.getValue("models").jsonArray.map {
+                                    it.jsonPrimitive.content
+                                },
+                            ),
+                        )
+                    }
+                    else -> null
+                }
             "sessions.commands" -> listCommands(session())
             "skills.list" -> listSkills(p.str("agent"), target())
             "skills.read" -> readSkill(p.str("agent"), target(), p.str("name"))
@@ -900,6 +1125,28 @@ class SessionExamplesTest {
             "terminals.read" -> readTerminalText(target(), p.str("terminal"))
             "terminals.resize" -> resizeTerminal(p.str("terminal"), size())
             "terminals.close" -> closeTerminal(p.str("terminal"))
+            "devices.conditions" -> deviceConditions(p.num("transfer"))
+            "devices.setCondition" -> {
+                val change = p.obj("change")
+                setDeviceCondition(
+                    p.num("transfer"),
+                    when (change.str("kind")) {
+                        "location" ->
+                            DeviceConditionChange.Location(
+                                change.str("latitude").toDouble(),
+                                change.str("longitude").toDouble(),
+                            )
+                        "fontScale" ->
+                            DeviceConditionChange.FontScale(change.str("value").toDouble())
+                        "appearance" -> DeviceConditionChange.Appearance(change.str("value"))
+                        "network" -> DeviceConditionChange.Network(change.str("value"))
+                        "folded" -> DeviceConditionChange.Folded(change.flag("value"))
+                        else -> error("unknown change")
+                    },
+                )
+            }
+            "devices.helperStatus" -> deviceHelperStatus()
+            "devices.setHelpers" -> setDeviceHelpers(p.flag("enabled"))
             "devices.list" -> listDevices("watch" in p)
             "devices.unwatch" -> unwatchDevices()
             "devices.attach" ->
@@ -953,6 +1200,14 @@ class SessionExamplesTest {
                     if ("emulator" in p) emulatorSettings("emulator") else null,
                 )
             "devices.cancelTools" -> cancelDeviceTools()
+            "files.readLinked" ->
+                readLinkedFile(
+                    session(),
+                    p.str("item"),
+                    p.str("path"),
+                    p["offset"]?.jsonPrimitive?.long,
+                    p["known"]?.jsonPrimitive?.content,
+                )
             "files.list",
             "files.read",
             "files.search",
@@ -985,7 +1240,7 @@ class SessionExamplesTest {
                             target,
                             p.getValue("names").jsonArray.map { it.jsonPrimitive.content },
                         )
-                    else -> findFiles(target, p.str("query"))
+                    else -> findFiles(target, p.str("query"), folders = "folders" in p)
                 }
             }
             "ports.list" -> listPorts(session())
@@ -1024,6 +1279,7 @@ class SessionExamplesTest {
                                 source.str("path"),
                                 GitSide.entries.single { it.wire == source.str("side") },
                                 ChangeEnd.entries.single { it.wire == source.str("end") },
+                                comparison = comparison(source),
                             )
                     },
                     p["after"]?.jsonObject?.str("version"),
@@ -1035,12 +1291,34 @@ class SessionExamplesTest {
             "pages.read" -> readPage(session(), p.str("page"), p["version"]?.jsonPrimitive?.long)
             "pages.restore" ->
                 restorePage(session(), p.str("page"), p.getValue("version").jsonPrimitive.long)
+            "worktrees.prepare" ->
+                prepareWorktree(p.str("project"), Base.Current, p.str("preparation"))
+            "worktrees.release" -> releaseWorktree(p.str("preparation"))
             "sessions.worktree" -> worktreeFolder(session())
             "sessions.worktreeSetup" -> worktreeSetup(session())
             "sessions.cancelWorktreeSetup" -> cancelWorktreeSetup(session(), p.str("attempt"))
+            "sessions.setupAfterCleanup" -> setupAfterCleanup(session(), p.str("cacheCleanup"))
             "sessions.retryWorktreeSetup" -> retryWorktreeSetup(session(), p.str("attempt"))
             "sessions.cli" -> listCli()
             "sessions.continueCli" -> continueCli(p.str("id"))
+            "sessions.startComparison" ->
+                startComparison(
+                    p.str("key"),
+                    p.str("project"),
+                    Base.Current,
+                    p.str("text"),
+                    p.objects("choices").map { row ->
+                        ComparisonChoice(
+                            row.str("agent"),
+                            row.str("model"),
+                            row["mode"]?.let { mode ->
+                                PermissionMode.entries.single {
+                                    it.wire == mode.jsonPrimitive.content
+                                }
+                            },
+                        )
+                    },
+                )
             "sessions.start" ->
                 if ("worktree" in p) null
                 else
@@ -1053,6 +1331,7 @@ class SessionExamplesTest {
                         p["fast"]?.jsonPrimitive?.boolean == true,
                         ultracode = p["ultracode"]?.jsonPrimitive?.boolean == true,
                     )
+            "copilot.agents" -> listCopilotAgents(target())
             "agents.models" ->
                 listModels(
                     p.str("agent"),
@@ -1078,6 +1357,13 @@ class SessionExamplesTest {
                     p.getValue("sessions").jsonArray.map { it.jsonPrimitive.content },
                 )
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))
+            "sessions.setAutoArchive" -> setAutoArchive(session(), p.flag("neverAutoArchive"))
+            "sessions.previewArchive" ->
+                previewArchive(
+                    p.flag("archiveInactive"),
+                    p.num("archiveIdleDays").toInt(),
+                    p.flag("archiveKeepPullRequests"),
+                )
             "sessions.privateFiles" -> privateFiles(session())
             "sessions.delete" ->
                 deleteSession(
@@ -1103,13 +1389,23 @@ class SessionExamplesTest {
             "sessions.goOn" -> goOnAfterLimit(session(), p.flag("on"))
             "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)
             "sessions.markUnread" -> markUnread(session())
-            "sideChats.open" -> SideChats.open(session(), p["replace"]?.jsonPrimitive?.content)
+            "sideChats.find" -> SideChats.find(p.str("query"))
+            "sideChats.list" -> SideChats.list(session(), "archived" in p)
+            "sideChats.open" ->
+                SideChats.open(
+                    session(),
+                    p["replace"]?.jsonPrimitive?.content,
+                    create = "create" in p,
+                    chat = p["chat"]?.jsonPrimitive?.content,
+                )
             "sideChats.received" -> SideChats.received(session(), p.str("key"))
             "sideChats.send" -> SideChats.send(p.str("chat"), p.str("text"))
             "sideChats.stop" -> SideChats.stop(p.str("chat"))
             "sideChats.delete" -> SideChats.delete(p.str("chat"))
             "sideChats.restore" -> SideChats.restore(p.str("chat"))
             "sessions.inspectMove" -> SessionMoves.inspect(session())
+            "sessions.decideMove" ->
+                SessionMoves.decide(session(), p.str("id"), p.str("decision"), p.str("computer"))
             "sessions.startMove" ->
                 SessionMoves.start(session(), p.str("computer"), p.str("ticket"), p.flag("code"))
             "sessions.stopMove" -> SessionMoves.stop(session())
@@ -1140,8 +1436,18 @@ class SessionExamplesTest {
             "sessions.setMode" -> setMode(session(), mode())
             "sessions.switchAgent" -> switchAgent(session(), p.str("agent"))
             "sessions.restartAgent" -> restartAgent(session())
-            "git.commits" -> gitCommits(p.obj("target").str("session"), p.num("offset").toInt())
-            "git.baseFiles" -> gitBranchChanges(p.obj("target").str("session"))
+            "folderApprovals.list" -> listFolderApprovals(p["project"]?.jsonPrimitive?.content)
+            "folderApprovals.revoke" ->
+                revokeFolderApprovals(p.getValue("ids").jsonArray.map { it.jsonPrimitive.content })
+            "git.commits" ->
+                gitCommits(p.obj("target").str("session"), p.num("offset").toInt(), comparison())
+            "git.baseFiles" ->
+                gitBranchChanges(
+                    p.obj("target").str("session"),
+                    p["commit"]?.jsonPrimitive?.content,
+                    comparison(),
+                    "details" in p,
+                )
             "git.stage" -> gitStage(target(), paths())
             "git.unstage" -> gitUnstage(target(), paths())
             "git.commit" -> gitCommit(target(), p.str("message"))
@@ -1149,7 +1455,7 @@ class SessionExamplesTest {
             "git.fetch" -> gitFetch(target(), p["run"]?.jsonPrimitive?.content)
             "git.pull" -> gitPull(target(), p["run"]?.jsonPrimitive?.content)
             "git.push" -> gitPush(target(), p["run"]?.jsonPrimitive?.content)
-            "git.branches" -> gitBranches(target())
+            "git.branches" -> gitBranches(target(), "forComparison" in p)
             "git.createBranch" -> gitCreateBranch(target(), p.str("name"))
             "git.switchBranch" ->
                 gitSwitchBranch(target(), p.str("name"), p["remote"]?.jsonPrimitive?.contentOrNull)
@@ -1186,6 +1492,7 @@ class SessionExamplesTest {
                         GitSide.entries.single { it.wire == p.str("side") },
                         p["oldPath"]?.jsonPrimitive?.content,
                         p["commit"]?.jsonPrimitive?.content,
+                        comparison(),
                     )
             }
             "usage.report" ->
@@ -1210,8 +1517,11 @@ class SessionExamplesTest {
             "usage.spendReset" ->
                 spendReset(p.str("agent"), p.str("accountKey"), p.str("resetId"), null)
             "usage.sources" -> usageSources()
+            "usage.customLimits" -> customLimits(p["refresh"]?.jsonPrimitive?.boolean == true)
             "usage.limits" -> usageLimits(p["refresh"]?.jsonPrimitive?.boolean == true)
             "computer.use" -> computerUse()
+            "computer.processes" -> computerProcesses()
+            "computer.stopProcess" -> stopProcess(session(), p.str("stopToken"), p.str("action"))
             "record.report" ->
                 diagnosticsReport(
                     ReportRange.entries.single { it.wire == p.str("range") },
@@ -1228,6 +1538,17 @@ class SessionExamplesTest {
                     )
                 )
             "favorites.remove" -> removeFavorite(p.str("agent"), p.str("model"))
+            "sessions.sendWithSecrets" ->
+                sendWithSecrets(
+                    session(),
+                    p.str("text"),
+                    p.str("key"),
+                    null,
+                    emptyList(),
+                    p.objects("secrets").map { MessageSecret(it.str("name"), it.str("value")) },
+                )
+            "projects.retiredSecrets" -> retiredSecrets(p.str("project"))
+            "projects.restoreSecret" -> restoreSecret(p.str("project"), p.str("id"))
             "sessions.send" ->
                 sendMessage(
                     session(),
@@ -1298,6 +1619,8 @@ class SessionExamplesTest {
                     p["cursor"]?.jsonObject?.let { Cursor(it.str("epoch"), it.num("seq")) },
                     whole = p["whole"]?.jsonPrimitive?.boolean ?: false,
                 )
+            "timeline.find" ->
+                findTimeline(session(), p.str("query"), p["before"]?.jsonPrimitive?.long)
             "timeline.fetch" -> fetchTimeline(session(), p["before"]?.jsonPrimitive?.long)
             "timeline.unsubscribe" -> unsubscribeTimeline(session())
             else -> error(name)
@@ -1307,14 +1630,14 @@ class SessionExamplesTest {
     @Test
     fun uploadBounds() {
         val name = "🐋".repeat(255)
-        uploadAttachment(name, 20L * 1024 * 1024, Int.MAX_VALUE)
+        uploadAttachment(name, ProtocolLimits.MAX_FILE_BYTES.toLong(), Int.MAX_VALUE)
         uploadAttachment("🐋", 0, 1)
         for (invalid in listOf("", name + "🐋")) assertThrows(
             IllegalArgumentException::class.java
         ) {
             uploadAttachment(invalid, 1, 1)
         }
-        for (invalid in listOf(-1L, 20L * 1024 * 1024 + 1)) assertThrows(
+        for (invalid in listOf(-1L, ProtocolLimits.MAX_FILE_BYTES + 1L)) assertThrows(
             IllegalArgumentException::class.java
         ) {
             uploadAttachment(name, invalid, 1)
@@ -1330,6 +1653,7 @@ class SessionExamplesTest {
                 "dictation.recommend",
                 "dictation.begin",
                 "dictation.audio",
+                "dictation.skipCleanUp",
                 "dictation.finish",
                 "dictation.cancel",
                 "dictation.download",
@@ -1340,6 +1664,7 @@ class SessionExamplesTest {
                 "dictation.updateTerm",
                 "dictation.removeTerm",
                 "dictation.configure",
+                "dictation.unload",
                 "dictation.setKey",
                 "dictation.consent",
                 "readAloud.subscribe",
@@ -1371,11 +1696,13 @@ class SessionExamplesTest {
                 "projects.repositories",
                 "projects.places",
                 "projects.toTrust",
+                "sessions.moveToFolder",
                 "sessions.continueWithoutFolder",
                 "projects.missing",
                 "projects.relocate",
                 "projects.bring",
                 "projects.setApart",
+                "projects.reviewRepositoryCommand",
                 "projects.setChoices",
                 "projects.setWorktreeSettings",
                 "forge.repositories",
@@ -1396,6 +1723,8 @@ class SessionExamplesTest {
                 "forge.setDraft",
                 "forge.revertPullRequest",
                 "forge.updateBranch",
+                "forge.previewStackMerge",
+                "forge.mergeStack",
                 "forge.merge",
                 "forge.setAutoMerge",
                 "forge.setPullRequestState",
@@ -1446,25 +1775,35 @@ class SessionExamplesTest {
                 "skills.read",
                 "files.list",
                 "files.read",
+                "files.readLinked",
                 "files.search",
                 "files.find",
                 "files.locate",
+                "worktrees.prepare",
+                "worktrees.release",
                 "sessions.worktree",
                 "sessions.worktreeSetup",
                 "sessions.cancelWorktreeSetup",
+                "sessions.setupAfterCleanup",
                 "sessions.retryWorktreeSetup",
                 "images.read",
                 "media.read",
                 "ports.list",
                 "ports.stop",
+                "copilot.agents",
                 "agents.models",
                 "projects.setTrust",
+                "agents.getLaunch",
+                "agents.setLaunch",
+                "agents.setSecret",
+                "projects.setVariables",
                 "projects.setSecret",
                 "projects.icon",
                 "projects.icons",
                 "projects.removal",
                 "projects.remove",
                 "settings.update",
+                "settings.checkWindowsShells",
                 "settings.follow",
                 "record.add",
                 "savedSettings.subscribe",
@@ -1480,7 +1819,11 @@ class SessionExamplesTest {
                 "pages.restore",
                 "sessions.cli",
                 "sessions.continueCli",
+                "sessions.startComparison",
                 "sessions.start",
+                "sessions.sendWithSecrets",
+                "projects.retiredSecrets",
+                "projects.restoreSecret",
                 "sessions.send",
                 "sessions.queue",
                 "sessions.unqueue",
@@ -1493,6 +1836,8 @@ class SessionExamplesTest {
                 "sessions.rename",
                 "sessions.keep",
                 "sessions.unsent",
+                "sessions.setAutoArchive",
+                "sessions.previewArchive",
                 "sessions.pin",
                 "sessions.privateFiles",
                 "sessions.delete",
@@ -1507,6 +1852,8 @@ class SessionExamplesTest {
                 "sessions.stop",
                 "sessions.stopSubagent",
                 "sessions.stopBackground",
+                "sideChats.list",
+                "sideChats.find",
                 "sideChats.open",
                 "sideChats.received",
                 "sideChats.send",
@@ -1515,6 +1862,7 @@ class SessionExamplesTest {
                 "sideChats.restore",
                 "sessions.inspectMove",
                 "sessions.expectMove",
+                "sessions.decideMove",
                 "sessions.startMove",
                 "sessions.stopMove",
                 "sessions.reclaimMove",
@@ -1525,6 +1873,8 @@ class SessionExamplesTest {
                 "sessions.setMode",
                 "sessions.switchAgent",
                 "sessions.restartAgent",
+                "folderApprovals.list",
+                "folderApprovals.revoke",
                 "git.init",
                 "git.status",
                 "git.diff",
@@ -1545,16 +1895,20 @@ class SessionExamplesTest {
                 "git.startBranch",
                 "git.writeMessage",
                 "usage.report",
+                "usage.customLimits",
                 "usage.limits",
                 "usage.sources",
                 "usage.spendReset",
                 "computer.use",
+                "computer.processes",
+                "computer.stopProcess",
                 "record.report",
                 "record.export",
                 "favorites.add",
                 "favorites.remove",
                 "timeline.subscribe",
                 "timeline.unsubscribe",
+                "timeline.find",
                 "timeline.fetch",
                 "terminals.list",
                 "terminals.create",
@@ -1564,6 +1918,10 @@ class SessionExamplesTest {
                 "terminals.read",
                 "terminals.resize",
                 "terminals.close",
+                "devices.conditions",
+                "devices.setCondition",
+                "devices.helperStatus",
+                "devices.setHelpers",
                 "devices.list",
                 "devices.unwatch",
                 "devices.attach",
@@ -1601,11 +1959,16 @@ class SessionExamplesTest {
             assertEquals(name, method in plansOfSchedules, calls.isEmpty())
             for (raw in table.objects("result")) {
                 when (val result = method.result(raw.with("later", "field"))) {
+                    is ComparisonResult -> compareFields(raw, result)
+                    is CopilotAgents -> compareFields(raw, result)
+                    is AgentLaunch -> compareFields(raw, result)
                     is AcpResult -> compareFields(raw, result)
                     is CliListing -> compareFields(raw, result)
                     is DeletionCheck -> compareFields(raw, result)
                     is WorktreeSetupResult -> compareFields(raw, result)
                     is DeleteResult -> compareFields(raw, result)
+                    is DeviceConditions,
+                    is DeviceHelperStatus -> compareFields(raw, result)
                     is DeviceList -> compareDevices(raw, result)
                     is RepositoryPage ->
                         assertEquals(
@@ -1622,10 +1985,15 @@ class SessionExamplesTest {
                             result.missing,
                         )
                     }
+                    is Long -> {
+                        assertEquals(SessionMethods.previewArchive, method)
+                        assertEquals(raw.num("count"), result)
+                    }
                     is Boolean ->
                         assertEquals(
                             raw[
-                                if (name == "sideChats.received") "accepted"
+                                if (name == "sideChats.received" || name == "worktrees.prepare")
+                                    "accepted"
                                 else if (method == SessionMethods.projectMissing) "missing"
                                 else "holds"],
                             JsonPrimitive(result),
@@ -1639,6 +2007,7 @@ class SessionExamplesTest {
                     is Phones.SignedOut,
                     is PullReading,
                     is WatchResult,
+                    is StackPlan,
                     is ForgeChange,
                     is ForgeAccount,
                     is ForgePage,
@@ -1697,6 +2066,30 @@ class SessionExamplesTest {
                     is ExportedRecord -> {
                         assertEquals(raw.str("text"), result.text)
                         assertEquals(raw["hours"]?.jsonPrimitive?.double, result.hours)
+                    }
+                    is ComputerProcesses -> {
+                        assertEquals(raw.num("sampledAt"), result.sampledAt)
+                        assertEquals(raw.num("speedLimit"), result.speedLimit)
+                        val rows = raw.objects("processes")
+                        assertEquals(rows.size, result.processes.size)
+                        result.processes.forEachIndexed { index, row ->
+                            val item = rows[index]
+                            assertEquals(item.str("id"), row.id)
+                            assertEquals(item.str("name"), row.name)
+                            assertEquals(item.str("kind"), row.kind)
+                            assertEquals(item.num("pid"), row.pid)
+                            assertEquals(item["parent"]?.jsonPrimitive?.content, row.parent)
+                            assertEquals(item["session"]?.jsonPrimitive?.content, row.session)
+                            assertEquals(item["stopToken"]?.jsonPrimitive?.content, row.stopToken)
+                            assertEquals(item["processor"]?.jsonPrimitive?.long, row.processor)
+                            assertEquals(item["cpuMs"]?.jsonPrimitive?.long, row.cpuMs)
+                            assertEquals(item["bytes"]?.jsonPrimitive?.long, row.bytes)
+                            assertEquals(item["readBytes"]?.jsonPrimitive?.long, row.readBytes)
+                            assertEquals(
+                                item["writtenBytes"]?.jsonPrimitive?.long,
+                                row.writtenBytes,
+                            )
+                        }
                     }
                     is ComputerUse -> {
                         assertEquals(raw.num("processor"), result.processor)
@@ -1781,6 +2174,7 @@ class SessionExamplesTest {
                             ),
                             result,
                         )
+                    is TimelineFindResult -> compareFields(raw, result)
                     is TimelinePage -> {
                         compareItems(raw, result.items)
                         assertEquals(raw.flag("older"), result.older)
@@ -1847,6 +2241,7 @@ class SessionExamplesTest {
                         assertEquals(
                             raw.str(
                                 when (name) {
+                                    "sessions.moveToFolder",
                                     "sessions.continueWithoutFolder" -> "project"
                                     "projects.clone" -> "clone"
                                     "projects.freeName" -> "name"
@@ -1922,6 +2317,7 @@ class SessionExamplesTest {
                         assertEquals(raw.str("agent"), result.agent)
                         assertEquals(raw.obj("limits").num("banked"), result.limits?.banked)
                     }
+                    is CustomLimits -> compareFields(raw, result)
                     is UsageReport -> {
                         compareFigures(raw.obj("totals"), result.totals)
                         val rows = raw.objects("rows")
@@ -1935,6 +2331,10 @@ class SessionExamplesTest {
                         assertEquals(raw["next"]?.jsonPrimitive?.longOrNull, result.next)
                     }
                     is List<*> -> {
+                        if (name == "sideChats.list") {
+                            compareFields(raw["chats"], result)
+                            continue
+                        }
                         if (method == GitWrites.branches) {
                             compareFields(raw["branches"], result)
                             continue
@@ -1963,6 +2363,13 @@ class SessionExamplesTest {
                         }
                         if (method == SavedSettings.put) {
                             compareFields(raw["refused"], result)
+                            continue
+                        }
+                        if (method == listApprovals) {
+                            assertEquals(
+                                raw.objects("approvals").map { it.str("id") },
+                                result.map { (it as FolderApproval).id },
+                            )
                             continue
                         }
                         if (method == SessionMethods.usageSources) {
@@ -2000,6 +2407,10 @@ class SessionExamplesTest {
                             compareFields(JsonArray(named), result)
                             continue
                         }
+                        if (method == SessionMethods.retiredSecrets) {
+                            compareFields(raw["entries"], result)
+                            continue
+                        }
                         if (method == SessionMethods.queue) {
                             val entries =
                                 raw.getValue("entries").jsonArray.map {
@@ -2033,6 +2444,10 @@ class SessionExamplesTest {
                                 raw.getValue("icons").jsonArray.map { it.jsonObject.str("path") },
                                 result.map { (it as IconChoice).path },
                             )
+                            continue
+                        }
+                        if (name == "sideChats.find") {
+                            compareFields(raw["chats"], result)
                             continue
                         }
                         if ("points" in raw) {
@@ -2124,7 +2539,9 @@ class SessionExamplesTest {
             listOf(
                 "dictation.subscribe",
                 "dictation.begin",
+                "worktrees.prepare",
                 "sessions.queue",
+                "timeline.find",
                 "timeline.fetch",
                 "timeline.subscribe",
                 "sessions.cli",
@@ -2140,6 +2557,7 @@ class SessionExamplesTest {
                 "projects.repositories",
                 "projects.places",
                 "projects.toTrust",
+                "sessions.moveToFolder",
                 "sessions.continueWithoutFolder",
                 "projects.missing",
                 "projects.relocate",
@@ -2158,6 +2576,8 @@ class SessionExamplesTest {
                 "forge.setDraft",
                 "forge.revertPullRequest",
                 "forge.updateBranch",
+                "forge.previewStackMerge",
+                "forge.mergeStack",
                 "forge.merge",
                 "forge.setAutoMerge",
                 "forge.setPullRequestState",
@@ -2194,17 +2614,23 @@ class SessionExamplesTest {
                 "agents.setupStart",
                 "agents.setupRuns",
                 "agents.setupProviders",
+                "agents.getLaunch",
+                "agents.setLaunch",
                 "sessions.commands",
                 "sessions.worktreeSetup",
                 "sessions.cancelWorktreeSetup",
+                "sessions.setupAfterCleanup",
                 "sessions.retryWorktreeSetup",
                 "skills.list",
                 "skills.read",
                 "files.list",
                 "files.read",
+                "files.readLinked",
                 "files.search",
                 "files.find",
+                "sideChats.find",
                 "files.locate",
+                "copilot.agents",
                 "agents.models",
                 "pages.list",
                 "pages.read",
@@ -2277,6 +2703,8 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
         "forge.setDraft",
         "forge.revertPullRequest",
         "forge.updateBranch",
+        "forge.previewStackMerge",
+        "forge.mergeStack",
         "forge.merge",
         "forge.setAutoMerge",
         "forge.setPullRequestState",
@@ -2333,6 +2761,8 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
                 "forge.revertPullRequest" ->
                     d.revertPullRequest(number(), p.str("title"), p.str("body"), p.flag("draft"))
                 "forge.updateBranch" -> d.updateBranch(number(), p.str("expectedHead"))
+                "forge.previewStackMerge" -> d.previewStackMerge(number())
+                "forge.mergeStack" -> d.mergeStack(number(), PullWrites.previewStackMerge.result(p))
                 "forge.merge" ->
                     d.merge(
                         number(),
@@ -2439,13 +2869,19 @@ private val changeKeys =
         "dropAgentCredit",
         "continueAfterLimit",
         "archiveAfterMerge",
+        "archiveInactive",
+        "archiveIdleDays",
+        "archiveKeepPullRequests",
+        "archiveOnClose",
         "snoozeUntilLimit",
         "promptSuggestions",
         "keepAwake",
         "keepRecord",
+        "prepareWorktrees",
         "worktreeSweep",
         "worktreeIdleDays",
         "updateByItself",
+        "windowsShell",
         "allowPortForwardStreams",
         "discoverSessionPorts",
         "usageSources",
@@ -2498,13 +2934,19 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
         dropAgentCredit = flag("dropAgentCredit"),
         continueAfterLimit = flag("continueAfterLimit"),
         archiveAfterMerge = text("archiveAfterMerge"),
+        archiveInactive = flag("archiveInactive"),
+        archiveIdleDays = p["archiveIdleDays"]?.jsonPrimitive?.int,
+        archiveKeepPullRequests = flag("archiveKeepPullRequests"),
+        archiveOnClose = flag("archiveOnClose"),
         snoozeUntilLimit = flag("snoozeUntilLimit"),
         promptSuggestions = flag("promptSuggestions"),
         keepAwake = flag("keepAwake"),
         keepRecord = flag("keepRecord"),
+        prepareWorktrees = flag("prepareWorktrees"),
         worktreeSweep = flag("worktreeSweep"),
         worktreeIdleDays = p["worktreeIdleDays"]?.jsonPrimitive?.int,
         updateByItself = flag("updateByItself"),
+        windowsShell = p["windowsShell"]?.let { readWindowsShell(it, "windowsShell") },
         allowPortForwardStreams = flag("allowPortForwardStreams"),
         discoverSessionPorts = flag("discoverSessionPorts"),
         usageSources = p["usageSources"]?.jsonObject?.mapValues { it.value.jsonPrimitive.boolean },

@@ -35,7 +35,9 @@ export const tick = () => new Promise((resolve) => setImmediate(resolve));
 export function setup(
   options: {
     db?: DatabaseSync;
+    dataDir?: string;
     agent?: string;
+    copilotHome?: string;
     clock?: TestClock;
     limit?: number;
     maxQueued?: number;
@@ -53,6 +55,7 @@ export function setup(
     signInSeen?: SessionsOptions["signInSeen"];
     computerName?: SessionsOptions["computerName"];
     onEnvironment?: () => void;
+    closeTerminals?: SessionsOptions["closeTerminals"];
     prepareTools?: SessionsOptions["prepareTools"];
     variables?: SessionsOptions["variables"];
     attachments?: Partial<AttachmentsOptions>;
@@ -82,6 +85,7 @@ export function setup(
   });
   const attachments = testAttachments(db, clock, options.attachments);
   const sessions = new Sessions({
+    copilotHome: options.copilotHome,
     ...(options.mission && { mission: options.mission }),
     ...(options.away && { away: options.away }),
     ...(options.turnEnded ? { turnEnded: options.turnEnded } : {}),
@@ -91,6 +95,7 @@ export function setup(
     }),
     ...(options.signInSeen && { signInSeen: options.signInSeen }),
     ...(options.variables ? { variables: options.variables } : {}),
+    ...(options.closeTerminals && { closeTerminals: options.closeTerminals }),
     ...(options.prepareTools && { prepareTools: options.prepareTools }),
     db,
     directory,
@@ -125,7 +130,7 @@ export function setup(
     }),
     clock,
     attachments,
-    pages: testPages,
+    pages: options.dataDir ? { ...testPages, dataDir: options.dataDir } : testPages,
   });
   sessions.recover();
   projects.load();

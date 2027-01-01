@@ -42,6 +42,18 @@ class DirectoryTest {
     }
 
     @Test
+    fun onlyRemovedWorktreesCanBeMarkedAsCleaned() {
+        fun tree(state: String, more: String = "") =
+            readSession(""","worktree":{"branch":"topic","state":"$state"$more}""")
+
+        assertEquals(false, tree("removed").worktreeCleaned)
+        assertEquals(false, tree("ready", ""","cleaned":true""").worktreeCleaned)
+        val removed = tree("removed", ""","cleaned":true""")
+        assertEquals(WorktreeState.REMOVED, removed.worktree)
+        assertTrue(removed.worktreeCleaned)
+    }
+
+    @Test
     fun linkedPullIsNullableAndDistinguishesUnavailableWatchingFromOff() {
         assertEquals(readSession(), readSession(""","pullRequest":null"""))
         fun link(extra: String) =
@@ -60,6 +72,12 @@ class DirectoryTest {
 
     @Test
     fun listFieldsAreOptionalAndTimesAreNullableSafeCounts() {
+        assertEquals(false, readSession().neverAutoArchive)
+        assertEquals(
+            true,
+            readSession(""","archivedAt":3,"neverAutoArchive":true""").neverAutoArchive,
+        )
+        assertLeftOut(session(""","neverAutoArchive":1"""))
         val old = readSession()
         assertEquals(false, old.unread)
         assertEquals(
@@ -526,6 +544,32 @@ class DirectoryTest {
     }
 
     @Test
+    fun windowsShellPathsAreLocalAndOnlyTheChoiceIsSentBack() {
+        fun settings(file: String, choice: String = "git-bash") =
+            read(
+                entity(
+                    "settings",
+                    """{"defaultPermissionMode":"auto","defaultProjectTrust":"ask",
+                    "windowsShell":"$choice","windowsShells":{"pwsh":null,"powershell":null,
+                    "git-bash":"$file","effective":"git-bash"}}""",
+                )
+            )
+        val file = "D:/Git Tools/bin/bash.exe"
+        val data = settings(file).getOrThrow().single().data as EntityData.Settings
+        assertEquals(WindowsShell.GIT_BASH, data.windowsShell)
+        assertEquals(WindowsShells(null, null, file, InstalledShell.GIT_BASH), data.windowsShells)
+        assertTrue(settings("bash.exe").isFailure)
+        assertTrue(settings("//host/share/bash.exe").isFailure)
+        assertTrue(settings("D:/" + "x".repeat(ProtocolLimits.MAX_PATH_LENGTH)).isFailure)
+        assertTrue(settings(file, "other").isFailure)
+        for (choice in WindowsShell.entries) {
+            val call = changeSettings(SettingsChange(windowsShell = choice))
+            val word = choice.wire
+            assertEquals("""{"windowsShell":"$word"}""", call.params.toString())
+        }
+    }
+
+    @Test
     fun readsServerSettingsAndTheirAbsenceFromOlderServers() {
         val full =
             read(
@@ -540,8 +584,13 @@ class DirectoryTest {
                         "dropAgentCredit":false,"continueAfterLimit":true,
                         "snoozeUntilLimit":false,"promptSuggestions":true,"keepAwake":false,"keepRecord":false,"worktreeSweep":false,
                         "worktreeIdleDays":14,
+                        "archiveInactive":true,
+                        "archiveIdleDays":7,
+                        "archiveKeepPullRequests":false,
+                        "archiveOnClose":true,
                         "updateByItself":false,
                         "updateAgents":true,
+                        "checkAgentUpdates":false,
                         "usageSources":{"codex":true,"pi":false},
                         "agentDetails":{"codex":{"name":"Night shift","colour":"#7757dc","later":1},
                         "pi":{"removed":true,"colour":"teal"},"grok":{"later":1},"Bad id":{"removed":true}},
@@ -572,8 +621,13 @@ class DirectoryTest {
                 keepRecord = false,
                 worktreeSweep = false,
                 worktreeIdleDays = 14,
+                archiveInactive = true,
+                archiveIdleDays = 7,
+                archiveKeepPullRequests = false,
+                archiveOnClose = true,
                 updateByItself = false,
                 updateAgents = true,
+                checkAgentUpdates = false,
                 onlyHere = setOf(FollowedSetting.BRANCH_PREFIX, FollowedSetting.TITLE_INSTRUCTIONS),
                 usageSources = mapOf("codex" to true, "pi" to false),
                 agentDetails =

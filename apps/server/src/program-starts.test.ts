@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import { PassThrough } from "node:stream";
@@ -87,8 +88,8 @@ const launcher = '@SET "NODE_PATH=D:\\libs"\n@node --no-warnings "%~dp0app.js" %
 const hidden = { windowsHide: true, detached: false };
 const stopped = new Error("Stopped at the start call");
 
-describe.each(["Linux", "Windows launcher", "Windows batch"])("%s", (kind) => {
-  const windows = kind !== "Linux";
+describe.each(["Linux", "macOS", "Windows launcher", "Windows batch"])("%s", (kind) => {
+  const windows = kind.startsWith("Windows");
   const batch = kind === "Windows batch";
   const path = windows ? bin : "/tools";
   const env = { PATH: path, SystemRoot: root };
@@ -176,15 +177,16 @@ describe.each(["Linux", "Windows launcher", "Windows batch"])("%s", (kind) => {
       overflow: "fail",
     });
     const base = gitEnvironment(env);
+    const common = windows ? [...gitOptions, "-c", "core.longpaths=true"] : gitOptions;
     expect(calls.spawn.mock.calls).toEqual([
-      expected("git", [...gitOptions, "--version"], {
+      expected("git", [...common, "--version"], {
         cwd: "/",
         env: base,
         detached: true,
         shell: false,
         stdio: ["ignore", "pipe", "ignore"],
       }),
-      expected("git", [...gitOptions, ...args], {
+      expected("git", [...common, ...args], {
         cwd: path,
         env: { ...base, GIT_INDEX_FILE: "index", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
         detached: true,
@@ -228,6 +230,36 @@ describe.each(["Linux", "Windows launcher", "Windows batch"])("%s", (kind) => {
       ),
     ]);
   });
+
+  if (batch) {
+    test("forge explains a batch refusal without starting the refused command or exposing input", async () => {
+      const log = vi.fn();
+      const runner = new GhRunner({
+        clock,
+        environment: async () => ({ ...env, TOKEN: "private-value" }),
+        system,
+        log,
+      });
+      output("gh version 2.62.0", 10);
+      for (const [endpoint, message] of [
+        [
+          "repos/private-value%20",
+          "Cannot pass a line break, NUL, double quote, % or ! to a Windows batch file.",
+        ],
+        [
+          "repos/" + "private-value".repeat(650),
+          "The command line is too long for a Windows batch file.",
+        ],
+      ] as const) {
+        await expect(
+          runner.api({ startedAt: clock.now(), signal }, "readIssue", endpoint, (json) => json),
+        ).rejects.toMatchObject({ code: "forge_unavailable", message });
+      }
+      expect(calls.spawn).toHaveBeenCalledTimes(1);
+      expect(calls.spawn.mock.calls[0]![1]).toContain('""' + bin + '\\gh.CMD" "--version""');
+      expect(JSON.stringify(log.mock.calls)).not.toContain("private-value");
+    });
+  }
 
   test("limits probe keeps the isolated folder and removed variables", async () => {
     output("plan");
@@ -346,7 +378,7 @@ describe.each(["Linux", "Windows launcher", "Windows batch"])("%s", (kind) => {
     ]);
   });
 
-  test("the terminal host follows the program's detachment option", async () => {
+  test("the terminal host starts detached on Unix and within the server's job on Windows", async () => {
     inherited();
     const args = ["host.js"];
     calls.spawn.mockImplementationOnce(() => {
@@ -362,9 +394,13 @@ describe.each(["Linux", "Windows launcher", "Windows batch"])("%s", (kind) => {
       environment: async () => env,
       launch: () => ({ kind: "detached", command: "host", args }),
     });
-    await expect(
-      terminals.create({ session: "s" }, { cols: 80, rows: 24 }, "user"),
-    ).rejects.toThrow(stopped);
+    const creating = terminals.create({ session: "s" }, { cols: 80, rows: 24 }, "user");
+    await expect(creating).rejects.toThrow(stopped);
+    if (windows) {
+      expect(calls.spawn).toHaveBeenCalledTimes(1);
+      expect(calls.spawn.mock.calls[0]![2]).toMatchObject({ detached: false, stdio: "ignore" });
+      return;
+    }
     expect(calls.spawn.mock.calls).toEqual([
       expected("host", args, { detached: true, stdio: "ignore", cwd: "/" }),
     ]);
@@ -459,87 +495,125 @@ describe.each(["Linux", "Windows launcher", "Windows batch"])("%s", (kind) => {
   });
 });
 
-describe.each(["pwsh.exe", "powershell.exe", "sh"])("terminal launches with %s", (name) => {
-  const windows = name !== "sh";
-  const shell = "/tools/fish";
-  const path = windows ? bin : "/tools";
-  const cwd = windows ? "D:\\Project & Files" : "/project & files";
-  const env = {
-    Path: path,
-    SHELL: shell,
-    TERM: "xterm-256color",
-    COLORTERM: "truecolor",
-    WHALESHARK_TERMINAL: "t",
-    WHALESHARK_TERMINAL_LAUNCH: "mark",
-  };
-  const system = new Programs(windows, {
-    isFile: (file) =>
-      windows
-        ? file === bin + "\\powershell.exe" || file === bin + "\\" + name
-        : file === shell || file === "/bin/sh",
-    checkExecute: vi.fn(),
-    readLauncher: vi.fn(),
-  });
-  const settings = {
-    name: "xterm-256color",
-    cols: 100,
-    rows: 28,
-    env,
-    cwd,
-    encoding: null,
-    ...(windows && hidden),
-  };
-
-  function launch(command?: { name: string; line: string }, job?: string) {
-    const record = {
-      id: "t",
-      launchMark: "mark",
-      number: 1,
-      target: { session: "s" },
-      name: "Terminal",
-      command,
-      job,
-      title: null,
-      folder: cwd,
-      startedBy: "user" as const,
+describe.each(["pwsh.exe", "powershell.exe", "bash.exe", "sh"])(
+  "terminal launches with %s",
+  (name) => {
+    const windows = name !== "sh";
+    const shell = windows ? bin + "\\" + name : "/tools/fish";
+    const windowsShell =
+      name === "bash.exe"
+        ? "git-bash"
+        : name === "pwsh.exe"
+          ? "pwsh"
+          : windows
+            ? "powershell"
+            : undefined;
+    const path = windows ? bin : "/tools";
+    const cwd = windows ? "D:\\Project & Files" : "/project & files";
+    const env = {
+      Path: path,
+      SHELL: shell,
+      TERM: "xterm-256color",
+      COLORTERM: "truecolor",
+      WHALESHARK_TERMINAL: "t",
+      WHALESHARK_TERMINAL_LAUNCH: "mark",
+    };
+    const system = new Programs(windows, {
+      isFile: (file) =>
+        windows
+          ? file === bin + "\\powershell.exe" || file === bin + "\\" + name
+          : file === shell || file === "/bin/sh",
+      checkExecute: vi.fn(),
+      readLauncher: vi.fn(),
+    });
+    const settings = {
+      name: "xterm-256color",
       cols: 100,
       rows: 28,
-      state: "running" as const,
-      offset: 0,
-      agentInputAt: null,
-      createdAt: 1,
+      env,
+      cwd,
+      encoding: null,
+      ...(windows && hidden),
     };
-    calls.pty.mockImplementationOnce(() => {
-      throw stopped;
-    });
-    expect(
-      () =>
-        new HostedTerminal(
-          { record, shell, env, clock, onOutput: vi.fn(), onChanged: vi.fn() },
-          system,
-        ),
-    ).toThrow(stopped);
-  }
 
-  test.each([undefined, "Build"])("opens a prompt without a command (job %s)", (job) => {
-    launch(undefined, job);
-    expect(calls.pty.mock.calls).toEqual([[windows ? bin + "\\" + name : shell, [], settings]]);
-  });
-
-  test("passes the exact saved source once even if the selected shell fails to start", () => {
-    const line = "  & 'C:\\My Tools\\say' \"$name `\"hello`\"\" | echo '50% ! #! café 船 🐋'  ";
-    launch({ name: "Build", line });
-    if (windows) {
-      const encoded = calls.pty.mock.calls[0]![1][3];
-      expect(calls.pty.mock.calls).toEqual([
-        [bin + "\\" + name, ["-NoLogo", "-NoProfile", "-EncodedCommand", encoded], settings],
-      ]);
-      expect(Buffer.from(encoded, "base64").toString("utf16le")).toBe(line);
-    } else {
-      expect(calls.pty.mock.calls).toEqual([["/bin/sh", ["-c", line], settings]]);
+    function launch(command?: { name: string; line: string }, job?: string) {
+      const record = {
+        id: "t",
+        launchMark: "mark",
+        number: 1,
+        target: { session: "s" },
+        name: "Terminal",
+        command,
+        job,
+        title: null,
+        folder: cwd,
+        startedBy: "user" as const,
+        cols: 100,
+        rows: 28,
+        state: "running" as const,
+        offset: 0,
+        agentInputAt: null,
+        createdAt: 1,
+      };
+      calls.pty.mockImplementationOnce(() => {
+        throw stopped;
+      });
+      expect(
+        () =>
+          new HostedTerminal(
+            { record, shell, windowsShell, env, clock, onOutput: vi.fn(), onChanged: vi.fn() },
+            system,
+          ),
+      ).toThrow(stopped);
     }
-  });
-});
+
+    test.each([undefined, "Build"])("opens a prompt without a command (job %s)", (job) => {
+      launch(undefined, job);
+      expect(calls.pty.mock.calls).toEqual([
+        [windows ? bin + "\\" + name : shell, name === "bash.exe" ? ["-i"] : [], settings],
+      ]);
+    });
+
+    function expectBashCommand(line: string) {
+      const { argsToCommandLine } = createRequire(import.meta.url)(
+        "node-pty/lib/windowsPtyAgent.js",
+      ) as { argsToCommandLine: (file: string, args: string | string[]) => string };
+      const [file, args] = calls.pty.mock.calls[0]! as [string, string | string[]];
+      const command = argsToCommandLine(file, args);
+      const source = /^"[^"]+" -c "((?:[^"\\]|\\.)*)"$/.exec(command)?.[1];
+      // Inside a quoted argument MSYS unescapes both paired backslashes and escaped quotes.
+      expect(source?.replace(/\\([\\"])/g, "$1")).toBe(line);
+      expect(calls.pty.mock.calls).toEqual([[shell, expect.any(String), settings]]);
+    }
+
+    if (name === "bash.exe")
+      test.each([
+        '"./My Scripts/build.sh" "release"',
+        String.raw`sed 's/\\/\//g' paths.txt`,
+        String.raw`"C:\My Scripts\build.sh" "\\server\build files"`,
+        "echo done\\",
+        "./setup.sh",
+      ])("node-pty passes one unchanged source argument to Git Bash for %s", (line) => {
+        launch({ name: "Build", line });
+        expectBashCommand(line);
+      });
+
+    test("passes the exact saved source once even if the selected shell fails to start", () => {
+      const line = "  & 'C:\\My Tools\\say' \"$name `\"hello`\"\" | echo '50% ! #! café 船 🐋'  ";
+      launch({ name: "Build", line });
+      if (name === "bash.exe") expectBashCommand(line);
+      else if (windows) {
+        const encoded = calls.pty.mock.calls[0]![1][3];
+        expect(calls.pty.mock.calls).toEqual([
+          [bin + "\\" + name, ["-NoLogo", "-NoProfile", "-EncodedCommand", encoded], settings],
+        ]);
+        expect(Buffer.from(encoded, "base64").toString("utf16le")).toBe(line);
+      } else {
+        expect(calls.pty.mock.calls).toEqual([["/bin/sh", ["-c", line], settings]]);
+      }
+    });
+  },
+);
 
 test.each([false, true])(
   "Node engine forks keep IPC and hide only Windows consoles (windows=%s)",
@@ -693,6 +767,27 @@ test("missing Windows programs keep the runner's unavailable results without sta
     ),
   ).toBeUndefined();
   expect(calls.execFile).not.toHaveBeenCalled();
+  expect(calls.spawn).not.toHaveBeenCalled();
+});
+
+test("forge keeps an ordinary startup error private", async () => {
+  const system = new Programs(true, {
+    isFile: (file) => file.endsWith(".CMD"),
+    checkExecute: vi.fn(),
+    readLauncher: () => {
+      throw new Error("private-value");
+    },
+  });
+  const runner = new GhRunner({
+    clock,
+    environment: async () => ({ Path: bin, SystemRoot: root }),
+    system,
+    log: vi.fn(),
+  });
+  await expect(runner.program({ startedAt: clock.now(), signal })).rejects.toMatchObject({
+    code: "forge_unavailable",
+    message: expect.stringContaining("does not start"),
+  });
   expect(calls.spawn).not.toHaveBeenCalled();
 });
 
@@ -1042,3 +1137,77 @@ describe.each(["launcher", "batch"])("Windows %s cleanup", (kind) => {
     expect(clock.pending).toBe(0);
   });
 });
+
+test.each([
+  "\\\\server\\share",
+  "//server/share",
+  "\\\\?\\UNC\\server\\share",
+  "//?/unc/server/share",
+])("only a Windows command interpreter refuses %s", async (cwd) => {
+  const env = { PATH: bin, SystemRoot: root };
+  const system = new Programs(
+    true,
+    {
+      isFile: (file) => file === cmd || file.endsWith(".CMD") || file.endsWith("node.EXE"),
+      readLauncher: (file) => (file.endsWith("native.CMD") ? launcher : undefined),
+      checkExecute: vi.fn(),
+    },
+    { jobs: jobsForStarts() },
+  );
+  expect(() => system.start(cmd, [], env, cwd)).toThrow(/local drive/);
+  expect(system.start("native", [], env, cwd).command).toBe(bin + "\\node.EXE");
+  expect(
+    () =>
+      new SetupProcess(
+        {
+          command: "run",
+          args: [],
+          env,
+          cwd,
+          clock,
+          limitMs: 100,
+          onText: vi.fn(),
+          onEnd: vi.fn(),
+        },
+        system,
+      ),
+  ).toThrow(/local drive/);
+  await expect(
+    readProgramVersion({ command: "run", args: [], env, cwd, clock, system }),
+  ).rejects.toThrow(/local drive/);
+  expect(calls.pty).not.toHaveBeenCalled();
+  expect(calls.spawn).not.toHaveBeenCalled();
+});
+
+test.each(["C:/Code", "\\\\?\\C:\\Code"])(
+  "Windows Git keeps %s and every argument of a write",
+  async (cwd) => {
+    const env = { PATH: bin };
+    const system = new Programs(
+      true,
+      {
+        isFile: (file) => file.endsWith("git.EXE"),
+        readLauncher: vi.fn(),
+        checkExecute: vi.fn(),
+      },
+      { jobs: jobsForStarts() },
+    );
+    output("git version 2.49.1");
+    output("done", 10);
+    const run = gitRunner({ clock, environment: async () => env, system });
+    const args = ["worktree", "add", "--end-of-options", cwd + "/two words", "topic"];
+    await run({
+      args,
+      cwd,
+      startedAt: clock.now(),
+      timeLimitMs: 5000,
+      maxStdout: 100,
+      overflow: "fail",
+    });
+    const common = [...gitOptions, "-c", "core.longpaths=true"];
+    expect(calls.spawn.mock.calls).toEqual([
+      [bin + "\\git.EXE", [...common, "--version"], expect.objectContaining({ cwd: "/" })],
+      [bin + "\\git.EXE", [...common, ...args], expect.objectContaining({ cwd })],
+    ]);
+  },
+);

@@ -16,6 +16,34 @@ internal class MachineClones(
     private val machine: MachineSessions,
     private val projects: ProjectsToBring,
 ) {
+    var incoming by mutableStateOf<IncomingClone?>(null)
+        private set
+
+    var openDraft by mutableStateOf(false)
+    var startedHere by mutableStateOf(false)
+
+    fun write(id: String, name: String, previous: String? = null) {
+        started -= id
+        apart -= id
+        if (machine.newSession.reserved) return
+        val draft = IncomingClone(machine, id, name, previous)
+        incoming = draft
+        machine.newSession.forClone()
+        find(id)?.let(draft::receive)
+        draft.observe()
+    }
+
+    fun arrived(draft: IncomingClone, project: String) {
+        if (incoming !== draft) return
+        incoming = null
+        machine.newSession.chooseProject(project, keepAgent = draft.waiting != null)
+    }
+
+    fun leaveDraft() {
+        incoming = null
+        openDraft = false
+    }
+
     private var source: Connected? = null
     private var listening: Job? = null
 
@@ -54,9 +82,13 @@ internal class MachineClones(
     private val busy = mutableStateMapOf<String, Unit>()
 
     val open
-        get() = last.filter {
-            it.state is CloneState.Running ||
-                it.state is CloneState.Failed && (it.id in seen || it.id in pending)
+        get() = last.filter { clone ->
+            when (val state = clone.state) {
+                is CloneState.Running -> true
+                is CloneState.Failed -> clone.id in seen || clone.id in pending
+                is CloneState.Done -> incoming?.id == clone.id && incoming?.trust == state.project
+                CloneState.Cancelled -> false
+            }
         }
 
     fun find(id: String) = last.find { it.id == id }
@@ -76,6 +108,7 @@ internal class MachineClones(
                 connection != null &&
                     (connection.lists ||
                         SHARED_PROJECTS in connection.features ||
+                        incoming != null ||
                         pending.isNotEmpty())
             )
                 follow(connection)
@@ -110,6 +143,7 @@ internal class MachineClones(
                     .map { it.id }
         known = clones
         last = clones
+        incoming?.let { it.receive(find(it.id)) }
         val running = clones.filter { it.state is CloneState.Running }.map { it.id }
         val failed = clones.filter { it.state is CloneState.Failed }.map { it.id }
         seen = seen.intersect(failed) + running
@@ -119,6 +153,7 @@ internal class MachineClones(
     }
 
     private fun finish() {
+        incoming?.observe()
         for (clone in known.orEmpty()) {
             val done = clone.state as? CloneState.Done ?: continue
             if (clone.id !in started) continue
@@ -128,7 +163,7 @@ internal class MachineClones(
             val connection = machine.connection
             if (connection != null && machine.projects.adder?.finder?.following == clone.id)
                 machine.scope.launch { machine.projects.arrive(connection, done.project) }
-            else if (forSession && !machine.drafts.writesNew)
+            else if (forSession && incoming == null && !machine.drafts.writesNew)
                 machine.newSession.startIn(done.project)
         }
     }
@@ -159,10 +194,13 @@ internal class MachineClones(
 
     /** Begins the failed clone [id] again, and calls [begun] with the new one. */
     fun again(id: String, begun: (String) -> Unit = {}) {
-        val clone = find(id) ?: return
+        val draft = incoming?.takeIf { it.id == id }
+        val clone = draft?.job ?: find(id) ?: return
         act(id) { connection ->
-            val reply = begin(connection, clone.again(connection.lists), id !in apart)
+            val reply =
+                begin(connection, clone.again(connection.lists), draft == null && id !in apart)
             if (reply is SessionResult.Success) {
+                if (draft != null && draft === incoming) write(reply.value, clone.name, id)
                 dismiss(id)
                 begun(reply.value)
             }

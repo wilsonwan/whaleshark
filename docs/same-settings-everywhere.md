@@ -29,7 +29,7 @@ Someone who only ever used one computer sees no difference.
   use that folder.
 - The list of [your computers](your-computers-everywhere.md).
 - Which computer is [the hub](hub.md). Each device asks you before it uses one that you chose elsewhere.
-- Your own prices, the suggested next message, and what happens when a limit stops an agent.
+- Your own prices and the model names you count together, the suggested next message, and what happens when a limit stops an agent.
 - Whether servers [update by themselves](connect-your-phone.md#updates-of-the-server).
 
 If you change the same setting on two devices, the later change counts. You can change settings
@@ -63,13 +63,31 @@ Under **Message size** on the same **Appearance** page, try a size and read the 
 below it. The sample works offline and includes the text size you set on your phone. **Code size**
 and **Code font** have their own sample.
 
-On your computer, choose **Make your own** beside a theme. Give it a name and pick five colours. The preview shows
-any adjustments needed to keep text readable. Choose **Save theme**. Select a theme you made to
-edit, copy or delete it. To delete it, press **Delete**, then **Delete theme**. Each theme is shared separately, so choosing a theme on one computer
-keeps the ones you made offline on another.
+On a computer, open **Settings → General → Look** or press **Ctrl+Alt+A**. Choose
+**Make your own** to start from a built-in theme. For a custom theme, choose **Edit** or
+**Copy**. **Import theme** opens the same editor. You can move it by its header, resize it
+from the top left or collapse it while you work. Closing Settings leaves the editor open.
 
-If someone changes or deletes the theme while you edit it, **Save theme** keeps your edits open.
-Choose **Save theme** again to save a separate copy, or **Cancel** to discard your edits.
+- Choose **Simple** to set the background and accent. Changing the background here also
+  sets the surface, text and border. **Advanced** lets you filter the colours by name.
+- Click a swatch to adjust hue, saturation and brightness, or enter a six-digit hex colour.
+  The window previews the last valid value and tells you when it adjusts a colour for readability.
+- Choose **Inspect**, then point at the app. Click the open session in the sidebar to find
+  **Sidebar selection**. This changes the highlight without changing the sidebar itself.
+  Choose **Use automatic selection colour** to follow the background again.
+- Click a colour’s name to outline the places that use it. Click again or press **Escape**
+  to clear the outlines. **Escape** also closes the picker or stops inspection.
+
+Only this window previews your changes. **Save theme** selects the theme for its scheme
+and shares it, including the sidebar highlight, with your other devices. Changing a saved
+theme’s scheme creates a copy so the other scheme keeps its choice. **System**, **Light**
+and **Dark** stay as you set them. **Ctrl+Alt+Shift+A** cycles through Dark, System and
+Light. You can change both shortcuts under **Appearance** in the keyboard shortcut settings.
+
+If you close, cancel or replace a changed draft, choose **Save changes**, **Discard** or
+**Keep editing**. If another window changes or deletes the original, **Save theme** keeps
+your draft open. Save again to keep a separate copy. To remove a saved theme from the
+choices, select it and choose **Delete**, then **Delete theme**.
 
 **Export** saves a theme as a JSON file. **Import theme** opens one to review and save. You can
 also open a VS Code colour theme file with solid editor background and text colours. Only matching
@@ -108,6 +126,21 @@ Passwords, keys and tokens are never copied from one computer to another.
 Settings that belong to a computer itself stay with that computer: its name, its worktree folder, and
 everything that decides what an agent may do there.
 
+## Copy a power setting once
+
+In **Settings → Sessions**, choose **All connections** or, on the phone, **All computers**.
+Under **Power**, open **Keep awake while an agent works**. The row shows **On**, **Off** or
+**Values differ**. You can see the names under each value and why any computers are unavailable.
+Looking or closing the list changes nothing. You can do this without a hub.
+
+When the values differ, pick **Use this on all connected computers** under the value you want.
+Only connected computers that support the setting and need a change get it. An offline computer
+keeps its own setting when it reconnects. If a computer refuses, the others keep their changes.
+If a save is unconfirmed, check that computer’s value before trying again.
+
+This is a one-time copy. Choose one computer to change its switch later. With a hub, you can
+also [compare settings for shared work](hub.md#compare-shared-work-settings).
+
 ## A setting for one computer only
 
 At the top of a page in **Settings**, choose one connection instead of **All connections**, or on
@@ -115,7 +148,10 @@ the phone one computer instead of **All computers**. What you change then is for
 and the setting says **Only on this computer**. Changes for all computers leave it alone. **Use the
 shared value** makes it the same as on the others again.
 
-On an agent's page and for prices, **Keep for this computer only** does the same.
+On an agent's page and in the Usage price editor, **Keep for this computer only** does the same.
+Check the selected computer before saving. Each price and each **Count as** rule travels separately,
+so editing one model preserves changes to another. A rule applies within an agent. A choice for that
+agent wins over **Any agent**. Older servers still accept prices. Update them to combine names.
 
 When an agent changes one of these settings, it does so for its own computer only.
 

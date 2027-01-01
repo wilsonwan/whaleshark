@@ -2,6 +2,9 @@ import { checkoutChanged } from "./publish";
 import {
   errorCode,
   gitSwitchFeature,
+  gitBranchReviewFeature,
+  gitCommitsFeature,
+  gitCommitLookupFeature,
   gitCreateBranchFeature,
   type Params,
   type Result,
@@ -69,12 +72,20 @@ type GitMethod =
   | "git.putOnGitHub"
   | "git.push";
 
+function needsBranchReview(params: Params<GitMethod>) {
+  if ("comparison" in params || "forComparison" in params || "details" in params) return true;
+  if (!("side" in params) || !("path" in params) || params.side === "staged") return false;
+  return params.oldPath !== undefined || params.more?.some((file) => file.oldPath !== undefined);
+}
+
 export function createGitServerSource(server: DesktopServer): GitServerSource {
   let machine = "";
   let connection: number | null = null;
   let stateSeen = false;
   let createBranch = false;
+  let lookupAvailable = false;
   let switching = false;
+  let review = false;
   let creation = false;
   let several = false;
   let stops = false;
@@ -87,9 +98,14 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
 
   function applyState(state: ServerState) {
     const next = state.state === "connected" ? state.connection : null;
+    lookupAvailable =
+      state.state === "connected" &&
+      state.features.includes(gitCommitsFeature) &&
+      state.features.includes(gitCommitLookupFeature);
     autoStage = state.state === "connected" && state.features.includes("git-auto-stage");
     stops = state.state === "connected" && state.features.includes("git-stop");
     createBranch = state.state === "connected" && state.features.includes(gitCreateBranchFeature);
+    review = state.state === "connected" && state.features.includes(gitBranchReviewFeature);
     switching = state.state === "connected" && state.features.includes(gitSwitchFeature);
     creation = state.state === "connected" && state.features.includes(putOnGitHubFeature);
     checksPublish = state.state === "connected" && state.features.includes("pull-publish-expected");
@@ -116,6 +132,8 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     params: Params<M>,
     timeoutMs?: number,
   ): Promise<Outcome<Result<M>>> {
+    if (!review && method.startsWith("git.") && needsBranchReview(params))
+      return failed("This server cannot compare branches yet.", errorCode.unknownMethod);
     const outcome = await server.request(
       method,
       params,
@@ -184,13 +202,27 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
         path: request.path,
         ...(request.oldPath === undefined ? {} : { oldPath: request.oldPath }),
         side: request.side,
+        ...(request.comparison && { comparison: request.comparison }),
         ...(request.commit ? { commit: request.commit } : {}),
         ...(request.ignoreWhitespace ? { ignoreWhitespace: true } : {}),
         ...(request.more === undefined ? {} : { more: [...request.more] }),
       }),
-    commits: (session, offset) => call("git.commits", { target: { session }, offset }),
-    baseFiles: (session, commit): Promise<Outcome<BaseFiles>> =>
-      call("git.baseFiles", { target: { session }, ...(commit ? { commit } : {}) }),
+    commits: (session, offset, comparison, lookup) =>
+      lookup !== undefined && !lookupAvailable
+        ? Promise.resolve(failed<never>(noGitSupport, errorCode.unsupported))
+        : call("git.commits", {
+            target: { session },
+            offset,
+            ...(comparison && { comparison }),
+            ...(lookup !== undefined && { lookup }),
+          }),
+    baseFiles: (session, commit, comparison, details): Promise<Outcome<BaseFiles>> =>
+      call("git.baseFiles", {
+        target: { session },
+        ...(commit ? { commit } : {}),
+        ...(comparison && { comparison }),
+        ...(details && { details }),
+      }),
     whitespaceOnly: (session, of) => call("git.whitespaceOnly", { target: { session }, ...of }),
     stage: (session, change): Promise<Outcome<WriteResult>> =>
       call("git.stage", writeParams(session, change), gitWriteTimeoutsMs.stage),
@@ -199,7 +231,8 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     writeMessage: (session, staged) => call("git.writeMessage", { session, staged }, 135_000),
     canCreateBranch: () => createBranch,
     canSwitch: () => switching,
-    branches: (session) => call("git.branches", { target: { session } }),
+    branches: (session, forComparison) =>
+      call("git.branches", { target: { session }, ...(forComparison && { forComparison }) }),
     switchBranch: (session, branch) =>
       "create" in branch
         ? call(

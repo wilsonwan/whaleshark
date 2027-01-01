@@ -17,9 +17,22 @@ internal data class LinePlace(
     val code: String,
     /** The row it was written at, which only tells equal lines apart. */
     val at: String,
+    val startLine: Long? = null,
+    val origin: String? = null,
 ) {
-    val name
-        get() = "${if (removed) "removed " else ""}line $line"
+    val first
+        get() = startLine ?: line
+
+    val name: String
+        get() {
+            val numbers =
+                when {
+                    startLine != null -> "lines $startLine–$line"
+                    line > 0 -> "line $line"
+                    else -> "line"
+                }
+            return if (removed) "removed $numbers" else numbers
+        }
 }
 
 internal data class LineComment(
@@ -42,33 +55,22 @@ private fun String.prefixCodePoints(count: Int) =
     if (codePointCount(0, length) <= count) this
     else substring(0, offsetByCodePoints(0, count)) + "…"
 
-/** What the agent gets: each comment with its file, its line and what stands on that line. */
 internal fun commentsMessage(comments: List<LineComment>) =
-    comments.sortedWith(compareBy({ it.path }, { it.place.line })).joinToString("\n\n") { comment ->
-        val code = comment.place.code.trim().prefixCodePoints(LONGEST_QUOTE)
-        val quote = if (code.isEmpty()) "" else "> $code\n\n"
-        "${comment.path}, ${comment.place.name}\n$quote${comment.text}"
+    comments.sortedWith(compareBy({ it.path }, { it.place.first })).joinToString("\n\n") { comment
+        ->
+        val place = comment.place
+        val lines =
+            if (place.startLine != null) place.code.split('\n')
+            else listOfNotNull(place.code.trim().takeIf { it.isNotEmpty() })
+        val quote = lines.joinToString("") { "> ${it.prefixCodePoints(LONGEST_QUOTE)}\n" }
+        "${comment.path}, ${place.name}\n$quote${if (quote.isEmpty()) "" else "\n"}${comment.text}"
     }
 
-/**
- * The comments by the row where each stands: its own row while its line is still there, and
- * otherwise the last one with the same line. One whose line is gone stands nowhere.
- */
-internal fun placeComments(
-    comments: List<LineComment>,
-    items: List<ReviewItem>,
-): Map<String, List<LineComment>> {
-    if (comments.isEmpty()) return emptyMap()
-    val rows = mutableMapOf<LineComment, String>()
-    for (item in items) {
-        val place = (item as? ReviewLine)?.place ?: continue
-        for (comment in comments) {
-            val same = comment.place.copy(at = place.at) == place
-            if (same && rows[comment] != comment.place.at) rows[comment] = place.at
-        }
-    }
-    return comments.filter { it in rows }.groupBy { rows.getValue(it) }
-}
+internal data class ReviewSelection(
+    val path: String,
+    val place: LinePlace,
+    val choosingEnd: Boolean,
+)
 
 /** The comments on the lines of a session's changes, until they are sent. */
 @Stable
@@ -98,6 +100,48 @@ internal class ReviewComments(
             }
         )
         private set
+
+    var selection by mutableStateOf<ReviewSelection?>(null)
+        private set
+
+    var problem by mutableStateOf<String?>(null)
+        private set
+
+    fun clearSelection() {
+        selection = null
+        problem = null
+    }
+
+    fun hold(path: String, place: LinePlace) = afterWriting {
+        keepWritten()
+        problem = null
+        selection = ReviewSelection(path, place, true)
+    }
+
+    fun choose(path: String, place: LinePlace, range: (LinePlace) -> ReviewSelection?) {
+        val anchor = selection
+        if (anchor == null || !anchor.choosingEnd) {
+            start(path, place)
+            return
+        }
+        val result = if (anchor.path == path) range(anchor.place) else null
+        if (result == null) {
+            problem = "Choose lines on one side of the same hunk, section and file, without gaps."
+            return
+        }
+        selection = result
+        problem = null
+    }
+
+    fun quote(path: String, place: LinePlace, done: () -> Unit) {
+        val numbers = place.startLine?.let { "$it-${place.line}" } ?: place.line.toString()
+        val source = if (place.line > 0) "$path:$numbers" else path
+        transfer(Excerpt(ExcerptKind.CITED, source, place.code)) {
+            clearSelection()
+            if (open?.text.isNullOrBlank()) cancel()
+            done()
+        }
+    }
 
     private var removedIndex = 0
 
@@ -146,11 +190,13 @@ internal class ReviewComments(
     /** Opens the field at [place]. What was being written elsewhere waits. */
     fun start(path: String, place: LinePlace) = afterWriting {
         keepWritten()
+        clearSelection()
         open = OpenComment(path, place, null)
     }
 
     fun edit(comment: LineComment) = afterWriting {
         keepWritten()
+        clearSelection()
         open = OpenComment(comment.path, comment.place, comment)
     }
 
@@ -215,17 +261,27 @@ internal class ReviewComments(
         if (busy || open != null) return null
         val comments = waiting
         if (comments.isEmpty()) return null
-        val key = DraftKey(machine.machineId, session)
         val source = if (comments.size == 1) "1 comment" else "${comments.size} comments"
         val excerpt = Excerpt(ExcerptKind.COMMENTS, source, commentsMessage(comments))
+        return transfer(excerpt) {
+            keep(waiting.filter { it !in comments })
+            done()
+        }
+    }
+
+    private fun transfer(excerpt: Excerpt, done: () -> Unit): Job? {
+        if (busy) return null
+        val key = DraftKey(machine.machineId, session)
+        val draft = machine.drafts[key]
+        if (draft.withExcerpts(draft.excerpts + excerpt).overfull) {
+            failure = "This is too long for one message. Remove some lines or shorten the draft."
+            return null
+        }
         saving = true
         return machine.scope.launch {
             try {
                 failure = machine.drafts.saveExcerpt(key, excerpt)
-                if (failure == null) {
-                    keep(waiting.filter { it !in comments })
-                    done()
-                }
+                if (failure == null) done()
             } finally {
                 saving = false
             }

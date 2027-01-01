@@ -1,3 +1,4 @@
+import { uploadLimit } from "./attachment-limits.ts";
 import { browserPreviewFeature } from "./browser-preview.ts";
 import { browserEndFilm, browserFilmFeature } from "./browser-film.ts";
 import {
@@ -13,6 +14,8 @@ import {
   maxBrowserCalls,
   maxBrowserMessageBytes,
   type BrowserActParams,
+  type BrowserScreenshotParams,
+  type BrowserScreenshotResult,
   type BrowserActResult,
   type BrowserFilmParams,
   type BrowserOpenParams,
@@ -50,6 +53,7 @@ import { grownItemsFeature } from "./grown-items.ts";
 import {
   browserOpenFeature,
   browserOpenInUse,
+  browserScreenshotFeature,
   cancelUploadFeature,
   compatible,
   featuresInUse,
@@ -131,6 +135,10 @@ export interface ClientOptions {
     open(params: BrowserOpenParams, signal: AbortSignal): Promise<BrowserOpenResult>;
     release(params: Pick<BrowserOpenParams, "session" | "generation">): void;
   };
+  browserScreenshot?(
+    params: BrowserScreenshotParams,
+    signal: AbortSignal,
+  ): Promise<BrowserScreenshotResult>;
   browserAct?(params: BrowserActParams, signal: AbortSignal): Promise<BrowserActResult>;
   browserRead?(params: BrowserReadParams, signal: AbortSignal): Promise<BrowserReadResult>;
   /** Counts only together with `browserAct`. */
@@ -258,8 +266,9 @@ export class ClientConnection {
     });
     const features = announcedFeatures.filter(
       (name) =>
-        name !== browserOpenFeature ||
-        !!(options.browserOpen && options.browserAct && options.browserRead && unsentBytes),
+        (name !== browserScreenshotFeature || !!options.browserScreenshot) &&
+        ((name !== browserOpenFeature && name !== browserScreenshotFeature) ||
+          !!(options.browserOpen && options.browserAct && options.browserRead && unsentBytes)),
     );
     this.hello = {
       type: "hello",
@@ -445,6 +454,15 @@ export class ClientConnection {
     };
     if (!this.#opened || this.#end || options.signal?.aborted) {
       return this.call("attachments.upload", params, options);
+    }
+    if (size > uploadLimit(file, this.#features)) {
+      return Promise.reject(
+        new CallError({
+          kind: "error",
+          code: "invalid_params",
+          message: "This upload exceeds the connection's file size limit.",
+        }),
+      );
     }
     this.#uploads.add(transfer);
     let settled = false;
@@ -733,6 +751,7 @@ export class ClientConnection {
       | BrowserReadResult
       | BrowserOpenResult
       | BrowserActResult
+      | BrowserScreenshotResult
       | VisualCheckResult
       | Record<string, never>
       | undefined
@@ -753,6 +772,16 @@ export class ClientConnection {
       session = parsed.data.session;
       run = async (signal) =>
         checkedBrowserOpenResult(await browser.open(parsed.data, signal), parsed.data.url);
+    } else if (method === "browser.screenshot") {
+      if (!browserOpenInUse(this.#features) || !this.#features.includes(browserScreenshotFeature))
+        return fail("unsupported");
+      const parsed = clientMethods[method].params.safeParse(params);
+      if (!parsed.success) return fail(errorCode.invalidParams);
+      session = parsed.data.session;
+      run = async (signal) =>
+        clientMethods[method].result.safeParse(
+          await this.#options.browserScreenshot?.(parsed.data, signal),
+        ).data;
     } else if (method === "browser.act") {
       if (!actions) return fail("unsupported");
       const parsed = clientMethods[method].params.safeParse(params);
@@ -818,8 +847,9 @@ export class ClientConnection {
         (result) => {
           if (!release()) return;
           const reply: Reply = { type: "reply", id, result };
-          if (!result || (visual && !this.#hasRoomFor(reply))) return fail();
-          this.#respond(reply, visual ? maxVisualReplyBytes : maxBrowserMessageBytes);
+          const includesPicture = visual || method === "browser.screenshot";
+          if (!result || (includesPicture && !this.#hasRoomFor(reply))) return fail();
+          this.#respond(reply, includesPicture ? maxVisualReplyBytes : maxBrowserMessageBytes);
         },
         (error: unknown) => {
           if (release()) fail(error instanceof BrowserReadError ? error.code : undefined);

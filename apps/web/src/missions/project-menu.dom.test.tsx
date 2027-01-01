@@ -45,6 +45,7 @@ test("the menu has the items of the chat first, and an archived project only thr
   await menu();
   expect(names()).toEqual([
     "Your messages",
+    "Find in conversation",
     "Pin",
     "Mark as unread",
     "Copy link",
@@ -63,6 +64,7 @@ test("the menu has the items of the chat first, and an archived project only thr
   await menu();
   expect(names()).toEqual([
     "Your messages",
+    "Find in conversation",
     "Copy link",
     "Project settings",
     "Notifications",

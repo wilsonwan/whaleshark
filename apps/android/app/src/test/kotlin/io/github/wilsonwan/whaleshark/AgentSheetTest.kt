@@ -30,6 +30,41 @@ class AgentSheetTest : ConversationFixture() {
     }
 
     @Test
+    fun turningOffTheSessionAgentKeepsTheMessageAndOffersOnlyTheOtherAgent() = runTest {
+        val fake =
+            open(0) {
+                twoAgents()
+                features = features + FOLDER_AGENTS
+                change(conversation())
+                drop()
+                connect()
+            }
+        tap("message")
+        tag("message").performTextInput("Keep this")
+        val saved = buildJsonObject { putJsonObject("fake") { put("off", true) } }
+        fake.change(FakeMachine.settings("agentPreferences" to saved))
+        settle()
+        tag("send").assertIsEnabled()
+        tag("model").assertIsEnabled()
+        tag("model").assert(hasStateDescription("Agent fake, Name a, Think high"))
+        fake.change(
+            FakeMachine.project().sessionData {
+                putJsonObject("agentOverrides") { put("fake", false) }
+            }
+        )
+        settle()
+        tag("message").assertTextContains("Keep this")
+        tag("send").assertIsNotEnabled()
+        tap("switch-folder-agent")
+        settle()
+        tag("agent-fake").assertDoesNotExist()
+        tag("agent-other").assertIsSelected()
+        tap("model-id-o")
+        tag("switch-agent").assertIsEnabled()
+        assertTrue(fake.params("sessions.switchAgent").isEmpty())
+    }
+
+    @Test
     fun removedCommandKeepsItsNameInThePicker() = runTest {
         open(0) {
             agents = buildJsonObject {

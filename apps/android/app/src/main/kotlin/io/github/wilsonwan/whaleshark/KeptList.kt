@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.*
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -13,7 +14,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.isActive
@@ -21,10 +24,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
-private const val VERSION = 5
 private const val WITHOUT_STARTERS = 1
 private const val WITH_MISSIONS = 3
 private const val WITH_FOLDER_PATHS = 4
+private const val WITH_FOLDER_MARKS = 5
+private const val WITH_COMPARISONS = 6
+private const val WITH_ACCESS = 7
 private const val PROJECT = 0
 private const val SESSION = 1
 private const val MISSION = 2
@@ -102,6 +107,10 @@ private fun EntityData.forTheList(led: String?, active: Long) =
                             ?.let { it.copy(text = it.text.words()) },
                     startedBy = startedBy?.takeIf { AwaySession.ofStarter(it) != null },
                     mission = led?.let { SessionMission(it) },
+                    comparison =
+                        comparison?.let {
+                            it.copy(agent = it.agent.words(), model = it.model.words())
+                        },
                 )
         is EntityData.Mission ->
             EntityData.Mission(
@@ -130,15 +139,17 @@ internal class KeptLists(folder: () -> File) {
         folder.resolve(UUID.nameUUIDFromBytes(machine.toByteArray()).toString())
 
     /** Null when there is none. A file that cannot be read is removed. */
+    fun read(machine: String) = readSaved(machine)?.snapshot
+
     @Synchronized
-    fun read(machine: String): DirectorySnapshot? {
+    fun readSaved(machine: String): SavedList? {
         val file = file(machine)
         if (!file.isFile) return null
         return try {
             require(file.length() <= MAX_LIST_BYTES)
             DataInputStream(file.readBytes().inputStream()).use {
                 val version = it.readInt()
-                require(version in WITHOUT_STARTERS..VERSION)
+                require(version in WITHOUT_STARTERS..WITH_ACCESS)
                 it.snapshot(version)
             }
         } catch (_: Exception) {
@@ -149,12 +160,19 @@ internal class KeptLists(folder: () -> File) {
 
     /** Writes nothing when [wanted] says no once it is this list's turn. */
     @Synchronized
-    fun write(machine: String, list: DirectorySnapshot, wanted: () -> Boolean = { true }) {
+    fun write(
+        machine: String,
+        list: DirectorySnapshot,
+        access: ListAccess? = null,
+        wanted: () -> Boolean = { true },
+    ) {
         if (!wanted()) return
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("No folder for the lists.")
         val temporary = Files.createTempFile(folder.toPath(), "list", ".tmp")
         try {
-            DataOutputStream(Files.newOutputStream(temporary).buffered()).use { it.write(list) }
+            DataOutputStream(Files.newOutputStream(temporary).buffered()).use {
+                it.write(list, access)
+            }
             if (Files.size(temporary) > MAX_LIST_BYTES) return drop(machine)
             Files.move(
                 temporary,
@@ -184,27 +202,46 @@ internal class KeptList(
     private val machine: String,
     private val lists: KeptLists,
     first: DirectorySnapshot?,
+    val access: ListAccess? = null,
 ) {
     private val shown = MutableStateFlow(first)
     val snapshot = shown.asStateFlow()
+
+    fun forget() {
+        shown.value = null
+        lists.drop(machine)
+    }
+
+    fun keepConfirmed(directory: DirectorySnapshot, permission: ListAccess, wanted: () -> Boolean) {
+        if (directory.cursor != null)
+            lists.write(machine, directory.forTheList(), permission, wanted)
+    }
 
     /** This list in place of [directory] while the server sent none. */
     fun until(directory: DirectorySnapshot) =
         directory.takeIf { it.cursor != null } ?: shown.value ?: directory
 
-    fun follow(scope: CoroutineScope, directory: DirectoryStore) {
+    fun follow(scope: CoroutineScope, directory: DirectoryStore, state: StateFlow<MachineState>) {
         scope.launch {
-            var written = shown.value
-            directory.snapshot
-                .filter { it.cursor != null }
+            var written = shown.value?.let { SavedList(it, access) }
+            combine(directory.snapshot, state, directory.activity) { snapshot, link, activity ->
+                    snapshot to (link as? MachineState.Connected)?.takeIf { activity.current }
+                }
+                .filter { it.first.cursor != null && it.second != null }
                 .conflate()
-                .collect { next ->
+                .collect { (next, link) ->
                     shown.value = null
                     withContext(Dispatchers.IO) {
-                        val list = next.forTheList()
+                        val list =
+                            SavedList(
+                                next.forTheList(),
+                                next.listAccess(checkNotNull(link).features),
+                            )
                         if (list == written) return@withContext
                         try {
-                            lists.write(machine, list) { scope.isActive }
+                            lists.write(machine, list.snapshot, list.access) {
+                                scope.isActive && directory.snapshot.value === next
+                            }
                             written = list
                         } catch (_: IOException) {}
                     }
@@ -214,7 +251,7 @@ internal class KeptList(
     }
 }
 
-private fun DataOutputStream.write(list: DirectorySnapshot) {
+private fun DataOutputStream.write(list: DirectorySnapshot, access: ListAccess?) {
     fun <T> optional(value: T?, write: (T) -> Unit) {
         writeBoolean(value != null)
         if (value != null) write(value)
@@ -222,11 +259,19 @@ private fun DataOutputStream.write(list: DirectorySnapshot) {
     val folders = list.entities.values.asSequence().mapNotNull { it.data as? EntityData.Project }
     val version =
         when {
-            folders.any { it.folderMark != null } -> VERSION
+            access != null -> WITH_ACCESS
+            list.entities.values.any { (it.data as? EntityData.Session)?.comparison != null } ->
+                WITH_COMPARISONS
+            folders.any { it.folderMark != null } -> WITH_FOLDER_MARKS
             folders.any { it.path.isNotEmpty() } -> WITH_FOLDER_PATHS
             else -> WITH_MISSIONS
         }
     writeInt(version)
+    if (access != null) {
+        writeUTF(access.server)
+        writeUTF(access.epoch)
+        writeBoolean(access.manual)
+    }
     writeInt(list.entities.size)
     for (entity in list.entities.values) {
         writeUTF(entity.id)
@@ -259,6 +304,10 @@ private fun DataOutputStream.write(list: DirectorySnapshot) {
                 }
             }
         writeByte(SESSION)
+        if (access != null) {
+            writeBoolean(entity.id in access.blocked)
+            writeBoolean(entity.id in access.onlineArchive)
+        }
         writeUTF(session.project)
         writeUTF(session.agent)
         writeUTF(session.title)
@@ -278,6 +327,12 @@ private fun DataOutputStream.write(list: DirectorySnapshot) {
         }
         optional(session.startedBy, ::writeUTF)
         optional(session.mission) { writeUTF(it.id) }
+        if (version >= WITH_COMPARISONS)
+            optional(session.comparison) {
+                writeUTF(it.id)
+                writeUTF(it.agent)
+                writeUTF(it.model)
+            }
     }
 }
 
@@ -301,7 +356,17 @@ private fun DataInputStream.mission() =
 
 private fun <T> DataInputStream.optional(read: () -> T) = if (readBoolean()) read() else null
 
-private fun DataInputStream.snapshot(version: Int): DirectorySnapshot {
+private fun DataInputStream.snapshot(version: Int): SavedList {
+    val blocked = mutableSetOf<String>()
+    val onlineArchive = mutableSetOf<String>()
+    val access =
+        if (version >= WITH_ACCESS)
+            ListAccess(readUTF(), readUTF(), readBoolean(), blocked, onlineArchive).also {
+                require(
+                    it.server.isNotEmpty() && it.epoch.length in 1..ProtocolLimits.MAX_EPOCH_LENGTH
+                )
+            }
+        else null
     val count = readInt()
     require(count in 0..MAX_ENTITIES)
     val lastKind =
@@ -314,8 +379,13 @@ private fun DataInputStream.snapshot(version: Int): DirectorySnapshot {
         List(count) {
             val id = readUTF()
             val seq = readLong()
+            require(seq in 0..MAX_SAFE_INTEGER)
             val kind = readByte().toInt()
             require(kind in PROJECT..lastKind)
+            if (access != null && kind == SESSION) {
+                if (readBoolean()) blocked.add(id)
+                if (readBoolean()) onlineArchive.add(id)
+            }
             val data =
                 if (kind == PROJECT || kind == MARKED_PROJECT) {
                     val name = readUTF()
@@ -359,6 +429,9 @@ private fun DataInputStream.snapshot(version: Int): DirectorySnapshot {
                         mission =
                             if (version < WITH_MISSIONS) null
                             else optional { SessionMission(readUTF()) },
+                        comparison =
+                            if (version < WITH_COMPARISONS) null
+                            else optional { ModelComparison(readUTF(), readUTF(), readUTF()) },
                     )
             Entity(id, seq, data)
         }
@@ -371,5 +444,5 @@ private fun DataInputStream.snapshot(version: Int): DirectorySnapshot {
         val of = (entity.data as? EntityData.Session)?.mission
         of == null || of.id in missions
     }
-    return DirectorySnapshot(null, listed.associateBy { it.key })
+    return SavedList(DirectorySnapshot(null, listed.associateBy { it.key }), access)
 }

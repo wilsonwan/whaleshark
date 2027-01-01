@@ -3,11 +3,12 @@ import { AgentToolsProgress } from "../devices";
 import { PageHeader } from "../shell";
 import { CitationIcons, cachedIcons } from "../markdown";
 import { PicturesSession, ThreadLinks } from "../pictures";
-import { ReadingSession, ReadingFollower } from "../read-aloud";
+import { ReadingSession, ReadingFollower, useReadAloud, useReadFromHere } from "../read-aloud";
 import { useModelList } from "../new-session/models";
 import { GuestEye } from "../guests";
 import { MessageActionsContext, useMessageActions, WentBack } from "../going-back";
 import { composerColumn, machineOf, sessionDraft, SelectionBar, useWordActions } from "../composer";
+import { reportFolds, withReports } from "./report-folds";
 import { conversationRows, withTurnWork } from "./conversation-rows";
 import { readerRows, turnNames } from "./reader";
 import { useSavedSetting } from "../saved-settings";
@@ -68,6 +69,7 @@ import { watchScrollIntent, distanceFromEnd, nextFollowing, type FollowInput } f
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
 import { createRowKeeper } from "./keep-rows";
 import { madeFiles } from "./made-files";
+import { FindContext, useConversationFind, withFound } from "./ConversationFind";
 import { PageError, MessageList, MessageListItem, ownMessages } from "./MessageList";
 import { WayButtons } from "./WayButtons";
 import { ShowRequest } from "./RequestButton";
@@ -215,6 +217,15 @@ export function Timeline({
   const folder = useSessionFolder(session);
   const chatThreads = useChatThreads(session);
   const [mode] = useSavedSetting("reader.mode");
+  const [foldReports] = useSavedSetting("reader.foldReports");
+  const [openedReports, setOpenedReports] = useState<ReadonlySet<string>>(new Set());
+  const toggleReports = useCallback((id: string) => {
+    setOpenedReports((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }, []);
   const hidesSteps = useHidesSteps(chatThreads) && mode !== "Minimal";
   const { view, feed, said, loadOlder, loadTo, agent } = useConversationFeed(
     session,
@@ -253,6 +264,9 @@ export function Timeline({
   );
   const items = useMemo(() => (fold ? all.slice(fold.from) : all), [all, fold]);
   const scroller = useRef<HTMLElement>(null);
+  const find = useConversationFind(session, view, scroller, visible);
+  const { matches, current } = find.selection;
+  const { open: finding, loading: searching, failed: searchFailed, fail: failSearch } = find;
   const content = useRef<HTMLDivElement>(null);
   const { isHidden: areStepsHidden, restore: restoreSteps } = useStepsInPlace(
     hidesSteps,
@@ -386,7 +400,7 @@ export function Timeline({
   const place = useShownPlace(session.id);
   const [lastRevealed, setLastRevealed] = useState<string>();
   const match = place && items.find((item) => item.seq === place.seq && item.kind === "agent");
-  const revealed = place?.answer ?? match?.id ?? lastRevealed;
+  const revealed = place?.answer ?? match?.id ?? find.reply ?? lastRevealed;
   const activity = gap ? live : items;
   const waiting = useWaitingStepsOf(activity);
   const running = useMemo(
@@ -403,10 +417,13 @@ export function Timeline({
   );
   const steps = useMemo(
     () =>
-      readerRows([...running], "Full", true, names).filter(
-        (row): row is StepRow => row.kind !== "changes",
-      ),
-    [running, names],
+      readerRows(
+        [...running].filter((item) => matches.get(item.id)?.rev !== item.rev),
+        "Full",
+        true,
+        names,
+      ).filter((row): row is StepRow => row.kind !== "changes"),
+    [running, names, matches],
   );
   const [keepRows] = useState(createRowKeeper);
   const [restOf] = useState(createRestReader);
@@ -424,6 +441,11 @@ export function Timeline({
     () => ({ session: session.id, machine: session.machine }),
     [session.id, session.machine],
   );
+  const readFrom = useReadFromHere(reading);
+  const player = useReadAloud()?.player;
+  const stopFollowingReading = useCallback(() => {
+    if (player?.state().target?.session === session.id) player.follow(false);
+  }, [player, session.id]);
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
   const scrollerRef = useCallback((element: HTMLElement | null) => {
     scroller.current = element;
@@ -443,7 +465,7 @@ export function Timeline({
     if (visible && scrollRoot) noteView(scrollRoot);
   }, [visible, scrollRoot, noteView]);
   const newest = live.at(-1)?.seq ?? 0;
-  const atLatest = visible && loaded && !place && !gap && endInView;
+  const atLatest = !finding && visible && loaded && !place && !gap && endInView;
   const { seen, clear: clearNew } = useNewLine(session, { visible, isAtEnd: atLatest, newest });
   const isInProject = !!session.mission;
   const hasOlder = view.timeline.hasOlder;
@@ -452,9 +474,18 @@ export function Timeline({
     [isInProject, all, fold, hasOlder, seen],
   );
   const shown = useMemo(() => {
+    const found = matches.size
+      ? items.filter((item) => {
+          const hit = matches.get(item.id);
+          return hit?.seq === item.seq && hit.rev === item.rev;
+        })
+      : [];
+    const exposed = new Set(found);
     const rows = conversationRows({
       items:
-        mode !== "Minimal" && running.size ? items.filter((item) => !running.has(item)) : items,
+        found.length || (mode !== "Minimal" && running.size)
+          ? items.filter((item) => !exposed.has(item) && (mode === "Minimal" || !running.has(item)))
+          : items,
       mode,
       active,
       rested,
@@ -466,8 +497,17 @@ export function Timeline({
       made,
       moments,
     });
-    return keepRows(mode === "Minimal" ? withTurnWork(rows, all, fold?.from) : rows);
+    const grouped =
+      mode === "Minimal"
+        ? withTurnWork(
+            rows,
+            found.length ? all.filter((item) => !exposed.has(item)) : all,
+            fold?.from,
+          )
+        : rows;
+    return keepRows(withFound(grouped, found));
   }, [
+    matches,
     keepRows,
     all,
     fold,
@@ -501,7 +541,27 @@ export function Timeline({
     hasNewer: !!gap,
     foldedBefore,
   });
-  const groups = useMemo(() => groupRows(rows), [groupRows, rows]);
+  const unfinished =
+    !!gap ||
+    session.state === "error" ||
+    session.state === "stopped" ||
+    (active && (items.at(-1)?.seq ?? 0) > rested);
+  const reports = useMemo(
+    () =>
+      !foldReports || isInProject || mode === "Full"
+        ? []
+        : reportFolds(items, unfinished, requestSeq),
+    [foldReports, isInProject, mode, items, unfinished, requestSeq],
+  );
+  const closedReport = (seq: number) =>
+    reports.find(
+      ({ first, before, ids }) =>
+        seq >= first.seq && seq < before && !ids.some((id) => openedReports.has(id)),
+    );
+  const groups = useMemo(
+    () => groupRows(withReports(rows, reports, openedReports)),
+    [groupRows, rows, reports, openedReports],
+  );
   const greeting = useGreeting(chatThreads);
   const isBeforeHidden = areStepsHidden && items.length > 0 && (hasOlder || !!fold);
   const empty =
@@ -732,10 +792,12 @@ export function Timeline({
       const view = element.getBoundingClientRect();
       const before = motion.before(content.current, view);
       const row = recordAnchor(element.scrollTop - lastTop.current);
-      const workTop = row?.hasAttribute("data-turn-work") ? row.getBoundingClientRect().top : null;
+      const lineTop = row?.matches("[data-turn-work], [data-reports]")
+        ? row.getBoundingClientRect().top
+        : null;
       flushSync(change);
-      if (workTop !== null && row?.isConnected)
-        element.scrollTop += row.getBoundingClientRect().top - workTop;
+      if (lineTop !== null && row?.isConnected)
+        element.scrollTop += row.getBoundingClientRect().top - lineTop;
       else restoreAnchor(element, 0, true);
       if (following.current) {
         if (distanceFromEnd(element) > 0) follow({ kind: "user-away" });
@@ -756,9 +818,11 @@ export function Timeline({
     newestRef.current = newest;
   }, [newest]);
 
+  const lastReload = useRef(0);
   useLayoutEffect(() => {
-    if (view.reloads > 0) follow({ kind: "jump" });
-  }, [view.reloads, follow]);
+    if (view.reloads > lastReload.current && !finding) follow({ kind: "jump" });
+    lastReload.current = view.reloads;
+  }, [view.reloads, follow, finding]);
 
   const leftKey = keepsPlace ? `${session.machine}/${session.id}` : null;
   useLayoutEffect(() => {
@@ -815,8 +879,8 @@ export function Timeline({
     const { id, unread, wokeAt } = before.current;
     before.current = session;
     const cameBack = isBack(session) && id === session.id && wokeAt !== session.wokeAt;
-    if (cameBack && !unread && visible && document.hasFocus()) void source.markSeen(id);
-  }, [source, session, visible]);
+    if (!finding && cameBack && !unread && visible && document.hasFocus()) void source.markSeen(id);
+  }, [source, session, visible, finding]);
 
   useEffect(() => {
     const element = scroller.current;
@@ -898,6 +962,7 @@ export function Timeline({
   const scrollTo = (entry: HTMLElement | null, margin: number) => {
     const element = scroller.current;
     if (!element || !entry) return;
+    stopFollowingReading();
     returning.current = null;
     follow({ kind: "user-away" });
     element.scrollTop +=
@@ -912,6 +977,8 @@ export function Timeline({
   };
   const goTo = (seq: number) => {
     if (fold && items[0] && seq < items[0].seq) flushSync(() => setEarlierShown(true));
+    const report = closedReport(seq);
+    if (report) flushSync(() => toggleReports(report.first.id));
     scrollTo(entryAt(content.current, seq), targetMargin);
     setTarget(seq);
   };
@@ -929,13 +996,17 @@ export function Timeline({
       scrollTo(host, height + 2 * targetMargin > element.clientHeight ? 0 : targetMargin);
     return true;
   };
+  const foldedReport = place && closedReport(place.seq);
   const isPlaceFolded = !!place && !!fold && !!items[0] && place.seq < items[0].seq;
+  useLayoutEffect(() => {
+    if (foldedReport) setOpenedReports((current) => new Set(current).add(foldedReport.first.id));
+  }, [foldedReport]);
   useLayoutEffect(() => {
     if (isPlaceFolded) setEarlierShown(true);
   }, [isPlaceFolded]);
   const isPlaceHidden = (seq: number) =>
     areStepsHidden && rows.every((row) => (placeOf(row) ?? Infinity) > seq);
-  const arrival = { isFolded: isPlaceFolded, isHidden: isPlaceHidden };
+  const arrival = { isFolded: isPlaceFolded || !!foldedReport, isHidden: isPlaceHidden };
   const retryArrival = useArrival(session.id, view, loadTo, arrival, (seq, answer) => {
     const shownAt = answer
       ? entryAt(content.current, seq)
@@ -947,6 +1018,100 @@ export function Timeline({
       goTo(shownAt);
     }
   });
+
+  const jumpSignal = useRef<AbortController | null>(null);
+  const sought = useRef(false);
+  const arrived = useRef(false);
+  const targetSeq = current?.hit.seq;
+  useLayoutEffect(() => {
+    sought.current = false;
+    arrived.current = false;
+    if (targetSeq === undefined || !finding) return;
+    const controller = new AbortController();
+    jumpSignal.current = controller;
+    return () => controller.abort();
+  }, [
+    targetSeq,
+    current?.hit.item,
+    current?.offset,
+    finding,
+    connection,
+    find.selection.query,
+    find.attempt,
+    find.moves,
+  ]);
+  useLayoutEffect(() => {
+    if (
+      !finding ||
+      !current ||
+      !loaded ||
+      view.loadingOlder ||
+      searching ||
+      searchFailed ||
+      arrived.current
+    )
+      return;
+    const hit = matches.get(current.hit.item) ?? current.hit;
+    returning.current = null;
+    leaveEnd();
+    if (hit.seq > 0) {
+      const item = all.find((entry) => entry.seq === hit.seq);
+      if (
+        (item?.id === hit.item && item.rev < hit.rev) ||
+        (!gap && hit.seq > (all.at(-1)?.seq ?? 0))
+      ) {
+        const timer = setTimeout(() => failSearch(true), 5000);
+        return () => clearTimeout(timer);
+      }
+      if (item?.id === hit.item && (item.rev > hit.rev || current.offset >= hit.count)) return;
+      if (!item && !sought.current) {
+        sought.current = true;
+        const signal = jumpSignal.current?.signal;
+        if (
+          (signal && feed?.loadTo(hit.seq, { id: hit.item, rev: hit.rev, signal })) ||
+          (gap && hit.seq >= gap.tail)
+        )
+          return;
+      }
+      if (!item || item.id !== hit.item || item.rev !== hit.rev) {
+        failSearch(true);
+        return;
+      }
+      if (fold && !items.includes(item)) {
+        setEarlierShown(true);
+        return;
+      }
+    }
+    const mark =
+      scroller.current?.parentElement?.querySelector<HTMLElement>("[data-current-match]");
+    if (!mark) {
+      failSearch(true);
+      return;
+    }
+    arrived.current = true;
+    mark.scrollIntoView?.({ block: hit.seq > 0 ? "center" : "nearest", inline: "nearest" });
+    if (scroller.current) noteView(scroller.current);
+    recordAnchor();
+    lastTop.current = scroller.current?.scrollTop ?? 0;
+  }, [
+    finding,
+    current,
+    find.moves,
+    matches,
+    loaded,
+    view.loadingOlder,
+    searching,
+    searchFailed,
+    leaveEnd,
+    all,
+    feed,
+    gap,
+    failSearch,
+    fold,
+    items,
+    noteView,
+    recordAnchor,
+  ]);
 
   const seekingFrom = useRef<number | null>(null);
   const seekOwn = () => {
@@ -966,6 +1131,7 @@ export function Timeline({
   });
 
   const jumpToLatest = () => {
+    stopFollowingReading();
     if (place) arrivedAt(place);
     feed?.returnToLatest();
     const element = scroller.current;
@@ -984,6 +1150,7 @@ export function Timeline({
     handle,
     () => ({
       followEnd() {
+        stopFollowingReading();
         if (place) arrivedAt(place);
         feed?.returnToLatest();
         clearNew();
@@ -1004,6 +1171,7 @@ export function Timeline({
       folder,
     }),
     [
+      stopFollowingReading,
       follow,
       feed,
       place,
@@ -1086,6 +1254,7 @@ export function Timeline({
       <RowGroupView
         key={group.key}
         group={group}
+        toggleReports={toggleReports}
         {...look}
         cards={hasCard(group) ? cards : null}
         target={target !== null && holds(group, (item) => item.seq === target) ? target : null}
@@ -1113,6 +1282,7 @@ export function Timeline({
           menu={
             <>
               <MessageListItem onClick={() => setMessagesOpen(true)} />
+              {find.menu}
               {chatThreads && <StepsItem />}
             </>
           }
@@ -1134,6 +1304,7 @@ export function Timeline({
         </PageHeader>
         {pulls.length > 0 && <PullsReader session={session} onRead={setLinks} />}
         <WayButtons
+          finding={finding}
           toMessage={
             ownAbove === null
               ? null
@@ -1142,140 +1313,143 @@ export function Timeline({
           toEnd={!view.timeline.gap && (followingShown || endInView) ? null : jumpToLatest}
           fresh={dot}
         />
-        <section
-          ref={scrollerRef}
-          aria-label="Conversation"
-          tabIndex={0}
-          className="min-h-0 flex-1 overflow-y-auto outline-offset-[-2px] select-text [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
-        >
-          {empty ? (
-            <div
-              key="empty"
-              className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center"
-            >
-              <p className="text-muted">{emptyText}</p>
-              <WentBack session={session} />
-            </div>
-          ) : (
-            <div
-              key="column"
-              ref={content}
-              data-column
-              className="conversation-column mx-auto flex min-h-full w-full min-w-0 flex-col gap-[16px] overflow-y-clip px-[16px] pt-4 pb-6"
-            >
-              {fold ? (
-                <button
-                  type="button"
-                  className="-mx-1.5 min-h-7 w-fit rounded-row px-1.5 text-left text-small text-muted hover:bg-hover hover:text-primary"
-                  onClick={() => keepInPlace(() => setEarlierShown(true))}
-                >
-                  {fold.words}
-                </button>
-              ) : view.loadingOlder ? (
-                <p className="flex items-center justify-center gap-1.5 text-small text-muted">
-                  <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin" />
-                  Loading earlier messages
-                </p>
-              ) : isWhole && greeting && chatThreads ? (
-                <ProjectGreeting greeting={greeting} chat={chatThreads} session={session.id} />
-              ) : null}
-              <ClockAhead value={clockAhead(connection)}>
-                <SessionAgentProvider value={agent}>
-                  <SessionFolderProvider value={folder}>
-                    <KeepInPlaceContext.Provider value={keepInPlace}>
-                      <ScrollRootContext.Provider value={scrollRoot}>
-                        <QuoteAction.Provider value={quoteAction}>
-                          <AskContext.Provider value={ask}>
-                            <ReadingSession.Provider value={reading}>
-                              <PicturesSession.Provider value={session.id}>
-                                <SubagentStopContext.Provider value={stop}>
-                                  <DockedLimit
-                                    value={
-                                      connection.source === "server" && !connection.live
-                                        ? null
-                                        : (stopped?.id ?? null)
-                                    }
-                                  >
-                                    <SendAgainProvider value={retry}>
-                                      <WaitingStepsProvider value={waiting}>
-                                        <MessageActionsContext.Provider value={actions}>
-                                          <CitationIcons.Provider value={citations}>
-                                            <ShowRequest.Provider
-                                              value={request ? showRequest : null}
-                                            >
-                                              <ChatThreadsContext.Provider value={chatThreads}>
-                                                <CoordinatorContext.Provider value={coordinating}>
-                                                  <ThreadLinks.Provider
-                                                    value={chatThreads ? threadWords : undefined}
-                                                  >
-                                                    <CardSlotsContext.Provider
-                                                      value={cardPlaces.slots}
+        {find.bar}
+        <FindContext.Provider value={find.selection}>
+          <section
+            ref={scrollerRef}
+            aria-label="Conversation"
+            tabIndex={0}
+            className="min-h-0 flex-1 overflow-y-auto outline-offset-[-2px] select-text [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
+          >
+            {empty ? (
+              <div
+                key="empty"
+                className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center"
+              >
+                <p className="text-muted">{emptyText}</p>
+                <WentBack session={session} />
+              </div>
+            ) : (
+              <div
+                key="column"
+                ref={content}
+                data-column
+                className="conversation-column mx-auto flex min-h-full w-full min-w-0 flex-col gap-[16px] overflow-y-clip px-[16px] pt-4 pb-6"
+              >
+                {fold ? (
+                  <button
+                    type="button"
+                    className="-mx-1.5 min-h-7 w-fit rounded-row px-1.5 text-left text-small text-muted hover:bg-hover hover:text-primary"
+                    onClick={() => keepInPlace(() => setEarlierShown(true))}
+                  >
+                    {fold.words}
+                  </button>
+                ) : view.loadingOlder ? (
+                  <p className="flex items-center justify-center gap-1.5 text-small text-muted">
+                    <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin" />
+                    Loading earlier messages
+                  </p>
+                ) : isWhole && greeting && chatThreads ? (
+                  <ProjectGreeting greeting={greeting} chat={chatThreads} session={session.id} />
+                ) : null}
+                <ClockAhead value={clockAhead(connection)}>
+                  <SessionAgentProvider value={agent}>
+                    <SessionFolderProvider value={folder}>
+                      <KeepInPlaceContext.Provider value={keepInPlace}>
+                        <ScrollRootContext.Provider value={scrollRoot}>
+                          <QuoteAction.Provider value={quoteAction}>
+                            <AskContext.Provider value={ask}>
+                              <ReadingSession.Provider value={reading}>
+                                <PicturesSession.Provider value={session.id}>
+                                  <SubagentStopContext.Provider value={stop}>
+                                    <DockedLimit
+                                      value={
+                                        connection.source === "server" && !connection.live
+                                          ? null
+                                          : (stopped?.id ?? null)
+                                      }
+                                    >
+                                      <SendAgainProvider value={retry}>
+                                        <WaitingStepsProvider value={waiting}>
+                                          <MessageActionsContext.Provider value={actions}>
+                                            <CitationIcons.Provider value={citations}>
+                                              <ShowRequest.Provider
+                                                value={request ? showRequest : null}
+                                              >
+                                                <ChatThreadsContext.Provider value={chatThreads}>
+                                                  <CoordinatorContext.Provider value={coordinating}>
+                                                    <ThreadLinks.Provider
+                                                      value={chatThreads ? threadWords : undefined}
                                                     >
-                                                      <SuggestedCards
-                                                        chat={chatThreads}
-                                                        session={session}
-                                                        items={items}
-                                                        hasNewer={!!gap}
+                                                      <CardSlotsContext.Provider
+                                                        value={cardPlaces.slots}
                                                       >
-                                                        {groups.map(showGroup)}
-                                                      </SuggestedCards>
-                                                    </CardSlotsContext.Provider>
-                                                    {chatThreads && cardStore && (
-                                                      <ChatCardsView
-                                                        threads={chatThreads}
-                                                        chat={session.id}
-                                                        cards={cardStore}
-                                                        slots={cardPlaces.slots}
-                                                        visible={visible}
-                                                        placed={placed}
-                                                        reveal={revealCard}
-                                                      />
-                                                    )}
-                                                  </ThreadLinks.Provider>
-                                                </CoordinatorContext.Provider>
-                                              </ChatThreadsContext.Provider>
-                                            </ShowRequest.Provider>
-                                          </CitationIcons.Provider>
-                                        </MessageActionsContext.Provider>
-                                      </WaitingStepsProvider>
-                                    </SendAgainProvider>
-                                  </DockedLimit>
-                                </SubagentStopContext.Provider>
-                              </PicturesSession.Provider>
-                            </ReadingSession.Provider>
-                          </AskContext.Provider>
-                        </QuoteAction.Provider>
-                      </ScrollRootContext.Provider>
-                    </KeepInPlaceContext.Provider>
-                  </SessionFolderProvider>
-                </SessionAgentProvider>
-              </ClockAhead>
-              <SendingMessages messages={sending} />
-              {missing && (
-                <>
-                  {recovering.attempt.kind === "draft" && (
-                    <FailedEnd
-                      id={recovering.key}
-                      error=""
-                      why="Your message could not start. It’s still in the message box."
+                                                        <SuggestedCards
+                                                          chat={chatThreads}
+                                                          session={session}
+                                                          items={items}
+                                                          hasNewer={!!gap}
+                                                        >
+                                                          {groups.map(showGroup)}
+                                                        </SuggestedCards>
+                                                      </CardSlotsContext.Provider>
+                                                      {chatThreads && cardStore && (
+                                                        <ChatCardsView
+                                                          threads={chatThreads}
+                                                          chat={session.id}
+                                                          cards={cardStore}
+                                                          slots={cardPlaces.slots}
+                                                          visible={visible}
+                                                          placed={placed}
+                                                          reveal={revealCard}
+                                                        />
+                                                      )}
+                                                    </ThreadLinks.Provider>
+                                                  </CoordinatorContext.Provider>
+                                                </ChatThreadsContext.Provider>
+                                              </ShowRequest.Provider>
+                                            </CitationIcons.Provider>
+                                          </MessageActionsContext.Provider>
+                                        </WaitingStepsProvider>
+                                      </SendAgainProvider>
+                                    </DockedLimit>
+                                  </SubagentStopContext.Provider>
+                                </PicturesSession.Provider>
+                              </ReadingSession.Provider>
+                            </AskContext.Provider>
+                          </QuoteAction.Provider>
+                        </ScrollRootContext.Provider>
+                      </KeepInPlaceContext.Provider>
+                    </SessionFolderProvider>
+                  </SessionAgentProvider>
+                </ClockAhead>
+                <SendingMessages messages={sending} />
+                {missing && (
+                  <>
+                    {recovering.attempt.kind === "draft" && (
+                      <FailedEnd
+                        id={recovering.key}
+                        error=""
+                        why="Your message could not start. It’s still in the message box."
+                      />
+                    )}
+                    <FolderRecoveryCard
+                      key={recovering.key}
+                      session={session.id}
+                      recovery={recovery}
                     />
-                  )}
-                  <FolderRecoveryCard
-                    key={recovering.key}
-                    session={session.id}
-                    recovery={recovery}
-                  />
-                </>
-              )}
-              <WentBack session={session} />
-              {isInstallingTools && <AgentToolsProgress />}
-            </div>
-          )}
-        </section>
+                  </>
+                )}
+                <WentBack session={session} />
+                {isInstallingTools && <AgentToolsProgress />}
+              </div>
+            )}
+          </section>
+        </FindContext.Provider>
         {chatThreads && cardStore && <NewCards threads={chatThreads} cards={cardStore} />}
         {chatThreads && <SuggestedNews chat={chatThreads} />}
         {chatThreads && <ThreadCard chat={chatThreads} list={scroller} />}
-        <SelectionBar root={scrollRoot} ask={ask} askAside={askAside} />
+        <SelectionBar readFrom={readFrom} root={scrollRoot} ask={ask} askAside={askAside} />
         <ReadingFollower scroller={scroller} session={session.id} leaveEnd={leaveEnd} />
         <div aria-live="polite" className="sr-only">
           {said.map((entry) => (
@@ -1316,3 +1490,5 @@ export function Timeline({
     </>
   );
 }
+
+export { SubagentOpenContext } from "./SubagentLine";

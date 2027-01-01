@@ -67,6 +67,39 @@ async function mock(count = 2, size = 1) {
   return { source, parts, rows, machines };
 }
 
+test("moving a session checks both folders on its computer and translates its new private id", async () => {
+  const { source, parts } = await mock();
+  const localMove = vi.spyOn(parts[0]!, "moveToFolder");
+  const move = vi.spyOn(parts[1]!, "moveToFolder").mockResolvedValue(ok("fresh"));
+  const owner = source.forMachine(forgeId);
+  const here = forgeId + "/p1";
+  const next = forgeId + "/p2";
+  for (const [old, destination] of [
+    ["local/p1", next],
+    [here, "local/p2"],
+    [here, "p2"],
+    [here, "local/no-folder"],
+  ] as const)
+    expect(await owner.moveToFolder(key, old, destination)).toEqual(failed(missingMachine));
+  expect(move).not.toHaveBeenCalled();
+  await owner.moveToFolder(key, here, next);
+  expect(move).toHaveBeenCalledExactlyOnceWith(raw, "p1", "p2");
+  expect(await owner.moveToFolder(key, here, "no-folder")).toEqual(ok(forgeId + "/fresh"));
+  expect(move).toHaveBeenLastCalledWith(raw, "p1", "no-folder");
+  expect(localMove).not.toHaveBeenCalled();
+});
+
+test("a side chat and its parent keep their computer when they appear in suggestions", async () => {
+  const { source, parts } = await mock();
+  const find = vi
+    .spyOn(parts[1]!, "findChats")
+    .mockResolvedValue(ok({ chats: [{ id: "aside", session: raw, title: "Tea?" }] }));
+  expect(await source.forMachine(forgeId).findChats("tea")).toEqual(
+    ok({ chats: [{ id: forgeId + "/aside", session: key, title: "Tea?" }] }),
+  );
+  expect(find).toHaveBeenCalledExactlyOnceWith("tea");
+});
+
 test("a missing folder and the session leaving it must belong to the same computer", async () => {
   const { source, parts } = await mock();
   const localMove = vi.spyOn(parts[0]!, "continueWithoutFolder");
@@ -139,6 +172,21 @@ test("only the owner restarts its agent, even with the same session ID elsewhere
   expect(localRestart).not.toHaveBeenCalled();
 });
 
+test("previews use the selected computer and an exemption only changes its own conversation", async () => {
+  const { source, parts } = await mock();
+  const local = vi.spyOn(parts[0]!, "previewArchive");
+  const remote = vi.spyOn(parts[1]!, "previewArchive").mockResolvedValue(ok(3));
+  const proposal = { archiveInactive: true, archiveIdleDays: 1, archiveKeepPullRequests: true };
+  const owner = source.forMachine(forgeId);
+  expect(await owner.previewArchive(proposal)).toEqual(ok(3));
+  expect(remote).toHaveBeenCalledExactlyOnceWith(proposal);
+  expect(local).not.toHaveBeenCalled();
+  expect(await owner.setAutoArchive(key, true)).toEqual(ok(undefined));
+  await tick();
+  expect(source.getState()!.sessions.find((row) => row.id === key)?.neverAutoArchive).toBe(true);
+  expect(parts[0]!.getState()!.sessions[0]!.neverAutoArchive).toBeFalsy();
+});
+
 test("manual snooze and wake affect only the computer that owns the row", async () => {
   const { source, parts } = await mock();
   const owner = source.forMachine(forgeId);
@@ -173,6 +221,8 @@ test("all session and project calls strip only the owning prefix", async () => {
     listBases: [],
     setWorktreeSettings: [{}],
     worktreeDetails: [],
+    cleanupSetup: [],
+    setupAfterCleanup: ["cleanup"],
     worktreeSetup: [],
     retryWorktreeSetup: ["attempt"],
     cancelWorktreeSetup: ["attempt"],
@@ -1395,6 +1445,27 @@ test("computer use belongs to the requested computer even with the same session 
     value: { sessions: [{ session: key, bytes: 50 }] },
   });
   expect(localRead).not.toHaveBeenCalled();
+  const row = {
+    id: "7-10",
+    pid: 7,
+    kind: "child" as const,
+    name: "test",
+    session: raw,
+    stopToken: "ticket",
+  };
+  for (const part of parts)
+    part.computerProcesses = async () => ok({ sampledAt: 10, processes: [row] });
+  const localStop = vi.spyOn(parts[0]!, "stopProcess");
+  const stop = vi.spyOn(parts[1]!, "stopProcess").mockResolvedValue(ok(undefined));
+  const remote = source.forMachine(forgeId);
+  expect(await remote.computerProcesses()).toEqual(
+    ok({ sampledAt: 10, processes: [{ ...row, session: key }] }),
+  );
+  const request = { session: key, stopToken: "ticket", action: "interrupt" as const };
+  expect((await remote.stopProcess({ ...request, session: "local/" + raw })).ok).toBe(false);
+  expect(await remote.stopProcess(request)).toEqual(ok(undefined));
+  expect(stop).toHaveBeenCalledExactlyOnceWith({ ...request, session: raw });
+  expect(localStop).not.toHaveBeenCalled();
 });
 
 test("an older computer's branch cannot displace newer titles from another computer", async () => {
@@ -1445,4 +1516,37 @@ test("command line choices and the resumed session stay on the chosen computer",
   expect(list).toHaveBeenCalledOnce();
   expect(await remote.continueCli("choice", true)).toEqual(ok(key));
   expect(resume).toHaveBeenCalledWith("choice", true);
+});
+
+test("routes every comparison member through the selected computer and qualifies created sessions", async () => {
+  const { source, parts } = await mock();
+  const wrong = vi.spyOn(parts[0]!, "startComparison");
+  const error = { code: "failed", message: "Missing model" };
+  const right = vi.spyOn(parts[1]!, "startComparison").mockResolvedValue(
+    ok({
+      results: [
+        { state: "started", session: "one" },
+        { state: "not-started", error },
+        { state: "not-sent", session: raw, error },
+      ],
+    }),
+  );
+  const request = {
+    key: "63394994-92e2-43cc-b6ae-f23592533580",
+    project: forgeId + "/p1",
+    base: { kind: "current" as const },
+    text: "Task",
+    choices: ["a", "b", "c"].map((model) => ({ model, agent: "fake" })),
+  };
+  expect(await source.forMachine(forgeId).startComparison(request)).toEqual(
+    ok({
+      results: [
+        { state: "started", session: forgeId + "/one" },
+        { state: "not-started", error },
+        { state: "not-sent", session: key, error },
+      ],
+    }),
+  );
+  expect(right).toHaveBeenCalledExactlyOnceWith({ ...request, project: "p1" });
+  expect(wrong).not.toHaveBeenCalled();
 });

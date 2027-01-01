@@ -24,6 +24,9 @@ internal class ReturnedMessage(
     val item: String?,
 )
 
+internal fun pictureNote(name: String, note: String) =
+    Excerpt(ExcerptKind.COMMENTS, "Browser picture", "$name · $note")
+
 internal class Draft(
     val text: String = "",
     val attempted: Int? = null,
@@ -64,12 +67,17 @@ internal class Draft(
 
     /** What goes to the agent. */
     val message
-        get() = excerpts.with(text, command)
+        get() =
+            (excerpts +
+                    chips.mapNotNull { chip ->
+                        if (chip.gone) null else chip.pageNote?.let { pictureNote(chip.name, it) }
+                    })
+                .with(text, command)
 
     /** Whether the excerpts leave no room for the [text]. */
     val overfull
         get() =
-            excerpts.isNotEmpty() &&
+            (excerpts.isNotEmpty() || chips.any { it.pageNote != null }) &&
                 message.let { it.codePointCount(0, it.length) } > ProtocolLimits.MAX_MESSAGE_LENGTH
 
     fun edit(
@@ -124,20 +132,28 @@ internal class Draft(
         get() =
             attempted == null &&
                 !overfull &&
-                chips.all { it.ready != null || it.gone } &&
+                chips.all { it.ready != null || it.availableOnPhone } &&
                 validMessage(
                     text,
-                    attachments.isNotEmpty() || excerpts.any { it.comment != null },
+                    chips.isNotEmpty() ||
+                        excerpts.any {
+                            it.comment != null ||
+                                it.kind == ExcerptKind.COMMENTS && it.text.isNotBlank()
+                        },
                 ) &&
-                validAttachments(attachments)
+                validAttachments(chips.mapNotNull { it.saved?.attachment })
 
     fun attachmentProblem(agent: Agent?): String? =
         when {
-            chips.any { it.state is ChipState.Waiting || it.state is ChipState.Uploading } ->
-                "Waiting for uploads"
+            chips.any { it.gone } -> "Reattach or remove the missing files."
+            chips.any { it.state is ChipState.Preparing } -> "Preparing attachments"
+            chips.any {
+                !it.availableOnPhone &&
+                    (it.state is ChipState.Waiting || it.state is ChipState.Uploading)
+            } -> "Waiting for uploads"
             chips.any { it.state is ChipState.Failed } -> "Remove the attachments that failed"
-            !validAttachments(attachments) ->
-                "Check attachment sizes, duplicates and the 10 attachment limit."
+            !validAttachments(chips.mapNotNull { it.saved?.attachment }) ->
+                "Check attachment sizes, duplicates and the 100 attachment limit."
             chips.any { !it.gone && !agent.takes(it.kind) } -> INCOMPATIBLE
             else -> null
         }
@@ -198,6 +214,9 @@ internal class Drafts(
     val outbox: Outbox = Outbox(),
     private val storage: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    val copies
+        get() = files?.copies
+
     fun proofFile(machine: String, session: String, item: String) = files?.let {
         ProofDraftFile(it.proofs(machine).resolve(draftFileName(DraftKey(session, item))), storage)
     }
@@ -224,6 +243,30 @@ internal class Drafts(
     private fun hidden(key: DraftKey) = warnings[key]?.startsWith(HIDDEN_IN_DRAFT) == true
 
     fun kept(key: DraftKey) = later[key].orEmpty()
+
+    fun keepComparison(key: DraftKey, draft: Draft): KeptMessage? {
+        val rows = kept(key)
+        if (key.session != null || !canEdit(key) || this[key] !== draft || rows.size >= MAX_KEPT)
+            return null
+        val at = maxOf(System.currentTimeMillis(), (rows.firstOrNull()?.at ?: 0) + 1)
+        val message = KeptMessage(at, draft.saved(), hidden(key))
+        later[key] = listOf(message) + rows
+        this[key] = Draft()
+        return message
+    }
+
+    fun finishComparison(key: DraftKey, row: KeptMessage, restore: Boolean = false) {
+        if (key.session != null || row !in kept(key)) return
+        if (restore) {
+            if (!canEdit(key) || !this[key].empty) return
+            val next = row.body.draft()
+            this[key] = next
+            if (this[key] !== next) return
+            restoreWarning(key, row.hidden)
+        }
+        val rows = kept(key) - row
+        if (rows.isEmpty()) later.remove(key) else later[key] = rows
+    }
 
     fun offersLater(key: DraftKey) = key.session != null && key.request == null && canEdit(key)
 
@@ -345,7 +388,12 @@ internal class Drafts(
 
     fun canMoveText(from: DraftKey, to: DraftKey) = from != to && !protected(from) && canEdit(to)
 
-    suspend fun moveText(from: DraftKey, to: DraftKey) {
+    suspend fun moveText(
+        from: DraftKey,
+        to: DraftKey,
+        uploads: Map<UploadChip, Attachment> = emptyMap(),
+        extra: List<Excerpt> = emptyList(),
+    ) {
         if (!canMoveText(from, to)) return
         fun failed() {
             notes[from] = "Could not save the moved draft. Free up space and try again."
@@ -360,19 +408,39 @@ internal class Drafts(
             snapshotFlow { canMoveText(from, to) }.first { it }
         }
         val before = this[from]
-        val files = before.chips.isNotEmpty()
+        val copied = mutableMapOf<UploadChip, Attachment>()
+        for (chip in before.chips) {
+            val uploaded = uploads[chip] ?: continue
+            if (
+                uploaded.id != chip.ready?.id &&
+                    validAttachments(this[to].attachments + copied.values + uploaded)
+            )
+                copied[chip] = uploaded
+        }
+        val remaining = before.chips.filterNot { it in copied }
+        val files = remaining.isNotEmpty()
         val note = "Uploaded files stayed in the old draft."
-        if (before.text.isEmpty() && before.excerpts.isEmpty()) {
+        if (
+            before.text.isEmpty() &&
+                before.excerpts.isEmpty() &&
+                copied.isEmpty() &&
+                extra.isEmpty()
+        ) {
             if (files) notes[to] = note
             return
         }
-        val rest = Draft(chips = before.chips)
+        val rest = Draft(chips = remaining)
         if (!rest.empty && to !in entries && !canReserve(to)) return
         val warning = warnings[from]
         val source = draftFileName(from)
         val destination =
             this[to].append(
-                Draft(before.text, excerpts = before.excerpts, command = before.command)
+                Draft(
+                    before.text,
+                    excerpts = (before.excerpts + extra).distinctExcerpts(),
+                    command = before.command,
+                    attachments = copied.values.toList(),
+                )
             )
         reserved += from
         try {
@@ -419,10 +487,15 @@ internal class Drafts(
             it.machine == machine
         }
 
+    fun sideQuestions(machine: String) =
+        questions.keys.filter {
+            it.machine == machine && it.session?.startsWith(SIDE_CHAT_PREFIX) == true
+        }
+
     fun waitingSessions(machine: String) =
         messagePlaces(machine)
             .filter { it.request == null }
-            .mapNotNull { it.session?.removePrefix(SIDE_CHAT_PREFIX) }
+            .mapNotNull { it.session?.removePrefix(SIDE_CHAT_PREFIX)?.substringBefore('\n') }
             .distinct()
 
     fun unsentText(key: DraftKey) = ordinary(key).text.takeIf { it.isNotBlank() }
@@ -556,6 +629,23 @@ internal class Drafts(
                 uncertainRemoval = now.uncertainRemoval,
             )
         setOrdinary(key, remaining)
+    }
+
+    suspend fun cleanCopies() {
+        val storageFiles = copies ?: return
+        val keep = outbox.copies().toMutableSet()
+        for ((key, draft) in written) {
+            if (
+                draft.edits == null &&
+                    draft.files.any { it.local != null } &&
+                    outbox[key].any { it.content == this[key].saved() }
+            )
+                this[key] = Draft()
+            keep.addAll(draft.files.mapNotNull { it.local })
+            keep.addAll(draft.aside?.files.orEmpty().mapNotNull { it.local })
+            keep.addAll(draft.kept.flatMap { it.body.files }.mapNotNull { it.local })
+        }
+        withContext(storage) { storageFiles.clean(keep) }
     }
 
     suspend fun load() {
@@ -800,7 +890,8 @@ internal class Drafts(
                 (it.data as? EntityData.Machine)?.deletedSession
             }
         for (key in entries.keys + questions.keys + asides.keys + later.keys) {
-            val session = key.session?.removePrefix(SIDE_CHAT_PREFIX) ?: continue
+            val session =
+                key.session?.removePrefix(SIDE_CHAT_PREFIX)?.substringBefore('\n') ?: continue
             val project = origins[key]?.project
             if (key.machine != machine || protected(key) || directory.session(session) != null)
                 continue

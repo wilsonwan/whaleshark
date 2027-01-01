@@ -8,10 +8,12 @@ import {
   type ParsedParams,
   type Result,
   type SavedCommand,
+  type RepositoryDefaults,
   type Terminal,
   type WorktreeSetup,
   type WorktreeSetupStep,
 } from "@whaleshark/protocol";
+import { sameDefinition } from "./repository-defaults.ts";
 import { MethodError } from "./method-error.ts";
 import { inDurableTransaction } from "./session-store.ts";
 import type { sender, SentBy, Sessions } from "./sessions.ts";
@@ -23,11 +25,14 @@ type Permission = () => boolean;
 type Action = ParsedParams<"sessions.retryWorktreeSetup">;
 type Snapshot = Result<"sessions.worktreeSetup">;
 
+type Approved = SavedCommand & { repository?: true };
 interface Options {
+  cleanup?: Pick<Sessions, "addNoticeWith"> & { busy: (session: string) => boolean };
   db: DatabaseSync;
   clock: Pick<SessionClock, "now">;
   log: (message: string) => void;
-  approved: (project: string) => SavedCommand | undefined;
+  unapproved?: (project: string) => RepositoryDefaults["commands"][number] | undefined;
+  approved: (project: string) => Approved | undefined;
   sessions: Pick<
     Sessions,
     "worktreeOf" | "inWorktree" | "canRunWorktreeSetup" | "checkTerminalCreation"
@@ -90,6 +95,9 @@ export class WorktreeSetups {
   constructor(options: Options) {
     this.#options = options;
     const { db, terminals } = options;
+    db.exec(`CREATE TABLE IF NOT EXISTS worktree_cache_cleanups (
+      session TEXT PRIMARY KEY, worktree TEXT NOT NULL, cleanup TEXT NOT NULL
+    ) STRICT`);
     db.exec(`CREATE TABLE IF NOT EXISTS worktree_setup_attempts (
       worktree TEXT NOT NULL, attempt TEXT NOT NULL, session TEXT NOT NULL,
       command_at INTEGER NOT NULL, agent_at INTEGER, snapshot TEXT NOT NULL,
@@ -155,9 +163,28 @@ export class WorktreeSetups {
     permission: Permission | undefined,
     started: number,
     measured: WorktreeSetupStep[],
+    restored = false,
   ) {
     const command = this.#options.approved(project);
-    if (!command || this.#latest(session)?.worktree === worktree) return;
+    if (!restored && this.#latest(session)?.worktree === worktree) return;
+    if (!command) {
+      const pending = this.#options.unapproved?.(project);
+      if (pending)
+        this.#begin(
+          session,
+          worktree,
+          pending.command,
+          started,
+          preparation(measured, false),
+          undefined,
+          undefined,
+          undefined,
+          false,
+          pending.reason ??
+            "Setup needs approval. Review whaleshark.json in the folder’s commands.",
+        );
+      return;
+    }
     this.#begin(session, worktree, command, started, preparation(measured, false), permission);
   }
 
@@ -204,10 +231,75 @@ export class WorktreeSetups {
     }
   }
 
+  cleaned(session: string, worktree: string, id: string, text: string) {
+    const { cleanup, db } = this.#options;
+    if (!cleanup) throw stale();
+    cleanup.addNoticeWith(session, id, { kind: "notice", text, cacheCleanup: id }, () => {
+      db.prepare(`INSERT INTO worktree_cache_cleanups(session,worktree,cleanup) VALUES (?,?,?)
+        ON CONFLICT(session) DO UPDATE SET worktree=excluded.worktree,cleanup=excluded.cleanup`).run(
+        session,
+        worktree,
+        id,
+      );
+    });
+  }
+
+  #cleanup(session: string) {
+    return this.#options.db
+      .prepare("SELECT worktree,cleanup FROM worktree_cache_cleanups WHERE session=?")
+      .get(session);
+  }
+
+  async afterCleanup({
+    session,
+    cacheCleanup,
+  }: ParsedParams<"sessions.setupAfterCleanup">): Promise<Snapshot> {
+    await this.#ready;
+    const { sessions, approved, clock, cleanup } = this.#options;
+    return sessions.inWorktree(session, () => {
+      const row = this.#cleanup(session);
+      const previous = this.#current(session);
+      if (!row || row.cleanup !== cacheCleanup || previous?.setup.cacheCleanup === cacheCleanup)
+        throw stale();
+      const { project } = this.#available(session, String(row.worktree));
+      if (
+        !cleanup ||
+        cleanup.busy(session) ||
+        previous?.setup.state === "running" ||
+        this.#waiting.has(session)
+      )
+        throw new MethodError(
+          errorCode.sessionBusy,
+          "Wait for the session to finish before running setup.",
+        );
+      const command = approved(project);
+      if (!command) throw new MethodError(errorCode.notAllowed, revoked);
+      sessions.checkTerminalCreation(session, false, command);
+      this.#begin(
+        session,
+        String(row.worktree),
+        command,
+        clock.now(),
+        preparation([], true),
+        undefined,
+        undefined,
+        cacheCleanup,
+      );
+      return this.read({ session });
+    });
+  }
+
   async read({ session }: ParsedParams<"sessions.worktreeSetup">): Promise<Snapshot> {
     await this.#ready;
     const record = this.#current(session);
-    if (!record) return { setup: null };
+    const row = this.#cleanup(session);
+    const pending =
+      row &&
+      row.cleanup !== record?.setup.cacheCleanup &&
+      this.#options.sessions.worktreeOf(session, "allowed").worktree.id === row.worktree
+        ? { pendingCleanup: String(row.cleanup) }
+        : {};
+    if (!record) return { setup: null, ...pending };
     const { setup } = record;
     const now = this.#options.clock.now();
     const agent = stepOf(record, "agent");
@@ -220,7 +312,7 @@ export class WorktreeSetups {
       stepOf(record, "setup").elapsedMs = elapsed(record.commandAt, now);
     if (agent.state === "running" && record.agentAt !== undefined)
       agent.elapsedMs = elapsed(record.agentAt, now);
-    return { setup };
+    return { setup, ...pending };
   }
 
   running(session: string): boolean {
@@ -254,7 +346,25 @@ export class WorktreeSetups {
     const { sessions, approved, clock } = this.#options;
     return sessions.inWorktree(session, () => {
       const previous = this.#require(action);
+      const cleanup = this.#cleanup(session);
+      const cacheCleanup =
+        cleanup?.worktree === previous.worktree ? String(cleanup.cleanup) : undefined;
+      if (previous.setup.cacheCleanup && previous.setup.cacheCleanup !== cacheCleanup)
+        throw stale();
       if (previous.setup.state !== "failed" && previous.setup.state !== "cancelled") throw stale();
+      const fromStart =
+        !!cacheCleanup && (!previous.setup.cacheCleanup || !!previous.setup.fromStart);
+      // A message held for this setup is the only thing such a session waits for.
+      const held = fromStart && this.#waiting.has(session);
+      if (
+        cacheCleanup &&
+        !held &&
+        (this.#options.cleanup?.busy(session) || this.#waiting.has(session))
+      )
+        throw new MethodError(
+          errorCode.sessionBusy,
+          "Wait for the session to finish before retrying setup.",
+        );
       const { project } = this.#available(session, previous.worktree);
       const command = approved(project);
       if (!command) throw new MethodError(errorCode.notAllowed, revoked);
@@ -266,7 +376,9 @@ export class WorktreeSetups {
         clock.now(),
         preparation([], true),
         undefined,
-        previous,
+        cacheCleanup && !fromStart ? undefined : previous,
+        cacheCleanup,
+        fromStart,
       );
       return this.read(action);
     });
@@ -329,14 +441,20 @@ export class WorktreeSetups {
   #begin(
     session: string,
     worktree: string,
-    { name, line, waitForSetup }: SavedCommand,
+    choice: Approved,
     started: number,
     steps: WorktreeSetupStep[],
     permission?: Permission,
     previous?: Attempt,
+    cacheCleanup = previous?.setup.cacheCleanup,
+    fromStart = false,
+    skip?: string,
   ) {
+    const reinstall = !!cacheCleanup && !fromStart;
     const { clock, db } = this.#options;
-    const allowed = !permission || permission();
+    const { name, line, waitForSetup } = choice;
+    const skipReason = skip ?? restricted;
+    const allowed = !skip && (!permission || permission());
     const commandAt = clock.now();
     const attempt = randomUUID();
     const agent = previous && stepOf(previous, "agent");
@@ -347,24 +465,28 @@ export class WorktreeSetups {
       agentAt: previous?.agentAt,
       setup: {
         attempt,
+        ...(cacheCleanup && { cacheCleanup }),
+        ...(fromStart && { fromStart }),
         started,
         command: { name, line },
-        waitForSetup: previous ? !!previous.setup.waitForSetup : !!waitForSetup,
+        waitForSetup: reinstall ? false : previous ? !!previous.setup.waitForSetup : !!waitForSetup,
         state: allowed ? "running" : "skipped",
-        ...(!allowed && { ended: commandAt, reason: restricted }),
+        ...(!allowed && { ended: commandAt, reason: skipReason }),
         steps: [
           ...steps,
-          allowed ? { kind: "setup", state: "running" } : skipped("setup", restricted),
-          agent?.state === "succeeded"
-            ? skipped("agent", "The agent already started.")
-            : (agent ?? { kind: "agent", state: "pending" }),
+          allowed ? { kind: "setup", state: "running" } : skipped("setup", skipReason),
+          reinstall
+            ? skipped("agent", "Reinstalling packages does not start an agent.")
+            : agent?.state === "succeeded"
+              ? skipped("agent", "The agent already started.")
+              : (agent ?? { kind: "agent", state: "pending" }),
         ],
       },
     };
     inDurableTransaction(db, () => this.#save(record));
     if (!allowed) return;
     const controller = new AbortController();
-    const done = this.#launch(record, controller.signal, permission)
+    const done = this.#launch(record, controller.signal, choice, permission)
       .catch(() => this.#options.log(`Could not record the setup result for worktree ${worktree}.`))
       .finally(() => this.#opening.delete(attempt));
     this.#opening.set(attempt, { controller, done });
@@ -373,6 +495,7 @@ export class WorktreeSetups {
   async #launch(
     { session, worktree, setup }: Attempt,
     signal: AbortSignal,
+    expected: Approved,
     permission?: Permission,
   ) {
     const { terminals, approved } = this.#options;
@@ -393,7 +516,11 @@ export class WorktreeSetups {
           if (current.worktree.sessionFolder !== folder)
             throw new MethodError(errorCode.worktreeMissing, "The working folder changed.");
           const choice = approved(current.project);
-          if (choice?.name !== command.name || choice.line !== command.line)
+          if (
+            !choice ||
+            !sameDefinition(choice, expected) ||
+            choice.repository !== expected.repository
+          )
             throw new MethodError(
               errorCode.notAllowed,
               "Setup approval changed before the command could start.",
@@ -406,6 +533,12 @@ export class WorktreeSetups {
       );
     } catch (error) {
       if (this.#stopped || signal.aborted) return;
+      if (
+        expected.repository &&
+        error instanceof MethodError &&
+        (error.code === errorCode.notFound || error.code === errorCode.notAllowed)
+      )
+        denied = true;
       const message =
         error instanceof MethodError ? error.message : "The setup terminal could not start.";
       this.#finish(this.#require(action), denied ? "skipped" : "failed", message);
@@ -485,7 +618,10 @@ export class WorktreeSetups {
     step.elapsedMs = elapsed(record.commandAt, setup.ended);
     step.reason = setup.reason;
     this.#save(record);
-    if (state === "succeeded" || state === "skipped") {
+    if (
+      (!setup.cacheCleanup || setup.fromStart) &&
+      (state === "succeeded" || state === "skipped")
+    ) {
       const resume = this.#waiting.get(record.session);
       this.#waiting.delete(record.session);
       if (resume) queueMicrotask(resume);

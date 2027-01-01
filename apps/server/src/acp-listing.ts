@@ -1,5 +1,10 @@
 import type { ProgramTree } from "./program-tree.ts";
-import { conversationHeldText, errorCode, maxMessageAttachments } from "@whaleshark/protocol";
+import {
+  type AgentModel,
+  conversationHeldText,
+  errorCode,
+  maxMessageAttachments,
+} from "@whaleshark/protocol";
 import { conversationHeld } from "./failure-words.ts";
 import { MethodError } from "./method-error.ts";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -80,6 +85,45 @@ export async function inspectLevels(
   }
 }
 
+export async function inspectModelLevels(
+  { answer, sessionId, ask }: Pick<TemporarySession, "answer" | "sessionId" | "ask">,
+  options: Pick<CheckOptions, "clean" | "addedModelIds">,
+  models: AgentModel[],
+  inspect: ReadonlySet<string>,
+) {
+  const state = modelOptions(answer, options.clean);
+  if (!state?.modelId) return;
+  for (const entry of state.models) {
+    if (!inspect.has(entry.id)) continue;
+    const selected: ReturnType<typeof modelOptions> = entry.default
+      ? state
+      : modelOptions(
+          await ask("session/set_config_option", {
+            sessionId,
+            configId: state.modelId,
+            value: entry.id,
+          }),
+          options.clean,
+        );
+    if (
+      !selected ||
+      selected.modelId !== state.modelId ||
+      selected.current?.id !== entry.id ||
+      selected.ambiguous
+    )
+      continue;
+    const current = selected.current;
+    const model = models.find((m) => m.id === entry.id);
+    if (model) {
+      if (current.thinkingLevels.length) {
+        model.thinkingLevels = current.thinkingLevels;
+        model.defaultThinkingLevel = current.defaultThinkingLevel;
+      }
+    } else if (options.addedModelIds?.includes(entry.id))
+      models.push({ ...current, default: false, added: true });
+  }
+}
+
 interface TemporarySession {
   answer: unknown;
   sessionId: string;
@@ -102,6 +146,8 @@ export async function isolatedAcp<T>(
   work:
     | ((session: TemporarySession) => Promise<T>)
     | {
+        cwd?: string;
+        stderr?: (text: string) => void;
         onUpdate?: (params: unknown) => void;
         initialized: (
           reply: unknown,
@@ -186,10 +232,11 @@ export async function isolatedAcp<T>(
       command: program.command,
       args: [...program.args, ...hooks.args, ...(title?.setup.args ?? [])],
       env,
-      folder,
+      folder: typeof work === "function" ? folder : (work.cwd ?? folder),
       sessionId: title ? "the ACP title" : "the ACP model listing",
       log: () => {},
       rawLog: () => {},
+      onStderr: typeof work === "function" ? undefined : work.stderr,
       clock,
       processes: title?.processes ?? {
         needsTree: true,
@@ -210,7 +257,7 @@ export async function isolatedAcp<T>(
     if (typeof work !== "function") {
       await link.settled();
       if (decision || signal.aborted) throw new Error(failed);
-      return await work.initialized(reply, ask, folder, facts);
+      return await work.initialized(reply, ask, work.cwd ?? folder, facts);
     }
     const deletion = (!title || hooks.titleDelete) && facts.sessionCapabilities.includes("delete");
     const forget = title && hooks.titleDelete ? undefined : hooks.forget;
@@ -308,7 +355,8 @@ export async function isolatedAcp<T>(
         throw new Error(failed);
     }
   } catch (error) {
-    if (error instanceof MethodError && error.code === errorCode.conflict) throw error;
+    if (error instanceof MethodError && (hooks.custom || error.code === errorCode.conflict))
+      throw error;
     throw new Error(failed);
   } finally {
     signal.removeEventListener("abort", end);

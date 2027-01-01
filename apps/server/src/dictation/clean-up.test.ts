@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test, vi, onTestFinished } from "vite-plus/test";
-import type { AgentAdapter, TitleOptions } from "../adapter.ts";
+import type { AgentAdapter, DictationWriterOptions, TitleOptions } from "../adapter.ts";
 import { claudeCodeAdapter } from "../claude-code.ts";
 import { fakeAdapterWith } from "../fake-agent.ts";
 import type { Call } from "../methods.ts";
@@ -430,6 +430,7 @@ test("only the complete corrected piece reaches the operation, using both origin
     "env",
     "folder",
     "processes",
+    "refreshCatalogue",
     "signal",
     "text",
   ]);
@@ -779,4 +780,102 @@ test.each(["running", "waiting"])(
     expect(recording.revisions()).toEqual([]);
   },
   15000,
+);
+
+test("one final correction across a pause with no list, five recordings", async () => {
+  const first = "Keep this. Order four blue folders";
+  const second = "no, I mean six blue folders";
+  const cleanUp = vi.fn(
+    async (_options: DictationWriterOptions) => "Keep this. Order six blue folders.",
+  );
+  const made = world(
+    { ...testAdapter().adapter, cleanUp },
+    Array.from({ length: 5 }, () => [first, second]).flat(),
+  );
+  const client = made.connect(["dictation-corrections"]);
+  expect(
+    client.call("dictation.configure", {
+      cleanUp: true,
+      cleanUpInstructions: "Keep sentences.",
+      correctionPhrase: "try again",
+    }).result,
+  ).toEqual({});
+  expect(client.call("dictation.subscribe").result).toMatchObject({
+    correctionPhrase: "try again",
+  });
+  expect(made.client.call("dictation.subscribe").result).not.toHaveProperty("correctionPhrase");
+  for (let i = 0; i < 5; i++) {
+    const r = begin(client, undefined, "test", { finalCleanUp: true });
+    r.send(join16(pause, speech(500)));
+    r.finish();
+    expect(await r.untilEnded()).toMatchObject({
+      reason: "finished",
+      replacement: "Keep this. Order six blue folders.",
+      cleanUp: { ...counts, revised: 1 },
+    });
+    expect(r.pieces()).toEqual([first, second]);
+    expect(r.revisions()).toEqual([]);
+    expect(cleanUp.mock.calls[i]?.[0]).toMatchObject({
+      text: first + " " + second,
+      cleanUpInstructions: expect.stringContaining("Keep sentences."),
+    });
+  }
+  expect(client.events("dictation.cleaning")).toHaveLength(5);
+});
+
+test("final clean-up follows a restated name and time across a pause", async () => {
+  const first = "Keep this. Call Priya Patel at 3 p.m.";
+  const second = "No, I mean call Marcus Jones at 4:30pm.";
+  const replacement = "Keep this. Call Marcus Jones at 4:30pm.";
+  const made = world({ ...testAdapter().adapter, cleanUp: async () => replacement }, [
+    first,
+    second,
+  ]);
+  made.configure();
+  made.add("Priya Patel");
+  const client = made.connect(["dictation-corrections"]);
+  const recording = begin(client, undefined, "test", { finalCleanUp: true });
+  recording.send(join16(pause, speech(500)));
+  recording.finish();
+  expect(await recording.untilEnded()).toMatchObject({
+    reason: "finished",
+    replacement,
+    cleanUp: { ...counts, revised: 1 },
+  });
+  expect(recording.pieces()).toEqual([first, second]);
+  expect(recording.revisions()).toEqual([]);
+});
+
+test.each(["skip", "timeout", "failure", "protected", "custom"])(
+  "final clean-up keeps originals and ignores late results on %s",
+  async (action) => {
+    const gate = heldAnswer();
+    const cleanUp = vi.fn(() => gate.promise);
+    const made = world({ ...testAdapter().adapter, cleanUp }, ["Do not send four try again six"]);
+    made.configure();
+    const client = made.connect(["dictation-corrections"]);
+    client.call("dictation.configure", { correctionPhrase: "try again" });
+    const r = begin(client, undefined, "test", { finalCleanUp: true });
+    r.send(speech(500));
+    r.finish();
+    await until(() => expect(cleanUp).toHaveBeenCalledTimes(1));
+    expect(client.events("dictation.cleaning")).toHaveLength(1);
+    const params = { dictation: r.id };
+    expect(
+      made.connect(["dictation-corrections"]).call("dictation.skipCleanUp", params).error,
+    ).toBeDefined();
+    if (action === "skip") expect(client.call("dictation.skipCleanUp", params).result).toEqual({});
+    if (action === "timeout") made.clock.advance(20000);
+    if (action === "failure") gate.reject(new Error("private"));
+    if (action === "protected") gate.resolve("Do send six.");
+    if (action === "custom") gate.resolve("Do not send six.");
+    const ended = await r.untilEnded();
+    expect(ended.reason).toBe("finished");
+    expect(ended.replacement).toBe(action === "custom" ? "Do not send six." : undefined);
+    if (action === "failure" || action === "timeout") expect(ended.cleanUp?.failure).toBeTruthy();
+    gate.resolve("Do not send six.");
+    await tick();
+    expect(r.ended()).toHaveLength(1);
+    expect(r.revisions()).toEqual([]);
+  },
 );

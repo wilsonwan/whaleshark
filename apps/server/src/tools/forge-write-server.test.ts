@@ -1,6 +1,14 @@
-import { renameSync, cpSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  writeFileSync,
+  existsSync,
+  renameSync,
+  cpSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { join } from "node:path";
-import { forgeCommentFooter } from "@whaleshark/protocol";
+import { forgeCommentFooter, type PermissionMode } from "@whaleshark/protocol";
 import { afterAll, beforeAll, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { sinkVariable } from "../fake-tool-scripts.ts";
 import { answers as pullAnswers, mergePath, target } from "../forge-pull-write-test-support.ts";
@@ -23,6 +31,7 @@ import {
 } from "../forge-read-test-support.ts";
 import { run, runPath, path, detail as runDetail } from "../forge-runs-test-support.ts";
 import { token } from "../forge-test-support.ts";
+import { gitExitCode } from "../git-test-support.ts";
 import { prepare, none, sha, pulls, pull as linked, open } from "../pull-request-test-support.ts";
 import {
   addProject,
@@ -67,9 +76,9 @@ async function host() {
 
 type Host = Awaited<ReturnType<typeof host>>;
 
-async function sceneOn(h: Host) {
+async function sceneOn(h: Host, mode: PermissionMode = "full-access") {
   const peer = await connect();
-  const session = await startSession(peer, "fake", h.project, "full-access");
+  const session = await startSession(peer, "fake", h.project, mode);
   let from = 0;
   const send = (action: string) => {
     from = peer.events.length;
@@ -512,11 +521,179 @@ describe("with a given secret in every title", () => {
 describe("on a server of its own", () => {
   useSessionServers();
 
-  async function scene() {
-    const h = await sceneOn(await host());
+  async function scene(mode: PermissionMode = "full-access") {
+    const h = await sceneOn(await host(), mode);
     onTestFinished(() => h.sink.close());
     return h;
   }
+
+  async function pushing(mode: PermissionMode = "ask", script = "exit 0") {
+    const h = await scene(mode);
+    const hook = join(folder, ".git/hooks/pre-push");
+    const record = join(root, "ran");
+    const install = (body: string) =>
+      writeFileSync(hook, "#!/bin/sh\necho push >> '" + record + "'\n" + body + "\n", {
+        mode: 0o755,
+      });
+    if (script) install(script);
+    const runs = () => (existsSync(record) ? readFileSync(record, "utf8") : "");
+    const answer = (request: string, choice = "allow") =>
+      h.peer.client.call("sessions.answer", {
+        session: h.session,
+        request,
+        answer: { kind: "approval", choice },
+      });
+    const ask = async () => {
+      await h.send("push");
+      const [item] = await waitForOpenRequests(h.peer, h.session);
+      return item!;
+    };
+    return { ...h, hook, runs, install, answer, ask };
+  }
+
+  test("push waits for a fresh answer each time and sends only the committed head", async () => {
+    const { hook, runs, ask, answer, finish, run, remote, gh, result, peer, session } =
+      await pushing();
+    writeFileSync(join(folder, "a"), "staged");
+    run("add", "a");
+    writeFileSync(join(folder, "b"), "unstaged");
+    const commit = run("rev-parse", "HEAD");
+    const first = await ask();
+    expect(first.details).toMatchObject({
+      kind: "approval",
+      title: "Run repository scripts before pushing?",
+      reason: expect.stringContaining("this push only"),
+      subject: { kind: "tool", name: "pull_request_create" },
+    });
+    if (first.details.kind !== "approval" || first.details.subject.kind !== "tool")
+      throw Error("missing preview");
+    expect(JSON.parse(first.details.subject.input!)).toEqual({
+      branch: "topic",
+      remote: "origin",
+      hooks: [hook],
+    });
+    expect(runs()).toBe("");
+    expect(remote("branch", "--list")).toBe("");
+    expect(changes(gh)).toEqual([]);
+    await peer.client.call("git.unstage", { target: { session }, paths: ["a"] });
+    await peer.client.call("git.stage", { target: { session }, paths: ["a"] });
+    await answer(first.request);
+    await finish();
+    expect(runs()).toBe("push\n");
+    expect(remote("rev-parse", "refs/heads/topic")).toBe(commit);
+    expect(run("diff", "--cached", "--name-only")).toBe("a");
+    expect(run("diff", "--name-only")).toBe("b");
+    expect(result("pull_request_create")).toContain('"created":true');
+    const second = await ask();
+    expect(second.request).not.toBe(first.request);
+    await answer(second.request, "deny");
+    await finish();
+    expect(result("pull_request_create")).toContain("not_allowed:");
+    expect(runs()).toBe("push\n");
+    expect(changes(gh)).toHaveLength(1);
+  });
+
+  test.each(["deny", "stop", "checkout", "branch", "commit", "hook", "path", "destination"])(
+    "a pending push stops on %s",
+    async (action) => {
+      const { runs, ask, answer, finish, run, remote, gh, result, install, peer, session } =
+        await pushing("accept-edits");
+      const { request } = await ask();
+      if (action === "stop") {
+        await peer.client.call("sessions.stop", { session });
+        await waitForState(peer, session, "stopped");
+        expect(await timeline(peer, session)).toContainEqual(
+          expect.objectContaining({ request, outcome: "cancelled" }),
+        );
+      } else {
+        if (action === "checkout") {
+          const previous = join(root, "previous");
+          renameSync(folder, previous);
+          cpSync(previous, folder, { recursive: true });
+        }
+        if (action === "branch") run("switch", "-c", "different");
+        if (action === "commit") run("commit", "--allow-empty", "-m", "Another commit");
+        if (action === "hook") install("exit 1");
+        if (action === "path") run("config", "core.hooksPath", "elsewhere");
+        if (action === "destination")
+          run("remote", "set-url", "--push", "origin", "ssh://git@github.com/acme/widget.git");
+        await answer(request, action === "deny" ? "deny" : "allow");
+        await finish();
+        expect(result("pull_request_create")).toContain(
+          action === "deny" ? "not_allowed:" : "forge_conflict:",
+        );
+      }
+      expect(runs()).toBe("");
+      expect(remote("branch", "--list")).toBe("");
+      expect(changes(gh)).toEqual([]);
+    },
+  );
+
+  test("a file approval cannot cover a configured command enabled while waiting", async ({
+    skip,
+  }) => {
+    const { env, run, ask, answer, finish, result, runs, remote, gh } = await pushing();
+    run("config", "hook.check.command", "exit 1");
+    run("config", "hook.check.event", "pre-push");
+    if (gitExitCode(env, folder, "hook", "list", "pre-push") !== 0) skip();
+    run("config", "hook.check.enabled", "false");
+    const { request } = await ask();
+    run("config", "hook.check.enabled", "true");
+    await answer(request);
+    await finish();
+    expect(result("pull_request_create")).toContain("forge_conflict:");
+    expect(runs()).toBe("");
+    expect(remote("branch", "--list")).toBe("");
+    expect(changes(gh)).toEqual([]);
+  });
+
+  test("one approval cannot cover multiple push destinations", async () => {
+    const { runs, run, remote, gh, result, send, finish } = await pushing();
+    run("config", "--add", "remote.origin.pushurl", "git@github.com:acme/widget.git");
+    run("config", "--add", "remote.origin.pushurl", "git@github.com:acme/other.git");
+    await send("push");
+    await finish();
+    expect(result("pull_request_create")).toContain("single push destination");
+    expect(runs()).toBe("");
+    expect(remote("branch", "--list")).toBe("");
+    expect(changes(gh)).toEqual([]);
+  });
+
+  test.each(["full-access", "inactive", "busy", "failure", "forge", "inspection"])(
+    "push and pull request outcome for %s",
+    async (action) => {
+      const { runs, remote, gh, replies, result, send, finish, run, peer, session } = await pushing(
+        action === "full-access" || action === "failure" ? "full-access" : "ask",
+        action === "failure"
+          ? "exit 1"
+          : action === "inactive" || action === "forge"
+            ? ""
+            : "exit 0",
+      );
+      if (action === "forge")
+        gh.answer(none, { ...replies, ["POST " + pulls]: { status: 502, code: 1 } });
+      if (action === "inspection") run("config", "core.hooksPath", "bad\npath");
+      await send(action === "busy" ? "push-busy" : "push");
+      await finish();
+      const output = result("pull_request_create");
+      expect(runs()).toBe(["failure", "full-access"].includes(action) ? "push\n" : "");
+      if (action === "failure" || action === "busy" || action === "inspection") {
+        expect(output).toContain(
+          action === "failure"
+            ? "hook_failed:"
+            : action === "busy"
+              ? "Could not get approval"
+              : "Cannot inspect",
+        );
+        expect(remote("branch", "--list")).toBe("");
+        expect(changes(gh)).toEqual([]);
+      } else {
+        expect(remote("rev-parse", "refs/heads/topic")).toBe(run("rev-parse", "HEAD"));
+        expect(output).toContain(action === "forge" ? "branch was pushed" : '"created":true');
+        expect((await timeline(peer, session)).some((item) => item.kind === "request")).toBe(false);
+      }
+    },
+  );
 
   test("merge checks the branch after the last account lookup", async () => {
     const { peer, session, gh, replies, send, finish, result, get, run } = await scene();

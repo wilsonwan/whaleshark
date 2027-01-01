@@ -1,4 +1,5 @@
-import { closeSync, constants, fsyncSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { fileMode, readPrivateText } from "../private-files.ts";
+import { closeSync, fsyncSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { hostKeySchema, maxHostKeys } from "@whaleshark/protocol";
 import { z } from "zod";
@@ -51,10 +52,7 @@ export class OutsideAddresses {
 
   #read(): ReachedAt[] {
     try {
-      const text = readFileSync(this.#path, {
-        encoding: "utf8",
-        flag: constants.O_RDONLY | constants.O_NOFOLLOW,
-      });
+      const text = readPrivateText(this.#path);
       return fileSchema.parse(JSON.parse(text)).reached;
     } catch (error) {
       if (!isSystemError(error) || error.code !== "ENOENT")
@@ -66,6 +64,8 @@ export class OutsideAddresses {
   #write(): void {
     const partial = `${this.#path}.partial`;
     try {
+      fileMode(this.#path);
+      fileMode(partial);
       rmSync(partial, { force: true });
       const fd = createPartial(partial);
       try {

@@ -19,17 +19,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.LINKED_FILE_READ
 import io.github.wilsonwan.whaleshark.protocol.MEDIA
 import io.github.wilsonwan.whaleshark.protocol.MediaSource
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 /** False when Android does not take the text, such as one that is too long for it. */
 internal fun Context.copyText(text: String) =
@@ -188,6 +193,15 @@ private fun Monospace(text: AnnotatedString, reveal: Boolean) {
     }
 }
 
+internal val LocalReadingPart = compositionLocalOf<Int?> { null }
+
+@Composable
+private fun AnnotatedString.withReadingMark(): AnnotatedString {
+    val part = LocalReadingPart.current ?: return this
+    val color = MaterialTheme.colorScheme.primaryContainer
+    return remember(this, part, color) { markReading(part, color) }
+}
+
 internal class ParsedMarkdown(val source: MarkdownSource, val blocks: List<MarkdownBlock>)
 
 @Composable
@@ -233,10 +247,11 @@ internal fun rememberMarkdown(
 internal fun Markdown(source: MarkdownSource, cache: MarkdownCache, onParsed: () -> Unit) =
     Markdown(rememberMarkdown(source, cache, onParsed))
 
+private val LocalLinkedAnswer = compositionLocalOf<String?> { null }
 private val LocalAnswerFiles = compositionLocalOf<NamedFiles?> { null }
 
 @Composable
-internal fun Markdown(parsed: ParsedMarkdown) {
+internal fun Markdown(parsed: ParsedMarkdown, agent: Boolean = false) {
     val source = parsed.source
     val blocks = parsed.blocks
     val folder = LocalSessionFolder.current
@@ -245,8 +260,17 @@ internal fun Markdown(parsed: ParsedMarkdown) {
         LaunchedEffect(files, blocks) {
             files.locate(folder.names(blocks.fileWords(!source.streaming)))
         }
-    CompositionLocalProvider(LocalAnswerFiles provides files) { MarkdownBody(source, blocks) }
+    val connection =
+        if (agent && !source.streaming)
+            files?.machine?.link?.state?.collectAsState()?.value as? Connected
+        else null
+    val answer = source.id.takeIf { LINKED_FILE_READ in connection?.features.orEmpty() }
+    CompositionLocalProvider(LocalAnswerFiles provides files, LocalLinkedAnswer provides answer) {
+        MarkdownBody(source, blocks)
+    }
 }
+
+internal val LocalAnswerLink = compositionLocalOf<((String) -> Boolean)?> { null }
 
 internal val replySpacing = Arrangement.spacedBy(12.dp)
 
@@ -254,7 +278,9 @@ internal val replySpacing = Arrangement.spacedBy(12.dp)
 private fun MarkdownBody(source: MarkdownSource, blocks: List<MarkdownBlock>) {
     var address by remember { mutableStateOf<String?>(null) }
     val present = remember(source.id) { IntArray(1) { blocks.size } }
-    val open = remember { { url: String -> address = url } }
+    val follow = LocalAnswerLink.current
+    val open: (String) -> Unit =
+        remember(follow) { { url -> if (follow?.invoke(url) != true) address = url } }
     Column(verticalArrangement = replySpacing) {
         val pictures = LocalSessionPictures.current
         val all =
@@ -326,6 +352,23 @@ internal fun CodeBlock(
     tag: String = "code",
 ) {
     val context = LocalContext.current
+    val palette = LocalWhalesharkColors.current
+    val code =
+        remember(block, palette) {
+            val spans = fencedColours(block.language, block.text)
+            if (spans.isEmpty()) block.words
+            else
+                buildAnnotatedString {
+                    append(block.words)
+                    for ((start, end, ink) in spans) addStyle(
+                        SpanStyle(palette[ink.token]),
+                        start,
+                        end,
+                    )
+                }
+        }
+    var feedback by remember(block) { mutableStateOf<String?>(null) }
+    val words = code.withReadingMark()
     Surface(
         Modifier.fillMaxWidth(),
         MaterialTheme.shapes.medium,
@@ -349,20 +392,30 @@ internal fun CodeBlock(
                     "copy-$tag",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 ) {
-                    context.copyText(block.text)
+                    feedback =
+                        if (context.copyText(block.text)) "Code copied" else "Could not copy code"
+                }
+            }
+            feedback?.let {
+                DisableSelection {
+                    Caption(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+                LaunchedEffect(it) {
+                    kotlinx.coroutines.delay(2000)
+                    feedback = null
                 }
             }
             Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
                 if (wrap)
                     Text(
-                        remember(block, reveal) {
-                            if (reveal) markedText(block.words) else block.words
+                        remember(words, reveal) {
+                            if (reveal) markedText(words) else words
                         },
                         Modifier.testTag(tag),
                         inlineContent = marks,
                         style = codeStyle(MaterialTheme.typography.bodyMedium),
                     )
-                else Monospace(block.words, reveal = reveal)
+                else Monospace(words, reveal = reveal)
             }
         }
     }
@@ -424,10 +477,11 @@ internal fun MarkdownBlocks(
                         if (folder.names(cell.fileWords(named)).any(::isMediaName)) wide.add(column)
                     }
                 }
+                val widths = columnWidths(block)
                 block.rows.forEachIndexed { index, cells ->
                     Row {
                         cells.forEachIndexed { column, cell ->
-                            val width = if (column in wide) 280.dp else 144.dp
+                            val width = if (column in wide) 280.dp else widths[column]
                             Column(
                                 Modifier.width(width).padding(top = 4.dp, end = 8.dp, bottom = 4.dp)
                             ) {
@@ -438,6 +492,39 @@ internal fun MarkdownBlocks(
                     HorizontalDivider()
                 }
             }
+    }
+}
+
+@Composable
+private fun columnWidths(block: MarkdownBlock.Table): List<Dp> {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val body = conversationText
+    return remember(block, measurer, density, body) {
+        val header = body.copy(fontWeight = FontWeight.Bold)
+        val widths = MutableList(block.rows.maxOfOrNull { it.size } ?: 0) { 40.dp }
+        with(density) {
+            block.rows.forEachIndexed { index, cells ->
+                cells.forEachIndexed { column, cell ->
+                    if (widths[column] < 280.dp) {
+                        val width =
+                            if (cell.length > 256) 280.dp
+                            else
+                                measurer
+                                    .measure(
+                                        cell,
+                                        if (index == 0) header else body,
+                                        softWrap = false,
+                                    )
+                                    .size
+                                    .width
+                                    .toDp() + 12.dp
+                        widths[column] = maxOf(widths[column], width.coerceAtMost(280.dp))
+                    }
+                }
+            }
+        }
+        widths
     }
 }
 
@@ -454,27 +541,37 @@ private fun List<MarkdownBlock>.fileWords(named: Boolean): List<AnnotatedString.
         }
     }
 
-private fun AnnotatedString.fileWords(named: Boolean) =
-    getStringAnnotations(FILE, 0, length) +
-        if (named) getStringAnnotations(NAME, 0, length) else emptyList()
+private fun AnnotatedString.fileWords(named: Boolean): List<AnnotatedString.Range<String>> {
+    val links =
+        getStringAnnotations(FILE, 0, length) + getStringAnnotations(CAPTION_FILE, 0, length)
+    if (!named) return links
+    val names = getStringAnnotations(NAME, 0, length)
+    return links + names + getStringAnnotations(CAPTION_NAME, 0, length)
+}
 
-/** A file that a tap opens needs no path after its caption. */
-private fun AnnotatedString.withoutPathsOf(opened: Set<String>): AnnotatedString {
+private fun AnnotatedString.withFileLinks(opened: Set<String>): AnnotatedString {
+    val nested = getStringAnnotations(CAPTION_FILE, 0, length).filter { it.item in opened }
     val captions =
-        getStringAnnotations(FILE, 0, length)
+        (getStringAnnotations(FILE, 0, length) + nested)
             .filter { it.item in opened }
             .mapTo(HashSet()) {
                 it.end
             }
     val paths = getStringAnnotations(TARGET, 0, length).filter { it.start in captions }
-    if (paths.isEmpty()) return this
+    if (paths.isEmpty() && nested.isEmpty()) return this
     return buildAnnotatedString {
         var at = 0
         for (path in paths.sortedBy { it.start }) {
-            append(this@withoutPathsOf.subSequence(at, path.start))
+            append(this@withFileLinks.subSequence(at, path.start))
             at = path.end
         }
-        append(this@withoutPathsOf.subSequence(at, this@withoutPathsOf.length))
+        append(this@withFileLinks.subSequence(at, this@withFileLinks.length))
+        for (file in nested.distinctBy { it.item }) {
+            append("\n")
+            val start = length
+            append(file.item)
+            addStringAnnotation(FILE, file.item, start, length)
+        }
     }
 }
 
@@ -511,6 +608,17 @@ internal fun ReplyProse(
     inlineContent: Map<String, InlineTextContent> = emptyMap(),
     onTextLayout: (TextLayoutResult) -> Unit = {},
 ) {
+    val style =
+        if (words.hasStringAnnotations(FORMULA, 0, words.length))
+            conversationText.copy(
+                lineHeightStyle =
+                    LineHeightStyle(
+                        alignment = LineHeightStyle.Alignment.Proportional,
+                        trim = LineHeightStyle.Trim.Both,
+                        mode = LineHeightStyle.Mode.PerLine,
+                    )
+            )
+        else conversationText
     Text(
         words,
         when {
@@ -520,11 +628,11 @@ internal fun ReplyProse(
         },
         style =
             if (struck)
-                conversationText.copy(
+                style.copy(
                     MaterialTheme.colorScheme.onSurfaceVariant,
                     textDecoration = TextDecoration.LineThrough,
                 )
-            else conversationText,
+            else style,
         fontWeight = if (title) FontWeight.Bold else null,
         onTextLayout = onTextLayout,
         inlineContent = inlineContent,
@@ -542,19 +650,24 @@ private fun RichText(
 ) {
     val folder = LocalSessionFolder.current
     val files = LocalAnswerFiles.current
+    val answer = LocalLinkedAnswer.current
     val words = remember(original, named) { original.fileWords(named) }
     val places =
         words
             .mapNotNull { word ->
-                folder.place(word.item, word.tag == FILE, files)?.let { word.item to it }
+                val place =
+                    if (word.tag == CAPTION_FILE) folder.place(word.item, true, files)
+                    else folder.place(word.item, word.tag == FILE, files, answer)
+                place?.let { word.item to it }
             }
             .toMap()
     val threads = LocalChatThreads.current
     val linked = rememberLinkedThreads(original, threads)
+    val marked = original.withReadingMark()
     val text =
-        remember(original, reveal, places, linked) {
-            original
-                .withoutPathsOf(places.keys)
+        remember(marked, reveal, places, linked) {
+            marked
+                .withFileLinks(places.filterValues { it.item == null }.keys)
                 .let { if (reveal) markedText(it) else it }
                 .withSigns(linked.keys)
         }
@@ -567,8 +680,20 @@ private fun RichText(
             val links =
                 text.getStringAnnotations("address", 0, text.length).map { it to open } +
                     text.fileWords(named).mapNotNull { link ->
+                        if (link.tag == CAPTION_FILE) return@mapNotNull null
                         val place = places[link.item] ?: return@mapNotNull null
-                        link to { _: String -> folder.open?.invoke(place) ?: Unit }
+                        val origin =
+                            if (place.item == null) place
+                            else if (link.tag == CAPTION_NAME) return@mapNotNull null
+                            else {
+                                val item =
+                                    text
+                                        .getStringAnnotations(ANSWER_PART, link.start, link.end)
+                                        .firstOrNull()
+                                        ?.item
+                                place.copy(item = item ?: place.item)
+                            }
+                        link to { _: String -> folder.open?.invoke(origin) ?: Unit }
                     } +
                     text.getStringAnnotations(THREAD, 0, text.length).mapNotNull { link ->
                         val session = linked[link.item]?.session ?: return@mapNotNull null
@@ -578,28 +703,57 @@ private fun RichText(
         }
     @Composable
     fun piece(value: AnnotatedString) {
-        ReplyProse(
-            value,
-            title,
-            if (arrivals == null || value.length < formatted.length) Modifier
-            else Modifier.fadesIn(arrivals, value.length),
-            struck,
-            onTextLayout = { arrivals?.layout = it },
-            inlineContent = if (reveal) marks + signs else signs,
-        )
+        val content = if (reveal) marks + signs else signs
+        @Composable
+        fun prose(
+            words: AnnotatedString,
+            inline: Map<String, InlineTextContent>,
+            laidOut: ((TextLayoutResult) -> Unit)? = null,
+        ) {
+            val modifier =
+                if (arrivals == null || value.length < formatted.length) Modifier
+                else Modifier.fadesIn(arrivals, value.length)
+            ReplyProse(
+                words,
+                title,
+                if (words.text == value.text) modifier
+                else modifier.semantics { this.text = value },
+                struck,
+                onTextLayout = {
+                    arrivals?.layout = it
+                    laidOut?.invoke(it)
+                },
+                inlineContent = inline,
+            )
+        }
+        if (!value.hasStringAnnotations(FORMULA, 0, value.length)) prose(value, content)
+        else
+            BoxWithConstraints {
+                val color = if (struck) quiet else LocalContentColor.current
+                val formulas = formulaContent(value, maxWidth, color)
+                val words = remember(value, formulas) { value.withFormulaPictures(formulas.keys) }
+                var wrapped by remember(words, formulas, title) { mutableStateOf(words) }
+                prose(wrapped, content + formulas) {
+                    if (wrapped === words) wrapped = words.withFormulaLineEnds(it)
+                }
+            }
     }
     if (formatted.length <= PROSE_CHUNK_SIZE) piece(formatted)
     else
         Column {
             var start = 0
             while (start < formatted.length) {
-                val end = formatted.text.chunkEnd(start, PROSE_CHUNK_SIZE)
+                var end = formatted.text.chunkEnd(start, PROSE_CHUNK_SIZE)
+                val across =
+                    formatted.getStringAnnotations(FORMULA, end, end).firstOrNull { it.start < end }
+                if (across != null && across.end - across.start <= PROSE_CHUNK_SIZE)
+                    end = across.end
                 piece(formatted.subSequence(start, end))
                 start = end
             }
         }
     if (files != null)
-        for (path in places.values.map { it.path }.distinct()) {
+        for (path in places.values.filter { it.item == null }.map { it.path }.distinct()) {
             if (isMediaName(path))
                 MediaFile(files.machine, MediaSource.File(files.session, path), path)
         }

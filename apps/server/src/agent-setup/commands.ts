@@ -26,7 +26,8 @@ function usable(program: Program, args: readonly string[]) {
 }
 
 function display(program: Program, args: readonly string[]) {
-  return [basename(program.command), ...program.args, ...args].join(" ");
+  const prefix = [basename(program.command), ...program.args].join(" ");
+  return [cutString(prefix, 400), ...args].join(" ");
 }
 
 /** The installed agent and the arguments that update it, or undefined when it is to be installed. */

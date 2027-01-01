@@ -36,7 +36,17 @@ internal interface PlaceChoice {
 
 /** The place of a new session. */
 internal class WorktreeChoice(override val machine: MachineSessions) : PlaceChoice {
-    private data class Source(val connection: Connected, val project: String)
+    private data class Source(
+        val connection: Connected,
+        val project: String,
+        val fromFile: Boolean?,
+    )
+
+    private fun fromFile(project: String) =
+        machine.link.directory.snapshot.value
+            .project(project)
+            ?.repositoryDefaults
+            ?.worktreeByDefault
 
     private var source: Source? = null
     private var read by mutableStateOf<SessionResult<Bases>?>(null)
@@ -58,6 +68,10 @@ internal class WorktreeChoice(override val machine: MachineSessions) : PlaceChoi
     private var picked by mutableStateOf<Base?>(null)
     private var fetch by mutableStateOf(machine.fetchFirst())
 
+    fun setFetchFirst(value: Boolean) {
+        fetch = value
+    }
+
     override val bases
         get() = (read as? SessionResult.Success)?.value
 
@@ -67,8 +81,9 @@ internal class WorktreeChoice(override val machine: MachineSessions) : PlaceChoi
     override val known
         get() = read != null
 
+    var comparing by mutableStateOf(false)
     override val worktree
-        get() = chosen ?: bases?.worktreeByDefault ?: false
+        get() = comparing || (chosen ?: bases?.worktreeByDefault ?: false)
 
     override val base: Base?
         get() {
@@ -92,7 +107,9 @@ internal class WorktreeChoice(override val machine: MachineSessions) : PlaceChoi
         if (
             connection != null &&
                 project != null &&
-                (now?.connection !== connection || now.project != project)
+                (now?.connection !== connection ||
+                    now.project != project ||
+                    now.fromFile != fromFile(project))
         )
             load(connection, project)
     }
@@ -106,7 +123,7 @@ internal class WorktreeChoice(override val machine: MachineSessions) : PlaceChoi
             proposal = null
         }
         fetch = machine.fetchFirst()
-        val asked = Source(connection, project)
+        val asked = Source(connection, project, fromFile(project))
         source = asked
         machine.scope.launch {
             val result = machine.actions.bases(connection, project)
@@ -122,6 +139,7 @@ internal class WorktreeChoice(override val machine: MachineSessions) : PlaceChoi
     }
 
     override fun choose(worktree: Boolean) {
+        if (comparing) return
         if (proposal != null) chosenBeforeProposal = worktree
         chosen = worktree
         fetch = machine.fetchFirst()

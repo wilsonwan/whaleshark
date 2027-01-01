@@ -1,3 +1,4 @@
+import { folderCommandId } from "../commands";
 import { writeSavedSetting } from "../saved-settings/store";
 import { FitAddon } from "@xterm/addon-fit";
 import { connectedState, fakeServer, result } from "../test/server";
@@ -100,17 +101,135 @@ test("editing the first line of a long draft keeps Send with the editor above th
   expect(column.parentElement!.className).toContain("flex-col-reverse");
 });
 
+const buildKeys = "{Control>}{Shift>}u{/Shift}{/Control}";
+const bindBuild = () =>
+  act(() =>
+    writeSavedSetting("keyboard.shortcuts", {
+      [folderCommandId("local", "Build")]: "Ctrl+Shift+U",
+    }),
+  );
+
+test("a folder key and palette command only work while repository approval is current", async () => {
+  const { user, source, port } = await start();
+  bindBuild();
+  const command = { name: "Build", line: "make" };
+  const update = (state: "pending" | "approved" | "changed") =>
+    act(() =>
+      source.put({
+        projects: [{ ...project("p1"), repositoryDefaults: { commands: [{ command, state }] } }],
+      }),
+    );
+  update("pending");
+  await user.keyboard(buildKeys);
+  expect(getLayout().state.bottom).toBe(false);
+  update("approved");
+  await user.keyboard(buildKeys);
+  await ready("Build");
+  await user.click(toggle());
+  update("changed");
+  await user.keyboard(buildKeys);
+  expect(getLayout().state.bottom).toBe(false);
+  expect(await port.list()).toMatchObject({
+    value: { terminals: [{ command, state: "running" }] },
+  });
+});
+
+test("a folder key focuses a running command and clearing it leaves the terminal alone", async () => {
+  const build = { name: "Build", line: "make" };
+  const { user, port } = await start([build]);
+  bindBuild();
+  for (const init of [{ repeat: true }, { isComposing: true }, { keyCode: 229 }])
+    fireEvent.keyDown(document.body, { key: "u", ctrlKey: true, shiftKey: true, ...init });
+  expect(getLayout().state.bottom).toBe(false);
+  await user.keyboard(buildKeys);
+  await ready("Build");
+  await waitFor(() => expect(document.activeElement).toBe(input()));
+  await user.click(button("New terminal"));
+  await ready();
+  await user.keyboard(buildKeys);
+  await ready("Build");
+  expect(await port.list()).toMatchObject({
+    value: { terminals: [{ command: build }, { name: "Terminal 1" }] },
+  });
+  await user.click(toggle());
+  act(() => writeSavedSetting("keyboard.shortcuts", {}));
+  await user.keyboard(buildKeys);
+  expect(getLayout().state.bottom).toBe(false);
+  expect(await port.list()).toMatchObject({
+    value: { terminals: [{ command: build, state: "running" }, { name: "Terminal 1" }] },
+  });
+  expect(button("Terminal commands")).toBeTruthy();
+});
+
+test("a folder key resolves the command from each open session and skips unrelated folders", async () => {
+  const build = { name: "Build", line: "make" };
+  const other = { ...build, line: "make site" };
+  const source = createMockSource({
+    projects: [
+      { ...project("p1"), commands: [build] },
+      { ...project("p2"), commands: [other] },
+      project("p3"),
+    ],
+    sessions: [
+      session("s1"),
+      session("s2", { worktree: { branch: "topic", state: "ready" } }),
+      session("site", { project: "p2" }),
+      session("empty", { project: "p3" }),
+    ],
+  });
+  const terminals = createMockTerminalSource(source);
+  const { user } = renderApp({ source, terminals });
+  bindBuild();
+  for (const [id, command] of [
+    ["s1", build],
+    ["s2", build],
+    ["site", other],
+  ] as const) {
+    await openSession(id);
+    fireEvent.keyDown(document.body, { key: "u", ctrlKey: true, shiftKey: true });
+    await ready("Build");
+    expect(await terminals("local", 0, id).list()).toMatchObject({
+      value: { terminals: [{ command }] },
+    });
+    await user.click(toggle());
+  }
+  await openSession("empty");
+  await user.keyboard(buildKeys);
+  expect(getLayout().state.bottom).toBe(false);
+});
+
+test("a shortcut skips archived sessions and removed worktrees", async () => {
+  const { user } = await start([{ name: "Test", line: "make test" }]);
+  act(() =>
+    writeSavedSetting("keyboard.shortcuts", { [folderCommandId("local", "Test")]: "Ctrl+Shift+U" }),
+  );
+  for (const id of ["s3", "s4"]) {
+    await openSession(id);
+    await user.keyboard("{Control>}{Shift>}u{/Shift}{/Control}");
+    expect(getLayout().state.bottom).toBe(false);
+  }
+});
+
 test("the terminal menu and palette open the same command without an extra shell", async () => {
   const command = { name: "Build site", line: "make site" };
   const { user, port } = await start([command]);
+  act(() =>
+    writeSavedSetting("keyboard.shortcuts", {
+      [folderCommandId("local", command.name)]: "Ctrl+Shift+U",
+    }),
+  );
   await user.click(button("Terminal commands"));
-  await user.click(await screen.findByRole("menuitem", { name: /Build site/ }));
+  const item = await screen.findByRole("menuitem", { name: /Build site/ });
+  expect(item.textContent).toContain("Ctrl+Shift+U");
+  await user.click(item);
   await ready(command.name);
   await user.click(button("New terminal"));
   await ready("Terminal 1");
   await user.click(toggle());
   await user.keyboard("{Control>}k{/Control}");
-  await user.click(await screen.findByRole("option", { name: /Build site/ }));
+  const option = await screen.findByRole("option", { name: /Build site/ });
+  expect(option.textContent).toContain("Ctrl+Shift+U");
+  await user.click(option);
   await ready(command.name);
   expect(await port.list()).toMatchObject({
     value: { terminals: [{ command }, { name: "Terminal 1" }] },
@@ -188,6 +307,21 @@ test.each(["list", "create"] as const)(
     expect(await port.list()).toMatchObject({ value: { terminals: [{ command }] } });
   },
 );
+test("the shell warning stays with the affected terminal tab", async () => {
+  const { user, port, terminals } = await start();
+  const warning = "Git Bash is no longer installed. Using Automatic (PowerShell 7).";
+  await port.create({ cols: 80, rows: 24 });
+  terminals.change("sample-1", { shellWarning: warning });
+  await user.click(toggle());
+  await ready();
+  expect(screen.getByText(warning).getAttribute("role")).toBe("status");
+  await user.click(button("New terminal"));
+  await ready("Terminal 2");
+  expect(screen.queryByText(warning)).toBeNull();
+  await user.click(tab("Terminal 1"));
+  await ready();
+  expect(screen.getByText(warning)).toBeTruthy();
+});
 test("the terminal starts once when the pane opens, attaches and gives the focus back", async () => {
   const { user } = await start();
   await user.click(toggle());
@@ -1098,4 +1232,111 @@ test("a pending attachment opens with the latest theme", async () => {
   await f.attach("");
   const terminal = opened.mock.contexts[0] as InstanceType<typeof Terminal>;
   expect(terminal.options.theme!.green).toBe("#5ccb83");
+});
+
+test("an explicit page request selects the personal Browser and forwards the whole address once", async () => {
+  const { createWorkspace, showView } = await import("../test/app");
+  const { readBrowser } = await import("../browser");
+  const workspace = createWorkspace({});
+  const target = { machine: "000000000001", route: 1, session: "s01" };
+  let available: boolean | "limit_reached" = true;
+  const request = vi.fn(async ({ action }: { action: string }) => {
+    if (action === "create") return 7;
+    if (action !== "list") return action === "loadPersonal" && available;
+    return {
+      ...target,
+      revision: 1,
+      name: "Studio",
+      windows: false,
+      connection: 1,
+      reason: null,
+      limit: null,
+      rows: [{ id: 7, local: 42001, remote: 4321, state: "open", reason: null, generation: 1 }],
+    };
+  });
+  const browser = readBrowser({ request, onChange: () => {}, onView: () => {} });
+  const mock = createMockTerminalSource(workspace.source, [
+    record({ target: { session: target.session } }),
+  ]);
+  let open: ((url: string) => void) | undefined;
+  const { user } = renderApp({ workspace, desktop: { browser, platform: "linux" } });
+  await waitFor(() => expect(workspace.source.getState()?.sessions.length).toBeGreaterThan(0));
+  workspace.tools.get(target.machine)!.terminals = (...args) => {
+    const port = mock(...args);
+    return {
+      ...port,
+      attach(id, receive, page) {
+        open = page;
+        return port.attach(id, receive);
+      },
+    };
+  };
+  act(() => showView({ kind: "session", id: target.machine + "/" + target.session }));
+  await user.click(toggle());
+  await ready();
+  act(() => open!("http://localhost:4321/sign-in?from=terminal#continue"));
+  await screen.findByRole("tab", { name: "Browser", selected: true });
+  expect(request).toHaveBeenCalledWith({
+    ...target,
+    action: "create",
+    connection: 1,
+    remote: 4321,
+  });
+  expect(request.mock.calls.filter(([value]) => value.action === "loadPersonal")).toEqual([
+    [
+      {
+        ...target,
+        action: "loadPersonal",
+        connection: 1,
+        text: "http://127.0.0.1:42001/sign-in?from=terminal#continue",
+      },
+    ],
+  ]);
+  expect(input()).toBeTruthy();
+  available = false;
+  const blocked = "http://localhost:4321/blocked";
+  act(() => open!(blocked));
+  await screen.findByText(/Could not open a personal page/);
+  const notice = within(screen.getByText(blocked).closest<HTMLElement>('[role="status"]')!);
+  expect(notice.queryByText("Open in browser")).toBeNull();
+  await user.click(notice.getByRole("button", { name: "Copy address" }));
+  expect(await navigator.clipboard.readText()).toBe(blocked);
+  available = "limit_reached";
+  const fifth = "http://localhost:4321/fifth";
+  act(() => open!(fifth));
+  await screen.findByText("Four Browser pages are already open. Close one and try again.");
+  await user.click(screen.getByRole("button", { name: "Copy address" }));
+  expect(await navigator.clipboard.readText()).toBe(fifth);
+});
+
+test("terminal output does not navigate and an external request waits for consent", async () => {
+  const f = await serverPane();
+  const url = "https://example.org/login?k=1";
+  const outside = vi.spyOn(window, "open").mockReturnValue(null);
+  await f.attach(url + "\r\n\x1b]0;" + url + "\x07");
+  expect(screen.queryByText("Open in browser")).toBeNull();
+  const send = (address: string) =>
+    f.emit({
+      kind: "event",
+      connection: 1,
+      name: "terminals.openPage",
+      data: { terminal: "t1", transfer: 2147483648, url: address },
+    });
+  act(() => send("http://localhost:4321"));
+  screen.getByText("This device cannot open the session’s page.");
+  screen.getByText("http://localhost:4321");
+  button("Copy address");
+  expect(screen.queryByText("Open in browser")).toBeNull();
+  act(() => send("http://127.0.0.2:4321"));
+  screen.getByText("http://127.0.0.2:4321");
+  expect(screen.queryByText("Open in browser")).toBeNull();
+  act(() => send(url));
+  within(button("Open in browser").closest<HTMLElement>('[role="status"]')!).getByText(url);
+  expect(outside).not.toHaveBeenCalled();
+  await f.user.click(button("Open in browser"));
+  expect(outside).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer");
+  await f.user.click(button("Dismiss"));
+  await f.change(0);
+  act(() => send(url));
+  expect(screen.queryByText("Open in browser")).toBeNull();
 });

@@ -9,10 +9,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.AGENT_BROWSER_ACCESS
+import io.github.wilsonwan.whaleshark.protocol.AUTOMATIC_ARCHIVE
+import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_PULL
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
+import io.github.wilsonwan.whaleshark.protocol.WORKTREE_PREPARATION
 import io.github.wilsonwan.whaleshark.saved.Setting
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -280,11 +284,67 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun folderApprovalsRefreshAndOnlyRevokeWhatIsShown() = runTest {
+        val list = "folderApprovals.list"
+        val revoke = "folderApprovals.revoke"
+        fun approval(id: String, project: String) = buildJsonObject {
+            put("id", id)
+            put("project", project)
+            put("path", "/$project/site")
+            put("agent", "opencode")
+            put("createdAt", 123456L)
+            putJsonObject("rule") {
+                put("kind", "command")
+                put("command", "npm test $id")
+                put("ordinaryArguments", false)
+            }
+        }
+        var rows = listOf(approval("one", "p"), approval("two", "other"))
+        val fake =
+            connected(FakeMachine.settings(), FakeMachine.project("other", "Other", "/other")) {
+                features += "folder-approvals"
+                answers(list) { buildJsonObject { put("approvals", JsonArray(rows)) } }
+                answers(revoke) { params ->
+                    rows = rows.filterNot { it.getValue("id") in params.getValue("ids").jsonArray }
+                    buildJsonObject {}
+                }
+            }
+        openSettings("new-sessions")
+        settle()
+        tap("folder-approvals")
+        settle()
+        text("npm test one").assertExists()
+        tap("approval-filter")
+        text("Demo · /demo").performClick()
+        settle()
+        text("npm test two").assertDoesNotExist()
+        tap("revoke-shown")
+        text("Revoke 1 approval?").assertExists()
+        assertTrue(fake.params(revoke).isEmpty())
+        tap("confirm-revoke")
+        settle()
+        text("You can take them back").assertExists()
+        assertEquals(JsonArray(listOf(JsonPrimitive("one"))), fake.params(revoke).single()["ids"])
+        tap("approval-filter")
+        text("All folders").performClick()
+        settle()
+        fake.failNext(revoke, "internal", "Try later")
+        tap("revoke-two")
+        settle()
+        text("npm test two").assertExists()
+        tap("approval-retry")
+        settle()
+        text("You can take them back").assertExists()
+        assertTrue(rows.isEmpty())
+    }
+
+    @Test
     fun aServerSettingIsSavedAndShownWithoutAnAppliesToChoice() = runTest {
         val fake = connected(FakeMachine.settings())
         openSettings("new-sessions")
         settle()
         tag("working-messages").assertDoesNotExist()
+        tag("folder-approvals").assertDoesNotExist()
         text("Applies to").assertDoesNotExist()
         tap("default-mode")
         tap("mode-auto")
@@ -316,11 +376,33 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun browserAccessRequiresSupportAndRestoresTheSavedSwitchOnFailure() = runTest {
+        val fake =
+            connected(FakeMachine.settings("agentBrowserAccess" to JsonPrimitive(true))) {
+                features += AGENT_BROWSER_ACCESS
+            }
+        openSettings("new-sessions")
+        settle()
+        tag("agent-browser-access").performScrollTo().assertIsOn().performClick()
+        settle()
+        assertEquals(
+            JsonObject(mapOf("agentBrowserAccess" to JsonPrimitive(false))),
+            fake.lastChange(),
+        )
+        fake.failNext("settings.update", "failed", "Access could not be saved.")
+        tag("agent-browser-access").assertIsOff().performClick()
+        settle()
+        tag("agent-browser-access").assertIsOff()
+        text("Access could not be saved.").assertExists()
+    }
+
+    @Test
     fun portForwardingIsAServerSwitch() = runTest {
         val fake = connected(FakeMachine.settings("allowPortForwardStreams" to JsonPrimitive(true)))
         openSettings("new-sessions")
         settle()
         tag("find-local-servers").assertDoesNotExist()
+        tag("agent-browser-access").assertDoesNotExist()
         tag("port-forwarding").performScrollTo().assertIsOn().performClick()
         settle()
         assertEquals(
@@ -353,11 +435,78 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun aFailedCountCanBeRetriedAndAnOldReplyCannotEnableApply() = runTest {
+        val fake = connected(FakeMachine.settings()) { features += AUTOMATIC_ARCHIVE }
+        openSettings("new-sessions")
+        settle()
+        fake.failNext("sessions.previewArchive", "session_busy", "Try later.")
+        tap("archive-inactive")
+        settle()
+        tag("archive-apply").assertIsNotEnabled()
+        text("Could not count sessions.").assertExists()
+        val held = fake.hold("sessions.previewArchive")
+        tap("archive-retry")
+        settle()
+        tag("archive-days").performTextReplacement("0")
+        settle()
+        held.complete(Unit)
+        settle()
+        tag("archive-apply").assertIsNotEnabled()
+        text("would move to Archived now.").assertDoesNotExist()
+        tag("archive-days").performTextReplacement("365")
+        settle()
+        tag("archive-apply").assertIsEnabled()
+        assertTrue(fake.params("settings.update").isEmpty())
+    }
+
+    @Test
+    fun previewInactivityBeforeSavingOnThisComputer() = runTest {
+        val fake = connected(FakeMachine.settings()) { features += AUTOMATIC_ARCHIVE }
+        openSettings("new-sessions")
+        settle()
+        tag("archive-inactive").assertIsOff().performClick()
+        settle()
+        tag("archive-days").assertTextContains("7")
+        text("0 sessions would move to Archived now.").assertExists()
+        assertEquals(
+            JsonPrimitive(7),
+            fake.params("sessions.previewArchive").single()["archiveIdleDays"],
+        )
+        for (value in listOf("0", "1.5", "366", "")) {
+            tag("archive-days").performTextReplacement(value)
+            settle()
+            text("Enter a whole number from 1 to 365.").assertExists()
+            tag("archive-apply").assertIsNotEnabled()
+        }
+        assertEquals(1, fake.params("sessions.previewArchive").size)
+        tap("archive-cancel")
+        settle()
+        tag("archive-inactive").assertIsOff()
+        tap("archive-inactive")
+        tag("archive-days").performTextReplacement("12")
+        tap("archive-keep-pulls")
+        settle()
+        val proposal = fake.params("sessions.previewArchive").last()
+        assertEquals(JsonPrimitive(12), proposal["archiveIdleDays"])
+        assertEquals(JsonPrimitive(true), proposal["archiveKeepPullRequests"])
+        assertTrue(fake.params("settings.update").isEmpty())
+        tap("archive-apply")
+        settle()
+        assertEquals(proposal, fake.lastChange())
+        tap("archive-on-close")
+        settle()
+        assertEquals(JsonPrimitive(true), fake.lastChange()["archiveOnClose"])
+    }
+
+    @Test
     fun archiveAfterMergeChangesOnTheComputer() = runTest {
         val fake = connected(FakeMachine.settings())
         openSettings("new-sessions")
         settle()
         tag("archive-after-merge").assertTextContains("Off")
+        tag("archive-inactive").assertDoesNotExist()
+        tag("archive-on-close").assertDoesNotExist()
+        assertTrue(fake.params("sessions.previewArchive").isEmpty())
         for (choice in listOf("now", "day", "week", "off")) {
             tap("archive-after-merge")
             tap("archive-after-merge-$choice")
@@ -881,10 +1030,21 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun preparationIsOffUntilEnabledOnTheChosenComputer() = runTest {
+        val fake = connected(FakeMachine.settings()) { features += WORKTREE_PREPARATION }
+        openSettings("worktrees")
+        settle()
+        tag("prepare-worktrees").performScrollTo().assertIsOff().performClick()
+        settle()
+        assertTrue(fake.lastChange().getValue("prepareWorktrees").jsonPrimitive.boolean)
+    }
+
+    @Test
     fun mergedWorktreesAreRemovedOnceItIsSwitchedOn() = runTest {
         val fake = connected(FakeMachine.settings())
         openSettings("worktrees")
         settle()
+        tag("prepare-worktrees").assertDoesNotExist()
         tag("worktree-sweep").performScrollTo().performClick()
         settle()
         assertTrue(fake.lastChange().getValue("worktreeSweep").jsonPrimitive.boolean)
@@ -902,10 +1062,25 @@ class SettingsScreenTest : ShellFixture() {
         fake.lastChange().getValue(this).jsonPrimitive.content
 
     @Test
+    fun automaticPullIsAnOptInSettingOnThisComputer() = runTest {
+        val fake =
+            connected(FakeMachine.settings("gitAutoPull" to JsonPrimitive(false))) {
+                features += GIT_AUTO_PULL
+            }
+        openSettings("commits")
+        settle()
+        tag("git-auto-pull").performScrollTo().assertIsOff().performClick()
+        settle()
+        assertEquals(buildJsonObject { put("gitAutoPull", true) }, fake.lastChange())
+        tag("git-auto-pull").assertIsOn()
+    }
+
+    @Test
     fun howCommitsAndPullRequestsAreWrittenIsChosenHere() = runTest {
         val fake = connected(FakeMachine.settings())
         openSettings("commits")
         settle()
+        tag("git-auto-pull").assertDoesNotExist()
         text("You can still change each text before it is used.").assertExists()
         tag("git-text-style").assertTextContains("Like this repository")
         tag("git-text-rules").assertDoesNotExist()

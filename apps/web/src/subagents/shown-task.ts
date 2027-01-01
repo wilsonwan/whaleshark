@@ -20,9 +20,18 @@ const read = () => shown;
 
 /** Opens the Subagents tab with the report of one subagent that has no session of its own. */
 export function showTask(id: string) {
-  shown = { id };
-  for (const listener of listeners) listener();
+  selectTask(id);
   showToolsTab("subagents");
+}
+
+export function showSubagents() {
+  selectTask(null);
+  showToolsTab("subagents");
+}
+
+export function selectTask(id: string | null) {
+  shown = id === null ? null : { id };
+  for (const listener of listeners) listener();
 }
 
 /** The task last asked for. Asking again gives a new object. */

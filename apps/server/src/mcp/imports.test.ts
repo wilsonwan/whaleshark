@@ -64,8 +64,13 @@ test("only a complete regular UTF-8 JSON file up to 4 MiB gives candidates", asy
     { type: "http", url: "https://example.org", headers: { a: "b", A: "c" } },
     { command: "tool", args: Array<string>(17).fill("x".repeat(4096)) },
   ]) {
-    writeFileSync(path, JSON.stringify({ mcpServers: { good: { command: "tool" }, bad: entry } }));
+    writeFileSync(path, JSON.stringify({ mcpServers: { bad: entry } }));
     await rejected();
+    expect((await imports.scan()).found).toMatchObject([
+      { reason: expect.stringContaining("on this computer") },
+    ]);
+    writeFileSync(path, JSON.stringify({ mcpServers: { good: { command: "tool" }, bad: entry } }));
+    expect((await imports.scan()).found).toMatchObject([{ name: "good", id: expect.any(String) }]);
   }
   rmSync(path);
   writeFileSync(join(home, "file"), config("program"));
@@ -244,3 +249,53 @@ test("configuration commands pass the input and host rules before preview and im
     db.close();
   }
 });
+
+test.each(["win32", "linux", "darwin"] as const)(
+  "mixed imports on %s recheck each selected command",
+  async (platform) => {
+    const imports = new Imports(home, [adapter], Date.now, platform);
+    const windows = platform === "win32";
+    const local = windows ? "C:/Tools/notes.exe" : "/tools/notes";
+    const wrong = windows ? "/tools/notes" : "C:/Tools/notes.exe";
+    const transport = { command: windows ? "C:\\Tools\\notes.exe" : local };
+    const write = (command: string) =>
+      writeFileSync(
+        path,
+        JSON.stringify({
+          mcpServers: {
+            first: { command, env: { TOKEN: "private-value" } },
+            other: { command: wrong },
+            network: { command: "\\\\host\\share\\tool" },
+            broken: { command: "notes", args: [42] },
+            last: { command: local },
+          },
+        }),
+      );
+    write(local);
+    const scan = await imports.scan();
+    expect(scan.found).toMatchObject([
+      { name: "first", transport },
+      { name: "last", transport },
+    ]);
+    expect(JSON.stringify(scan)).not.toContain("private-value");
+    const found = ids(scan);
+    expect(found).toHaveLength(2);
+    write(wrong);
+    const db = memoryDatabase();
+    try {
+      const list = new McpList({
+        db,
+        directory: new Directory(),
+        dataDir: home,
+        uid: process.getuid!(),
+        platform,
+      });
+      expect((await imports.import(found, list)).servers).toMatchObject([
+        { id: found[0], error: "invalid_params" },
+        { id: found[1], server: { name: "last", enabled: false, transport } },
+      ]);
+    } finally {
+      db.close();
+    }
+  },
+);

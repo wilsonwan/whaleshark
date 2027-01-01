@@ -66,7 +66,7 @@ const list: ModelList = {
   voiceDetection: testFile("voice", contents.voice),
 };
 
-const idleCloseMs = 10 * 60_000;
+const idleCloseMs = 15 * 60_000;
 
 const noNetwork: DownloadSource = {
   get: () => Promise.reject(new Error("This test downloads nothing")),
@@ -82,6 +82,7 @@ afterEach(async () => {
 
 interface SetupOptions {
   scripts?: FakeScript[];
+  models?: ModelList;
   device?: DictationDevice;
   downloaded?: boolean;
   source?: DownloadSource;
@@ -119,7 +120,7 @@ function setup(options: SetupOptions = {}) {
   const dictation = new Dictation({
     dataDir,
     keys: openCloudKeys(dataDir, (line) => logs.push(line)).dictation,
-    list,
+    list: options.models ?? list,
     program,
     source: options.source ?? noNetwork,
     clock,
@@ -179,7 +180,7 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
 }
 
 describe("the engine's process", () => {
-  test("it ends 10 minutes after the last call, and not while a dictation holds it, and the next use starts a new one", async () => {
+  test("it ends 15 minutes after the last call, and not while a dictation holds it, and the next use starts a new one", async () => {
     const { dictation, clock, pids } = setup();
     const hold = await dictation.open();
     const [pid] = pids();
@@ -391,6 +392,35 @@ describe("the settings", () => {
     expect(statSync(join(dataDir, "dictation")).mode & 0o777).toBe(0o700);
     const again = setup({ dataDir, downloaded: false });
     expect(again.dictation.state()).toMatchObject({ model: "second", device: "cpu" });
+  });
+
+  test("instructions and cues survive a restart on this computer and can be cleared independently", () => {
+    const { dictation, dataDir } = setup({ downloaded: false });
+    expect(dictation.state()).toMatchObject({
+      cleanUp: false,
+      cleanUpInstructions: "",
+      correctionPhrase: "",
+    });
+    dictation.configure({
+      cleanUpInstructions: "Use full stops",
+      correctionPhrase: "replace that",
+    });
+    const next = setup({ dataDir, downloaded: false }).dictation;
+    expect(next.state()).toMatchObject({
+      cleanUp: false,
+      cleanUpInstructions: "Use full stops",
+      correctionPhrase: "replace that",
+    });
+    next.configure({ cleanUpInstructions: "" });
+    expect(next.state()).toMatchObject({
+      cleanUpInstructions: "",
+      correctionPhrase: "replace that",
+    });
+    next.configure({ correctionPhrase: "" });
+    expect(setup({ dataDir, downloaded: false }).dictation.state()).toMatchObject({
+      cleanUpInstructions: "",
+      correctionPhrase: "",
+    });
   });
 
   test("clean-up is opt-in, survives restart and preserves cloud consent and a loaded engine", async () => {
@@ -627,11 +657,26 @@ describe("the state", () => {
         voiceDetection: failure,
       },
     };
-    expect(dictationStateSchema.parse(state)).toEqual(state);
-    const reply = encodeMessage({ type: "reply", id: Number.MAX_SAFE_INTEGER, result: state });
-    const event = encodeMessage({ type: "event", name: "dictation.changed", data: state });
-    expect(reply.byteLength).toBe(22_779);
-    expect(event.byteLength).toBe(22_782);
+    const previous = {
+      ...state,
+      models: state.models
+        .filter(({ id }) => id !== "whisper-small")
+        .map((model) =>
+          model.id === "parakeet-tdt-v3"
+            ? { ...model, name: "Parakeet TDT 0.6B v3 (25 languages)" }
+            : model,
+        ),
+    };
+    for (const [data, replyBytes, eventBytes] of [
+      [previous, 22_779, 22_782],
+      [state, 23_581, 23_584],
+    ] as const) {
+      expect(dictationStateSchema.parse(data)).toEqual(data);
+      const reply = encodeMessage({ type: "reply", id: Number.MAX_SAFE_INTEGER, result: data });
+      const event = encodeMessage({ type: "event", name: "dictation.changed", data });
+      expect(reply.byteLength).toBe(replyBytes);
+      expect(event.byteLength).toBe(eventBytes);
+    }
     const escaped = (length: number) => "\u0001".repeat(length);
     const download = {
       state: "failed",
@@ -771,5 +816,199 @@ test.each(["download", "verify"])(
     } finally {
       await server.close();
     }
+  },
+);
+
+describe("recognition options", () => {
+  test("the last release renews two minutes and changing the delay counts time already idle", async () => {
+    const { dictation, clock, pids } = setup();
+    expect(dictation.state().unloadAfterMinutes).toBe(15);
+    (await dictation.open()).release();
+    clock.advance(60_000);
+    dictation.configure({ unloadAfterMinutes: 2 });
+    clock.advance(59_999);
+    const again = await dictation.open();
+    clock.advance(120_000);
+    again.release();
+    clock.advance(119_999);
+    expect(dictation.state().engine.state).toBe("ready");
+    expect(pids()).toHaveLength(1);
+    clock.advance(1);
+    await stopped(dictation);
+    const next = await dictation.open();
+    next.release();
+    dictation.configure({ unloadAfterMinutes: null });
+    clock.advance(90_000);
+    dictation.configure({ unloadAfterMinutes: 2 });
+    clock.advance(30_000);
+    await stopped(dictation);
+    expect(pids()).toHaveLength(2);
+  });
+  test("a call that completes after release gets the whole delay", async () => {
+    const { dictation, clock } = setup();
+    dictation.configure({ unloadAfterMinutes: 2 });
+    const hold = await dictation.open();
+    const result = hold.transcribe(speech(100), { wordList: [] });
+    hold.release();
+    clock.advance(5000);
+    await result;
+    clock.advance(119999);
+    expect(dictation.state()).toMatchObject({ engine: { state: "ready" }, engineBusy: false });
+    clock.advance(1);
+    await stopped(dictation);
+  });
+  test("never, manual unload, busy loading and held, immediate release after an outstanding call and reuse", async () => {
+    const { dictation, clock, states } = setup();
+    await dictation.unload();
+    dictation.configure({ unloadAfterMinutes: null });
+    const opening = dictation.open();
+    await expect(dictation.unload()).rejects.toMatchObject({ code: errorCode.dictationBusy });
+    const hold = await opening;
+    await expect(dictation.unload()).rejects.toMatchObject({ code: errorCode.dictationBusy });
+    hold.release();
+    clock.advance(24 * 60 * 60_000);
+    expect(dictation.state().engine.state).toBe("ready");
+    await dictation.unload();
+    expect(states.at(-1)).toMatchObject({
+      engine: { state: "stopped" },
+      using: null,
+      unloadAfterMinutes: null,
+    });
+    const next = await dictation.open();
+    dictation.configure({ unloadAfterMinutes: 0 });
+    const call = next.transcribe(speech(100), { wordList: [] });
+    next.release();
+    expect(dictation.state()).toMatchObject({ engineBusy: true, dictating: false });
+    await expect(dictation.unload()).rejects.toMatchObject({ code: errorCode.dictationBusy });
+    expect(await call).toBe("piece 1: 100 ms");
+    await stopped(dictation);
+    expect(dictation.state().models[0]?.download.state).toBe("ready");
+  });
+  const models = {
+    ...list,
+    models: [
+      {
+        ...list.models[0]!,
+        languageCodes: ["fr", "en"],
+        hears: ["fr", "en"],
+        canTranslateToEnglish: true,
+      },
+      list.models[1]!,
+    ],
+  };
+  test("partial updates survive restart, model changes reset incompatible choices together and explicit mistakes fail", () => {
+    const { dictation, dataDir, states } = setup({ models });
+    dictation.configure({
+      language: "fr",
+      translateToEnglish: true,
+      removeFillers: false,
+      unloadAfterMinutes: null,
+    });
+    dictation.configure({ liveText: false, filterSilence: false });
+    expect(setup({ models, dataDir }).dictation.recognition).toEqual({
+      language: "fr",
+      translateToEnglish: true,
+      filterSilence: false,
+      removeFillers: false,
+      liveText: false,
+      unloadAfterMinutes: null,
+    });
+    dictation.configure({ model: "second" });
+    expect(states).toHaveLength(3);
+    expect(states.at(-1)).toMatchObject({
+      model: "second",
+      language: null,
+      translateToEnglish: false,
+    });
+    expect(() => dictation.configure({ language: "fr" })).toThrow(/language/);
+    expect(() => dictation.configure({ translateToEnglish: true })).toThrow(/translate/);
+    writeFileSync(
+      join(dataDir, "dictation", "settings.json"),
+      JSON.stringify({
+        language: "zz",
+        unloadAfterMinutes: 12,
+        filterSilence: 0,
+        liveText: "no",
+        removeFillers: null,
+      }),
+    );
+    expect(setup({ dataDir }).dictation.recognition).toEqual({
+      language: null,
+      translateToEnglish: false,
+      filterSilence: true,
+      removeFillers: true,
+      liveText: true,
+      unloadAfterMinutes: 15,
+    });
+  });
+  test("the child receives language and translation only when the loaded model supports them", async () => {
+    for (const translate of [true, false]) {
+      const { dictation } = setup({
+        models,
+        scripts: [{ name: "options", languages: translate ? ["fr"] : [], translate }],
+      });
+      dictation.configure({ language: "fr", translateToEnglish: true });
+      const snapshot = dictation.recognition;
+      const hold = await dictation.open();
+      const language = translate ? "fr" : null;
+      expect(dictation.state()).toMatchObject({ language, translateToEnglish: translate });
+      dictation.configure({ language: null, translateToEnglish: false });
+      expect(await hold.transcribe(speech(100), { wordList: [], ...snapshot })).toBe(
+        JSON.stringify([language, translate]),
+      );
+      hold.release();
+    }
+  });
+});
+
+test.each([true, false])(
+  "the translation download uses the catalogue revision and checks the bytes (valid %s)",
+  async (valid) => {
+    const { bytes, sha256 } = testFile("translated", contents.first);
+    const translation = {
+      ...modelList.models.find((model) => model.id === "whisper-small")!,
+      bytes,
+      sha256,
+    };
+    const models = { ...list, models: [...list.models, translation] };
+    const paths: string[] = [];
+    const source: DownloadSource = {
+      async get(url) {
+        paths.push(url.pathname);
+        const content = valid ? contents.first : Buffer.alloc(bytes);
+        return {
+          status: 200,
+          location: undefined,
+          contentRange: undefined,
+          body: (async function* () {
+            yield content;
+          })(),
+        };
+      },
+    };
+    const { dictation, dataDir } = setup({ models, source });
+    await dictation.download(translation.id);
+    await vi.waitFor(() =>
+      expect(dictation.state().models.at(-1)?.download.state).toBe(valid ? "ready" : "failed"),
+    );
+    expect(paths).toEqual([
+      `/${translation.repository}/resolve/${translation.revision}/${translation.file}`,
+    ]);
+    if (!valid) {
+      expect(dictation.state().models.at(-1)?.download).toMatchObject({
+        code: "checksum_mismatch",
+      });
+      return;
+    }
+    dictation.configure({ model: translation.id, language: "fr", translateToEnglish: true });
+    const again = setup({ dataDir, models, downloaded: false });
+    expect(again.dictation.state()).toMatchObject({
+      model: translation.id,
+      language: "fr",
+      translateToEnglish: true,
+    });
+    (await again.dictation.open()).release();
+    await again.dictation.unload();
+    expect(again.dictation.state().models.at(-1)?.download.state).toBe("ready");
   },
 );

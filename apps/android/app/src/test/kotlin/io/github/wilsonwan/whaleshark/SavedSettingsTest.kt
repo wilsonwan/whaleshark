@@ -123,6 +123,7 @@ private val stateNames =
                 "returnKey" to setOf("composer.returnKey"),
                 "openAtLastMessage" to setOf("sessions.openAtLastMessage"),
                 "showSkillsInSlash" to setOf("composer.showSkillsInSlash"),
+                "dictateOnPhone" to emptySet(),
                 "dictationEnabled" to setOf("dictation.enabled"),
                 "snoozeTimes" to setOf("sessions.snoozeTimes"),
                 "fetchBeforeWorktree" to setOf("newSession.fetchFirst"),
@@ -132,12 +133,14 @@ private val stateNames =
         ReadingSettings::class.java to
             mapOf(
                 "mode" to setOf("reader.mode"),
+                "foldReports" to setOf("reader.foldReports"),
                 "messages" to setOf("messageTextSize"),
                 "code" to setOf("codeTextSize"),
                 "font" to emptySet(),
                 "pinnedFolders" to setOf("sidebar.pinnedFolders"),
                 "folderOrderMode" to setOf("sidebar.folderOrderMode"),
                 "folderOrder" to setOf("sidebar.folderOrder"),
+                "sessionPinOrder" to setOf("sidebar.sessionPinOrder"),
                 "order" to setOf("sidebar.order"),
                 "hidden" to setOf("sidebar.forge", "sidebar.bots", "sidebar.automations"),
             ),
@@ -190,6 +193,7 @@ class SavedSettingsTest {
                     compared(Theme.entries.associateWith { it.name.lowercase() }, phone.theme),
                 "reader.mode" to
                     compared(ReaderMode.entries.associateWith { it.label }, reading.mode),
+                "reader.foldReports" to compared(reading.foldReports),
                 "messageTextSize" to compared(textSizes, reading.messages),
                 "codeTextSize" to compared(textSizes, reading.code),
                 "changes.colours" to
@@ -254,7 +258,14 @@ class SavedSettingsTest {
         }
         assertEquals(
             "The settings compared one by one",
-            here - "sidebar.order" - "sidebar.pinnedFolders" - "sidebar.folderOrder" - freeOfValues,
+            here -
+                setOf(
+                    "sidebar.order",
+                    "sidebar.pinnedFolders",
+                    "sidebar.folderOrder",
+                    "sidebar.sessionPinOrder",
+                ) -
+                freeOfValues,
             settings.keys,
         )
     }
@@ -323,6 +334,10 @@ class SavedSettingsTest {
     @Test
     fun thePlacesComeInTheSameOrder() {
         assertEquals(
+            shared("sidebar.sessionPinOrder")["names"]?.jsonArray?.toList(),
+            reading.sessionPinOrder.map(::JsonPrimitive),
+        )
+        assertEquals(
             shared("sidebar.pinnedFolders")["names"]?.jsonArray?.toList(),
             reading.pinnedFolders.map(::JsonPrimitive),
         )
@@ -354,6 +369,23 @@ class SavedSettingsTest {
                     .map { it.removeSuffix("\$delegate") }
             assertEquals("The states of ${settings.simpleName}", names.keys, states.toSet())
         }
+    }
+
+    @Test
+    fun browserSearchStaysOnTheDesktop() {
+        for (name in listOf("browser.searchEngine", "browser.searchUrl")) {
+            assertEquals(true, name in SettingNames.device)
+            assertEquals(JsonPrimitive("device"), shared(name)["belongs"])
+        }
+        assertEquals(JsonPrimitive("duckduckgo"), sharedInitial("browser.searchEngine"))
+        assertEquals(JsonPrimitive(""), sharedInitial("browser.searchUrl"))
+        assertEquals(JsonPrimitive(512), shared("browser.searchUrl")["max"])
+        assertEquals(
+            listOf("duckduckgo", "google", "bing", "brave", "kagi", "ecosia", "custom")
+                .map(::JsonPrimitive)
+                .toSet(),
+            sharedValues("browser.searchEngine"),
+        )
     }
 
     @Test
