@@ -268,6 +268,56 @@ test.each(["no,", "sorry,", "try again"])("a short phrase can follow the cue %s"
   expect(checkFinalRevision(spoken, [], revised, "try again")).toEqual({ revised });
 });
 
+test.each([
+  ["Alice said no, Bob said yes.", "Bob said yes."],
+  ["The first option is no, the second option is yes.", "The second option is yes."],
+  ["Tell her no, tell him yes.", "Tell him yes."],
+  ["If the test says no, stop the deploy.", "If stop the deploy."],
+  ["One no, two yes.", "Two yes."],
+  ["Bring four cups, call Alice, no, I mean six.", "Bring six cups, call Alice."],
+  ["They actually need help.", "Need help."],
+  ["We should wait no longer.", "We longer."],
+  ["Please, wait no longer.", "Longer."],
+])("an ordinary statement cannot be shortened at a possible cue in %s", (spoken, answer) => {
+  expect(typeof checkFinalRevision(spoken, [], answer)).toBe("string");
+});
+
+test.each([
+  ["Send it to Alice, actually Bob.", "Send it to Bob."],
+  ["Send it to Alice, wait, no, Bob.", "Send it to Bob."],
+  ["Send it to John, um, no, I mean Jane.", "Send it to Jane."],
+  ["Order four blue folders, no, I mean six.", "Order six blue folders."],
+  [
+    "Keep this. Order four blue folders, make that six. Call Alice, actually Bob.",
+    "Keep this. Order six blue folders. Call Bob.",
+  ],
+])("final clean-up follows a short spoken correction in %s", (spoken, revised) => {
+  expect(checkFinalRevision(spoken, [], revised)).toEqual({ revised });
+});
+
+test("an explicitly chosen correction phrase works without punctuation", () => {
+  const revised = "Call Jane.";
+  expect(checkFinalRevision("Call John actually Jane", [], revised, "actually")).toEqual({
+    revised,
+  });
+});
+
+test("a quantity on its own changes only the preceding amount", () => {
+  const spoken = "Send Priya four blue folders, no, I mean six.";
+  const entries = [{ term: "Priya" }];
+  const revised = "Send Priya six blue folders.";
+  expect(checkFinalRevision(spoken, entries, revised)).toEqual({ revised });
+  for (const answer of [
+    "Send Priya six.",
+    "Send six blue folders.",
+    "Send Priya six red folders.",
+    "Send Priya seven blue folders.",
+    "Send Priya four blue six.",
+  ]) {
+    expect(typeof checkFinalRevision(spoken, entries, answer)).toBe("string");
+  }
+});
+
 test("correcting a quantity keeps the recipient and other amounts", () => {
   const spoken = "At 3:30 send Priya four folders, no, I mean six folders.";
   const entries = [{ term: "Priya" }];

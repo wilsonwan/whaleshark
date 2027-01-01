@@ -242,6 +242,10 @@ export function checkRevision(
 }
 
 const correctionCues = [
+  "um no i mean",
+  "uh no i mean",
+  "wait no",
+  "actually",
   "no i mean",
   "no sorry",
   "sorry i mean",
@@ -329,10 +333,10 @@ export function checkFinalRevision(
   if (source.length === target.length && source.every((t, i) => same(t, target[i])))
     return { revised };
   const terms = new Set(entries.map(({ term }) => term));
-  const continuations = source.map((_, i) => [i]);
-  const cues = [phrase, ...correctionCues]
-    .map((cue) => content(cue.toLowerCase()).map((t) => t.value))
-    .filter((cue) => cue.length);
+  const continuations = source.map((_, i) => [{ from: i, keep: 0 }]);
+  const cueWords = (cue: string) => content(cue.toLowerCase()).map((t) => t.value);
+  const custom = cueWords(phrase);
+  const cues = [custom, ...correctionCues.map(cueWords)].filter((cue) => cue.length);
   for (let at = 1; at < source.length; at++) {
     for (const cue of cues) {
       const next = at + cue.length;
@@ -341,7 +345,23 @@ export function checkFinalRevision(
         !cue.every((word, i) => source[at + i].value.toLowerCase() === word)
       )
         continue;
-      const limit = Math.min(at, 12, source.length - target.length - cue.length);
+      const cueText = cue.join(" ");
+      const pause = /[,，—]/u.test(text.slice(source[at - 1].end, source[at].start));
+      const punctuated = /[,，!—]/u.test(text.slice(source[next - 1].end, source[next].start));
+      if (cue !== custom) {
+        if (cueText === "actually" && !pause) continue;
+        if (cueText === "wait no" && !(pause && punctuated)) continue;
+      }
+      if (cueText === "no") {
+        const betweenNumbers = source[at - 1].number && source[next].number;
+        if (punctuated ? !pause : !betweenNumbers) continue;
+      }
+      const amountOnly =
+        source[next].number &&
+        (!source[next + 1] || sentenceBreak(text, source[next], source[next + 1]));
+      const limit = amountOnly
+        ? Math.min(at, maxTermWords + 1)
+        : Math.min(at, 12, source.length - target.length - cue.length);
       let end = next;
       while (
         end < next + limit &&
@@ -350,8 +370,6 @@ export function checkFinalRevision(
       )
         end++;
       if (end === next) continue;
-      const cueText = cue.join(" ");
-      const punctuated = /[,!]/u.test(text.slice(source[next - 1].end, source[next].start));
       for (let removed = 1; removed <= limit; removed++) {
         const start = at - removed;
         if (
@@ -359,10 +377,19 @@ export function checkFinalRevision(
           (removed > 1 && sentenceBreak(text, source[start], source[start + 1]))
         )
           break;
+        if (amountOnly) {
+          if (
+            source[start].negation ||
+            (removed > 1 && source[start].index + 1 !== source[start + 1].index)
+          )
+            break;
+          if (!source[start].number) continue;
+          continuations[start].push({ from: next, keep: removed - 1 });
+          break;
+        }
         const old = source.slice(start, at);
         const replacement = source.slice(next, Math.min(end, next + removed));
         if (!accountsForNumbersAndNegations(old, replacement, same)) continue;
-        if (cueText === "no" && !punctuated && !(old[0].number && replacement[0].number)) continue;
         const wholePhrase =
           removed <= maxTermWords &&
           (cueText !== "sorry" || punctuated) &&
@@ -374,7 +401,7 @@ export function checkFinalRevision(
           if (cueText !== "scratch that" && !replacement.some((t) => old.some((o) => same(o, t))))
             continue;
         }
-        continuations[start].push(next);
+        continuations[start].push({ from: next, keep: 0 });
       }
     }
   }
@@ -386,11 +413,14 @@ export function checkFinalRevision(
   matchedPrefixes[0].add(0);
   for (const [i, choices] of continuations.entries()) {
     if (!matchedPrefixes[i].size) continue;
-    for (const from of choices) {
+    for (const { from, keep } of choices) {
+      const tail = source.slice(i + 1, i + 1 + keep);
       const candidates = terms.size ? termSpans(source, from, fixed) : [];
       for (const j of matchedPrefixes[i]) {
-        if (j === target.length || source.length - from < target.length - j) continue;
-        if (same(source[from], target[j])) matchedPrefixes[from + 1].add(j + 1);
+        if (j + keep >= target.length || source.length - from + keep < target.length - j) continue;
+        if (same(source[from], target[j]) && tail.every((t, k) => same(t, target[j + 1 + k])))
+          matchedPrefixes[from + 1].add(j + 1 + keep);
+        if (keep) continue;
         for (const spelling of spellings[j]) {
           for (const heard of candidates) {
             if (!checkSpan(heard, spelling))
