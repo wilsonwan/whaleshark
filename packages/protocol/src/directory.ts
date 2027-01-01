@@ -1,3 +1,4 @@
+import { windowsShellSchema, windowsShellsSchema } from "./windows-shell.ts";
 import { entityIdSchema, linkWordSchema, maxEntityIdLength, missionIdSchema } from "./names.ts";
 import { maxAwaySessionLength } from "./away-sessions.ts";
 import { sessionMoveSchema } from "./session-move.ts";
@@ -862,6 +863,8 @@ export const entityKinds = {
       snoozeUntilLimit: z.boolean().optional(),
       worktreeSweep: z.boolean().optional(),
       worktreeIdleDays: z.int().min(1).max(365).optional(),
+      windowsShell: windowsShellSchema.optional(),
+      windowsShells: windowsShellsSchema.optional(),
       allowPortForwardStreams: z.boolean().optional(),
       discoverSessionPorts: z.boolean().optional(),
       agentSettingsAccess: agentSettingsAccessSchema.optional(),

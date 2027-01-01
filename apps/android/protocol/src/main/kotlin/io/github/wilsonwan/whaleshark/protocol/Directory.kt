@@ -222,6 +222,8 @@ sealed interface EntityData {
         val updateByItself: Boolean? = null,
         val updateAgents: Boolean? = null,
         val worktreeIdleDays: Int? = null,
+        val windowsShell: WindowsShell? = null,
+        val windowsShells: WindowsShells? = null,
         /** Null for a server that forwards no ports. */
         val allowPortForwardStreams: Boolean? = null,
         val discoverSessionPorts: Boolean? = null,
@@ -549,6 +551,8 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                     worktreeSweep = data.optional("worktreeSweep", ::readBoolean),
                     updateByItself = data.optional("updateByItself", ::readBoolean),
                     updateAgents = data.optional("updateAgents", ::readBoolean),
+                    windowsShell = data.optional("windowsShell", ::readWindowsShell),
+                    windowsShells = data.optional("windowsShells", ::readWindowsShells),
                     allowPortForwardStreams =
                         data.optional("allowPortForwardStreams", ::readBoolean),
                     discoverSessionPorts = data.optional("discoverSessionPorts", ::readBoolean),

@@ -24,6 +24,7 @@ import {
   protocolMajor,
   readTrace,
   serverFeatures,
+  windowsShellFeature,
   desktopControlFeature,
   desktopPasteFeature,
   desktopVideoFeature,
@@ -192,6 +193,7 @@ export class ServerConnection {
       protocol: protocolMajor,
       features: serverFeatures.filter(
         (feature) =>
+          (feature !== windowsShellFeature || !!options.handlers.offersWindowsShell?.()) &&
           (!desktopFeatures.includes(feature) || process.platform === "linux") &&
           ((feature !== sessionMoveFeature &&
             feature !== moveHistoryFeature &&

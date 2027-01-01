@@ -3,6 +3,7 @@ import {
   useMergeArchive,
   useServerDiscovery,
   useTitleInstructionsAvailable,
+  useWindowsShellTarget,
 } from "../settings";
 import { useFolderCommands } from "../commands";
 import { startTerminal, canCreate, useCanCreate, terminalFocus } from "../terminals";
@@ -412,6 +413,7 @@ export function CommandPalette() {
   const mergeArchive = useMergeArchive();
   const serverDiscovery = useServerDiscovery();
   const titleInstructions = useTitleInstructionsAvailable();
+  const windowsShell = useWindowsShellTarget();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [step, setStep] = useState<Step | null>(null);
@@ -680,6 +682,7 @@ export function CommandPalette() {
         mergeArchive,
         serverDiscovery,
         titleInstructions,
+        !!windowsShell,
       )
         .filter((item) => item.page !== "browser" || typeof browser?.pane?.website === "function")
         .map(settingChoice);

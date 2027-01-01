@@ -9992,10 +9992,12 @@ export const methodExamples: Record<
   "skills.read": skillsRead,
   "sessions.commands": sessionsCommands,
   "projects.setTrust": projectsSetTrust,
+  "settings.checkWindowsShells": { params: [{}], result: [{}] },
   "settings.update": {
     ...settingsUpdate,
     params: [
       ...settingsUpdate.params,
+      { windowsShell: "git-bash" },
       childLimits,
       forwardSetting,
       agentAccess,

@@ -202,6 +202,8 @@ export function browserOpenInUse(features: readonly string[]) {
   );
 }
 
+export const windowsShellFeature = "windows-shell";
+
 /**
  * The features this client supports. It announces them in its hello except for
  * `mission-restart`, which only the server announces.
@@ -411,6 +413,7 @@ export const supportedFeatures: readonly string[] = [
   sessionTitleInstructionsFeature,
   "pi-extension-ui",
   "pi-fast",
+  windowsShellFeature,
   browserOpenFeature,
 ];
 
@@ -875,6 +878,7 @@ export const serverFeatures: readonly string[] = [
   sessionTitleInstructionsFeature,
   "pi-extension-ui",
   "pi-fast",
+  windowsShellFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

@@ -13,6 +13,7 @@ import {
   commandPagesFeature,
   runnableCommands,
   folderCommandsFeature,
+  windowsShellFeature,
   type FolderCommand,
   type Terminal,
 } from "@whaleshark/protocol";
@@ -261,6 +262,11 @@ function SessionTerminals({
           {notice ? <p role="alert">{plainText(notice.message)}</p> : null}
         </>
       )}
+      {hasFeature(status, windowsShellFeature) && selected?.shellWarning ? (
+        <p role="status" className="shrink-0">
+          {plainText(selected.shellWarning)}
+        </p>
+      ) : null}
       {selected?.state === "exited" ? <p>Process {exitText(selected)}</p> : null}
       {selected?.state === "lost" ? (
         <p>{lostText}</p>

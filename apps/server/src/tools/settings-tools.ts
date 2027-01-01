@@ -89,6 +89,7 @@ const toolAgent = z.strictObject({
 });
 
 const {
+  windowsShell: _windowsShell,
   quickReplies: _quickReplies,
   usageSources: _usageSources,
   agentDetails: _agentDetails,

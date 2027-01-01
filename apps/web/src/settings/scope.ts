@@ -2,6 +2,7 @@ import {
   savedSettingsFeature,
   sessionServersFeature,
   sessionTitleInstructionsFeature,
+  windowsShellFeature,
 } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { localMachine } from "../desktop/server";
@@ -137,6 +138,16 @@ export function useServerDiscovery() {
         settings?.allowPortForwardStreams !== undefined,
     ),
   };
+}
+
+export function useWindowsShellTarget() {
+  const targets = useTargets(false);
+  const target = targets[0];
+  return targets.length === 1 &&
+    target?.connection.source === "server" &&
+    hasFeature(target.connection, windowsShellFeature)
+    ? target
+    : undefined;
 }
 
 export function useTitleInstructionsAvailable() {

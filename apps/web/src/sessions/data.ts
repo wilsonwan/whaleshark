@@ -6,6 +6,8 @@ import type { CloneInput, CloneSnapshot } from "./clones";
 import type {
   ComparisonRequest,
   ComparisonResult,
+  WindowsShell,
+  WindowsShells,
   PullSource,
   QuoteLink,
   ChangedEntries,
@@ -108,6 +110,8 @@ export interface MachineSettings {
   priceOverrides?: PriceRow[];
   continueAfterLimit?: boolean;
   snoozeUntilLimit?: boolean;
+  windowsShell?: WindowsShell;
+  windowsShells?: WindowsShells;
   allowPortForwardStreams?: boolean;
   discoverSessionPorts?: boolean;
   agentPreferences?: AgentPreferences;
@@ -169,6 +173,7 @@ export type SettingsChange = {
   | { archiveOnClose: boolean }
   | { keepAwake: boolean }
   | { keepRecord: boolean }
+  | { windowsShell: WindowsShell }
   | { allowPortForwardStreams: boolean }
   | { discoverSessionPorts: boolean }
   | { worktreeIdleDays: number }
@@ -958,6 +963,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
 
   /** The new values reach the UI through a change. */
   updateSettings: (...args: [...T, change: SettingsChange]) => Promise<Outcome<void>>;
+  checkWindowsShells: (...args: T) => Promise<Outcome<void>>;
   /** Goes back to the values shared by every computer, for settings with one for this computer only. */
   followSharedSettings: (...args: [...T, names: string[]]) => Promise<Outcome<void>>;
   titleApiState: (...args: T) => Promise<Outcome<Result<"titleApi.state">>>;

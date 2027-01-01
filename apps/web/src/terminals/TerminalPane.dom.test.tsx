@@ -307,6 +307,21 @@ test.each(["list", "create"] as const)(
     expect(await port.list()).toMatchObject({ value: { terminals: [{ command }] } });
   },
 );
+test("the shell warning stays with the affected terminal tab", async () => {
+  const { user, port, terminals } = await start();
+  const warning = "Git Bash is no longer installed. Using Automatic (PowerShell 7).";
+  await port.create({ cols: 80, rows: 24 });
+  terminals.change("sample-1", { shellWarning: warning });
+  await user.click(toggle());
+  await ready();
+  expect(screen.getByText(warning).getAttribute("role")).toBe("status");
+  await user.click(button("New terminal"));
+  await ready("Terminal 2");
+  expect(screen.queryByText(warning)).toBeNull();
+  await user.click(tab("Terminal 1"));
+  await ready();
+  expect(screen.getByText(warning)).toBeTruthy();
+});
 test("the terminal starts once when the pane opens, attaches and gives the focus back", async () => {
   const { user } = await start();
   await user.click(toggle());

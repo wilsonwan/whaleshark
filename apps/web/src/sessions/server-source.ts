@@ -96,6 +96,7 @@ import {
   deleteSessionWorktreeFeature,
   gitTextRulesFeature,
   sessionTitleInstructionsFeature,
+  windowsShellFeature,
   settingsEntityId,
   type AppWork,
   messageKeysFeature,
@@ -780,6 +781,8 @@ export function createServerSource(
           displayIcon,
           worktreeIdleDays,
           allowPortForwardStreams,
+          windowsShell,
+          windowsShells,
           discoverSessionPorts,
           agentSettingsAccess,
           agentAnswerScope,
@@ -833,6 +836,10 @@ export function createServerSource(
           ...(displayName !== undefined && { displayName }),
           ...(displayIcon !== undefined && { displayIcon }),
           ...(worktreeIdleDays !== undefined && { worktreeIdleDays }),
+          ...(announces(windowsShellFeature) && {
+            windowsShell: windowsShell ?? "auto",
+            windowsShells,
+          }),
           ...(allowPortForwardStreams !== undefined && { allowPortForwardStreams }),
           ...(discoverSessionPorts !== undefined &&
             lastFeatures?.includes(sessionServersFeature) && { discoverSessionPorts }),
@@ -2723,7 +2730,14 @@ export function createServerSource(
         : failed("Could not save the model API key.");
     },
     removeTitleKey: () => call("titleApi.removeKey", {}, done),
+    checkWindowsShells: async () =>
+      live && announces(windowsShellFeature)
+        ? call("settings.checkWindowsShells", {}, done)
+        : failed("Windows shell selection is unavailable."),
     updateSettings: async (change) => {
+      if ("windowsShell" in change && (!live || !announces(windowsShellFeature)))
+        return failed("Windows shell selection is unavailable.");
+
       if (
         ("dictationWriter" in change || "gitTextWriter" in change) &&
         !announces("short-text-writers")

@@ -12,6 +12,8 @@ import io.github.wilsonwan.whaleshark.protocol.FollowedSetting
 import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.protocol.TitleEndpoint
+import io.github.wilsonwan.whaleshark.protocol.WINDOWS_SHELL
+import io.github.wilsonwan.whaleshark.protocol.checkWindowsShells
 import io.github.wilsonwan.whaleshark.protocol.followSharedSettings
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.launch
@@ -57,11 +59,32 @@ internal class ServerSettings(private val machine: MachineSessions) {
         if (now != wanted) save(SettingsChange(updateAgents = wanted))
     }
 
+    var checkingShells by mutableStateOf(false)
+        private set
+
+    fun checkShells() {
+        val connection = machine.connection ?: return
+        if (WINDOWS_SHELL !in connection.features || checkingShells || saving) return
+        lastFailure = null
+        checkingShells = true
+        machine.scope.launch {
+            try {
+                report(machine.actions.write(connection) { send(checkWindowsShells()) })
+            } finally {
+                checkingShells = false
+            }
+        }
+    }
+
     fun save(change: SettingsChange, saved: () -> Unit = {}) {
         val connection = machine.connection
         val titleWriter = change.titleWriter != null
         if (connection == null) {
             lastFailure = SaveFailure("Not connected to ${machine.name}.", titleWriter)
+            return
+        }
+        if (change.windowsShell != null && WINDOWS_SHELL !in connection.features) {
+            lastFailure = SaveFailure("Windows shell selection is unavailable.", false)
             return
         }
         if (

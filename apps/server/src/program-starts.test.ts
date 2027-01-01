@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import { PassThrough } from "node:stream";
@@ -377,7 +378,7 @@ describe.each(["Linux", "macOS", "Windows launcher", "Windows batch"])("%s", (ki
     ]);
   });
 
-  test("the terminal host starts detached on Unix and is unavailable on Windows", async () => {
+  test("the terminal host starts detached on Unix and within the server's job on Windows", async () => {
     inherited();
     const args = ["host.js"];
     calls.spawn.mockImplementationOnce(() => {
@@ -394,16 +395,12 @@ describe.each(["Linux", "macOS", "Windows launcher", "Windows batch"])("%s", (ki
       launch: () => ({ kind: "detached", command: "host", args }),
     });
     const creating = terminals.create({ session: "s" }, { cols: 80, rows: 24 }, "user");
+    await expect(creating).rejects.toThrow(stopped);
     if (windows) {
-      await expect(creating).rejects.toMatchObject({
-        code: "terminals_unavailable",
-        message: "The terminal host is unavailable on Windows.",
-      });
-      expect(calls.spawn).not.toHaveBeenCalled();
-      expect(terminals.offersFolderCommands).toBe(false);
+      expect(calls.spawn).toHaveBeenCalledTimes(1);
+      expect(calls.spawn.mock.calls[0]![2]).toMatchObject({ detached: false, stdio: "ignore" });
       return;
     }
-    await expect(creating).rejects.toThrow(stopped);
     expect(calls.spawn.mock.calls).toEqual([
       expected("host", args, { detached: true, stdio: "ignore", cwd: "/" }),
     ]);
@@ -498,87 +495,125 @@ describe.each(["Linux", "macOS", "Windows launcher", "Windows batch"])("%s", (ki
   });
 });
 
-describe.each(["pwsh.exe", "powershell.exe", "sh"])("terminal launches with %s", (name) => {
-  const windows = name !== "sh";
-  const shell = "/tools/fish";
-  const path = windows ? bin : "/tools";
-  const cwd = windows ? "D:\\Project & Files" : "/project & files";
-  const env = {
-    Path: path,
-    SHELL: shell,
-    TERM: "xterm-256color",
-    COLORTERM: "truecolor",
-    WHALESHARK_TERMINAL: "t",
-    WHALESHARK_TERMINAL_LAUNCH: "mark",
-  };
-  const system = new Programs(windows, {
-    isFile: (file) =>
-      windows
-        ? file === bin + "\\powershell.exe" || file === bin + "\\" + name
-        : file === shell || file === "/bin/sh",
-    checkExecute: vi.fn(),
-    readLauncher: vi.fn(),
-  });
-  const settings = {
-    name: "xterm-256color",
-    cols: 100,
-    rows: 28,
-    env,
-    cwd,
-    encoding: null,
-    ...(windows && hidden),
-  };
-
-  function launch(command?: { name: string; line: string }, job?: string) {
-    const record = {
-      id: "t",
-      launchMark: "mark",
-      number: 1,
-      target: { session: "s" },
-      name: "Terminal",
-      command,
-      job,
-      title: null,
-      folder: cwd,
-      startedBy: "user" as const,
+describe.each(["pwsh.exe", "powershell.exe", "bash.exe", "sh"])(
+  "terminal launches with %s",
+  (name) => {
+    const windows = name !== "sh";
+    const shell = windows ? bin + "\\" + name : "/tools/fish";
+    const windowsShell =
+      name === "bash.exe"
+        ? "git-bash"
+        : name === "pwsh.exe"
+          ? "pwsh"
+          : windows
+            ? "powershell"
+            : undefined;
+    const path = windows ? bin : "/tools";
+    const cwd = windows ? "D:\\Project & Files" : "/project & files";
+    const env = {
+      Path: path,
+      SHELL: shell,
+      TERM: "xterm-256color",
+      COLORTERM: "truecolor",
+      WHALESHARK_TERMINAL: "t",
+      WHALESHARK_TERMINAL_LAUNCH: "mark",
+    };
+    const system = new Programs(windows, {
+      isFile: (file) =>
+        windows
+          ? file === bin + "\\powershell.exe" || file === bin + "\\" + name
+          : file === shell || file === "/bin/sh",
+      checkExecute: vi.fn(),
+      readLauncher: vi.fn(),
+    });
+    const settings = {
+      name: "xterm-256color",
       cols: 100,
       rows: 28,
-      state: "running" as const,
-      offset: 0,
-      agentInputAt: null,
-      createdAt: 1,
+      env,
+      cwd,
+      encoding: null,
+      ...(windows && hidden),
     };
-    calls.pty.mockImplementationOnce(() => {
-      throw stopped;
-    });
-    expect(
-      () =>
-        new HostedTerminal(
-          { record, shell, env, clock, onOutput: vi.fn(), onChanged: vi.fn() },
-          system,
-        ),
-    ).toThrow(stopped);
-  }
 
-  test.each([undefined, "Build"])("opens a prompt without a command (job %s)", (job) => {
-    launch(undefined, job);
-    expect(calls.pty.mock.calls).toEqual([[windows ? bin + "\\" + name : shell, [], settings]]);
-  });
-
-  test("passes the exact saved source once even if the selected shell fails to start", () => {
-    const line = "  & 'C:\\My Tools\\say' \"$name `\"hello`\"\" | echo '50% ! #! café 船 🐋'  ";
-    launch({ name: "Build", line });
-    if (windows) {
-      const encoded = calls.pty.mock.calls[0]![1][3];
-      expect(calls.pty.mock.calls).toEqual([
-        [bin + "\\" + name, ["-NoLogo", "-NoProfile", "-EncodedCommand", encoded], settings],
-      ]);
-      expect(Buffer.from(encoded, "base64").toString("utf16le")).toBe(line);
-    } else {
-      expect(calls.pty.mock.calls).toEqual([["/bin/sh", ["-c", line], settings]]);
+    function launch(command?: { name: string; line: string }, job?: string) {
+      const record = {
+        id: "t",
+        launchMark: "mark",
+        number: 1,
+        target: { session: "s" },
+        name: "Terminal",
+        command,
+        job,
+        title: null,
+        folder: cwd,
+        startedBy: "user" as const,
+        cols: 100,
+        rows: 28,
+        state: "running" as const,
+        offset: 0,
+        agentInputAt: null,
+        createdAt: 1,
+      };
+      calls.pty.mockImplementationOnce(() => {
+        throw stopped;
+      });
+      expect(
+        () =>
+          new HostedTerminal(
+            { record, shell, windowsShell, env, clock, onOutput: vi.fn(), onChanged: vi.fn() },
+            system,
+          ),
+      ).toThrow(stopped);
     }
-  });
-});
+
+    test.each([undefined, "Build"])("opens a prompt without a command (job %s)", (job) => {
+      launch(undefined, job);
+      expect(calls.pty.mock.calls).toEqual([
+        [windows ? bin + "\\" + name : shell, name === "bash.exe" ? ["-i"] : [], settings],
+      ]);
+    });
+
+    function expectBashCommand(line: string) {
+      const { argsToCommandLine } = createRequire(import.meta.url)(
+        "node-pty/lib/windowsPtyAgent.js",
+      ) as { argsToCommandLine: (file: string, args: string | string[]) => string };
+      const [file, args] = calls.pty.mock.calls[0]! as [string, string | string[]];
+      const command = argsToCommandLine(file, args);
+      const source = /^"[^"]+" -c "((?:[^"\\]|\\.)*)"$/.exec(command)?.[1];
+      // Inside a quoted argument MSYS unescapes both paired backslashes and escaped quotes.
+      expect(source?.replace(/\\([\\"])/g, "$1")).toBe(line);
+      expect(calls.pty.mock.calls).toEqual([[shell, expect.any(String), settings]]);
+    }
+
+    if (name === "bash.exe")
+      test.each([
+        '"./My Scripts/build.sh" "release"',
+        String.raw`sed 's/\\/\//g' paths.txt`,
+        String.raw`"C:\My Scripts\build.sh" "\\server\build files"`,
+        "echo done\\",
+        "./setup.sh",
+      ])("node-pty passes one unchanged source argument to Git Bash for %s", (line) => {
+        launch({ name: "Build", line });
+        expectBashCommand(line);
+      });
+
+    test("passes the exact saved source once even if the selected shell fails to start", () => {
+      const line = "  & 'C:\\My Tools\\say' \"$name `\"hello`\"\" | echo '50% ! #! café 船 🐋'  ";
+      launch({ name: "Build", line });
+      if (name === "bash.exe") expectBashCommand(line);
+      else if (windows) {
+        const encoded = calls.pty.mock.calls[0]![1][3];
+        expect(calls.pty.mock.calls).toEqual([
+          [bin + "\\" + name, ["-NoLogo", "-NoProfile", "-EncodedCommand", encoded], settings],
+        ]);
+        expect(Buffer.from(encoded, "base64").toString("utf16le")).toBe(line);
+      } else {
+        expect(calls.pty.mock.calls).toEqual([["/bin/sh", ["-c", line], settings]]);
+      }
+    });
+  },
+);
 
 test.each([false, true])(
   "Node engine forks keep IPC and hide only Windows consoles (windows=%s)",

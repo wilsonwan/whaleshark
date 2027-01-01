@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.protocol.TERMINAL_OPEN_PAGE
 import io.github.wilsonwan.whaleshark.protocol.TerminalSize
+import io.github.wilsonwan.whaleshark.protocol.WINDOWS_SHELL
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedTerminals
 import kotlinx.coroutines.CompletableDeferred
@@ -765,6 +766,28 @@ class TerminalScreenTest : ShellFixture() {
         tag("terminal-t1").assertExists()
         tag("terminal-b").assertIsSelected()
         assertEquals(mapOf("b" to transfer), terminals.attached)
+    }
+
+    @Test
+    fun theShellWarningBelongsToTheAffectedTerminal() = runTest {
+        val warning = "Git Bash is no longer installed. Using Automatic (PowerShell 7)."
+        val command = buildJsonObject {
+            put("name", "Build")
+            put("line", "make")
+        }
+        enter {
+            fake.features += WINDOWS_SHELL
+            add("a", "Build", shellWarning = warning)
+            runs("a", command)
+            add("b", "Terminal 1")
+        }
+        tag("terminal-note").assertTextEquals(warning)
+        tap("terminal-b")
+        settle()
+        tag("terminal-note").assertDoesNotExist()
+        tap("terminal-a")
+        settle()
+        tag("terminal-note").assertTextEquals(warning)
     }
 
     @Test

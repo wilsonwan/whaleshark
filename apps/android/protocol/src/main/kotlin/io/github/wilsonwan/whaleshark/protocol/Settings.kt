@@ -159,6 +159,7 @@ data class SettingsChange(
     val updateByItself: Boolean? = null,
     val updateAgents: Boolean? = null,
     val worktreeIdleDays: Int? = null,
+    val windowsShell: WindowsShell? = null,
     val allowPortForwardStreams: Boolean? = null,
     val discoverSessionPorts: Boolean? = null,
     /** Replaces every agent's preferences. */
@@ -238,6 +239,7 @@ data class SettingsChange(
         updateByItself?.let { put("updateByItself", it) }
         updateAgents?.let { put("updateAgents", it) }
         worktreeIdleDays?.let { put("worktreeIdleDays", it) }
+        windowsShell?.let { put("windowsShell", it.wire) }
         allowPortForwardStreams?.let { put("allowPortForwardStreams", it) }
         discoverSessionPorts?.let { put("discoverSessionPorts", it) }
         agentPreferences?.let { put("agentPreferences", agentPreferencesJson(it)) }

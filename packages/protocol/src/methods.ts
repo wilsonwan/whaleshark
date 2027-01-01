@@ -384,6 +384,7 @@ export const methods = {
     params: projectsSetTrustParamsSchema,
     result: projectsSetTrustResultSchema,
   },
+  "settings.checkWindowsShells": { params: z.strictObject({}), result: z.object({}) },
   "settings.update": { params: settingsUpdateParamsSchema, result: settingsUpdateResultSchema },
   /** Answered by a server whose settings have `onlyHere`. */
   "settings.follow": { params: settingsFollowParamsSchema, result: settingsUpdateResultSchema },

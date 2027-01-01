@@ -224,6 +224,7 @@ describe("compatibility", () => {
       "session-title-instructions",
       "pi-extension-ui",
       "pi-fast",
+      "windows-shell",
     ]);
   });
 

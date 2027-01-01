@@ -10,7 +10,7 @@ import { MethodError } from "./method-error.ts";
 import { Programs } from "./program.ts";
 import { readProcess } from "./process-stat.ts";
 import { terminalVariable } from "./terminals/host-protocol.ts";
-import { terminalShell } from "./terminals/shell.ts";
+import { discoverWindowsShells, terminalShell, windowsLaunch } from "./terminals/shell.ts";
 import { isAlive } from "./terminals/test-terminals.ts";
 import { TestClock } from "./test-sessions.ts";
 import { temporaryFolder } from "./test-support.ts";
@@ -42,19 +42,26 @@ function scene(prefix = "term-", system?: Programs) {
     command: { name: "Build", line: "make" } as FolderCommand | undefined,
     available: true,
     allowed: true,
+    bash: false,
     launch: Promise.resolve(),
   };
   const all = new Map<string, Terminal>();
   const setupShell = vi.fn<Terminals["setupShell"]>();
   let send: EventSender;
   let count = 0;
+  const launches: ReturnType<typeof terminalShell>[] = [];
   const create = vi.fn<Terminals["create"]>(
     async (target, size, startedBy, signal, _job, command, check) => {
       await conditions.launch;
       signal?.throwIfAborted();
       if (typeof check !== "function") throw new Error("Expected a worktree setup check.");
       check(worktree.sessionFolder);
-      if (system) terminalShell(system, { Path: "D:\\Tools" }, "/bin/sh", command!.line);
+      if (system) {
+        const env = { Path: "D:\\Tools;C:\\Git\\cmd" };
+        const choice = conditions.bash ? "git-bash" : "auto";
+        const launch = windowsLaunch(choice, discoverWindowsShells(system, env, choice));
+        launches.push(terminalShell(system, env, launch.shell, command!.line, launch.windowsShell));
+      }
       const terminal: Terminal = {
         id: prefix + ++count,
         target,
@@ -116,6 +123,7 @@ function scene(prefix = "term-", system?: Programs) {
     all,
     conditions,
     create,
+    launches,
     close,
     setupShell,
     session,
@@ -346,6 +354,41 @@ test("a restricted agent cannot run setup and a revoked role cannot slip through
     }),
   );
   expect(s.all.size).toBe(0);
+});
+
+test("approved setup and Retry resolve the current Windows shell and keep the source intact", async () => {
+  const files = ["C:\\Git\\cmd\\git.exe", "C:\\Git\\bin\\bash.exe", "D:\\Tools\\pwsh.exe"];
+  const s = scene(
+    undefined,
+    new Programs(true, {
+      isFile: (file) => files.includes(file),
+      checkExecute: vi.fn(),
+      readLauncher: vi.fn(),
+    }),
+  );
+  const line = "./setup.sh 'two words 🐋'";
+  s.conditions.command = { name: "Prepare", line };
+  s.conditions.bash = true;
+  s.start();
+  const first = await s.read();
+  expect(first.state).toBe("running");
+  s.exit("term-1", 7);
+  expect((await s.read()).state).toBe("failed");
+  s.conditions.bash = false;
+  await s.retry(first.attempt);
+  await s.read();
+  expect(s.launches).toEqual([
+    { executable: files[1], args: ["-c", line] },
+    {
+      executable: files[2],
+      args: [
+        "-NoLogo",
+        "-NoProfile",
+        "-EncodedCommand",
+        Buffer.from(line, "utf16le").toString("base64"),
+      ],
+    },
+  ]);
 });
 
 test("a Windows script refusal survives Retry and a corrected, approved setup", async () => {

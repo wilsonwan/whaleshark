@@ -1268,6 +1268,7 @@ class FakeMachine(
                     }
                 )
             }
+            "settings.checkWindowsShells" -> return ok()
             "settings.update" -> {
                 val key = EntityKey("settings", "machine")
                 val stored = entries[key] ?: return ok()

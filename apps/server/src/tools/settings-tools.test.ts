@@ -57,6 +57,7 @@ const privateNames = [
   "archiveOnClose",
   "agentSettingsAccess",
   "agentAnswerScope",
+  "windowsShell",
   "allowPortForwardStreams",
   "discoverSessionPorts",
   "agentPreferences",
@@ -318,6 +319,7 @@ test.each(["default", "widened"])(
       priceOverrides: [],
       displayName: "",
       displayIcon: "",
+      windowsShell: "git-bash",
       agentSettingsAccess: access,
     };
     const all = await h.read();
@@ -345,6 +347,7 @@ test.each(["default", "widened"])(
             "titleInstructions",
             "projectsFolder",
             "keepRecord",
+            "windowsShell",
             "updateByItself",
             "quickReplies",
             "usageSources",

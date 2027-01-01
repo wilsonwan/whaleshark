@@ -67,6 +67,84 @@ class SameSettingsTest : ShellFixture() {
     /** What a row holds is part of the row for a screen reader. */
     private fun inStep() = compose.onNodeWithTag("in-step-forge", useUnmergedTree = true)
 
+    private fun shells(installed: Boolean = false, choice: String = "auto") =
+        arrayOf(
+            "windowsShell" to JsonPrimitive(choice),
+            "windowsShells" to
+                buildJsonObject {
+                    put("pwsh", "C:\\Program Files\\PowerShell\\7\\pwsh.exe")
+                    put("powershell", JsonNull)
+                    put(
+                        "git-bash",
+                        if (installed) JsonPrimitive("D:\\Git\\bin\\bash.exe") else JsonNull,
+                    )
+                    put("effective", if (installed && choice == "git-bash") choice else "pwsh")
+                },
+        )
+
+    @Test
+    fun shellIsChosenOnlyForTheWindowsComputerAndFollowsItsUpdates() = runTest {
+        val forge = computer(*shells()).apply { features += "windows-shell" }
+        val old = computer(*shells())
+        val linux = computer()
+        val mac = computer()
+        open("forge" to forge, "old" to old, "linux" to linux, "mac" to mac)
+        openSettings("new-sessions")
+        flush()
+        tag("windows-shell").assertDoesNotExist()
+        for (id in listOf("old", "linux", "mac", "forge")) {
+            tag("choose-connection").performScrollTo().performClick()
+            tap("connection-$id")
+            flush()
+            if (id != "forge") tag("windows-shell").assertDoesNotExist()
+        }
+        tag("windows-shell").performScrollTo().performClick()
+        tag("windows-shell-git-bash").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Install Git for Windows", substring = true).assertExists()
+        tap("windows-shell-pwsh")
+        flush()
+        assertEquals(listOf(change("windowsShell" to "pwsh")), forge.updates())
+        tag("check-windows-shells").performScrollTo().performClick()
+        flush()
+        assertEquals(listOf(JsonObject(emptyMap())), forge.params("settings.checkWindowsShells"))
+        forge.change(
+            FakeMachine.settings("onlyHere" to JsonArray(emptyList()), *shells(true, "pwsh"))
+        )
+        flush()
+        tag("windows-shell").performScrollTo().performClick()
+        tag("windows-shell-git-bash").performScrollTo().assertIsEnabled().performClick()
+        flush()
+        assertEquals(change("windowsShell" to "git-bash"), forge.updates().last())
+        for (other in listOf(old, linux, mac)) {
+            assertTrue(other.updates().isEmpty())
+            assertTrue(other.params("settings.checkWindowsShells").isEmpty())
+        }
+    }
+
+    @Test
+    fun oneComputerReportsAFallbackAndKeepsTheConfirmedShellOnFailure() = runTest {
+        val forge = computer(*shells(true)).apply { features += "windows-shell" }
+        open("forge" to forge)
+        openSettings("new-sessions")
+        flush()
+        tag("windows-shell").assert(hasText("Automatic"))
+        forge.change(FakeMachine.settings(*shells(choice = "git-bash")))
+        flush()
+        compose
+            .onNodeWithText("Git Bash is no longer installed. Using Automatic (PowerShell 7).")
+            .performScrollTo()
+            .assertExists()
+        forge.failNext("settings.update", "failed", "Try later.")
+        tag("windows-shell").performScrollTo().performClick()
+        tap("windows-shell-auto")
+        flush()
+        tag("windows-shell").assert(hasText("Git Bash"))
+        assertEquals(change("windowsShell" to "auto"), forge.updates().last())
+        forge.change(FakeMachine.settings(*shells()))
+        flush()
+        tag("windows-shell").assert(hasText("Automatic"))
+    }
+
     @Test
     fun checkAgainInPrivateAcpSettingsOnlyRefreshesThatComputer() = runTest {
         val moon =

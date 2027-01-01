@@ -221,6 +221,7 @@ object SessionMethods {
         SessionMethod("titleApi.check") { fields ->
             fields.array("models").mapIndexed { index, id -> readText(id, "models[$index]", 256) }
         }
+    val checkWindowsShells = SessionMethod("settings.checkWindowsShells") { Unit }
     val updateSettings = SessionMethod("settings.update") { Unit }
     val followSettings = SessionMethod("settings.follow") { Unit }
     val setTrust = SessionMethod("projects.setTrust") { Unit }
@@ -379,6 +380,7 @@ object SessionMethods {
                 AppRecord.add,
                 SavedSettings.subscribe,
                 SavedSettings.put,
+                checkWindowsShells,
                 followSettings,
                 PullWatching.get,
                 PullWatching.watch,

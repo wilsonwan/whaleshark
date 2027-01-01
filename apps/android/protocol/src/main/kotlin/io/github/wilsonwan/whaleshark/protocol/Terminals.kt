@@ -41,6 +41,7 @@ data class TerminalRecord(
     val createdAt: Long,
     val commandLine: String? = null,
     val foreground: String? = null,
+    val shellWarning: String? = null,
 ) {
     fun sameAs(other: TerminalRecord) = id == other.id && createdAt == other.createdAt
 }
@@ -138,6 +139,7 @@ private fun readTerminal(f: Fields): TerminalRecord {
         f.optional("foreground") { value, path ->
             readText(value, path, ProtocolLimits.MAX_PORT_PROGRAM_LENGTH)
         },
+        f.optional("shellWarning") { value, path -> readText(value, path, 128) },
     )
 }
 

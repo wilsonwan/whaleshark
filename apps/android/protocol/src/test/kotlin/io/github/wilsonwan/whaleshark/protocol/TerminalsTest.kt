@@ -28,6 +28,7 @@ internal fun compareTerminal(raw: JsonObject, read: TerminalRecord) {
     assertEquals(raw["command"]?.jsonObject?.get("line")?.jsonPrimitive?.content, read.commandLine)
     assertEquals(text("title"), read.title)
     assertEquals(text("foreground"), read.foreground)
+    assertEquals(text("shellWarning"), read.shellWarning)
     assertEquals(text("job"), read.job)
     assertEquals(text("startedBy") == "agent", read.byAgent)
     assertEquals(number("cols"), read.size.cols.toLong())
@@ -367,6 +368,16 @@ class TerminalsTest {
             readTerminalChange(Event("terminals.resync", data))
         )
         assertNull(readTerminalChange(Event("later", JsonObject(emptyMap()))))
+    }
+
+    @Test
+    fun aShellWarningSurvivesTerminalChanges() {
+        val original = events.objects("terminals.changed").first().getValue("terminal").jsonObject
+        val warning = "Git Bash is no longer installed. Using Automatic (PowerShell 7)."
+        val terminal = JsonObject(original + ("shellWarning" to JsonPrimitive(warning)))
+        val data = JsonObject(mapOf("terminal" to terminal))
+        val change = readTerminalChange(Event("terminals.changed", data))
+        compareTerminal(terminal, (change as TerminalChange.Changed).terminal)
     }
 
     @Test

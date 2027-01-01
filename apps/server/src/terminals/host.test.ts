@@ -1,18 +1,31 @@
 import { bestEffort } from "../best-effort.ts";
 import type { ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, writeFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import headless from "@xterm/headless";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { errorCode, maxTerminalSnapshotBytes } from "@whaleshark/protocol";
+import { standIn } from "../../../../packages/local-server/src/test-system.ts";
 import { Programs } from "../program.ts";
 import { endProcessesWith, processesWith } from "../test-processes.ts";
 import { TestClock } from "../test-sessions.ts";
-import { HostedTerminal } from "./hosted-terminal.ts";
+import { HostConnection } from "./host-connection.ts";
+import { Terminals } from "./terminals.ts";
+import { discoverWindowsShells, windowsLaunch } from "./shell.ts";
+import * as pty from "./pty.ts";
+import { HostedTerminal, maxWaitingInput } from "./hosted-terminal.ts";
 import { idleExitMs, TerminalHost } from "./host.ts";
-import { terminalsSocketName, type HostTerminal, type ReadResult } from "./host-protocol.ts";
+import {
+  parseHostMessage,
+  parseHostTerminal,
+  parseServerMessage,
+  type HostRequest,
+  terminalsSocketName,
+  type HostTerminal,
+  type ReadResult,
+} from "./host-protocol.ts";
 import { writeTestShell } from "./test-shell.ts";
 import { HostClient, isAlive, startHost, until } from "./test-terminals.ts";
 
@@ -250,6 +263,277 @@ describe("the terminal host", () => {
       terminal.close();
     }
   });
+
+  test("a Windows host receives shell choices and input over its private pipe", async () => {
+    const { system: local, records, listeners } = standIn();
+    const folder = "D:\\" + "Long folder\\".repeat(12) + "Data";
+    const system = new Programs(true, {
+      isFile: (file) => ["D:\\Git\\cmd\\git.exe", "D:\\Git\\bin\\bash.exe"].includes(file),
+      checkExecute: vi.fn(),
+      readLauncher: vi.fn(),
+    });
+    const options = { system, local, dataDir: folder, clock: new TestClock(), log: vi.fn() };
+    const server = new TerminalHost({ ...options, exit: vi.fn() });
+    const launch = vi.fn();
+    const terminals = new Terminals({
+      ...options,
+      folder: async () => root,
+      environment: async () => ({ ...environment(), Path: "D:\\Git\\cmd" }),
+      windowsShell: () => "git-bash",
+      shell: () => shell,
+      launch,
+      checkCreate: vi.fn(),
+    });
+    const real = pty.startPty;
+    const start = vi
+      .spyOn(pty, "startPty")
+      .mockImplementation((_exe, args, settings) => real("/bin/bash", args, settings));
+    try {
+      await terminals.settled();
+      await server.listen();
+      expect([...records.keys()]).toEqual([folder + "\\terminal-host\\server.pipe.json"]);
+      const command = { name: "Build", line: "printf 'built 🐋'; exit 17" };
+      const terminal = await terminals.create(
+        { session: "s" },
+        { cols: 80, rows: 24 },
+        "user",
+        undefined,
+        undefined,
+        command,
+      );
+      expect(launch).not.toHaveBeenCalled();
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(start.mock.calls[0]!.slice(0, 2)).toEqual([
+        "D:\\Git\\bin\\bash.exe",
+        ["-c", command.line],
+      ]);
+      await until(() => terminals.list()[0]?.state === "exited", "the Windows host to report exit");
+      expect(terminals.list()[0]).toMatchObject({ id: terminal.id, exit: { code: 17 } });
+      expect((await terminals.read(terminal.id, 1)).lines).toEqual(["built 🐋"]);
+
+      const write = vi.fn();
+      start.mockReturnValueOnce({
+        _fd: -1,
+        write,
+        onData: vi.fn(),
+        onExit: vi.fn(),
+      } as unknown as ReturnType<typeof pty.startPty>);
+      const prompt = await terminals.create({ project: "p" }, { cols: 80, rows: 24 }, "user");
+      const hosted = server.terminals.find(({ record }) => record.id === prompt.id)!;
+      expect(hosted.input(Buffer.from("g"))).toBe(true);
+      expect(hosted.input(new Uint8Array(maxWaitingInput + 1))).toBe(false);
+      await terminals.input(prompt.id, "it 🐋\r", "user");
+      expect(write.mock.calls).toEqual([[Buffer.from("g")], [Buffer.from("it 🐋\r")]]);
+      write.mockImplementationOnce(() => {
+        throw new Error("Pipe closed");
+      });
+      await expect(terminals.input(prompt.id, "x", "agent")).rejects.toMatchObject({
+        code: errorCode.internal,
+      });
+      expect((await terminals.read(terminal.id, 1)).lines).toEqual(["built 🐋"]);
+    } finally {
+      terminals.stop();
+      server.end("after the test");
+      start.mockRestore();
+    }
+    expect(records.size).toBe(0);
+    expect(listeners.size).toBe(0);
+  });
+
+  test("a Windows host releases its lock if it cannot publish its pipe", async () => {
+    const { system: local, records, listeners } = standIn();
+    const options = { local, dataDir: "D:\\Data", log: vi.fn(), exit: vi.fn() };
+    const host = new TerminalHost(options);
+    const write = vi.spyOn(local.files, "write").mockImplementationOnce(() => {
+      throw Object.assign(new Error("Denied"), { code: "EACCES" });
+    });
+    try {
+      await expect(host.listen()).rejects.toMatchObject({ code: "EACCES" });
+      expect(listeners.size).toBe(0);
+      await host.listen();
+      const other = new TerminalHost(options);
+      await expect(other.listen()).rejects.toThrow("Another server");
+      expect(records.size).toBe(1);
+    } finally {
+      write.mockRestore();
+      host.end("after the test");
+    }
+    expect(listeners.size).toBe(0);
+    expect(records.size).toBe(0);
+  });
+
+  test.each([false, true])(
+    "Windows host capability %s controls delivery of each new shell choice",
+    async (capable) => {
+      const request = vi.fn(async (payload: HostRequest) => {
+        expect(parseServerMessage({ type: "request", id: 1, ...payload })).toMatchObject(
+          JSON.parse(JSON.stringify(payload)),
+        );
+        throw new Error("Failed spawn");
+      });
+      let choice: "git-bash" | "powershell" = "git-bash";
+      const connection = { close: vi.fn(), request } as unknown as HostConnection;
+      const probe = vi.spyOn(HostConnection, "probe").mockImplementation(async (_path, events) => {
+        await Promise.resolve();
+        const hello = parseHostMessage({
+          type: "hello",
+          hostProtocol: 1,
+          commands: true,
+          ...(capable && { windowsShell: true }),
+          pid: 42,
+          terminals: [],
+        });
+        if (hello?.type !== "hello") throw new Error("Expected host hello");
+        events.hello(hello, connection);
+        return { kind: "answered", connection };
+      });
+      const terminals = new Terminals({
+        dataDir: "D:\\Data",
+        clock: new TestClock(),
+        log: vi.fn(),
+        system: new Programs(true, {
+          isFile: () => true,
+          checkExecute: vi.fn(),
+          readLauncher: vi.fn(),
+        }),
+        folder: async () => root,
+        environment: async () => ({ Path: "D:\\Git\\cmd" }),
+        windowsShell: () => choice,
+        shell: () => shell,
+        launch: vi.fn(),
+        checkCreate: vi.fn(),
+      });
+      try {
+        for (const command of [undefined, { name: "Build", line: "make" }]) {
+          await expect(
+            terminals.create(
+              { session: "s" },
+              { cols: 80, rows: 24 },
+              "user",
+              undefined,
+              undefined,
+              command,
+            ),
+          ).rejects.toThrow(capable ? "Failed spawn" : "Restart the terminal host");
+          choice = "powershell";
+        }
+        if (capable) {
+          expect(request).toHaveBeenCalledTimes(2);
+          expect(request.mock.calls[0]![0]).toMatchObject({
+            shell: "D:\\Git\\bin\\bash.exe",
+            windowsShell: "git-bash",
+          });
+          expect(request.mock.calls[1]![0]).toMatchObject({
+            shell: "D:\\Git\\cmd\\powershell.exe",
+            windowsShell: "powershell",
+            command: { name: "Build", line: "make" },
+          });
+        } else expect(request).not.toHaveBeenCalled();
+      } finally {
+        terminals.stop();
+        probe.mockRestore();
+      }
+    },
+  );
+
+  test.each(["script", "fallback", "prompt", "cleared prompt", "cleared command", "late clear"])(
+    "the Windows host preserves terminal output for %s",
+    async (kind) => {
+      const bash = "C:\\My Git\\bin\\bash.exe";
+      const powershell = "D:\\Tools\\pwsh.exe";
+      const system = new Programs(true, {
+        isFile: (path) =>
+          path === powershell ||
+          (kind === "script" && [bash, "C:\\My Git\\cmd\\git.exe"].includes(path)),
+        checkExecute: vi.fn(),
+        readLauncher: vi.fn(),
+      });
+      const env = { ...environment(), Path: "D:\\Tools;C:\\My Git\\cmd" };
+      const launch = windowsLaunch("git-bash", discoverWindowsShells(system, env, "git-bash"));
+      const command = kind.endsWith("prompt") ? undefined : { name: "Setup", line: "./setup.sh" };
+      const prefix =
+        kind === "late clear"
+          ? "\x1b[2J\x1b[H"
+          : kind.startsWith("cleared")
+            ? "\x1b[?25l\x1b[2J\x1b[m\x1b[H"
+            : "";
+      const text = kind.endsWith("prompt")
+        ? "PowerShell 7.5.0\nPS C:\\> g\x1b[2;9Hgi\x1b[2;9Hgit"
+        : "ready";
+      const clock = new TestClock();
+      writeFileSync(
+        join(root, "setup.sh"),
+        "#!/usr/bin/env bash\nprintf 'script ran 🐋\\n'\nexit 19\n",
+        { mode: 0o700 },
+      );
+      const real = pty.startPty;
+      const start = vi
+        .spyOn(pty, "startPty")
+        .mockImplementation((_exe, args, options) =>
+          real(
+            "/bin/bash",
+            kind === "script" ? args : ["-c", "printf '%s\\n' '" + prefix + text + "'"],
+            prefix ? { ...options, encoding: "utf8" } : options,
+          ),
+        );
+      let terminal: HostedTerminal | undefined;
+      try {
+        terminal = new HostedTerminal(
+          {
+            record: {
+              id: "t",
+              number: 1,
+              target: { session: "s" },
+              name: "Test",
+              command,
+              title: null,
+              folder: root,
+              startedBy: "user",
+              cols: 120,
+              rows: 28,
+              state: "running",
+              offset: 0,
+              agentInputAt: null,
+              createdAt: 1,
+            },
+            ...launch,
+            env,
+            clock,
+            onChanged: vi.fn(),
+            onOutput: vi.fn(),
+          },
+          system,
+        );
+        if (kind === "late clear") clock.advance(1000);
+        await until(() => terminal?.record.state === "exited", "Bash to exit");
+        expect(start).toHaveBeenCalledTimes(1);
+        expect(start.mock.calls[0]![0]).toBe(kind === "script" ? bash : powershell);
+        const output = Buffer.concat(terminal.takeOutput()).toString();
+        if (kind === "script") {
+          expect(start.mock.calls[0]![1]).toEqual(["-c", "./setup.sh"]);
+          expect(terminal.record.shellWarning).toBeUndefined();
+          expect(output).toBe("script ran 🐋\r\n");
+          expect(terminal.record.exit).toEqual({ code: 19, signal: null });
+        } else {
+          const warning = "Git Bash is no longer installed. Using Automatic (PowerShell 7).";
+          const lines = kind.endsWith("prompt") ? ["PowerShell 7.5.0", "PS C:\\> git"] : ["ready"];
+          expect(terminal.read(3).lines).toEqual([...lines, ""]);
+          expect(output).toBe(prefix + text.replaceAll("\n", "\r\n") + "\r\n");
+          expect(parseHostTerminal(terminal.record)?.shellWarning).toBe(warning);
+          const screen = await restore(
+            Buffer.from(terminal.snapshot()).toString("base64"),
+            120,
+            28,
+          );
+          lines.forEach((line, index) => expect(lineText(screen, index)).toBe(line));
+          screen.dispose();
+        }
+      } finally {
+        terminal?.close();
+        start.mockRestore();
+      }
+    },
+  );
 
   test("a Windows refusal reports the reason without creating a terminal", async () => {
     const system = new Programs(true, {

@@ -15,6 +15,7 @@ export interface SettingsItem {
   needsServerDiscovery?: boolean;
   needsServerForwarding?: boolean;
   needsTitleInstructions?: boolean;
+  needsWindowsShell?: boolean;
   /** The systems whose desktop app has it, when that is not every app and browser with the page. */
   systems?: Systems;
   /** The page it leads to, when that is not its row on `page`. */
@@ -235,6 +236,12 @@ export const settingsItems: readonly SettingsItem[] = [
   },
   {
     page: "sessions",
+    name: "Shell",
+    terms: "terminals powershell git bash project commands worktree setup",
+    needsWindowsShell: true,
+  },
+  {
+    page: "sessions",
     name: "Title instructions",
     terms: "session titles language new title",
     needsTitleInstructions: true,
@@ -340,6 +347,7 @@ export function findSettings(
   mergeArchive = true,
   servers = { discovery: true, forwarding: false },
   titleInstructions = true,
+  windowsShell = false,
 ): SettingsItem[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
@@ -352,6 +360,7 @@ export function findSettings(
     )
       return false;
     if (item.needsServerForwarding && !servers.forwarding) return false;
+    if (item.needsWindowsShell && !windowsShell) return false;
     if (item.needsTitleInstructions && !titleInstructions) return false;
     if (item.needsDeliveryChoice && !deliveryChoice) return false;
     if (!pages.has(item.page) || !existsOn(item.systems, system)) return false;

@@ -299,6 +299,7 @@ describe("client connection", () => {
           "session-title-instructions",
           "pi-extension-ui",
           "pi-fast",
+          "windows-shell",
           ...(preview
             ? [
                 "browserOpen",
