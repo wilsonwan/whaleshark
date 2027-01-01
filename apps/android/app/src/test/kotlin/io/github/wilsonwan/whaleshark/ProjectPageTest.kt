@@ -185,6 +185,50 @@ class ProjectPageTest : ComputersFixture() {
         }
     }
 
+    @Test
+    fun folderVariablesStayOnTheChosenComputerAndReplaceSecretsWithAnEmptyField() = runTest {
+        val all =
+            shown(
+                "laptop" to listOf(atlas("a")),
+                "office" to
+                    listOf(
+                        atlas("b") {
+                            putJsonArray("env") {
+                                addJsonObject {
+                                    put("name", "TOKEN")
+                                    put("secret", true)
+                                }
+                            }
+                        }
+                    ),
+            ) {
+                features += "changed-variables"
+                answers("projects.setVariables") { buildJsonObject {} }
+            }
+        scrollTo("folder-variables-b").performClick()
+        settle()
+        tag("variable-edit-TOKEN").performScrollTo().performClick()
+        tag("variable-save").assertIsNotEnabled()
+        tag("variable-value").performTextInput("abc")
+        tag("variable-save").assertIsNotEnabled()
+        tag("variable-value").performTextInput("d")
+        tag("variable-save").performScrollTo().performClick()
+        settle()
+        val office = all.getValue("office")
+        assertEquals(JsonPrimitive("b"), office.params("projects.setSecret").single()["project"])
+        assertTrue(all.getValue("laptop").params("projects.setSecret").isEmpty())
+        tag("variable-add").performScrollTo().performClick()
+        tag("variable-name").performTextInput("ZONE")
+        tag("variable-secret").performScrollTo().performClick()
+        tag("variable-value").performTextInput("west")
+        tag("variable-save").performScrollTo().performClick()
+        settle()
+        val sent = office.params("projects.setVariables").single()
+        assertEquals(JsonArray(listOf(JsonPrimitive("ZONE"))), sent["changed"])
+        assertTrue("abcd" !in sent.toString())
+        assertTrue(all.getValue("laptop").params("projects.setVariables").isEmpty())
+    }
+
     private fun scrollTo(name: String) =
         tag("project-rows").performScrollToNode(hasTestTag(name)).let { tag(name) }
 

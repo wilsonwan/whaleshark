@@ -164,6 +164,7 @@ private fun readModelIds(data: Fields, key: String) =
     } ?: emptyList()
 
 private fun readAgentPreference(data: Fields): AgentPreference {
+    data.environment()
     val added =
         if ("added" in data.json)
             data.list("added", max = AgentPreferenceLimits.MAX_ADDED_MODELS) { model ->

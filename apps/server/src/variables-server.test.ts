@@ -83,6 +83,18 @@ test("a secret value goes only to its private file, and the app gets back its na
   expect(readFileSync(secretFile(), "utf8")).toBe(replaced);
   expect(readdirSync(agentFolder())).toEqual(["env-SERVICE_TOKEN"]);
   raw.destroy();
+  const again = await connect();
+  expect(await variables(again)).toEqual([{ name: "SERVICE_TOKEN", secret: true }]);
+  const newer = "renewed-" + randomUUID();
+  const updated = await again.client.call("agents.setSecret", {
+    agent: "fake",
+    name: "SERVICE_TOKEN",
+    value: newer,
+  });
+  const snapshot = await again.client.call("directory.subscribe", {});
+  for (const hidden of [value, replaced, newer])
+    expect(JSON.stringify([updated, snapshot, again.events, client.events])).not.toContain(hidden);
+  expect(readFileSync(secretFile(), "utf8")).toBe(newer);
 
   const secret = { agent: "fake", name: "SERVICE_TOKEN" };
   await client.client.call("agents.setSecret", { ...secret, value: "first-value" });

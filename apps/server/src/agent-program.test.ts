@@ -11,6 +11,7 @@ import { grok } from "./grok.ts";
 import { installedOpenCode } from "./opencode.ts";
 import { installedPi } from "./pi-program.ts";
 import { Programs } from "./program.ts";
+import { AgentLaunches } from "./agent-launch.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
 
 let root: string;
@@ -169,4 +170,24 @@ test("POSIX discovery uses PATH, then the home bin and no Windows candidates", (
   const command = install(first, "codex");
   expect(installedCodex(env)).toEqual({ command, args: [] });
   expect(installedCodex({ ...env, PATH: "." })).toEqual({ command: local, args: [] });
+});
+
+test("a launch selection follows the computer's path rules without falling back", () => {
+  const usual = "C:\\Tools\\codex.exe";
+  const replacement = "C:\\Tools\\personal.cmd";
+  const { system } = windows(usual, replacement);
+  const env = { ...roots, Path: "C:\\Tools" };
+  const launches = new AgentLaunches(root);
+  const locate = launches.locate("codex", installedCodex);
+  const args = ["", "  spaces  ", '"quoted"'];
+  expect(() => launches.set("codex", { command: "/other", args }, system)).toThrow();
+  for (const command of ["personal", replacement, "C:\\Tools\\personal"]) {
+    launches.set("codex", { command, args }, system);
+    expect(locate(env, system)).toEqual({ command: replacement, args });
+  }
+  launches.set("codex", { command: "gone", args }, system);
+  expect(locate(env, system)).toBeUndefined();
+  launches.set("codex", { command: null, args }, system);
+  expect(locate(env, system)).toEqual({ command: usual, args });
+  expect(launches.set("codex", { command: null, args: [...args] }, system)).toBe(false);
 });

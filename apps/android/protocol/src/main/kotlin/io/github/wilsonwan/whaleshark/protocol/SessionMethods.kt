@@ -227,6 +227,10 @@ object SessionMethods {
     val updateSettings = SessionMethod("settings.update") { Unit }
     val followSettings = SessionMethod("settings.follow") { Unit }
     val setTrust = SessionMethod("projects.setTrust") { Unit }
+    val getLaunch = SessionMethod("agents.getLaunch", ::readLaunch)
+    val setLaunch = SessionMethod("agents.setLaunch", ::readLaunch)
+    val setAgentSecret = SessionMethod("agents.setSecret") { Unit }
+    val setProjectVariables = SessionMethod("projects.setVariables") { Unit }
     val setProjectSecret = SessionMethod("projects.setSecret") { Unit }
     val projectIcon = SessionMethod("projects.icon", ::readProjectIcon)
     val projectIcons = SessionMethod("projects.icons", ::readIconChoices)
@@ -533,6 +537,10 @@ object SessionMethods {
                 renameProject,
                 setProjectArchived,
                 setTrust,
+                getLaunch,
+                setLaunch,
+                setAgentSecret,
+                setProjectVariables,
                 setProjectSecret,
                 retiredSecrets,
                 restoreSecret,

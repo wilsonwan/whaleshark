@@ -13,6 +13,7 @@ import type { ForwardSocketFactory } from "./forward-socket.ts";
 import { skillsHandlers } from "./skills/handlers.ts";
 import { PortForwards } from "./port-forwards.ts";
 import {
+  agentLaunchFeature,
   errorCode,
   windowsShellFeature,
   gitAutoPullFeature,
@@ -62,6 +63,7 @@ import { programs, type Programs } from "./program.ts";
 import { piEnvironment, piFolder } from "./pi-program.ts";
 import { setupEnvironment } from "./agent-setup/commands.ts";
 import { AgentSetups } from "./agent-setup/runs.ts";
+import { AgentLaunches } from "./agent-launch.ts";
 import { AgentChecks } from "./agent-checks.ts";
 import { AgentModels, agentsWithOtherModels } from "./agent-models.ts";
 import { CustomAcp } from "./custom-acp.ts";
@@ -428,10 +430,18 @@ type ConversationHandlers = {
   "sessions.answer": ConversationMethods["answer"];
 };
 
-export function createHandlers(parts: ServerParts, options: HandlerOptions): Handlers {
+export function createHandlers(
+  parts: ServerParts,
+  options: Omit<HandlerOptions, "adapters"> & {
+    adapters: readonly AgentAdapter[] | ((launches: AgentLaunches) => readonly AgentAdapter[]);
+  },
+): Handlers {
+  const launches = new AgentLaunches(parts.dataDir);
+  const adapters =
+    typeof options.adapters === "function" ? options.adapters(launches) : options.adapters;
   const underway = new Underway();
   const handlers: Handlers & ConversationHandlers = underway.count(
-    serverHandlers(parts, options, () => handlers, underway),
+    serverHandlers(parts, { ...options, adapters }, () => handlers, underway, launches),
   );
   return handlers;
 }
@@ -458,6 +468,7 @@ function serverHandlers(
   options: HandlerOptions,
   conversation: () => ConversationHandlers,
   underway: Underway,
+  launches: AgentLaunches,
 ): Handlers & ConversationHandlers {
   parts.machine.start(archivedSessionCount(parts.db), readServerId(parts.db));
   const platform = parts.platform ?? process.platform;
@@ -582,11 +593,11 @@ function serverHandlers(
     log: parts.log,
     owners: projectVariableOwners(projects),
   });
-  function reopenAgentSessions(agent: string) {
-    sessions.reopenAgents(
-      (record) => record.agent === agent,
-      "the environment variables of its agent changed",
-    );
+  function reopenAgentSessions(
+    agent: string,
+    reason = "the environment variables of its agent changed",
+  ) {
+    sessions.reopenAgents((record) => record.agent === agent, reason);
     sideChats?.reopen((record) => record.agent === agent);
   }
   function reopenProjectSessions(
@@ -2640,6 +2651,20 @@ function serverHandlers(
       return params.windowsShell === undefined
         ? save()
         : checkWindowsShells(call, "check").then(save);
+    },
+    "agents.getLaunch": ({ agent }, call) => {
+      if (!call.features?.includes(agentLaunchFeature))
+        throw new MethodError(errorCode.unsupported, "Launch settings are unavailable.");
+      return launches.get(agent);
+    },
+    "agents.setLaunch": ({ agent, command, args }, call) => {
+      if (!call.features?.includes(agentLaunchFeature))
+        throw new MethodError(errorCode.unsupported, "Launch settings are unavailable.");
+      if (launches.set(agent, { command, args }, system)) {
+        recheck(agent);
+        reopenAgentSessions(agent, "its launch settings changed");
+      }
+      return launches.get(agent);
     },
     "agents.setSecret": ({ agent, name, value, replace }) => {
       variables.setSecret(agent, name, value, replace);

@@ -3,8 +3,10 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.*
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -16,6 +18,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.*
+import kotlinx.coroutines.launch
 
 /** Which provider to sign in to, for an agent that works with several. */
 @Composable
@@ -45,7 +48,7 @@ internal fun SignInStart(setups: AgentSetups, target: SetupView, review: SetupRe
         }
         Action("Cancel", "setup-cancel", onClick = setups::back)
         if (choosing)
-            ProviderSheet(review, { setups.readProviders(review) }, { choosing = false }) {
+            ProviderSheet(setups, review, { setups.readProviders(review) }, { choosing = false }) {
                 provider,
                 apiKey ->
                 choosing = false
@@ -82,6 +85,7 @@ internal fun SignInStart(setups: AgentSetups, target: SetupView, review: SetupRe
 
 @Composable
 private fun ProviderSheet(
+    setups: AgentSetups,
     review: SetupReview,
     read: () -> Unit,
     close: () -> Unit,
@@ -89,6 +93,11 @@ private fun ProviderSheet(
 ) {
     val search = rememberTextFieldState()
     var chosen by remember { mutableStateOf<SetupProvider?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    if (adding) {
+        AddService(setups, review, { adding = false }) { choose(it, true) }
+        return
+    }
     val both = chosen
     Sheet(both?.name?.oneLine() ?: "Choose a provider", close, tall = both == null) {
         if (both != null) {
@@ -108,6 +117,8 @@ private fun ProviderSheet(
                     )
                 }
             is Success -> {
+                if (review.signIn?.canAdd == true)
+                    Action("Add model service", "provider-add") { adding = true }
                 SheetSearch(search, "Search providers", "provider-search")
                 val query = search.text.trim().toString()
                 val rows =
@@ -271,4 +282,71 @@ internal fun SignInFailed(target: SetupView, run: SetupRun, agent: String) {
     )
     if (target.apiKey) Text("Check the provider and the key.")
     target.problem?.let { MessageLine(it.oneLine() + LocalSetupComputer.current) }
+}
+
+@Composable
+private fun AddService(
+    setups: AgentSetups,
+    review: SetupReview,
+    close: () -> Unit,
+    choose: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var id by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    var models by remember { mutableStateOf("") }
+    var api by remember { mutableStateOf(providerApiKinds.first()) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val config = ProviderConfig(id, url, api, models.split(',').map { it.trim() })
+    Sheet("Add model service", close, tall = true) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+            Arrangement.spacedBy(8.dp),
+        ) {
+            Caption(
+                "Enter an HTTP or HTTPS address without credentials, a query or a fragment. You’ll enter the API key when signing in."
+            )
+            OutlinedTextField(
+                id,
+                { id = it },
+                Modifier.fillMaxWidth().testTag("service-id"),
+                label = { Text("Service ID") },
+                enabled = !saving,
+                singleLine = true,
+            )
+            OutlinedTextField(
+                url,
+                { url = it },
+                Modifier.fillMaxWidth().testTag("service-url"),
+                label = { Text("Base URL") },
+                enabled = !saving,
+                singleLine = true,
+            )
+            Text("API")
+            for (kind in providerApiKinds) Option(kind, "service-$kind", api == kind) {
+                if (!saving) api = kind
+            }
+            OutlinedTextField(
+                models,
+                { models = it },
+                Modifier.fillMaxWidth().testTag("service-models"),
+                label = { Text("Model IDs, separated by commas") },
+                enabled = !saving,
+                singleLine = true,
+            )
+            if (!config.valid && models.isNotEmpty())
+                MessageLine("Check the service ID, address and up to 100 unique model IDs.")
+            problem?.let { MessageLine(it) }
+            Action("Continue", "service-save", enabled = !saving && config.valid && review.valid) {
+                saving = true
+                scope.launch {
+                    problem = setups.addService(review, config)
+                    saving = false
+                    if (problem == null) choose(config.id)
+                }
+            }
+            Action("Cancel", "service-cancel", enabled = !saving, onClick = close)
+        }
+    }
 }

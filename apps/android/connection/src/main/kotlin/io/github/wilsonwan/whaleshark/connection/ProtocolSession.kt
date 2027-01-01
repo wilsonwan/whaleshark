@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.protocol.ACP_DOWNLOADS
 import io.github.wilsonwan.whaleshark.protocol.ACP_UPDATE_TARGET
 import io.github.wilsonwan.whaleshark.protocol.AGENT_DESKTOPS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_FIELDS
+import io.github.wilsonwan.whaleshark.protocol.AGENT_LAUNCH
 import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
 import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
 import io.github.wilsonwan.whaleshark.protocol.ARCHIVE_AFTER_MERGE
@@ -16,6 +17,7 @@ import io.github.wilsonwan.whaleshark.protocol.BUILD_FILES
 import io.github.wilsonwan.whaleshark.protocol.CANCEL_UPLOAD
 import io.github.wilsonwan.whaleshark.protocol.CHANGED_QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
+import io.github.wilsonwan.whaleshark.protocol.CHANGED_VARIABLES
 import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_LIST_WRITES
@@ -145,6 +147,7 @@ import io.github.wilsonwan.whaleshark.protocol.QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.REPLACE_SIDE_CHAT
+import io.github.wilsonwan.whaleshark.protocol.REPLACE_VARIABLE
 import io.github.wilsonwan.whaleshark.protocol.REPOSITORY_DEFAULTS
 import io.github.wilsonwan.whaleshark.protocol.RESET_ID
 import io.github.wilsonwan.whaleshark.protocol.RESTART_AGENT
@@ -302,6 +305,9 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         RESTART_AGENT,
         COMPUTER_USE,
         COMPUTER_PROCESSES,
+        AGENT_LAUNCH,
+        CHANGED_VARIABLES,
+        REPLACE_VARIABLE,
         AGENT_UPDATES,
         "acp-offers",
         CUSTOM_ACP,

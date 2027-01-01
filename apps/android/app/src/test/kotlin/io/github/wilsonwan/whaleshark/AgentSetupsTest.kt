@@ -21,6 +21,7 @@ internal fun setupAgents(
     id: String = "future7",
     signInUnknown: Boolean = false,
     preparation: String? = null,
+    canAdd: Boolean = false,
 ) = buildJsonObject {
     putJsonArray("agents") {
         addJsonObject {
@@ -48,7 +49,7 @@ internal fun setupAgents(
                         if (steps) put("steps", true)
                         if (steps && provider) {
                             putJsonObject("providerMethods") {
-                                put("canAdd", false)
+                                put("canAdd", canAdd)
                                 put("apiKeyCommand", "fixture key <provider>")
                             }
                             putJsonArray("commonProviders") {

@@ -128,6 +128,7 @@ export const gitAutoPullFeature = "git-auto-pull";
 export const worktreeCacheCleanupFeature = "worktree-cache-cleanup";
 export const worktreeSetupFeature = "worktree-setup";
 export const worktreeSetupWaitFeature = "worktree-setup-wait";
+export const agentLaunchFeature = "agent-launch";
 export const agentUpdatesFeature = "agent-updates";
 export const acpDetailsFeature = "acp-details";
 export const acpDownloadsFeature = "acp-downloads";
@@ -411,6 +412,7 @@ export const supportedFeatures: readonly string[] = [
   restartAgentFeature,
   computerUseFeature,
   computerProcessesFeature,
+  agentLaunchFeature,
   agentUpdatesFeature,
   acpOffersFeature,
   customAcpFeature,
@@ -894,6 +896,7 @@ export const serverFeatures: readonly string[] = [
   restartAgentFeature,
   computerUseFeature,
   computerProcessesFeature,
+  agentLaunchFeature,
   agentUpdatesFeature,
   archiveAfterMergeFeature,
   automaticArchiveFeature,

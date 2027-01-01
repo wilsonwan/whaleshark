@@ -211,6 +211,11 @@ internal class SessionClient(val link: MachineLink, private val machine: () -> S
                             method == SessionMethods.upload &&
                                 error.code == ErrorCodes.STORAGE_FULL ->
                                 "The server has no room for this attachment."
+                            (method == SessionMethods.setProjectSecret ||
+                                method == SessionMethods.setAgentSecret) &&
+                                params?.get("value")?.jsonPrimitive?.contentOrNull?.let {
+                                    it in error.message
+                                } == true -> "The secret could not be saved."
                             method == SessionMethods.setTitleKey -> "Could not change the key."
                             method == SessionMethods.checkTitleApi &&
                                 params?.get("key")?.jsonPrimitive?.contentOrNull?.let {

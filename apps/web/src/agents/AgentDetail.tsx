@@ -1,8 +1,9 @@
-import { quickReplyDefault } from "@whaleshark/protocol";
+import { LaunchSettings, SettingsFolder } from "./LaunchSettings";
+import { quickReplyDefault, type AgentVariable } from "@whaleshark/protocol";
 import { SettingsGroup, SharedOrOnlyHere, SwitchSetting } from "../settings";
 import { connectionId, SourcesSwitch, useUsageSources } from "../usage";
 import { ChevronRight } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { canRun } from "../new-session/choose";
 import { listAgents } from "../new-session/agents";
 import { listModels, useModelList } from "../new-session/models";
@@ -64,6 +65,7 @@ export function AgentDetail({
   computer?: string;
   showModels?: boolean;
 }) {
+  const [opened, setOpened] = useState(false);
   const { value } = preferences;
   const setup = useMemo(() => agentSetup(value, agent.id), [value, agent.id]);
   const locked = preferences.disabled || preferences.value === undefined;
@@ -83,6 +85,14 @@ export function AgentDetail({
       listAgents(each, true, true);
       void listModels(each, agent.id);
     }
+  }
+  async function saveVariables(rows: AgentVariable[], changed: string[]) {
+    const taken = await preferences.write({
+      ...withSetup(value, agent.id, (current) => withVariables(current, rows)),
+      changed: { agentPreferences: changed.map((name) => `${agent.id}/env/${name}`) },
+    });
+    if (taken) recheck();
+    return taken;
   }
   function change(edit: (setup: AgentSetup) => AgentSetup) {
     return preferences.write(withSetup(preferences.value, agent.id, edit));
@@ -144,7 +154,13 @@ export function AgentDetail({
       ) : (
         <p className="text-small text-muted">{agent.name} offers no choice of model.</p>
       )}
-      <details className="group flex flex-col">
+      <details
+        onToggle={(event) => {
+          if (event.currentTarget.open) setOpened(true);
+        }}
+        key={JSON.stringify([source.machineId, agent.id])}
+        className="group flex flex-col"
+      >
         <summary className="flex cursor-default items-center gap-1 text-ui font-semibold">
           <ChevronRight
             aria-hidden
@@ -152,20 +168,27 @@ export function AgentDetail({
           />
           Advanced{computer && " on " + computer}
         </summary>
-        <div className="pt-2 pl-5">
+        <div className="flex flex-col gap-4 pt-2 pl-5">
+          {opened && (
+            <LaunchSettings
+              agent={agent.id}
+              computer={computer}
+              locked={locked}
+              recheck={recheck}
+            />
+          )}
+          <SettingsFolder
+            agent={agent.id}
+            rows={setup.env ?? []}
+            locked={locked}
+            save={saveVariables}
+          />
           <EnvironmentVariables
-            description={`${agent.name} starts with these, over the variables it inherits.`}
+            description="Put proxy addresses and credentials here. Use secret values for credentials and keep them out of arguments."
             rows={setup.env ?? []}
             locked={locked || !secrets}
             saveFailure={failure}
-            save={async (rows, changed) => {
-              const taken = await preferences.write({
-                ...withSetup(value, agent.id, (current) => withVariables(current, rows)),
-                changed: { agentPreferences: changed.map((name) => `${agent.id}/env/${name}`) },
-              });
-              if (taken) recheck();
-              return taken;
-            }}
+            save={saveVariables}
             setSecret={async (...args) => {
               if (!secrets) return failed("Connect to change this setting.");
               const outcome = await secrets.setAgentSecret(agent.id, ...args);

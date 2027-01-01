@@ -289,6 +289,7 @@ describe("client connection", () => {
           "restart-agent",
           "computer-use",
           "computer-processes",
+          "agent-launch",
           "agent-updates",
           "acp-offers",
           "custom-acp",

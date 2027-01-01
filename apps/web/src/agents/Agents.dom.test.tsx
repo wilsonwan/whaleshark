@@ -1419,10 +1419,66 @@ describe("an agent's settings and models", () => {
     return { page, variables, add };
   }
 
+  test("a refused launch keeps literal arguments, validates the command and cancels back to the saved program", async () => {
+    const { user, source } = app();
+    const save = vi
+      .spyOn(source, "setLaunch")
+      .mockResolvedValueOnce(failed("Program unavailable."));
+    const { page } = await openVariables(user);
+    const region = within(await page.findByRole("region", { name: "Launch settings" }));
+    const command = region.getByLabelText<HTMLInputElement>("Command");
+    expect(command.placeholder).toBe("codex");
+    const press = (name: string) => user.click(region.getByRole("button", { name }));
+    await fill(user, command, "../custom");
+    expect(region.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+    fireEvent.change(command, { target: { value: "/opt/custom" } });
+    await press("Add argument");
+    await fill(user, region.getByLabelText("Argument 1"), "  'one two'  ");
+    await press("Save");
+    await region.findByText("Program unavailable.");
+    expect(save).toHaveBeenCalledWith({
+      agent: "codex",
+      command: "/opt/custom",
+      args: ["  'one two'  "],
+    });
+    expect(command.value).toBe("/opt/custom");
+    await press("Save");
+    await press("Reset to defaults");
+    expect(command.value).toBe("");
+    await press("Cancel");
+    expect(command.value).toBe("/opt/custom");
+  });
+
+  test("the folder edits one plain variable and leaves a saved secret alone", async () => {
+    const { user, update } = app(null, { codex: { env: [{ name: "CODEX_HOME", value: "/old" }] } });
+    const { page, add } = await openVariables(user);
+    const folder = page.getByLabelText<HTMLInputElement>("Settings folder");
+    expect(folder.value).toBe("/old");
+    fireEvent.change(folder, { target: { value: "/other folder" } });
+    await user.click(page.getByRole("button", { name: "Save folder" }));
+    expect(update).toHaveBeenCalledWith({
+      agentPreferences: { codex: { env: [{ name: "CODEX_HOME", value: "/other folder" }] } },
+      changed: { agentPreferences: ["codex/env/CODEX_HOME"] },
+    });
+    const form = await add();
+    await fill(user, form.getByLabelText("Name"), "CODEX_HOME");
+    expect(form.getByRole("alert").textContent).toContain("already set");
+  });
+
+  test("a secret folder can only be replaced through an empty password field", async () => {
+    const { user } = app(null, { codex: { env: [{ name: "CODEX_HOME", secret: true }] } });
+    const { page, variables } = await openVariables(user);
+    expect(page.queryByLabelText("Settings folder")).toBeNull();
+    await user.click(variables.getByRole("button", { name: "Replace CODEX_HOME" }));
+    const field = variables.getByLabelText<HTMLInputElement>("Secret value");
+    expect([field.type, field.value]).toEqual(["password", ""]);
+  });
+
   test("a draft variable belongs only to the agent that opened it", async () => {
     const { user } = app();
     const form = await (await openVariables(user)).add();
     await fill(user, form.getByLabelText("Name"), "REGION");
+    await user.click(form.getByRole("switch", { name: "Secret" }));
     await fill(user, form.getByLabelText("Value"), "north");
     await user.keyboard("{Escape}");
     act(() => openAgentSettings("claudecode", undefined));
@@ -1438,6 +1494,7 @@ describe("an agent's settings and models", () => {
     const { variables, add } = await openVariables(user);
     const form = await add();
     await fill(user, form.getByRole("textbox", { name: "Name" }), "REGION");
+    await user.click(form.getByRole("switch", { name: "Secret" }));
     await fill(user, form.getByRole("textbox", { name: "Value" }), "eu west");
     await user.click(form.getByRole("button", { name: "Save" }));
     expect((await variables.findByRole("alert")).textContent).toBe(
@@ -1474,7 +1531,7 @@ describe("an agent's settings and models", () => {
     expect(variables.getByText("eu west")).toBeTruthy();
     const form = await add();
     await fill(user, form.getByRole("textbox", { name: "Name" }), "SERVICE_TOKEN");
-    await user.click(form.getByRole("switch", { name: "Secret" }));
+    expect(form.getByLabelText<HTMLInputElement>("Secret value").type).toBe("password");
     await fill(user, form.getByLabelText("Secret value"), "abc-token");
     await user.click(form.getByRole("button", { name: "Save" }));
     expect(setSecret).toHaveBeenLastCalledWith("codex", "SERVICE_TOKEN", "abc-token");
@@ -1650,6 +1707,7 @@ describe("the agents of several computers", () => {
     away = false,
     remoteFirst = false,
     limits = false,
+    launch = false,
     custom = false,
     remoteFeatures = [] as string[],
     updates = false,
@@ -1665,7 +1723,12 @@ describe("the agents of several computers", () => {
         1,
         "1",
         both
-          ? ["agent-updates", "quick-replies", "changed-quick-replies"]
+          ? [
+              "agent-updates",
+              "quick-replies",
+              "changed-quick-replies",
+              ...(launch ? ["agent-launch"] : []),
+            ]
           : limits
             ? ["custom-limits"]
             : ["custom-acp"],
@@ -1736,7 +1799,7 @@ describe("the agents of several computers", () => {
     };
     async function listed(agents: Agent[], detail = false) {
       await answer(a, agents);
-      act(() => (detail ? openAgentSettings("future", forgeId) : openSettings("agents")));
+      act(() => (detail ? openAgentSettings(agents[0]!.id, forgeId) : openSettings("agents")));
       for (const fake of live) {
         await waitFor(() => expect(fake.waiting()).toContain("agents.setupRuns"));
         while (fake.waiting().includes("agents.list")) await answer(fake, agents);
@@ -2037,6 +2100,34 @@ describe("the agents of several computers", () => {
     expect(
       within(screen.getByRole("region", { name: "desk" })).getByRole("alert").textContent,
     ).toContain("desk");
+  });
+
+  test("launch settings stay on the selected computer and older servers still offer variables", async () => {
+    const { user, a, b, listed } = await start({ both: true, launch: true });
+    await listed([{ ...target, id: "codex", name: "Codex" }], true);
+    await user.click(await screen.findByText("Advanced on desk"));
+    await user.click(screen.getByText("Advanced on " + long));
+    await waitFor(() => expect(a.waiting()).toContain("agents.getLaunch"));
+    await act(async () => a.replyTo("agents.getLaunch", result({ command: null, args: [] })));
+    const desk = within(screen.getByRole("region", { name: "desk" }));
+    const older = within(screen.getByRole("region", { name: long }));
+    expect(older.queryByLabelText("Command")).toBeNull();
+    expect(older.getByRole("button", { name: "Add variable" })).toBeTruthy();
+    const field = await desk.findByLabelText("Command");
+    fireEvent.change(field, { target: { value: "custom" } });
+    const save = desk.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    await user.click(save);
+    expect(save.disabled).toBe(true);
+    expect(a.requests.find((r) => r.method === "agents.setLaunch")?.params).toEqual({
+      agent: "codex",
+      command: "custom",
+      args: [],
+    });
+    expect(
+      b.requests.some((r) => r.method === "agents.getLaunch" || r.method === "agents.setLaunch"),
+    ).toBe(false);
+    act(() => a.setState({ ...onLocal, state: "not-running", connectedBefore: true }));
+    await waitFor(() => expect(save.disabled || !save.isConnected).toBe(true));
   });
 
   test("losing another connection keeps a variable being typed on desk", async () => {
