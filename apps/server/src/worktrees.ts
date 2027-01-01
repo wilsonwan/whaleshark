@@ -6,6 +6,8 @@ import { baseRemote, remoteHead, remoteNames } from "./git-remote.ts";
 import { createHash, type Hash } from "node:crypto";
 import { constants } from "node:fs";
 import {
+  access,
+  copyFile,
   lstat,
   mkdir,
   mkdtemp,
@@ -78,6 +80,12 @@ import {
   maxRecordsRead,
   maxRecordFileBytes,
 } from "./worktree-removal.ts";
+import {
+  RetainedPreparation,
+  type PreparedTree,
+  type TemporaryTree,
+  type WorktreeClaim,
+} from "./worktree-preparation.ts";
 import { WorktreeTurns } from "./worktree-turns.ts";
 
 export const readTimeLimitMs = 30_000;
@@ -144,6 +152,7 @@ export interface PlannedWorktree extends WorktreeRecord {
 
 export interface WorktreeCreation {
   pinnedCommit?: string;
+  claim?: WorktreeClaim;
   id: string;
   measured?: (step: WorktreeSetupStep) => void;
   check?: () => void;
@@ -261,7 +270,8 @@ export interface WorktreesOptions {
     paths(): Iterable<string>;
     worktreeSettings(id: string): ProjectWorktreeSettings;
   };
-  settings: () => Pick<SettingsValues, "worktreeFolder"> & BranchNamingSettings;
+  settings: () => Pick<SettingsValues, "worktreeFolder" | "prepareWorktrees"> &
+    BranchNamingSettings;
   /** The folders and branches of worktrees not removed yet, which no new worktree is given. */
   held: HeldWorktreeNames;
   dataDir: string;
@@ -419,6 +429,264 @@ export class Worktrees {
     if (tree.sessionFolder) localFolder(tree.sessionFolder, this.#system);
   }
 
+  #preparationBudget(end: number, discarding = false) {
+    const filters = new Set<string>();
+    const run: RunGit = (command) =>
+      this.#options.runGit({
+        ...command,
+        localOnly: true,
+        args: [
+          "--no-replace-objects",
+          "-c",
+          "core.hooksPath=/dev/null",
+          "-c",
+          "core.untrackedCache=false",
+          "-c",
+          "core.splitIndex=false",
+          "-c",
+          "submodule.recurse=false",
+          "-c",
+          "status.submoduleSummary=false",
+          "-c",
+          "maintenance.auto=false",
+          "-c",
+          "gc.auto=0",
+          "-c",
+          "checkout.workers=1",
+          "-c",
+          "core.ignoreStat=false",
+          // With an empty command and a required filter, Git refuses files that need conversion.
+          // Cleanup can compare and restore raw blobs without invoking any filter.
+          ...Array.from(filters).flatMap((filter) => [
+            "-c",
+            filter + ".process=",
+            "-c",
+            filter + ".smudge=",
+            "-c",
+            filter + ".clean=",
+            "-c",
+            filter + (discarding ? ".required=false" : ".required=true"),
+          ]),
+          ...command.args,
+        ],
+      });
+    const budget = new Budget(run, this.#options.clock, end, addTimedOut);
+    return { budget, check: (cwd: string) => safeConfiguration(budget, cwd, filters) };
+  }
+
+  async prepare(
+    request: ParsedParams<"worktrees.prepare">,
+    id: string,
+    record: (tree: TemporaryTree) => boolean,
+  ) {
+    const { clock } = this.#options;
+    const { budget, check } = this.#preparationBudget(clock.now() + addTimeLimitMs);
+    const located = await this.#locate(budget, request.project);
+    return this.#turns.take(located.common, budget.end, budget.timedOut, async () => {
+      const place = await this.#place(located);
+      const conditional = await check(located.root);
+      const lookup = new Budget(this.#options.runGit, clock, budget.end, addTimedOut);
+      if (await hasCheckoutHook(lookup, located.root)) return;
+      const commit = await this.#baseCommit(budget, located, request.base);
+      const files = await localCommand(budget, located.root, ["ls-tree", "-r", "-z", commit]);
+      if (nulRecords(files).some((line) => line.toString("ascii", 0, 6) === "160000")) return;
+      await mkdir(place.folder, { recursive: true, mode: 0o700 });
+      const folder = join(place.folder, ".prepare-" + id);
+      if (
+        (await realpath(place.folder)) !== place.folder ||
+        (await exists(folder)) ||
+        this.#options.held.folder(folder)
+      )
+        return;
+      const tree = {
+        id,
+        repository: located.common,
+        root: located.root,
+        folder,
+        sessionPath: located.sessionPath,
+        commit,
+      };
+      if (!record(tree)) return;
+      const before = clock.now();
+      const added = await budget.git(
+        {
+          cwd: located.root,
+          args: [
+            "worktree",
+            "add",
+            "--detach",
+            ...(conditional ? ["--no-checkout"] : []),
+            "--lock",
+            "--reason",
+            lockReason(id),
+            "--end-of-options",
+            folder,
+            commit,
+          ],
+          maxStdout: maxSmallOutputBytes,
+          overflow: "fail",
+        },
+        { ms: addTimeLimitMs, timedOut: addTimedOut },
+      );
+      if (added.code !== 0) throw folderLeft();
+      if (conditional) {
+        await check(folder);
+        await localCommand(budget, folder, ["read-tree", "-m", "-u", "HEAD"], {
+          ms: addTimeLimitMs,
+          timedOut: addTimedOut,
+        });
+      }
+      const elapsedMs = Math.max(0, clock.now() - before);
+      const admin = await preparationRecord(tree);
+      await writeFile(join(admin, markFile), id, { flag: "wx" });
+      return { ...tree, elapsedMs };
+    });
+  }
+
+  async discard(tree: TemporaryTree) {
+    const { budget, check } = this.#preparationBudget(
+      this.#options.clock.now() + cleanUpTimeLimitMs,
+      true,
+    );
+    await this.#turns.take(tree.repository, budget.end, budget.timedOut, async () => {
+      const current = { ...tree, branch: "" };
+      if (!(await exists(tree.folder)) && !(await findRecord(current))) return;
+      const admin = await this.#checkPreparation(budget, check, tree, true);
+      if (!(await exists(join(admin, markFile))))
+        await writeFile(join(admin, markFile), tree.id, { flag: "wx" });
+      if (await exists(join(admin, "locked")))
+        await localCommand(budget, tree.root, [
+          "worktree",
+          "unlock",
+          "--end-of-options",
+          tree.folder,
+        ]);
+      await localCommand(budget, tree.root, [
+        "worktree",
+        "remove",
+        "--end-of-options",
+        tree.folder,
+      ]);
+    });
+  }
+
+  async #checkPreparation(
+    budget: Budget,
+    check: (cwd: string) => Promise<boolean>,
+    tree: TemporaryTree,
+    recovering: boolean,
+  ) {
+    const admin = await preparationRecord(tree);
+    if (!recovering && !(await exists(join(admin, markFile)))) throw folderLeft();
+    if (
+      (await realpath(tree.root)) !== tree.root ||
+      (await realpath(tree.repository)) !== tree.repository ||
+      (await exists(join(admin, "modules"))) ||
+      (await exists(join(admin, "config.worktree")))
+    )
+      throw folderLeft();
+    if (await check(tree.root)) await check(tree.folder);
+    for (const cwd of [tree.root, tree.folder]) {
+      const common = await localCommand(budget, cwd, [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+      ]);
+      if ((await realpath(outputLines(common, 1)[0]!)) !== tree.repository)
+        throw new RetainedPreparation("The repository has changed.");
+    }
+    const head = await budget.git({
+      cwd: tree.folder,
+      args: ["symbolic-ref", "-q", "HEAD"],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail",
+    });
+    if (head.code !== 1 || (await commitAt(budget, tree.folder, "HEAD")) !== tree.commit)
+      throw new RetainedPreparation("HEAD is no longer detached at the prepared commit.");
+    for (const [file] of operationFiles) if (await exists(join(admin, file))) throw folderLeft();
+    if (
+      recovering &&
+      !(await exists(join(admin, "index"))) &&
+      !(await exists(join(admin, markFile)))
+    ) {
+      await checkInitialCheckout(budget, tree.folder, tree.commit, this.#system, admin);
+    } else {
+      if (await exists(join(admin, "index.lock"))) throw folderLeft();
+      const tracked = await localCommand(budget, tree.folder, ["ls-files", "-v", "--stage", "-z"]);
+      if (
+        nulRecords(tracked).some(
+          (line) => !/^H (100644|100755|120000) /.test(line.toString("ascii", 0, 9)),
+        )
+      )
+        throw new RetainedPreparation("The index has unexpected entries.");
+      const status = await localCommand(budget, tree.folder, [
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--ignored",
+        "--untracked-files=all",
+        "--ignore-submodules=all",
+        "--no-renames",
+      ]);
+      if (status.length)
+        throw new RetainedPreparation("There are modified, untracked or ignored files.");
+    }
+    return admin;
+  }
+
+  async #adopt(
+    start: Budget,
+    located: Located,
+    place: { folder: string },
+    plan: PlannedWorktree,
+    tree: PreparedTree,
+  ) {
+    if (
+      !this.#options.settings().prepareWorktrees ||
+      tree.id !== plan.id ||
+      tree.repository !== located.common ||
+      tree.root !== located.root ||
+      tree.sessionPath !== located.sessionPath ||
+      tree.commit !== plan.commit ||
+      tree.folder !== join(place.folder, ".prepare-" + tree.id)
+    )
+      return false;
+    const { budget, check } = this.#preparationBudget(start.end);
+    const admin = await this.#checkPreparation(budget, check, tree, false).catch(() => null);
+    if (!admin || !this.#options.settings().prepareWorktrees || (await exists(plan.folder)))
+      return false;
+    if ((await hasCheckoutHook(start, tree.root)) || (await hasCheckoutHook(start, tree.folder)))
+      return false;
+    const sessionFolder = join(tree.folder, tree.sessionPath);
+    if (
+      (await realpath(sessionFolder).catch(() => null)) !== sessionFolder ||
+      !(await isFolder(sessionFolder))
+    )
+      return false;
+    try {
+      await localCommand(budget, tree.root, [
+        "worktree",
+        "unlock",
+        "--end-of-options",
+        tree.folder,
+      ]);
+      await localCommand(budget, tree.root, [
+        "worktree",
+        "move",
+        "--end-of-options",
+        tree.folder,
+        plan.folder,
+      ]);
+    } catch (error) {
+      if (!(await exists(plan.folder)) && (await exists(tree.folder))) return false;
+      throw error;
+    }
+    await localCommand(budget, plan.folder, ["symbolic-ref", "HEAD", "refs/heads/" + plan.branch]);
+    if (!(await isLinked(plan)) || (await commitAt(budget, plan.folder, "HEAD")) !== plan.commit)
+      throw folderLeft();
+    return true;
+  }
+
   bases(params: ParsedParams<"worktrees.bases">): Promise<Result<"worktrees.bases">> {
     return this.#logged("bases", params.project, async () => {
       const budget = this.#budget(
@@ -470,8 +738,9 @@ export class Worktrees {
       );
       const located = await this.#locate(budget, params.project);
       const place = await this.#place(located);
+      const prepared = await params.claim?.ready;
       const made = await this.#turns.take(located.common, budget.end, budget.timedOut, async () => {
-        return this.#createInTurn(budget, located, place, params);
+        return this.#createInTurn(budget, located, place, params, false, prepared);
       });
       return {
         ...made,
@@ -656,6 +925,7 @@ export class Worktrees {
     place: { base: string; folder: string },
     params: WorktreeCreation,
     moving = false,
+    prepared?: PreparedTree,
   ) {
     const { base, comparison, measured } = params;
     const { clock } = this.#options;
@@ -687,11 +957,22 @@ export class Worktrees {
       result = await this.#makeBranch(budget, located, plan);
       if (result.code === 0) {
         await params.madeBranch?.(plan);
-        await this.#addWorktree(budget, located, plan, { check: params.check });
+        const reused = prepared && (await this.#adopt(budget, located, place, plan, prepared));
+        if (reused) params.claim?.used();
+        else await this.#addWorktree(budget, located, plan, { check: params.check });
+        if (
+          !(await isFolder(plan.sessionFolder)) ||
+          hostPathKey(await realpath(plan.sessionFolder)) !== hostPathKey(plan.sessionFolder)
+        ) {
+          throw new MethodError(
+            errorCode.notFound,
+            "The chosen base does not have this folder, so a session cannot start there.",
+          );
+        }
         measured?.({
           kind: "checkout",
           state: "succeeded",
-          elapsedMs: Math.max(0, clock.now() - beforeCheckout),
+          elapsedMs: reused ? prepared.elapsedMs : Math.max(0, clock.now() - beforeCheckout),
         });
         params.check?.();
       }
@@ -1415,15 +1696,6 @@ export class Worktrees {
       overflow: "drop",
     });
     checkExit(unlocked, { folders });
-    if (
-      !(await isFolder(plan.sessionFolder)) ||
-      hostPathKey(await realpath(plan.sessionFolder)) !== hostPathKey(plan.sessionFolder)
-    ) {
-      throw new MethodError(
-        errorCode.notFound,
-        "The chosen base does not have this folder, so a session cannot start there.",
-      );
-    }
   }
 
   #cleanUpBudget(): Budget {
@@ -2689,6 +2961,7 @@ async function checkInitialCheckout(
   folder: string,
   commit: string,
   system: Programs,
+  restoreIndexIn?: string,
 ) {
   const temp = await mkdtemp(join(tmpdir(), "whaleshark-checkout-"));
   try {
@@ -2715,8 +2988,24 @@ async function checkInitialCheckout(
       "--no-renames",
     );
     // Git lists files that checkout had not yet written as unstaged deletions.
-    if (nulRecords(status).some((line) => line.toString("ascii", 0, 3) !== " D "))
-      throw folderLeft();
+    const missing = nulRecords(status);
+    if (missing.some((line) => line.toString("ascii", 0, 3) !== " D ")) throw folderLeft();
+    if (restoreIndexIn) {
+      const indexFile = join(temp, "index");
+      if (missing.length) {
+        const result = await budget.git({
+          cwd: folder,
+          indexFile,
+          localOnly: true,
+          args: ["checkout-index", "-z", "--stdin"],
+          input: Buffer.concat(missing.flatMap((line) => [line.subarray(3), Buffer.from([0])])),
+          maxStdout: maxSmallOutputBytes,
+          overflow: "fail",
+        });
+        if (result.code !== 0) throw folderLeft();
+      }
+      await copyFile(indexFile, join(restoreIndexIn, "index"), constants.COPYFILE_EXCL);
+    }
   } finally {
     if (system.windows) {
       for (const name of ["index", "index.lock"]) {
@@ -2795,4 +3084,80 @@ async function isEmptyFolder(folder: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+async function localCommand(budget: Budget, cwd: string, args: string[], limit?: OwnLimit) {
+  const result = await budget.git(
+    { cwd, args, maxStdout: maxStatusOutputBytes, overflow: "fail" },
+    limit,
+  );
+  if (result.code !== 0) throw folderLeft();
+  return result.stdout;
+}
+
+// Unlike worktree add, git hook run exports GIT_DIR to the hook in a linked worktree.
+async function hasCheckoutHook(budget: Budget, cwd: string) {
+  const result = await budget.git({
+    cwd,
+    args: ["rev-parse", "--git-path", "hooks/post-checkout"],
+    localOnly: true,
+    maxStdout: maxSmallOutputBytes,
+    overflow: "fail",
+  });
+  const [path] = result.code === 0 ? outputLines(result.stdout, 1) : [];
+  if (!path) return true;
+  try {
+    await access(resolve(cwd, path), constants.X_OK);
+    return true;
+  } catch (error) {
+    if (isSystemError(error) && ["ENOENT", "ENOTDIR", "EACCES"].includes(error.code)) return false;
+    throw error;
+  }
+}
+
+async function safeConfiguration(budget: Budget, root: string, filters: Set<string>) {
+  const names = await localCommand(budget, root, [
+    "config",
+    "--null",
+    "--name-only",
+    "--list",
+    "--includes",
+  ]);
+  let conditional = false;
+  for (const record of nulRecords(names)) {
+    const name = decodeLine(record);
+    if (!name) throw folderLeft();
+    if (/^includeif\./i.test(name)) conditional = true;
+    if (/^filter\./i.test(name)) {
+      const filter = /^(filter\.[a-z0-9_.-]+)\.[a-z0-9-]+$/i.exec(name);
+      if (!filter) throw folderLeft();
+      filters.add(filter[1]!);
+    }
+    if (
+      /^(?:hook\.|extensions\.(?:worktreeconfig|partialclone)|remote\..*\.promisor|core\.(?:alternaterefscommand|sparsecheckout|worktree)|submodule\.(?!recurse$))/i.test(
+        name,
+      )
+    )
+      throw folderLeft();
+  }
+  return conditional;
+}
+
+async function preparationRecord(tree: TemporaryTree) {
+  const current = { ...tree, branch: "" };
+  if (
+    basename(tree.folder) !== ".prepare-" + tree.id ||
+    (await realpath(tree.folder)) !== tree.folder
+  )
+    throw folderLeft();
+  const admin = await findRecord(current);
+  if (!admin || (await realpath(admin)) !== admin || !(await linksTo(tree.folder, admin)))
+    throw folderLeft();
+  const lock = await readLock(admin);
+  if (lock && lock.reason.trim() !== lockReason(tree.id)) throw folderLeft();
+  if (await exists(join(admin, markFile))) {
+    const mark = await readSmallFile(join(admin, markFile), maxRecordFileBytes);
+    if (mark?.toString() !== tree.id) throw folderLeft();
+  } else if (!lock) throw folderLeft();
+  return admin;
 }

@@ -106,6 +106,7 @@ export interface MachineSettings {
   displayName?: string;
   displayIcon?: string;
   worktreeIdleDays?: number;
+  prepareWorktrees?: boolean;
   worktreeSweep?: boolean;
   updateByItself?: boolean;
   updateAgents?: boolean;
@@ -181,6 +182,7 @@ export type SettingsChange = {
   | { allowPortForwardStreams: boolean }
   | { discoverSessionPorts: boolean }
   | { worktreeIdleDays: number }
+  | { prepareWorktrees: boolean }
   | { worktreeSweep: boolean }
   | { updateByItself: boolean }
   | { updateAgents: boolean }
@@ -500,7 +502,7 @@ export interface StartRequest {
   acpOptions?: import("@whaleshark/protocol").AcpSelection;
   ultracode?: boolean;
   fast?: boolean;
-  worktree?: { base: Base; branch?: string };
+  worktree?: { base: Base; branch?: string; preparation?: string };
   project: string;
   agent: string;
   /** The first message, already trimmed. */
@@ -598,6 +600,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   dismissClone: (...args: [...T, id: string]) => void;
 
   startGit: (target: GitTarget) => Promise<Outcome<void>>;
+  prepareWorktree: (project: string, base: Base, preparation: string) => Promise<Outcome<boolean>>;
+  releaseWorktree: (project: string, preparation: string) => Promise<Outcome<void>>;
   listBases: (project: string) => Promise<Outcome<Bases>>;
   setWorktreeSettings: (
     project: string,

@@ -21,6 +21,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -160,6 +161,24 @@ internal fun StartComposer(
         if (linked == null || picture?.states.isNullOrEmpty() || !form.mayShare(choices)) null
         else
             AutomaticStart.forFolder(sessions, joinedProject, ready) { linked.picture.value.states }
+    val mayChoose = automatic != null
+    val enabled = directory.settings()?.prepareWorktrees
+    DisposableEffect(form) { onDispose { form.releasePreparation() } }
+    LaunchedEffect(
+        form,
+        connection,
+        choices.project?.id,
+        choices.base,
+        draft.text.isNotBlank(),
+        enabled,
+        mayChoose,
+        form.named,
+        archived,
+        busy,
+        form.worktree.ready,
+    ) {
+        form.prepare(mayChoose)
+    }
     fun begin(sent: StartChoices, withoutFetch: Boolean = false): Boolean {
         val began = connection != null && form.start(connection, sent, automatic, withoutFetch)
         if (began && form.shown && form.comparison.rows == null) actions.started()

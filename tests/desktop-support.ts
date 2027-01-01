@@ -35,6 +35,7 @@ export const initialSettings: MachineSettings = {
   gitAutoPull: false,
   worktreeIdleDays: 14,
   worktreeSweep: false,
+  prepareWorktrees: false,
   updateAgents: false,
   updateByItself: true,
   continueAfterLimit: false,

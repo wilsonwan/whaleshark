@@ -795,6 +795,17 @@ internal fun WorktreesPage(
         ) {
             phone.fetchBeforeWorktree(it)
         }
+        targets.supporting(WORKTREE_PREPARATION)?.let { supported ->
+            SwitchRow(
+                "Prepare worktrees while typing",
+                "prepare-worktrees",
+                supported.settings.prepareWorktrees == true,
+                "Uses disk space before Send. Unused copies are cleared after five minutes.",
+                enabled = supported.enabled,
+            ) {
+                supported.save(SettingsChange(prepareWorktrees = it))
+            }
+        }
         if (settings.worktreeIdleDays != null || settings.worktreeSweep != null) Group("Clean up")
         settings.worktreeIdleDays?.let { days ->
             NavRow(

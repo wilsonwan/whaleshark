@@ -113,6 +113,35 @@ test.each([
   },
 );
 
+test.each([true, false])("preparation is sent only when negotiated (%s)", async (supported) => {
+  const { source, fake } = await liveSource({
+    state: connectedState(1, "1", supported ? ["worktree-preparation"] : []),
+  });
+  if (!supported) expect((await source.updateSettings({ prepareWorktrees: true })).ok).toBe(false);
+  const preparation = crypto.randomUUID();
+  const preparing = source.prepareWorktree("p1", base, preparation);
+  if (supported) {
+    expect(fake.requests[0]?.params).toEqual({ project: "p1", base, preparation });
+    fake.replyTo("worktrees.prepare", result({ accepted: true }));
+  }
+  await preparing;
+  const start = source.startSession({ ...request, worktree: { base, preparation } });
+  expect(fake.requests[0]?.params).toEqual({
+    project: "p1",
+    agent: "fake",
+    worktree: { base, hint: request.text, ...(supported && { preparation }) },
+  });
+  fake.reply({ outcome: "error", code: "git_failed", message: "Failed" });
+  await start;
+  const released = source.releaseWorktree("p1", preparation);
+  if (supported) {
+    expect(fake.requests[0]?.params).toEqual({ preparation });
+    fake.replyTo("worktrees.release", result({}));
+  }
+  await released;
+  expect(fake.waiting()).toEqual([]);
+});
+
 test("an older server never gets a first message in the wrong folder", async () => {
   const { source, fake } = await liveSource({ entities: [sessionEntity("old", 1)] });
   expect(source.getState()?.sessions[0]?.worktree).toBeNull();

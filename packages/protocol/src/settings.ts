@@ -79,6 +79,7 @@ export type SettingsValues = {
   titleApi?: TitleApi | null;
   /** Null for `worktrees` in the data folder. */
   worktreeFolder: string | null;
+  prepareWorktrees?: boolean;
   /** The folder for new projects. Absent or null for `newProjectsFolder`. */
   projectsFolder?: string | null;
   branchPrefix: string;
@@ -170,6 +171,7 @@ export const settingsUpdateParamsSchema = z
     titleApi: titleApiSchema.nullable().optional(),
     /** Null restores the default. */
     worktreeFolder: worktreeFolderSchema.nullable().optional(),
+    prepareWorktrees: z.boolean().optional(),
     /** Null restores the default. */
     projectsFolder: projectsFolderSchema.nullable().optional(),
     branchPrefix: branchPrefixSchema.optional(),
@@ -232,6 +234,7 @@ export const settingsUpdateParamsSchema = z
       params.titleInstructions !== undefined ||
       params.titleApi !== undefined ||
       params.worktreeFolder !== undefined ||
+      params.prepareWorktrees !== undefined ||
       params.projectsFolder !== undefined ||
       params.subagentDepth !== undefined ||
       params.subagentsRunning !== undefined ||

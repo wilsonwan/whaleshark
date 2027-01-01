@@ -42,6 +42,7 @@ import {
   checkedSessionActionsFeature,
   checkedReadsFeature,
   worktreeCacheCleanupFeature,
+  worktreePreparationFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
   worktreeArchiveCommandFeature,
@@ -803,6 +804,7 @@ export function createServerSource(
           subagentDepth,
           subagentsRunning,
           subagentFailures,
+          prepareWorktrees,
           worktreeSweep,
           updateByItself,
           updateAgents,
@@ -864,6 +866,9 @@ export function createServerSource(
           ...(subagentDepth !== undefined && { subagentDepth }),
           ...(subagentsRunning !== undefined && { subagentsRunning }),
           ...(subagentFailures !== undefined && { subagentFailures }),
+          ...(announces(worktreePreparationFeature) && {
+            prepareWorktrees: prepareWorktrees ?? false,
+          }),
           ...(worktreeSweep !== undefined && { worktreeSweep }),
           ...(updateByItself !== undefined && { updateByItself }),
           ...(updateAgents !== undefined && { updateAgents }),
@@ -2016,6 +2021,8 @@ export function createServerSource(
     const branch = worktree?.branch?.trim();
     const request = worktree && {
       base: worktree.base,
+      ...(worktree.preparation &&
+        announces(worktreePreparationFeature) && { preparation: worktree.preparation }),
       ...(branch
         ? { branch }
         : { hint: Array.from(text.trim()).slice(0, maxBranchHintCharacters).join("") }),
@@ -2744,6 +2751,14 @@ export function createServerSource(
         180_000,
       ),
     startGit: (target) => call("git.init", { target }, () => undefined),
+    prepareWorktree: async (project, base, preparation) =>
+      announces(worktreePreparationFeature)
+        ? call("worktrees.prepare", { project, base, preparation }, (result) => result.accepted)
+        : ok(false),
+    releaseWorktree: async (_project, preparation) =>
+      announces(worktreePreparationFeature)
+        ? call("worktrees.release", { preparation }, () => undefined)
+        : ok(undefined),
     listBases: (project) => call("worktrees.bases", { project }, (result) => result, 45_000),
     moveToWorktree: async (session, branch) => {
       const server = state;
@@ -2847,6 +2862,11 @@ export function createServerSource(
         !announces(automaticArchiveFeature)
       )
         return failed("Update the server to change automatic archive.", errorCode.unsupported);
+      if ("prepareWorktrees" in change && (!live || !announces(worktreePreparationFeature)))
+        return failed(
+          "Update the server to prepare worktrees while typing.",
+          errorCode.unsupported,
+        );
       if (
         "allowPortForwardStreams" in change &&
         (!live || settings?.allowPortForwardStreams === undefined)

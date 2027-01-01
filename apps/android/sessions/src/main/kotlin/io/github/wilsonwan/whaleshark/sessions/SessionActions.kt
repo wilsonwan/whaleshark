@@ -47,6 +47,7 @@ import io.github.wilsonwan.whaleshark.protocol.StartedFrom
 import io.github.wilsonwan.whaleshark.protocol.StatusCursor
 import io.github.wilsonwan.whaleshark.protocol.TitleEndpoint
 import io.github.wilsonwan.whaleshark.protocol.UsageGroup
+import io.github.wilsonwan.whaleshark.protocol.WORKTREE_PREPARATION
 import io.github.wilsonwan.whaleshark.protocol.WorkChoice
 import io.github.wilsonwan.whaleshark.protocol.addFavorite as favoriteAdd
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
@@ -93,6 +94,7 @@ import io.github.wilsonwan.whaleshark.protocol.markUnread as unreadMark
 import io.github.wilsonwan.whaleshark.protocol.matches
 import io.github.wilsonwan.whaleshark.protocol.moveQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.pinSession
+import io.github.wilsonwan.whaleshark.protocol.prepareWorktree
 import io.github.wilsonwan.whaleshark.protocol.projectIcon as projectIconCall
 import io.github.wilsonwan.whaleshark.protocol.projectRemoval as removalCall
 import io.github.wilsonwan.whaleshark.protocol.readFile
@@ -102,6 +104,7 @@ import io.github.wilsonwan.whaleshark.protocol.readMedia
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.readQueue
 import io.github.wilsonwan.whaleshark.protocol.readSkill
+import io.github.wilsonwan.whaleshark.protocol.releaseWorktree
 import io.github.wilsonwan.whaleshark.protocol.removeFavorite as favoriteRemove
 import io.github.wilsonwan.whaleshark.protocol.removeProject as projectRemove
 import io.github.wilsonwan.whaleshark.protocol.removeTitleKey
@@ -644,6 +647,18 @@ class SessionActions(
             }
         }
 
+    suspend fun prepare(connection: Connected, project: String, base: Base, id: String) {
+        if (WORKTREE_PREPARATION in connection.features)
+            withContext(dispatcher) {
+                client.call(prepareWorktree(project, base, id), writeOn = connection)
+            }
+    }
+
+    suspend fun releasePreparation(connection: Connected, id: String) {
+        if (WORKTREE_PREPARATION in connection.features)
+            withContext(dispatcher) { client.call(releaseWorktree(id), writeOn = connection) }
+    }
+
     suspend fun bases(connection: Connected, project: String) =
         withContext(dispatcher) { client.call(listBases(project), writeOn = connection) }
 
@@ -731,6 +746,7 @@ class SessionActions(
         key: String? = null,
         secrets: List<MessageSecret> = emptyList(),
         acpOptions: Map<String, String> = emptyMap(),
+        preparation: String? = null,
         onCreated: (String) -> Unit = {},
         projectCurrent: (String) -> Boolean = { true },
         eligible: () -> Boolean = { true },
@@ -765,6 +781,7 @@ class SessionActions(
                                 contextTier.takeIf { COPILOT_OPTIONS in connection.features },
                                 copilotAgent.takeIf { COPILOT_OPTIONS in connection.features },
                                 acpOptions,
+                                preparation.takeIf { WORKTREE_PREPARATION in connection.features },
                             ),
                             writeOn = connection,
                         )

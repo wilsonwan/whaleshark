@@ -8,13 +8,14 @@ import {
 } from "../permissions";
 import {
   newProjectsFolder,
+  worktreePreparationFeature,
   type ArchiveAfterMerge,
   type BranchNamingChoice,
   type GitTextStyle,
   type NewSessionAgent,
   type TitleWriter,
 } from "@whaleshark/protocol";
-import type { MachineSettings, SettingsChange } from "../sessions";
+import { hasFeature, type MachineSettings, type SettingsChange } from "../sessions";
 import type { Setting } from "./setting";
 
 type Key = keyof MachineSettings;
@@ -214,6 +215,11 @@ export const archiveAfterMerge: Setting<ArchiveAfterMerge> = {
 };
 
 export const worktreeIdleDays = count("worktreeIdleDays", worktrees);
+export const prepareWorktrees: Setting<boolean> = {
+  ...flag("prepareWorktrees", worktrees),
+  supports: (connection) => hasFeature(connection, worktreePreparationFeature),
+  read: (settings) => settings.prepareWorktrees ?? false,
+};
 export const worktreeSweep = flag("worktreeSweep", worktrees);
 export const continueAfterLimit = flag("continueAfterLimit");
 export const snoozeUntilLimit = flag("snoozeUntilLimit");

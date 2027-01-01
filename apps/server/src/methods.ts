@@ -25,6 +25,7 @@ import {
   answerAttachmentsFeature,
   attachmentLimits,
   grownItemsFeature,
+  worktreePreparationFeature,
   quickRepliesFeature,
   worktreeRestoreFeature,
   sideChatListFeature,
@@ -207,6 +208,7 @@ import { projectPlaces } from "./project-places.ts";
 import { holdsSomethingToTrust } from "./to-trust.ts";
 import { systemFiles } from "./files-system.ts";
 import { VisualChecks } from "./visual-checks.ts";
+import { WorktreePreparations } from "./worktree-preparation.ts";
 import { worktreeFolder, Worktrees } from "./worktrees.ts";
 import { windowsHomes } from "./wsl.ts";
 import { WorktreePresence, type PresenceFiles } from "./worktree-presence.ts";
@@ -540,6 +542,8 @@ function serverHandlers(
       )
         mergeArchive.changed();
       if (params.gitAutoPull !== undefined) autoPull.changed();
+      if (params.prepareWorktrees === false || params.worktreeFolder !== undefined)
+        preparations.clear();
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
       if (params.promptSuggestions === false) sessions.withdrawSuggestions();
@@ -1373,7 +1377,15 @@ function serverHandlers(
   sessions.archiveCommands = archiveCommands;
   sessions.waitForSetup = (session, resume) => worktreeSetups.waitForSetup(session, resume);
   sessions.onAgentStart = (session, state) => worktreeSetups.agent(session, state);
+  const preparations = new WorktreePreparations(
+    parts.db,
+    sessionClock,
+    worktrees,
+    parts.log,
+    () => settings.values.prepareWorktrees === true,
+  );
   const sessionWorktrees = new SessionWorktrees({
+    preparations,
     moves,
     setups: worktreeSetups,
     recovered: () => {
@@ -1589,7 +1601,7 @@ function serverHandlers(
       activeSender(params);
     }
   }
-  const start = (params: ParsedParams<"sessions.start">) =>
+  const start = (params: ParsedParams<"sessions.start">, call?: Call) =>
     record.time(
       "start_session",
       {
@@ -1598,12 +1610,18 @@ function serverHandlers(
         "whaleshark.project.id": params.project,
       },
       async (span) => {
-        const started = await startSession(params);
+        const owner = call?.features?.includes(worktreePreparationFeature)
+          ? call.transfers
+          : undefined;
+        const started = await startSession(params, owner).finally(() => {
+          if (owner && params.worktree?.preparation)
+            preparations.release(owner, params.worktree.preparation);
+        });
         span.set({ [genAi.conversation]: started.session.id });
         return started;
       },
     );
-  async function startSession(params: ParsedParams<"sessions.start">) {
+  async function startSession(params: ParsedParams<"sessions.start">, owner?: object) {
     await record.time("step", { "whaleshark.step": "check_agent" }, () => checkStart(params));
     const delivery = scheduled(params);
     if (delivery?.validateFolder) await delivery.validateFolder();
@@ -1631,7 +1649,7 @@ function serverHandlers(
     }
     if (worktree !== undefined)
       return record.time("step", { "whaleshark.step": "worktree" }, () =>
-        sessionWorktrees.start({ ...params, worktree }),
+        sessionWorktrees.start({ ...params, worktree }, owner),
       );
     return sessions.start(params);
   }
@@ -1921,6 +1939,7 @@ function serverHandlers(
     jobs?.stop();
     projects.stop();
     worktreeSetups.stop();
+    await preparations.stop();
     terminals.stop();
     await Promise.all([readers, sessions.close(), missions.close(), chats.close(), logs.close()]);
     await sessionWorktrees.finish();
@@ -2317,6 +2336,7 @@ function serverHandlers(
         }
         custom.disconnect(peer.transfers);
         mcp.list.oauth.disconnect(peer.transfers);
+        preparations.clear(peer.transfers);
         phones.disconnected(peer.transfers);
         others.disconnected(peer.transfers);
         disconnect();
@@ -2630,6 +2650,11 @@ function serverHandlers(
       return {};
     },
     "settings.update": (params, call) => {
+      if (
+        params.prepareWorktrees !== undefined &&
+        !call.features?.includes(worktreePreparationFeature)
+      )
+        throw new MethodError(errorCode.invalidParams, "Worktree preparation is unavailable.");
       if (params.gitAutoPull !== undefined && !call.features?.includes(gitAutoPullFeature))
         throw new MethodError(errorCode.unsupported, "Automatic updates are unavailable.");
       if (
@@ -2880,6 +2905,23 @@ function serverHandlers(
     }),
     "files.find": (params) => files.find(params),
     "files.locate": (params) => files.locate(params),
+    "worktrees.prepare": (params, call) => {
+      const project = projects.get(params.project);
+      return {
+        accepted:
+          !!call.features?.includes(worktreePreparationFeature) &&
+          !!call.transfers &&
+          !!project &&
+          !project.archived &&
+          !project.withoutFolder &&
+          preparations.prepare(call.transfers, params),
+      };
+    },
+    "worktrees.release": ({ preparation }, call) => {
+      if (call.features?.includes(worktreePreparationFeature))
+        preparations.release(call.transfers, preparation);
+      return {};
+    },
     "worktrees.bases": (params) => worktrees.bases(params),
     "sessions.moveToWorktree": (params) => sessionWorktrees.move(params),
     "sessions.worktree": (params) => sessionWorktrees.details(params),
@@ -3064,6 +3106,13 @@ function legacyOutcome(entity: Entity): Entity {
   };
 }
 
+function withoutPreparation(entity: Entity): Entity {
+  if (entity.kind !== "settings" || entity.data.prepareWorktrees === undefined) return entity;
+  const data = { ...entity.data };
+  delete data.prepareWorktrees;
+  return { ...entity, data };
+}
+
 export function directoryHandlers(
   directory: Directory,
 ): Pick<Handlers, "ping" | "directory.subscribe"> {
@@ -3089,12 +3138,21 @@ export function directoryHandlers(
         return { ...entity, data };
       }
       const deletes = call.features?.includes(deleteSessionFeature);
+      const supports = call.features?.includes(worktreePreparationFeature);
+      const prepared = <T extends { entities: Entity[] }>(value: T) =>
+        supports ||
+        !value.entities.some(
+          (entity) => entity.kind === "settings" && entity.data.prepareWorktrees !== undefined,
+        )
+          ? value
+          : { ...value, entities: value.entities.map(withoutPreparation) };
       const subscription = directory.subscribe(params.cursor, (change) => {
         const current = checks ? change : legacyEvent(change);
-        const event =
+        const event = prepared(
           writers || !current.entities.some((e) => e.kind === "settings")
             ? current
-            : { ...current, entities: current.entities.map(compatible) };
+            : { ...current, entities: current.entities.map(compatible) },
+        );
         if (
           !deletes &&
           event.entities.some((entity) => entity.kind === "machine" && entity.data.deletedSession)
@@ -3105,12 +3163,14 @@ export function directoryHandlers(
       });
       call.subscribe("directory", subscription.unsubscribe);
       const { result } = subscription;
-      return checks && writers
-        ? result
-        : {
-            ...result,
-            entities: result.entities.map((e) => compatible(checks ? e : legacyOutcome(e))),
-          };
+      return prepared(
+        checks && writers
+          ? result
+          : {
+              ...result,
+              entities: result.entities.map((e) => compatible(checks ? e : legacyOutcome(e))),
+            },
+      );
     },
   };
 }

@@ -28,6 +28,7 @@ import {
   uncheckedRemovalMessage,
   worktreeStartsBusyMessage,
 } from "./session-worktrees.ts";
+import * as gitRuns from "./git-run.ts";
 import { PatientDatabase, roomFrom } from "./full-disk.ts";
 import { SessionStore } from "./session-store.ts";
 import { migrations } from "./migrations.ts";
@@ -2153,3 +2154,152 @@ describe("the check at start-up", () => {
     expect(scene.logs.filter((line) => line.includes("is gone"))).toEqual([]);
   });
 });
+
+const preparationFeatures = ["worktree-preparation"];
+
+function watchCheckouts(gate?: Promise<void>) {
+  const make = gitRuns.gitRunner;
+  const adds = vi.fn();
+  vi.spyOn(gitRuns, "gitRunner").mockImplementation((options) => {
+    const run = make(options);
+    return async (command) => {
+      if (command.args.includes("worktree") && command.args.includes("add")) {
+        adds(command.args);
+        if (gate) await gate;
+      }
+      return run(command);
+    };
+  });
+  return adds;
+}
+
+test("a large checkout made while typing becomes the session folder without another checkout", async () => {
+  const adds = watchCheckouts();
+  for (let i = 0; i < 512; i++) write(repo, "nested/file-" + i, "sample".repeat(500));
+  commitAll(env, repo, "larger folder");
+  const scene = await open();
+  const project = await scene.add(join(repo, "nested"));
+  const preparation = crypto.randomUUID();
+  const base = { kind: "current" } as const;
+  const prepare = () =>
+    scene.call("worktrees.prepare", { project, preparation, base }, preparationFeatures);
+  const start = (branch: string) =>
+    scene.call(
+      "sessions.start",
+      { project, agent: "test", worktree: { base, branch, preparation } },
+      preparationFeatures,
+    );
+
+  expect(await prepare()).toEqual({ accepted: false });
+  await start("ordinary");
+  expect(adds).toHaveBeenCalledTimes(1);
+  await scene.call("settings.update", { prepareWorktrees: true }, preparationFeatures);
+  expect(await prepare()).toEqual({ accepted: true });
+  expect(await prepare()).toEqual({ accepted: true });
+  const folder = () =>
+    git(env, repo, "worktree", "list", "--porcelain")
+      .split("\n")
+      .find((line) => line.includes(".prepare-"))
+      ?.slice(9);
+  await vi.waitFor(() => expect(folder()).toBeTruthy(), { timeout: 10000 });
+  const path = folder()!;
+  expect(git(env, repo, "worktree", "list", "--porcelain")).toContain("detached");
+  expect(existsSync(join(path, ".env"))).toBe(false);
+  const { session } = await start("reused");
+  const details = await scene.details(session.id);
+  expect(details.sessionFolder).toBe(join(details.folder, "nested"));
+  expect(readFileSync(join(details.sessionFolder, "file-511"), "utf8")).toBe("sample".repeat(500));
+  expect(adds).toHaveBeenCalledTimes(2);
+  expect(existsSync(path)).toBe(false);
+  expect(git(env, details.folder, "branch", "--show-current").trim()).toBe("reused");
+});
+
+test("two drafts stay separate and a start takes over an unfinished checkout", async () => {
+  let resume!: () => void;
+  const adds = watchCheckouts(
+    new Promise<void>((done) => {
+      resume = done;
+    }),
+  );
+  const scene = await open();
+  const project = scene.project;
+  const base = { kind: "current" } as const;
+  await scene.call("settings.update", { prepareWorktrees: true }, preparationFeatures);
+  const drafts = [crypto.randomUUID(), crypto.randomUUID()];
+  for (const preparation of drafts)
+    await scene.call("worktrees.prepare", { project, preparation, base }, preparationFeatures);
+  await vi.waitFor(() => expect(adds).toHaveBeenCalledOnce());
+  const started = drafts.map((preparation, i) =>
+    scene.call(
+      "sessions.start",
+      { project, agent: "test", worktree: { base, branch: "draft-" + i, preparation } },
+      preparationFeatures,
+    ),
+  );
+  resume();
+  const result = await Promise.all(started);
+  expect(result[0].session.id).not.toBe(result[1].session.id);
+  expect(adds).toHaveBeenCalledTimes(2);
+});
+
+test.each(["advanced", "different"])(
+  "a base that is %s uses the submitted revision at Send",
+  async (change) => {
+    const scene = await open();
+    const project = scene.project;
+    git(env, repo, "branch", "previous");
+    await scene.call("settings.update", { prepareWorktrees: true }, preparationFeatures);
+    const preparation = crypto.randomUUID();
+    await scene.call(
+      "worktrees.prepare",
+      { project, preparation, base: { kind: "current" } },
+      preparationFeatures,
+    );
+    await vi.waitFor(() => expect(git(env, repo, "worktree", "list")).toContain(".prepare-"), {
+      timeout: 10000,
+    });
+    write(repo, "a.txt", "new");
+    commitAll(env, repo, "second");
+    const base: WorktreeBase =
+      change === "advanced" ? { kind: "current" } : { kind: "local", branch: "previous" };
+    const { session } = await scene.call(
+      "sessions.start",
+      { project, agent: "test", worktree: { base, branch: "result", preparation } },
+      preparationFeatures,
+    );
+    expect(head((await scene.details(session.id)).folder)).toBe(
+      head(repo, change === "advanced" ? "HEAD" : "previous"),
+    );
+  },
+);
+
+test.each([true, false])(
+  "only Send fetches a remote base and respects fetch = %s",
+  async (fetch) => {
+    remoteWithClone();
+    const scene = await open();
+    const project = scene.project;
+    const base = { kind: "remote", remote: "origin", branch: "main", fetch } as const;
+    const preparation = crypto.randomUUID();
+    git(env, repo, "remote", "set-url", "origin", join(root, "missing.git"));
+    await scene.call("settings.update", { prepareWorktrees: true }, preparationFeatures);
+    await scene.call("worktrees.prepare", { project, preparation, base }, preparationFeatures);
+    await vi.waitFor(() => expect(git(env, repo, "worktree", "list")).toContain(".prepare-"));
+    const start = scene.call(
+      "sessions.start",
+      { project, agent: "test", worktree: { base, preparation, branch: "sent" } },
+      preparationFeatures,
+    );
+    if (fetch) {
+      expect((await failure(start)).code).toBe(errorCode.fetchFailed);
+      await vi.waitFor(() => expect(git(env, repo, "worktree", "list")).not.toContain(".prepare-"));
+      expect(branches()).toEqual(["main"]);
+    } else {
+      const { session, copied } = await start;
+      const { folder } = await scene.details(session.id);
+      expect(head(folder)).toBe(head(repo, "origin/main"));
+      expect(copied?.files).toBe(1);
+      expect(readFileSync(join(folder, ".env"), "utf8")).toBe("SECRET=1\n");
+    }
+  },
+);

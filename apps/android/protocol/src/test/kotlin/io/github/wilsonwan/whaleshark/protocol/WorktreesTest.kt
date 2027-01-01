@@ -78,6 +78,23 @@ class WorktreesTest {
     }
 
     @Test
+    fun preparationOnlyCarriesTheChoiceAndItsId() {
+        val id = "372fe142-b6e4-4701-90d8-2c2ab5450eb0"
+        val base = Base.Local("main")
+        val prepared = prepareWorktree("p", base, id)
+        assertEquals(setOf("project", "base", "preparation"), prepared.params.keys)
+        val start = startSession("p", "fake", worktree = base, preparation = id)
+        assertEquals(
+            buildJsonObject {
+                put("base", prepared.params.getValue("base"))
+                put("preparation", id)
+            },
+            start.params["worktree"],
+        )
+        assertEquals(buildJsonObject { put("preparation", id) }, releaseWorktree(id).params)
+    }
+
+    @Test
     fun aStartCarriesTheBaseOfItsWorktree() {
         fun sent(base: Base?) = startSession("p", "fake", worktree = base).params["worktree"]
         assertEquals(null, sent(null))

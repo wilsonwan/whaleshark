@@ -127,6 +127,10 @@ export function routed(
       target.session !== undefined
         ? entity(target.session, (s, session) => s.startGit({ session }))
         : entity(target.project, (s, project) => s.startGit({ project })),
+    prepareWorktree: (id, base, preparation) =>
+      entity(id, (s, key) => s.prepareWorktree(key, base, preparation)),
+    releaseWorktree: (id, preparation) =>
+      entity(id, (s, key) => s.releaseWorktree(key, preparation)),
     listBases: (id) => entity(id, (s, key) => s.listBases(key)),
     setWorktreeSettings: (id, change) => entity(id, (s, key) => s.setWorktreeSettings(key, change)),
     moveToWorktree: async (whole, branch) => {

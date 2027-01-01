@@ -192,6 +192,7 @@ import io.github.wilsonwan.whaleshark.protocol.VisualChecks
 import io.github.wilsonwan.whaleshark.protocol.WINDOWS_SHELL
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_ARCHIVE_COMMAND
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_CACHE_CLEANUP
+import io.github.wilsonwan.whaleshark.protocol.WORKTREE_PREPARATION
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_RESTORE
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP_WAIT
@@ -410,6 +411,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         WORKTREE_RESTORE,
         COPILOT_OPTIONS,
         WORKTREE_CACHE_CLEANUP,
+        WORKTREE_PREPARATION,
         WORKTREE_SETUP,
         WORKTREE_SETUP_WAIT,
         WORKTREE_ARCHIVE_COMMAND,

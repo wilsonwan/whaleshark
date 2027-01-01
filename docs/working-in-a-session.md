@@ -1536,6 +1536,18 @@ session.
 A worktree does not hold files that Git ignores, such as installed packages. In **Settings**, then
 **Folders**, you can name ignored files to copy.
 
+Under **Settings → Worktrees → New worktrees**, turn on **Prepare worktrees while typing** to
+let the chosen computer check out a local copy as you write your first message. This is off by
+default. It uses disk space before Send. The computer clears unused copies after five minutes
+and leaves any copy with unexpected changes alone. Changing the folder, computer or base
+releases the old copy.
+
+**Fetch first** still happens when you send. If the branch has moved or no copy is ready to use,
+the session can still start normally. If a file needs an external Git filter or the repository
+has a post-checkout hook, Git checks out the files when you send. This lets the hook run on
+the new branch before the computer copies ignored files and runs any approved setup command.
+Your choice about waiting for setup still applies.
+
 ### Run a command in each new worktree
 
 In the folder’s settings on the desktop or phone, open **Commands**. Add or edit a command,

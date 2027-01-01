@@ -5,6 +5,7 @@ import {
   modelComparisonFeature,
   cliConversationsFeature,
   noFolderFeature,
+  worktreePreparationFeature,
 } from "@whaleshark/protocol";
 import { ArrowRight, ArrowUp, ChevronDown, FolderPlus, MessageSquare } from "lucide-react";
 import { commandById, registerSendNext } from "../commands";
@@ -393,6 +394,28 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   );
   const automatic = useAutomatic(source, state, project, retryInputs);
   const isAutomatic = !!automatic && !named && !automation && !from && !inputs.read().issue;
+  const qualifies =
+    live &&
+    !serverDown &&
+    !archivedDraft &&
+    !isAutomatic &&
+    !withoutFolder &&
+    !!draft.trim() &&
+    tree.ready &&
+    hasFeature(connection, worktreePreparationFeature) &&
+    (target?.settings ?? state?.settings)?.prepareWorktrees === true;
+  const base = qualifies ? tree.worktree?.base : undefined;
+  const preparation = useRef<{ id: string; sent: boolean } | null>(null);
+  useLayoutEffect(() => {
+    if (!base || !project) return;
+    const entry = { id: crypto.randomUUID(), sent: false };
+    preparation.current = entry;
+    void source.prepareWorktree(project, base, entry.id).catch(() => undefined);
+    return () => {
+      preparation.current = null;
+      if (!entry.sent) void source.releaseWorktree(project, entry.id).catch(() => undefined);
+    };
+  }, [source, connection, inputs, project, base]);
   const [retry, setRetry] = useState<{
     seat: Seat;
     isAutomatic: boolean;
@@ -492,7 +515,14 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       choices = offeredChoices(offered.value.options, choices);
     }
     const written: StartRequest = again?.request ?? {
-      ...(!withoutFolder && tree.worktree && { worktree: tree.worktree }),
+      ...(!withoutFolder &&
+        tree.worktree && {
+          worktree: {
+            ...tree.worktree,
+            ...(preparation.current &&
+              !preparation.current.sent && { preparation: preparation.current.id }),
+          },
+        }),
       project,
       agent,
       ...(choices?.length && { acpOptions: choices }),
@@ -552,6 +582,8 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
         ? { ...seat.request, model: windows.id, contextTier }
         : seat.request;
     if (archivedDestination(source, project, connection)) return archivedFolderText;
+    if (preparation.current && request.worktree?.preparation === preparation.current.id)
+      preparation.current.sent = true;
     if (inputs.secrets.busy || inputs.secrets.textProblem(text, request.text)) return notReadyText;
     if (inBackground && !inputs.secrets.values.length) {
       const computer = machineOf(seat.source.getConnection());

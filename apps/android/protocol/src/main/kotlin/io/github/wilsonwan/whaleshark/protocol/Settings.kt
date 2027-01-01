@@ -156,6 +156,7 @@ data class SettingsChange(
     val promptSuggestions: Boolean? = null,
     val keepAwake: Boolean? = null,
     val keepRecord: Boolean? = null,
+    val prepareWorktrees: Boolean? = null,
     val worktreeSweep: Boolean? = null,
     val updateByItself: Boolean? = null,
     val updateAgents: Boolean? = null,
@@ -239,6 +240,7 @@ data class SettingsChange(
         promptSuggestions?.let { put("promptSuggestions", it) }
         keepAwake?.let { put("keepAwake", it) }
         keepRecord?.let { put("keepRecord", it) }
+        prepareWorktrees?.let { put("prepareWorktrees", it) }
         worktreeSweep?.let { put("worktreeSweep", it) }
         updateByItself?.let { put("updateByItself", it) }
         updateAgents?.let { put("updateAgents", it) }

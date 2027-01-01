@@ -172,6 +172,7 @@ describe("compatibility", () => {
       "worktree-restore",
       "copilot-options",
       "worktree-cache-cleanup",
+      "worktree-preparation",
       "worktree-setup",
       "worktree-setup-wait",
       "worktree-archive-command",

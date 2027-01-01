@@ -82,7 +82,10 @@ export function useWorktreeChoice(
   const selected =
     requested && bases && (fromPull || offered(bases, requested)) ? requested : bases?.default;
   const [fetchBeforeWorktree, setFetchBeforeWorktree] = useSavedSetting("newSession.fetchFirst");
-  const base = selected?.kind === "remote" ? { ...selected, fetch: fetchBeforeWorktree } : selected;
+  const base = useMemo(
+    () => (selected?.kind === "remote" ? { ...selected, fetch: fetchBeforeWorktree } : selected),
+    [selected, fetchBeforeWorktree],
+  );
   const worktree = checked && base ? { base } : undefined;
   const error = worktree && startFailure(worktree);
   const usable = bases && base && (base.kind !== "current" || bases.current.commit !== null);

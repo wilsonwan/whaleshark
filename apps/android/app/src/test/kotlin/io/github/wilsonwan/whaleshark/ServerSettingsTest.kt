@@ -69,6 +69,15 @@ class ServerSettingsTest {
     }
 
     @Test
+    fun anOlderConnectionCannotReceiveAWorktreePreparationSetting() = runTest {
+        val (fake, machine) = connected()
+        machine.serverSettings.save(SettingsChange(prepareWorktrees = true))
+        testScheduler.runCurrent()
+        assertNotNull(machine.serverSettings.failure)
+        assertTrue(fake.params("settings.update").isEmpty())
+    }
+
+    @Test
     fun overlappingSavesStayBusyUntilTheLastEnds() = runTest {
         val (fake, machine) = connected()
         val first = fake.hold("settings.update")

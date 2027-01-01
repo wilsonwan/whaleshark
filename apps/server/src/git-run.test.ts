@@ -767,6 +767,7 @@ test("Git writes keep a process record until exit and reads need none", async ()
     ["apply", "--whitespace=nowarn"],
     ["symbolic-ref", "HEAD", "refs/heads/trunk"],
     ["worktree", "add"],
+    ["hook", "run", "--ignore-missing", "post-checkout"],
     ["config", "--remove-section", "branch.old"],
     ["config", "branch.trunk.remote", "origin"],
     ["config", "--replace-all", "branch.trunk.merge", "refs/heads/trunk"],

@@ -12,6 +12,7 @@ import {
   errorCode,
   featuresInUse,
   folderCommandsFeature,
+  worktreePreparationFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
   worktreeArchiveCommandFeature,
@@ -409,6 +410,8 @@ export class ServerConnection {
             typeof request.params === "object" &&
             ((method === "sessions.startMove" && "proposal" in request.params) ||
               (method === "sessions.expectMove" && "resume" in request.params))))) ||
+      ((method === "worktrees.prepare" || method === "worktrees.release") &&
+        !this.#features.includes(worktreePreparationFeature)) ||
       (Object.hasOwn(sessionMoveMethods, method) && !this.#features.includes(sessionMoveFeature))
     ) {
       return this.#replyError(id, {

@@ -413,6 +413,7 @@ const writeCommands = new Set([
   "checkout-index",
   "commit",
   "fetch",
+  "hook",
   "init",
   "merge",
   "mktree",

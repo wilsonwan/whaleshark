@@ -55,7 +55,7 @@ const target = z.discriminatedUnion("kind", [
     .extend({
       kind: z.literal("new"),
       worktree: sessionWorktreeStartSchema
-        .omit({ branch: true })
+        .omit({ branch: true, preparation: true })
         .extend({ branch: z.never().optional() })
         .optional(),
     })

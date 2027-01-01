@@ -1482,6 +1482,31 @@ describe("Worktrees", () => {
   });
 
   describe("the Worktrees page", () => {
+    test.each([false, true])(
+      "preparation requires support from the selected computer (%s)",
+      async (supported) => {
+        const source = createMockSource({ projects: [], sessions: [] });
+        vi.spyOn(source, "getConnection").mockReturnValue({
+          source: "server",
+          state: connectedState(1, "1", supported ? ["worktree-preparation"] : []),
+          live: true,
+          tooOld: false,
+          machine: "Computer",
+        });
+        const save = vi.spyOn(source, "updateSettings");
+        const { user } = renderApp({ source });
+        await open("worktrees");
+        const toggle = screen.queryByRole("switch", { name: "Prepare worktrees while typing" });
+        if (!supported) {
+          expect(toggle).toBeNull();
+          return;
+        }
+        expect(toggle?.getAttribute("aria-checked")).toBe("false");
+        await user.click(toggle!);
+        expect(save).toHaveBeenCalledWith({ prepareWorktrees: true });
+      },
+    );
+
     const days = () =>
       screen.getByRole<HTMLInputElement>("textbox", { name: "Suggest worktrees not used for" });
     const sweep = () => screen.getByRole("switch", { name: "Remove merged ones by itself" });

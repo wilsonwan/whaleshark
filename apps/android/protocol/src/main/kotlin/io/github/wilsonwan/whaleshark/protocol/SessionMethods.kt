@@ -304,6 +304,8 @@ object SessionMethods {
                 readSession(session.fields("data")),
             )
         }
+    val prepareWorktree = SessionMethod("worktrees.prepare") { it.boolean("accepted") }
+    val releaseWorktree = SessionMethod("worktrees.release") { Unit }
     val bases = SessionMethod("worktrees.bases", ::readBases)
     val worktreeSetup = SessionMethod("sessions.worktreeSetup", ::readWorktreeSetup)
     val cancelWorktreeSetup = SessionMethod("sessions.cancelWorktreeSetup", ::readWorktreeSetup)
@@ -639,6 +641,8 @@ object SessionMethods {
                 GitWrites.putOnGitHub,
                 GitWrites.startBranch,
                 GitWrites.writeMessage,
+                prepareWorktree,
+                releaseWorktree,
                 worktreeFolder,
                 worktreeSetup,
                 cancelWorktreeSetup,
@@ -785,6 +789,7 @@ fun startSession(
     contextTier: String? = null,
     copilotAgent: String? = null,
     acpOptions: Map<String, String> = emptyMap(),
+    preparation: String? = null,
 ) =
     SessionCall(
         SessionMethods.start,
@@ -810,7 +815,11 @@ fun startSession(
                 put("copilotAgent", copilotAgent)
             }
             if (ultracode) put("ultracode", true)
-            if (worktree != null) putJsonObject("worktree") { put("base", worktree.json()) }
+            if (worktree != null)
+                putJsonObject("worktree") {
+                    put("base", worktree.json())
+                    preparation?.let { put("preparation", it) }
+                }
             if (from != null) {
                 require(from.number > 0)
                 putJsonObject("from") {

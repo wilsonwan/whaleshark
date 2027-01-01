@@ -230,6 +230,56 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         destination = id
     }
 
+    private class Preparation(val connection: Connected, val project: String, val base: Base) {
+        val id = UUID.randomUUID().toString()
+        var sent = false
+    }
+
+    private var preparing: Preparation? = null
+
+    fun prepare(automatic: Boolean) {
+        if (pending != null && preparing?.sent == true) return
+        val connection = machine.connection
+        val project = projectId
+        val base = worktree.base
+        if (
+            !opened ||
+                automatic && !named ||
+                pending != null ||
+                draft.text.isBlank() ||
+                connection == null ||
+                WORKTREE_PREPARATION !in connection.features ||
+                settings()?.prepareWorktrees != true ||
+                project == null ||
+                project == NO_FOLDER ||
+                !availableProject(project) ||
+                base == null ||
+                !worktree.ready
+        ) {
+            releasePreparation()
+            return
+        }
+        val current = preparing
+        if (
+            current != null &&
+                current.connection === connection &&
+                current.project == project &&
+                current.base == base
+        )
+            return
+        releasePreparation()
+        val next = Preparation(connection, project, base)
+        preparing = next
+        machine.scope.launch { machine.actions.prepare(connection, project, base, next.id) }
+    }
+
+    fun releasePreparation() {
+        val old = preparing ?: return
+        preparing = null
+        if (!old.sent)
+            machine.scope.launch { machine.actions.releasePreparation(old.connection, old.id) }
+    }
+
     var fetchFailed by mutableStateOf(false)
         private set
 
@@ -488,6 +538,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     }
 
     fun close(starting: Boolean = false) {
+        releasePreparation()
         if (!starting) stopWaiting()
         conversation?.left()
         modelSheet.close()
@@ -830,6 +881,16 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         input.invalidatePicker()
         val origin = visit
         input.focus(false)
+        val preparation = preparing?.takeIf {
+            pool == null &&
+                retry == null &&
+                !it.sent &&
+                it.connection === connection &&
+                it.project == project &&
+                it.base == sent.base &&
+                settings()?.prepareWorktrees == true
+        }
+        preparation?.sent = true
         pending = sent
         machine.dictation.closeFirstTalk(this)
         failure = null
@@ -914,6 +975,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                         worktree = sent.base,
                         copilotAgent = sent.copilotAgent,
                         contextTier = tier,
+                        preparation = preparation?.id,
                         ultracode = sent.choice.ultracode && agent.id == ULTRACODE_AGENT,
                         from = proposedFrom.takeIf { proposal != null },
                         key = message,
