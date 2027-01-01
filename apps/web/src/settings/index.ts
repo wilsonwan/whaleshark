@@ -18,6 +18,7 @@ export {
 } from "./machine-settings";
 export { DefaultPermissionMode } from "./MachineSetting";
 export { SharedOrOnlyHere } from "./OnlyHere";
+export { RepositoryError, DefaultSource } from "./RepositoryDefaults";
 export { ProjectCommands } from "./ProjectCommands";
 export {
   useDeliveryChoice,

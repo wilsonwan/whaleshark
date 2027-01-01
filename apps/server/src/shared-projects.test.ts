@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { writeFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -73,9 +73,10 @@ function computer() {
       void saved.handlers["savedSettings.put"]({ settings }, { transfers: {} } as Call),
     value: (list: ProjectList, key: string) =>
       kept().find(({ name }) => name === serverSettingName(list, key))?.value,
-    async add(path: string, origin?: string) {
+    async add(path: string, origin?: string, defaults?: object) {
       const real = join(root, path);
       mkdirSync(real, { recursive: true });
+      if (defaults) writeFileSync(join(real, "whaleshark.json"), JSON.stringify(defaults));
       if (origin !== undefined) origins.set(real, origin);
       const { id } = projects.add(real);
       await shared.ready();
@@ -483,4 +484,30 @@ test("a moved folder keeps its choices when another computer already shares the 
   check();
   await office.restart();
   check();
+});
+
+test("only personal choices travel and reset follows each clone’s file", async () => {
+  const office = computer();
+  const laptop = computer();
+  const url = "https://github.com/acme/atlas";
+  const project = await office.add("one", url, {
+    worktreeByDefault: true,
+    icon: "",
+    commands: [{ name: "Test", line: "test" }],
+  });
+  expect(office.startsInWorktree(project)).toBe(true);
+  expect(office.kept()).toEqual([]);
+  const other = await laptop.add("two", url, { worktreeByDefault: false });
+  carry(office, laptop);
+  expect(laptop.startsInWorktree(other)).toBe(false);
+  expect(laptop.project(other).choices?.icon).toBeUndefined();
+  await laptop.shared.setWorktreeSettings({ project: other, worktreeByDefault: false });
+  carry(laptop, office);
+  expect(office.startsInWorktree(project)).toBe(false);
+  await office.restart();
+  expect(office.startsInWorktree(project)).toBe(false);
+  await laptop.shared.setWorktreeSettings({ project: other, worktreeByDefault: null });
+  carry(laptop, office);
+  expect(office.startsInWorktree(project)).toBe(true);
+  expect(laptop.startsInWorktree(other)).toBe(false);
 });

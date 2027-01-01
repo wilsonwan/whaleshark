@@ -217,6 +217,98 @@ class ProjectPageTest : ComputersFixture() {
         if (page != null || asked) put("page", page)
     }
 
+    @Test
+    fun reviewComparesWholeCommandsAndNeverEditsPersonalCommands() = runTest {
+        val line = "build " + "x".repeat(900) + "\u200b"
+        val proposed = buildJsonObject {
+            put("name", "Prepare")
+            put("line", line)
+            put("setup", true)
+            put("waitForSetup", true)
+            put("page", "http://localhost:3000/")
+        }
+        fun offers(state: String) =
+            atlas("a") {
+                putJsonObject("repositoryDefaults") {
+                    put("icon", "")
+                    put("worktreeByDefault", true)
+                    putJsonArray("commands") {
+                        addJsonObject {
+                            put("command", proposed)
+                            put("state", state)
+                            if (state == "changed") put("previous", command("Prepare", "make old"))
+                        }
+                        addJsonObject {
+                            put("command", command("Build", "make"))
+                            put("state", "blocked")
+                            put("reason", "A personal command has this name.")
+                        }
+                    }
+                }
+            }
+        val method = "projects.reviewRepositoryCommand"
+        val laptop =
+            shown("laptop" to listOf(offers("changed"))) {
+                    features += listOf("folder-commands", "repository-defaults")
+                    answers(method) { buildJsonObject {} }
+                    answers("worktrees.bases") {
+                        bases().changed {
+                            putJsonObject("defaults") {
+                                put("worktreeByDefault", false)
+                                put("worktreeByDefaultSource", "personal")
+                            }
+                        }
+                    }
+                    answers("projects.setWorktreeSettings") { buildJsonObject {} }
+                }
+                .getValue("laptop")
+        scrollTo("icon-source").assertTextContains("Icon · whaleshark.json")
+        scrollTo("place-source").assertTextContains("Work in · Personal")
+        open("place-source")
+        compose.onNodeWithText("✓ Personal · The folder").assertExists()
+        press("reset-place-source")
+        assertEquals(
+            JsonNull,
+            laptop.params("projects.setWorktreeSettings").last()["worktreeByDefault"],
+        )
+        scrollTo("review-commands").assertTextContains("Review repository commands (1)")
+        open("review-commands")
+        for (text in
+            listOf(
+                "Previously approved",
+                "make old",
+                "Proposed",
+                line.marked(),
+                "Setup · agent waits",
+                "http://localhost:3000/",
+                "A personal command has this name.",
+            )) compose.onNodeWithText(text).assertExists()
+        compose.onNodeWithText("Not now").performScrollTo().performClick()
+        settle()
+        assertTrue(laptop.params(method).isEmpty())
+        open("review-commands")
+        tag("review-command-0").performScrollTo().assertTextContains("Allow").performClick()
+        settle()
+        assertEquals(proposed, laptop.params(method).single()["command"])
+        assertEquals(JsonPrimitive(true), laptop.params(method).single()["allow"])
+        laptop.change(offers("approved"))
+        settle()
+        tag("review-command-0").performScrollTo().assertTextContains("Revoke").performClick()
+        settle()
+        assertEquals(JsonPrimitive(false), laptop.params(method).last()["allow"])
+        assertTrue(laptop.chosen().isEmpty())
+    }
+
+    @Test
+    fun olderServersKeepThePersonalCommandEditor() = runTest {
+        shown("laptop" to listOf(folder())) { features += "folder-commands" }
+        scrollTo("add-command").assertExists()
+        tag("review-commands").assertDoesNotExist()
+        scrollTo("project-place").assertExists()
+        tag("place-source").assertDoesNotExist()
+        tag("icon-source").assertDoesNotExist()
+    }
+
     private val withPages = listOf("folder-commands", "command-pages")
 
     @Test

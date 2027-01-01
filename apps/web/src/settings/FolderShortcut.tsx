@@ -1,4 +1,5 @@
 import type { Bindings } from "../saved-settings";
+import { runnableCommands } from "@whaleshark/protocol";
 import { useState } from "react";
 import {
   allCommands,
@@ -40,7 +41,7 @@ export function changeName(
       (row) =>
         row.id !== project.id &&
         row.machine === project.machine &&
-        row.commands?.some((command) => command.name === original),
+        runnableCommands(row).some((command) => command.name === original),
     );
   if (!id || keysInPlace(id, choices).length)
     return shared ? choices : withUsualKeys(choices, { id: old });

@@ -406,6 +406,7 @@ describe("worktrees.bases", () => {
     expect(bases.defaults).toEqual({
       copyIgnored: [".env", ".env.*"],
       worktreeByDefault: false,
+      worktreeByDefaultSource: "default",
       defaultBase: null,
     });
     expect(existsSync(remote)).toBe(true);

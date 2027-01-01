@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode, type Terminal } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
@@ -468,4 +469,70 @@ test("a person's scheduled worktree runs approved setup even with a restricted t
   await vi.waitFor(() => expect(scene.agent.opened[0]?.turns).toEqual(["scheduled message"]));
   scene.agent.report({ type: "turn-ended", outcome: "done" });
   await vi.waitFor(async () => expect((await scene.data(session)).state).toBe("done"));
+});
+
+test("repository setup waits for approval and checks the root definition again on retry", async () => {
+  const scene = await open();
+  const { call, project } = scene;
+  const fake = heldSetup();
+  const file = join(repo, "whaleshark.json");
+  const proposed = { ...command, waitForSetup: true };
+  writeFileSync(file, JSON.stringify({ commands: [proposed] }));
+  const skipped = await scene.start({ branch: "without-approval" });
+  expect((await call("sessions.worktreeSetup", { session: skipped })).setup).toMatchObject({
+    state: "skipped",
+    reason: expect.stringContaining("approval"),
+  });
+  await scene.turnDone(skipped, "proceed");
+  expect(fake.create).not.toHaveBeenCalled();
+  await call("projects.reviewRepositoryCommand", { project, command: proposed, allow: true });
+  expect(fake.create).not.toHaveBeenCalled();
+  const session = await scene.start({ branch: "after-approval" });
+  const setup = (await call("sessions.worktreeSetup", { session })).setup!;
+  expect(setup).toMatchObject({ state: "running", waitForSetup: true });
+  const check = fake.create.mock.calls[0]![6]!;
+  const { sessionFolder } = await scene.details(session);
+  expect(() => check(sessionFolder)).not.toThrow();
+  writeFileSync(file, JSON.stringify({ commands: [command] }));
+  expect(() => check(sessionFolder)).toThrow(/approval/);
+  await call("projects.reviewRepositoryCommand", { project, command, allow: true });
+  expect(() => check(sessionFolder)).toThrow(/approval/);
+  writeFileSync(file, JSON.stringify({ commands: [proposed] }));
+  fake.exit(1);
+  await expect(
+    call("sessions.retryWorktreeSetup", { session, attempt: setup.attempt }),
+  ).rejects.toMatchObject({ code: errorCode.notAllowed });
+  await call("projects.reviewRepositoryCommand", { project, command: proposed, allow: true });
+  await call("projects.reviewRepositoryCommand", { project, command: proposed, allow: false });
+  await expect(
+    call("sessions.retryWorktreeSetup", { session, attempt: setup.attempt }),
+  ).rejects.toMatchObject({ code: errorCode.notAllowed });
+  expect(fake.create).toHaveBeenCalledTimes(1);
+});
+
+test("revoking while a setup terminal opens skips setup and releases the waiting turn", async () => {
+  const scene = await open();
+  const { project, call, agent } = scene;
+  const proposed = { ...command, waitForSetup: true };
+  writeFileSync(join(repo, "whaleshark.json"), JSON.stringify({ commands: [proposed] }));
+  await call("projects.reviewRepositoryCommand", { project, command: proposed, allow: true });
+  let finish!: (folder: string) => void;
+  vi.spyOn(Terminals.prototype, "create").mockImplementation(async (...args) => {
+    const folder = await new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    args[6]!(folder);
+    throw new Error("The launch should have been refused.");
+  });
+  const session = await scene.start({ branch: "late" });
+  await call("sessions.send", { session, text: "first" });
+  expect(agent.opened).toEqual([]);
+  await call("projects.reviewRepositoryCommand", { project, command: proposed, allow: false });
+  finish((await scene.details(session)).sessionFolder);
+  await vi.waitFor(() => expect(agent.opened[0]?.turns).toEqual(["first"]));
+  expect((await call("sessions.worktreeSetup", { session })).setup).toMatchObject({
+    state: "skipped",
+    reason: expect.stringContaining("approval"),
+  });
+  agent.report({ type: "turn-ended", outcome: "done" });
 });

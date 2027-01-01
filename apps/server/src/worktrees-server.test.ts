@@ -29,6 +29,7 @@ const serverEnvironment = { GIT_CONFIG_NOSYSTEM: "1" };
 const defaults = {
   copyIgnored: [".env", ".env.*"],
   worktreeByDefault: false,
+  worktreeByDefaultSource: "default",
   defaultBase: null,
 };
 

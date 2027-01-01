@@ -106,7 +106,13 @@ internal fun TerminalRoute(
     val project = row?.project?.let { projectOf(sessions, it) }
     val commands =
         if (connection != null && FOLDER_COMMANDS in connection.features && row?.archivedAt == null)
-            project?.commands.orEmpty()
+            project?.commands.orEmpty() +
+                project
+                    ?.repositoryDefaults
+                    ?.commands
+                    .orEmpty()
+                    .filter { it.state == "approved" }
+                    .map { it.command }
         else emptyList()
     val settings = sessions.serverSettings.current
     val page =

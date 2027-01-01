@@ -393,6 +393,13 @@ internal class MachineProjects(private val machine: MachineSessions) {
     fun setAgent(id: String, agent: NewSessionAgent?, failed: (String) -> Unit) =
         send(id, setProjectAgent(id, agent), failed)
 
+    fun reviewCommand(
+        id: String,
+        command: FolderCommand,
+        allow: Boolean,
+        failed: (String) -> Unit,
+    ) = send(id, reviewRepositoryCommand(id, command, allow), failed)
+
     fun setCommands(
         id: String,
         commands: List<FolderCommand>,
@@ -485,7 +492,7 @@ internal class MachineProjects(private val machine: MachineSessions) {
         }
     }
 
-    fun setPlace(id: String, worktree: Boolean, failed: (String) -> Unit, done: () -> Unit) =
+    fun setPlace(id: String, worktree: Boolean?, failed: (String) -> Unit, done: () -> Unit) =
         send(id, setWorktreeByDefault(id, worktree), failed, done)
 
     private fun send(

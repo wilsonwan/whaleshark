@@ -183,6 +183,7 @@ object SessionMethods {
     val cloneProject = SessionMethod("projects.clone") { it.runId("clone") }
     val bringProject = SessionMethod("projects.bring", ::readBrought)
     val setProjectApart = SessionMethod("projects.setApart") { Unit }
+    val reviewRepositoryCommand = SessionMethod("projects.reviewRepositoryCommand") { Unit }
     val setProjectChoices = SessionMethod("projects.setChoices") { Unit }
     val setWorktreeSettings = SessionMethod("projects.setWorktreeSettings") { Unit }
     val clones = SessionMethod("clones.subscribe", ::readClones)
@@ -495,6 +496,7 @@ object SessionMethods {
                 bringProject,
                 setProjectApart,
                 setProjectChoices,
+                reviewRepositoryCommand,
                 setWorktreeSettings,
                 clones,
                 cancelClone,

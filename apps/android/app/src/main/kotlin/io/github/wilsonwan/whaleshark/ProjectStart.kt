@@ -26,6 +26,7 @@ import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Project
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
+import io.github.wilsonwan.whaleshark.protocol.REPOSITORY_DEFAULTS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
@@ -84,6 +85,19 @@ internal fun ProjectStart(
     val close = { sheet.choosing = null }
     val failed: (String) -> Unit = { sheet.error = it }
     Group("New sessions here")
+    if (REPOSITORY_DEFAULTS in first.connection.features) {
+        fun picture(value: String?) = value?.ifEmpty { "Folder letter" }?.marked()
+        DefaultSource(
+            "Icon",
+            "icon-source",
+            if (data.folderMark != null) "Custom mark" else picture(data.icon),
+            picture(data.repositoryDefaults?.icon),
+            "Automatic",
+            enabled,
+        ) {
+            projects.setIcon(sheet, keeping, FolderIconChoice())
+        }
+    }
     if (keeping.isNotEmpty()) AgentStart(sheet, keeping, several, enabled, failed)
     val mode = first.machine.startMode(data)
     if (!several && mode != null)
@@ -91,7 +105,7 @@ internal fun ProjectStart(
             sheet.choosing = StartPart.PERMISSIONS
         }
     val offers = remember(first.sessions) { WorktreeChoice(first.sessions) }
-    LaunchedEffect(first.connection, first.project.id) {
+    LaunchedEffect(first.connection, first.project.id, data.repositoryDefaults?.worktreeByDefault) {
         offers.observe(first.connection, first.project.id)
     }
     PlaceStart(sheet, places, offers, enabled, failed)
@@ -239,6 +253,24 @@ private fun PlaceStart(
         enabled,
     ) {
         sheet.choosing = StartPart.PLACE
+    }
+    if (REPOSITORY_DEFAULTS in lead.connection.features) {
+        DefaultSource(
+            "Work in",
+            "place-source",
+            placeNames.getValue(worktree).takeIf { bases.worktreeByDefaultSource == "personal" },
+            lead.project.data.repositoryDefaults?.worktreeByDefault?.let {
+                placeNames.getValue(it)
+            },
+            placeNames.getValue(false),
+            enabled,
+        ) {
+            sheet.error = null
+            for (place in places) if (REPOSITORY_DEFAULTS in place.connection.features)
+                place.projects.setPlace(place.project.id, null, failed) {
+                    if (place === lead) offers.load(lead.connection, lead.project.id)
+                }
+        }
     }
     if (sheet.choosing != StartPart.PLACE) return
     val close = { sheet.choosing = null }

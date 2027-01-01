@@ -42,6 +42,9 @@ internal data class FolderIconChoice(val path: String? = null, val mark: FolderM
         get() = path == null && mark == null
 }
 
+internal val EntityData.Project.effectiveIcon
+    get() = if (iconChoice.automatic) FolderIconChoice(repositoryDefaults?.icon) else iconChoice
+
 internal val EntityData.Project.iconChoice
     get() = FolderIconChoice(icon, folderMark)
 
@@ -80,7 +83,7 @@ internal class ProjectIcons(private val machine: MachineSessions) {
         val now = buildMap {
             for (entity in snapshot.entities.values) {
                 val project = entity.data as? EntityData.Project ?: continue
-                put(entity.id, project.iconChoice)
+                put(entity.id, project.effectiveIcon)
             }
         }
         if (previous == now) return

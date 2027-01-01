@@ -187,7 +187,12 @@ internal fun rememberAutomationTarget(
     val read = sessions.agents.current(connection)
     val offers = remember(sessions) { WorktreeChoice(sessions) }
     LaunchedEffect(connection) { connection?.let(sessions.agents::refresh) }
-    LaunchedEffect(connection, project?.id, draft.continues) {
+    LaunchedEffect(
+        connection,
+        project?.id,
+        draft.continues,
+        project?.id?.let(directory::project)?.repositoryDefaults?.worktreeByDefault,
+    ) {
         if (!draft.continues) offers.observe(connection, project?.id)
     }
     DisposableEffect(sessions, agentId, draft.continues) {

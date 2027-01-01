@@ -65,6 +65,7 @@ sealed interface EntityData {
         val icon: String? = null,
         val folderMark: FolderMark? = null,
         val commands: List<FolderCommand>? = null,
+        val repositoryDefaults: RepositoryDefaults? = null,
         val gitText: ProjectGitText? = null,
         val titleInstructions: String? = null,
         val archived: Boolean = false,
@@ -585,27 +586,19 @@ internal fun readProject(data: Fields) =
         archived = data.optional("archived", ::readBoolean) == true,
         folderMissing = data.optional("folderMissing", ::readBoolean),
         apart = data.optional("apart", ::readBoolean) == true,
+        repositoryDefaults =
+            data.optional("repositoryDefaults") { _, _ ->
+                readRepositoryDefaults(data.fields("repositoryDefaults"))
+            },
         commands =
             data.optional("commands") { _, _ ->
-                data
-                    .list("commands", max = MAX_FOLDER_COMMANDS) {
-                        FolderCommand(
-                            it.text("name", 32),
-                            it.text("line", 1024),
-                            (it.json["page"] as? JsonPrimitive)
-                                ?.takeIf { page -> page.isString }
-                                ?.content
-                                ?.takeIf(::validCommandPage),
-                            it.optional("setup", ::readBoolean) == true,
-                            it.optional("waitForSetup", ::readBoolean) == true,
-                        )
-                    }
-                    .also { commands ->
-                        if (commands.any { it.waitForSetup && !it.setup })
-                            invalid(data.at("commands"), "only setup can delay the agent")
-                        if (commands.count { it.setup } > 1)
-                            invalid(data.at("commands"), "expected at most one setup command")
-                    }
+                data.list("commands", max = MAX_FOLDER_COMMANDS, read = ::readFolderCommand).also {
+                    commands ->
+                    if (commands.any { it.waitForSetup && !it.setup })
+                        invalid(data.at("commands"), "only setup can delay the agent")
+                    if (commands.count { it.setup } > 1)
+                        invalid(data.at("commands"), "expected at most one setup command")
+                }
             },
         gitText = data.optional("gitText", ::readProjectGitText),
         titleInstructions = data.optional("titleInstructions", ::readTitleInstructions),

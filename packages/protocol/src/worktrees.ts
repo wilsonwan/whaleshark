@@ -106,6 +106,7 @@ export const copyIgnoredSchema = z.array(copyIgnoredEntrySchema).max(maxCopyIgno
 export const projectWorktreeSettingsSchema = z.object({
   copyIgnored: copyIgnoredSchema,
   worktreeByDefault: z.boolean(),
+  worktreeByDefaultSource: z.enum(["personal", "repository", "default"]).optional(),
   /** Null for the default rule. */
   defaultBase: baseReadSchema.nullable(),
 });
@@ -140,7 +141,7 @@ export const projectsSetWorktreeSettingsParamsSchema = z
   .object({
     project: entityIdSchema,
     copyIgnored: copyIgnoredSchema.optional(),
-    worktreeByDefault: z.boolean().optional(),
+    worktreeByDefault: z.boolean().nullable().optional(),
     defaultBase: worktreeBaseSchema.nullable().optional(),
   })
   .refine(

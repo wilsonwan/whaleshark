@@ -303,6 +303,63 @@ describe("Projects page", () => {
       return { source, user, panel, press, save };
     }
 
+    test("review shows whole definitions and only changes this computer’s approvals", async () => {
+      const { source, user, panel, press, save } = await openCommands();
+      const review = vi.spyOn(source, "reviewRepositoryCommand");
+      const command = {
+        name: "Prepare",
+        line: "make " + "x".repeat(1000) + "\u200b",
+        setup: true,
+        waitForSetup: true,
+        page: "http://localhost:3000/",
+      };
+      const folder = {
+        ...project("a", "Alpha"),
+        repositoryDefaults: {
+          commands: [
+            { command, state: "changed" as const, previous: { name: "Prepare", line: "make old" } },
+            {
+              command: { name: "Dev", line: "make dev" },
+              state: "blocked" as const,
+              reason: "A personal command has this name.",
+            },
+          ],
+        },
+      };
+      act(() => source.put({ projects: [folder] }));
+      await press("Review repository commands (1)");
+      const popup = within(
+        await screen.findByRole("dialog", { name: "Review repository commands" }),
+      );
+      expect(popup.getByText("Previously approved")).toBeTruthy();
+      expect(popup.getByText("make old")).toBeTruthy();
+      expect(popup.getByText("Proposed")).toBeTruthy();
+      expect(popup.getByText("Setup · agent waits")).toBeTruthy();
+      expect(popup.getByText(command.page)).toBeTruthy();
+      expect(popup.getByText("A personal command has this name.")).toBeTruthy();
+      expect(
+        document.querySelector('[data-hidden-character="U+200B"]')?.closest("code")?.textContent,
+      ).toBe(command.line);
+      await user.click(popup.getByText("Not now"));
+      expect(review).not.toHaveBeenCalled();
+      await press("Review repository commands (1)");
+      await user.click(await screen.findByRole("button", { name: "Allow" }));
+      expect(review).toHaveBeenCalledWith("a", command, true);
+      await user.click(await screen.findByRole("button", { name: "Revoke" }));
+      expect(review).toHaveBeenCalledWith("a", command, false);
+      expect(save).not.toHaveBeenCalled();
+      await user.keyboard("{Escape}");
+      vi.spyOn(source, "getConnection").mockReturnValue({
+        source: "server",
+        state: connectedState(1, "1", ["folder-commands"]),
+        machine: "Computer",
+        live: true,
+        tooOld: false,
+      });
+      act(() => source.put({ projects: [{ ...folder, icon: "" }] }));
+      expect(panel.queryByText(/Review repository commands/)).toBeNull();
+    });
+
     test("command and variable drafts follow a folder into Archived and back", async () => {
       const { user, source, dialog, open } = await openAlpha();
       const page = within(dialog);
@@ -1111,6 +1168,31 @@ describe("Worktrees", () => {
       await user.click(button("Add"));
       expect(path(3).value).toBe("");
       expect(screen.queryByText("Start Git here")).toBeNull();
+    });
+
+    test("the sources distinguish a personal folder from a repository worktree", async () => {
+      const bases = sampleBases();
+      bases.defaults.worktreeByDefaultSource = "personal";
+      const source = createMockSource({
+        projects: [
+          {
+            ...project("p1"),
+            repositoryDefaults: { icon: "", worktreeByDefault: true, commands: [] },
+          },
+        ],
+        sessions: [],
+        bases: { p1: bases },
+      });
+      const save = vi.spyOn(source, "setWorktreeSettings");
+      const { user } = renderApp({ source });
+      await open("projects");
+      await toggleWorktrees(user);
+      expect(await screen.findByText("Icon · whaleshark.json")).toBeTruthy();
+      await user.click(await screen.findByText("Work in · Personal"));
+      expect(await screen.findByText("✓ Personal · The folder")).toBeTruthy();
+      await user.click(screen.getByText("Follow whaleshark.json"));
+      expect(save).toHaveBeenCalledWith("p1", { worktreeByDefault: null });
+      expect(await screen.findByText("Work in · whaleshark.json")).toBeTruthy();
     });
 
     test("a folder in a repository keeps its worktree settings without offering Git", async () => {

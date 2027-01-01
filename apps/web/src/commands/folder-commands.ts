@@ -1,4 +1,4 @@
-import { folderCommandsFeature } from "@whaleshark/protocol";
+import { folderCommandsFeature, runnableCommands } from "@whaleshark/protocol";
 import { currentView, getHistory, useHistory } from "../history";
 import { readBindings, useBindings } from "../saved-settings";
 import {
@@ -65,7 +65,9 @@ export function folderCommands(source: SessionSource | null) {
   const state = source?.getState();
   const commands = new Map<string, AppCommand>();
   if (!source || !state) return [];
-  for (const { machine, commands: rows } of state.projects) {
+  for (const project of state.projects) {
+    const { machine } = project;
+    const rows = runnableCommands(project);
     if (!rows?.length) continue;
     const target = source.forMachine?.(machine) ?? source;
     if (!hasFeature(target.getConnection(), folderCommandsFeature)) continue;

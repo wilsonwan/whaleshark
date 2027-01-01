@@ -8,10 +8,12 @@ import {
   type ParsedParams,
   type Result,
   type SavedCommand,
+  type RepositoryDefaults,
   type Terminal,
   type WorktreeSetup,
   type WorktreeSetupStep,
 } from "@whaleshark/protocol";
+import { sameDefinition } from "./repository-defaults.ts";
 import { MethodError } from "./method-error.ts";
 import { inDurableTransaction } from "./session-store.ts";
 import type { sender, SentBy, Sessions } from "./sessions.ts";
@@ -23,11 +25,13 @@ type Permission = () => boolean;
 type Action = ParsedParams<"sessions.retryWorktreeSetup">;
 type Snapshot = Result<"sessions.worktreeSetup">;
 
+type Approved = SavedCommand & { repository?: true };
 interface Options {
   db: DatabaseSync;
   clock: Pick<SessionClock, "now">;
   log: (message: string) => void;
-  approved: (project: string) => SavedCommand | undefined;
+  unapproved?: (project: string) => RepositoryDefaults["commands"][number] | undefined;
+  approved: (project: string) => Approved | undefined;
   sessions: Pick<
     Sessions,
     "worktreeOf" | "inWorktree" | "canRunWorktreeSetup" | "checkTerminalCreation"
@@ -158,7 +162,23 @@ export class WorktreeSetups {
     restored = false,
   ) {
     const command = this.#options.approved(project);
-    if (!command || (!restored && this.#latest(session)?.worktree === worktree)) return;
+    if (!restored && this.#latest(session)?.worktree === worktree) return;
+    if (!command) {
+      const pending = this.#options.unapproved?.(project);
+      if (pending)
+        this.#begin(
+          session,
+          worktree,
+          pending.command,
+          started,
+          preparation(measured, false),
+          undefined,
+          undefined,
+          pending.reason ??
+            "Setup needs approval. Review whaleshark.json in the folder’s commands.",
+        );
+      return;
+    }
     this.#begin(session, worktree, command, started, preparation(measured, false), permission);
   }
 
@@ -330,14 +350,17 @@ export class WorktreeSetups {
   #begin(
     session: string,
     worktree: string,
-    { name, line, waitForSetup }: SavedCommand,
+    choice: Approved,
     started: number,
     steps: WorktreeSetupStep[],
     permission?: Permission,
     previous?: Attempt,
+    skip?: string,
   ) {
     const { clock, db } = this.#options;
-    const allowed = !permission || permission();
+    const { name, line, waitForSetup } = choice;
+    const skipReason = skip ?? restricted;
+    const allowed = !skip && (!permission || permission());
     const commandAt = clock.now();
     const attempt = randomUUID();
     const agent = previous && stepOf(previous, "agent");
@@ -352,10 +375,10 @@ export class WorktreeSetups {
         command: { name, line },
         waitForSetup: previous ? !!previous.setup.waitForSetup : !!waitForSetup,
         state: allowed ? "running" : "skipped",
-        ...(!allowed && { ended: commandAt, reason: restricted }),
+        ...(!allowed && { ended: commandAt, reason: skipReason }),
         steps: [
           ...steps,
-          allowed ? { kind: "setup", state: "running" } : skipped("setup", restricted),
+          allowed ? { kind: "setup", state: "running" } : skipped("setup", skipReason),
           agent?.state === "succeeded"
             ? skipped("agent", "The agent already started.")
             : (agent ?? { kind: "agent", state: "pending" }),
@@ -365,7 +388,7 @@ export class WorktreeSetups {
     inDurableTransaction(db, () => this.#save(record));
     if (!allowed) return;
     const controller = new AbortController();
-    const done = this.#launch(record, controller.signal, permission)
+    const done = this.#launch(record, controller.signal, choice, permission)
       .catch(() => this.#options.log(`Could not record the setup result for worktree ${worktree}.`))
       .finally(() => this.#opening.delete(attempt));
     this.#opening.set(attempt, { controller, done });
@@ -374,6 +397,7 @@ export class WorktreeSetups {
   async #launch(
     { session, worktree, setup }: Attempt,
     signal: AbortSignal,
+    expected: Approved,
     permission?: Permission,
   ) {
     const { terminals, approved } = this.#options;
@@ -394,7 +418,11 @@ export class WorktreeSetups {
           if (current.worktree.sessionFolder !== folder)
             throw new MethodError(errorCode.worktreeMissing, "The working folder changed.");
           const choice = approved(current.project);
-          if (choice?.name !== command.name || choice.line !== command.line)
+          if (
+            !choice ||
+            !sameDefinition(choice, expected) ||
+            choice.repository !== expected.repository
+          )
             throw new MethodError(
               errorCode.notAllowed,
               "Setup approval changed before the command could start.",
@@ -407,6 +435,12 @@ export class WorktreeSetups {
       );
     } catch (error) {
       if (this.#stopped || signal.aborted) return;
+      if (
+        expected.repository &&
+        error instanceof MethodError &&
+        (error.code === errorCode.notFound || error.code === errorCode.notAllowed)
+      )
+        denied = true;
       const message =
         error instanceof MethodError ? error.message : "The setup terminal could not start.";
       this.#finish(this.#require(action), denied ? "skipped" : "failed", message);

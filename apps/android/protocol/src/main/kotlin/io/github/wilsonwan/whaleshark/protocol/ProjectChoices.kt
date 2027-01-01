@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.protocol
 
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -134,11 +135,75 @@ fun setProjectIcon(project: String, icon: String?, folderMark: FolderMark? = nul
     }
 
 /** Whether new sessions of [project] work in a worktree unless the person says otherwise. */
-fun setWorktreeByDefault(project: String, worktree: Boolean) =
+fun setWorktreeByDefault(project: String, worktree: Boolean?) =
     SessionCall(
         SessionMethods.setWorktreeSettings,
         buildJsonObject {
             put("project", entityId(project))
             put("worktreeByDefault", worktree)
+        },
+    )
+
+const val REPOSITORY_DEFAULTS = "repository-defaults"
+
+data class RepositoryCommand(
+    val command: FolderCommand,
+    val state: String,
+    val previous: FolderCommand?,
+    val reason: String?,
+)
+
+data class RepositoryDefaults(
+    val icon: String?,
+    val worktreeByDefault: Boolean?,
+    val commands: List<RepositoryCommand>,
+    val error: String?,
+)
+
+internal fun readFolderCommand(f: Fields) =
+    FolderCommand(
+        f.text("name", 32),
+        f.text("line", 1024),
+        (f.json["page"] as? JsonPrimitive)
+            ?.takeIf { it.isString }
+            ?.content
+            ?.takeIf(::validCommandPage),
+        f.optional("setup", ::readBoolean) == true,
+        f.optional("waitForSetup", ::readBoolean) == true,
+    )
+
+internal fun readRepositoryDefaults(data: Fields) =
+    RepositoryDefaults(
+        data.optional("icon") { value, path -> readBounded(value, path, MAX_ICON_PATH) },
+        data.optional("worktreeByDefault", ::readBoolean),
+        data.list("commands", max = MAX_FOLDER_COMMANDS) { row ->
+            RepositoryCommand(
+                readFolderCommand(row.fields("command")),
+                row.string("state"),
+                row.optional("previous") { _, _ -> readFolderCommand(row.fields("previous")) },
+                row.optional("reason", ::readString),
+            )
+        },
+        data.optional("error") { _, _ ->
+            val error = data.fields("error")
+            error.string("message") +
+                (error.optional("line") { _, _ -> " Line ${error.count("line")}." } ?: "")
+        },
+    )
+
+fun reviewRepositoryCommand(project: String, command: FolderCommand, allow: Boolean) =
+    SessionCall(
+        SessionMethods.reviewRepositoryCommand,
+        buildJsonObject {
+            put("project", entityId(project))
+            put(
+                "command",
+                command.json(
+                    pages = command.page != null,
+                    setupSupported = true,
+                    waitSupported = true,
+                ),
+            )
+            put("allow", allow)
         },
     )

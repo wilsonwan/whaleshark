@@ -22,6 +22,7 @@ import {
 } from "../projects";
 import { Clones } from "../projects/Clones";
 import { folderCommandsFeature, sessionTitleInstructionsFeature } from "@whaleshark/protocol";
+import { DefaultSource, RepositoryError } from "./RepositoryDefaults";
 import { ProjectCommands } from "./ProjectCommands";
 import { ProjectVariables } from "./ProjectVariables";
 import { ProjectWorktrees } from "./ProjectWorktrees";
@@ -534,6 +535,7 @@ function ProjectRow({
         ) : (
           <ProjectIcon own project={project.id} name={project.name} size="-mr-1 size-6" />
         )}
+        <DefaultSource project={project} />
         <div className="flex min-w-40 flex-1 flex-col">
           {renaming ? (
             <NameField
@@ -647,6 +649,7 @@ function ProjectRow({
           <TitleInstructionsRow targets={[{ source, project }]} />
         </div>
       )}
+      <RepositoryError project={project} />
       {worktrees && <ProjectWorktrees project={project.id} />}
       {commands && (
         <Activity mode={supportsCommands ? "visible" : "hidden"}>

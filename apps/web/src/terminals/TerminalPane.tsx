@@ -11,9 +11,9 @@ import {
 } from "react";
 import {
   commandPagesFeature,
+  runnableCommands,
   folderCommandsFeature,
   type FolderCommand,
-  type SavedCommand,
   type Terminal,
 } from "@whaleshark/protocol";
 import { machineOf } from "../composer/drafts";
@@ -104,7 +104,8 @@ function SessionTerminals({
   const discovery = useDiscovery();
   const canOpenPages =
     !!useOpenAddress(session) && discovery.enabled && hasFeature(status, commandPagesFeature);
-  const saved = useSourceState()?.projects.find(({ id }) => id === session.project)?.commands;
+  const project = useSourceState()?.projects.find(({ id }) => id === session.project);
+  const saved = useMemo(() => runnableCommands(project), [project]);
   useLayoutEffect(() => {
     context.selection(id).started = (command, terminal) => {
       const page = saved?.find((c) => c.name === command.name && c.line === command.line)?.page;
@@ -363,12 +364,11 @@ function savedFolderCommands(
   const machine = source.forMachine?.(session.machine) ?? source;
   const connection = machine.getConnection();
   if (!ready(connection) || !hasFeature(connection, folderCommandsFeature)) return;
-  return state?.projects.find((p) => p.id === session.project && p.machine === session.machine)
-    ?.commands;
+  return state?.projects.find((p) => p.id === session.project && p.machine === session.machine);
 }
 
-function commandItems(session: Session, commands: readonly SavedCommand[] = []) {
-  return commands.map((command) => ({
+function commandItems(session: Session, project: Parameters<typeof runnableCommands>[0]) {
+  return runnableCommands(project).map((command) => ({
     machine: session.machine,
     id: "terminal.saved." + JSON.stringify([session.machine, session.project, command.name]),
     command,

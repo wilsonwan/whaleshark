@@ -136,6 +136,7 @@ import io.github.wilsonwan.whaleshark.protocol.QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.REPLACE_SIDE_CHAT
+import io.github.wilsonwan.whaleshark.protocol.REPOSITORY_DEFAULTS
 import io.github.wilsonwan.whaleshark.protocol.RESET_ID
 import io.github.wilsonwan.whaleshark.protocol.RESTART_AGENT
 import io.github.wilsonwan.whaleshark.protocol.RESTORE_PIN
@@ -361,6 +362,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         FOLDER_CUSTOM_ICONS,
         PROJECT_REMOVAL_COUNT,
         FOLDER_COMMANDS,
+        REPOSITORY_DEFAULTS,
         COMMAND_PAGES,
         WORKTREE_RESTORE,
         WORKTREE_SETUP,

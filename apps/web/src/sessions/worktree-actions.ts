@@ -27,7 +27,10 @@ export function startFailure(worktree: NonNullable<StartRequest["worktree"]>): F
   return null;
 }
 
-export function projectSettingsError({ copyIgnored, defaultBase }: Partial<WorktreeDefaults>) {
+export function projectSettingsError({
+  copyIgnored,
+  defaultBase,
+}: Partial<Pick<WorktreeDefaults, "copyIgnored" | "defaultBase">>) {
   if (copyIgnored && !copyIgnoredSchema.safeParse(copyIgnored).success)
     return "Use up to 30 relative paths of 1 to 200 UTF-8 bytes each. Avoid empty parts, control characters, ., .., ** and .git.";
   if (defaultBase && !worktreeBaseSchema.safeParse(defaultBase).success)

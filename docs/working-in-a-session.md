@@ -854,6 +854,50 @@ or change the page size, including when you turn it on its side. If a server res
 agent reopens the page on a different port or switches between IPv4 and IPv6, the film ends
 and the agent keeps what it recorded.
 
+## Follow a folder’s repository defaults
+
+Place a UTF-8 file named `whaleshark.json` in the folder you add to Whaleshark. For a
+project with a lockfile and a development server on port 5173, try this example.
+
+```json
+{
+  "icon": "public/logo.png",
+  "worktreeByDefault": true,
+  "commands": [
+    { "name": "Prepare", "line": "npm ci", "setup": true, "waitForSetup": true },
+    { "name": "Develop", "line": "npm run dev", "page": "http://localhost:5173/" }
+  ]
+}
+```
+
+All fields are optional. Whaleshark reads the original folder’s file for every worktree
+and never writes it. Each computer follows its own copy, including changes after a pull.
+Use a relative picture path from the folder’s icon choices, or `""` for its letter.
+Open the source beside **Icon** or **Work in** to see which value applies. Personal choices,
+including **The folder**, come first. Reset a choice to follow the file. Without a file
+value, the icon is automatic and sessions start in the folder.
+
+On desktop or phone, open the folder and choose **Review repository commands**. Read each
+line and page address before choosing **Allow**. This enables that definition for this
+folder on the named computer. It runs nothing immediately. **Not now** keeps the offer
+available. Even a trusted folder needs approval. **Setup** runs automatically in future
+worktrees. With `waitForSetup` the agent waits for it to finish successfully. Both switches
+start off. Without approval the session proceeds without setup.
+
+A changed command stops being available until you approve it again. Compare the new line,
+page and switches with the previous approval. Names match exactly. A rename is a new offer.
+**Revoke** prevents future launches and leaves open terminals and their history alone.
+Personal commands keep their names and the setup role. Up to 20 commands can run from the
+folder’s list, with one setup command. Resolve a conflict by changing the personal list or
+the file, then check the review again.
+
+Use a regular file of at most 128 KiB. Give each command a distinct name of up to 32
+characters and one line of up to 1,024 characters. A page needs a full local address of
+up to 2,048 characters. Only setup can ask the agent to wait. Unknown fields are ignored.
+If the file is invalid, folder settings show the field or JSON line to fix. Until you fix
+it or move the file aside, its defaults and commands are suspended. Personal settings
+and existing sessions stay available.
+
 ## Run a command again
 
 In the folder’s settings, choose **Commands** and save up to 20 names and command lines.

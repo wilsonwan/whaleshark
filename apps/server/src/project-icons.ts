@@ -48,10 +48,10 @@ export class ProjectIcons {
   }
 
   read(params: ParsedParams<"projects.icon">): Promise<ProjectsIconResult> {
-    return this.#inTurn(params.project, async ({ path, choices }, abandon) =>
-      choices?.icon === letterIcon
+    return this.#inTurn(params.project, async ({ path, choices, repositoryDefaults }, abandon) =>
+      (choices?.icon ?? repositoryDefaults?.icon) === letterIcon
         ? { icon: null }
-        : this.#find(path, params, choices?.icon, abandon),
+        : this.#find(path, params, choices?.icon ?? repositoryDefaults?.icon, abandon),
     );
   }
 

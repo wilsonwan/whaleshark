@@ -3,6 +3,7 @@ import type {
   AgentVariable,
   FolderMark,
   SavedCommand,
+  RepositoryDefaults,
   SessionSearch,
   LinksSummary,
   NewSessionAgent,
@@ -52,6 +53,7 @@ export interface Project {
   /** The permission mode chosen for its new sessions, for this computer alone. */
   startMode?: string;
   commands?: SavedCommand[];
+  repositoryDefaults?: RepositoryDefaults;
   /** How its commits and pull requests are written. Absent while the computer's settings count. */
   gitText?: ProjectGitText;
   titleInstructions?: string;

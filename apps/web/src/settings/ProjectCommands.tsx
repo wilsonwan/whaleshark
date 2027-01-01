@@ -9,6 +9,7 @@ import {
   type CommandChoice,
   type SavedCommand,
 } from "@whaleshark/protocol";
+import { RepositoryReview } from "./RepositoryDefaults";
 import { useId, useState } from "react";
 import { hasFeature, useSource, type Project } from "../sessions";
 import { differentKeys, folderCommandId } from "../commands";
@@ -104,7 +105,10 @@ export function ProjectCommands({
   }
   return (
     <section aria-label="Commands" className="flex flex-col gap-2 px-3.5 pb-3">
-      <h4 className="text-ui font-medium">Commands</h4>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-ui font-medium">Commands</h4>
+        <RepositoryReview project={project} offline={offline} />
+      </div>
       {rows.map((row) => (
         <div key={row.name} className="flex items-center gap-2">
           <div className="flex min-w-0 flex-1 flex-col wrap-anywhere">

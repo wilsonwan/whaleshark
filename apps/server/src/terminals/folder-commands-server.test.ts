@@ -311,3 +311,39 @@ test("setup follows explicit approval and survives only unchanged commands on ol
   await startTerminalServer();
   expect(await saved()).toEqual([switched, { ...renamed, page }]);
 }, 60000);
+
+test("a stale terminal request cannot use a pending, changed or revoked repository command", async () => {
+  await startTerminalServer();
+  const owner = await terminalClient();
+  const { client } = owner;
+  const file = join(folder, "whaleshark.json");
+  const command = { name: "Where", line: "pwd" };
+  const save = (page: string) =>
+    writeFileSync(file, JSON.stringify({ commands: [{ ...command, page }] }));
+  const page = "http://localhost:3000/";
+  save(page);
+  const project = await addProject(owner, folder);
+  const { session } = await client.call("sessions.start", { project, agent: "fake" });
+  const target = { session: session.id };
+  const run = () => client.call("terminals.create", { target, command, cols: 80, rows: 24 });
+  const review = (allow: boolean) =>
+    client.call("projects.reviewRepositoryCommand", {
+      project,
+      command: { ...command, page },
+      allow,
+    });
+  expect(await refusal(run())).toMatchObject({ code: "not_found" });
+  await review(true);
+  save("http://localhost:3001/");
+  expect(await refusal(run())).toMatchObject({ code: "not_found" });
+  expect(await refusal(review(true))).toMatchObject({ code: "conflict" });
+  expect((await client.call("terminals.list", { target })).terminals).toEqual([]);
+  save(page);
+  const { terminal } = await run();
+  expect(terminal).toMatchObject({ folder, command });
+  await review(false);
+  expect(await refusal(run())).toMatchObject({ code: "not_found" });
+  expect((await client.call("terminals.list", { target })).terminals.map((t) => t.id)).toEqual([
+    terminal.id,
+  ]);
+}, 60000);

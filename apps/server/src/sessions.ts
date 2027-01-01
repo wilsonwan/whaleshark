@@ -384,6 +384,7 @@ export interface SideChatSource {
 }
 
 export interface SessionsProjects {
+  commands?(project: string): FolderCommand[];
   get(id: string):
     | {
         name?: string;
@@ -2910,7 +2911,10 @@ export class Sessions implements ToolSessions {
       throw new MethodError(errorCode.sessionBusy, "This session's worktree is being removed");
     if (command) {
       const record = this.#find(session)?.record ?? this.#store.session(session);
-      const saved = record && this.#options.projects.get(record.project)?.choices?.commands;
+      const projects = this.#options.projects;
+      const saved =
+        record &&
+        (projects.commands?.(record.project) ?? projects.get(record.project)?.choices?.commands);
       if (!saved?.some((c) => c.name === command.name && c.line === command.line))
         throw new MethodError(
           errorCode.notFound,
