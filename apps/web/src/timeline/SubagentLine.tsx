@@ -168,3 +168,5 @@ function OwnSubagentLine({ item, shown, inspect }: SubagentLineProps) {
     </article>
   );
 }
+
+export { Elapsed } from "./Jobs";
