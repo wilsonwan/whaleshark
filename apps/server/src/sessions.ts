@@ -6918,10 +6918,6 @@ export class Sessions implements ToolSessions {
         if (!(await this.#gather(live, turn))) return;
       }
       if (live.turn !== turn) return;
-      if (this.#files && !turn.stop) {
-        await this.#files.settledSoon(live.record.id);
-        if (this.#closed || live.turn !== turn || live.adapter !== opened) return;
-      }
       if (turn.stop) outcome = { kind: "stopped" };
       else if (input.kind === "compact")
         await (input.again?.words === undefined

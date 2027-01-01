@@ -1,9 +1,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode, restartAgentFeature } from "@whaleshark/protocol";
-import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import { expect, onTestFinished, test } from "vite-plus/test";
 import { CutOffStore } from "./cut-off.ts";
-import { FolderFiles } from "./going-back/folder-files.ts";
 import { PointStore } from "./going-back/store.ts";
 import { begin, setup as projectSetup } from "./missions/test-missions.ts";
 import { SessionStore } from "./session-store.ts";
@@ -288,22 +287,6 @@ test("an unconfirmed command keeps restart disabled until it ends", async () => 
   expect(data().unconfirmedCommands).toBe(true);
   h.report({ type: "background-files", running: false });
   await expect(h.sessions.restartIdleAgent({ session })).resolves.toEqual({});
-});
-
-test("the agent opens during a slow snapshot and gets the message after it", async () => {
-  let finish!: () => void;
-  const snapshot = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
-  const wait = vi.spyOn(FolderFiles.prototype, "settledSoon").mockReturnValue(snapshot);
-  onTestFinished(() => wait.mockRestore());
-  const h = server();
-  const session = await h.running();
-  expect(wait).toHaveBeenCalledWith(session);
-  expect(h.agent.last().turns).toEqual([]);
-  finish();
-  await tick();
-  expect(h.agent.last().turns).toEqual(["go"]);
 });
 
 test("after a restart the review starts at the message after the notice", async () => {

@@ -183,6 +183,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
 
     val offersReview
         get() = GIT_BRANCH_REVIEW in machine.connection?.features.orEmpty()
+
     val offersTurns
         get() = machine.connection?.features?.contains(GIT_TURN_CHANGES) == true
 
@@ -548,9 +549,9 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
     private fun mark(path: String) =
         review?.selected?.let { "turn $it\n$path" }
             ?: when {
-            againstBase -> "base $comparison\n$path"
-            else -> selected?.let { "${it.id}\n$path" } ?: path
-        }
+                againstBase -> "base $comparison\n$path"
+                else -> selected?.let { "${it.id}\n$path" } ?: path
+            }
 
     fun seen(path: String) =
         path !in failures && mark(path) in machine.seen.on(machine.machineId, session)
@@ -728,15 +729,15 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
                     if (turn != null)
                         machine.actions.turnDiff(connection, session, turn, entry.path)
                     else
-                    machine.actions.gitDiff(
-                        connection,
-                        session,
-                        entry.path,
-                        side,
-                        old,
-                        commit,
-                        base,
-                    )
+                        machine.actions.gitDiff(
+                            connection,
+                            session,
+                            entry.path,
+                            side,
+                            old,
+                            commit,
+                            base,
+                        )
                 when (result) {
                     is SessionResult.Failure -> failed = result.displayMessage()
                     is SessionResult.Success -> sides += side to result.value

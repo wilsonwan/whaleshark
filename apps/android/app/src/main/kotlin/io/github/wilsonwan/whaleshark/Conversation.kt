@@ -332,7 +332,6 @@ internal fun Conversation(
     }
     val unfinished =
         foldReports && session.state != SessionState.IDLE && session.state != SessionState.DONE
-    LaunchedEffect(store, list, chat, mode, foldReports, unfinished) {
     val savedTurns =
         openPage != null && machine.connection?.features?.contains(GIT_TURN_CHANGES) == true
     LaunchedEffect(store, list, chat, mode, foldReports, unfinished, savedTurns) {

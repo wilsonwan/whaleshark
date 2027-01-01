@@ -192,9 +192,13 @@ export class PointStore {
     return Number(row?.seq ?? 0);
   }
 
+  /** A turn that adds no message, such as compacting, begins where the next one will. */
   begin(session: string, turn: number, at: number): void {
     this.db
-      .prepare("INSERT INTO turn_points (session_id, turn, at) VALUES (?, ?, ?)")
+      .prepare(
+        `INSERT INTO turn_points (session_id, turn, at) VALUES (?, ?, ?)
+          ON CONFLICT (session_id, turn) DO NOTHING`,
+      )
       .run(session, turn, at);
   }
 
