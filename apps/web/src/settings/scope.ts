@@ -1,5 +1,6 @@
 import {
   gitAutoPullFeature,
+  agentBrowserAccessFeature,
   savedSettingsFeature,
   sessionServersFeature,
   sessionTitleInstructionsFeature,
@@ -126,11 +127,17 @@ export function useMergeArchive() {
 }
 
 export function useServerDiscovery() {
-  const supported = useTargets(false).filter(
+  const targets = useTargets(false);
+  const supported = targets.filter(
     ({ settings, connection }) =>
       settings?.discoverSessionPorts !== undefined && hasFeature(connection, sessionServersFeature),
   );
   return {
+    browserAccess: targets.some(
+      ({ connection, settings }) =>
+        settings?.agentBrowserAccess !== undefined &&
+        hasFeature(connection, agentBrowserAccessFeature),
+    ),
     discovery: supported.length > 0,
     forwarding: supported.some(
       ({ connection, settings }) =>

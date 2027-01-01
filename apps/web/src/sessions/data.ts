@@ -116,6 +116,7 @@ export interface MachineSettings {
   snoozeUntilLimit?: boolean;
   windowsShell?: WindowsShell;
   windowsShells?: WindowsShells;
+  agentBrowserAccess?: boolean;
   allowPortForwardStreams?: boolean;
   discoverSessionPorts?: boolean;
   agentPreferences?: AgentPreferences;
@@ -179,6 +180,7 @@ export type SettingsChange = {
   | { keepAwake: boolean }
   | { keepRecord: boolean }
   | { windowsShell: WindowsShell }
+  | { agentBrowserAccess: boolean }
   | { allowPortForwardStreams: boolean }
   | { discoverSessionPorts: boolean }
   | { worktreeIdleDays: number }

@@ -140,6 +140,7 @@ describe("on the real server", () => {
           archiveOnClose: false,
           worktreeSweep: false,
           worktreeIdleDays: 14,
+          agentBrowserAccess: true,
           allowPortForwardStreams: true,
           discoverSessionPorts: true,
           agentSettingsAccess: "default",

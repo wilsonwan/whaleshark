@@ -24,6 +24,7 @@ import {
   useWorktreeScene,
   worktreeList,
 } from "./session-worktrees-test-support.ts";
+import { endProcessesWith } from "./test-processes.ts";
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -118,7 +119,10 @@ describe("requests to move at turn end", () => {
         } else await waitForStep(steps, cleanup);
         expect(moveRow(scene)?.phase).toBe(phase);
         if (kind === "restored") await scene.call("sessions.restoreQueued", { session, entry });
-        await stopScenes();
+        // A stop waits for a write Git has begun, so the held one ends as it would in a crash.
+        const stopped = stopScenes();
+        await endProcessesWith(root);
+        await stopped;
         const next = await restartMove(scene);
         await vi.waitFor(() => expect(next.agent.last().turns).toEqual(["next"]));
         expect(next.agent.last().options.folder).toBe((await next.details(session)).sessionFolder);

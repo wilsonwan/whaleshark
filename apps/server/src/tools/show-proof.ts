@@ -16,7 +16,7 @@ const proofInput = z
       "What you recommend, in one sentence, such as Take it: the phone is found by itself.",
     ),
     picture: picture.describe(
-      "A PNG, JPEG, GIF or WebP file in the session's folder, or the screenshot id that device_screenshot returned.",
+      "A PNG, JPEG, GIF or WebP file in the session's folder, or a screenshot id returned by a device or browser capture.",
     ),
     before: picture.describe(
       "The same screen before the change, given like picture. Give after too.",

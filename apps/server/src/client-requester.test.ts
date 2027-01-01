@@ -1,6 +1,7 @@
 import {
   encodeDataFrame,
   encodeMessage,
+  maxVisualReplyBytes,
   maxUploadTransfer,
   preamble,
   type Reply,
@@ -316,4 +317,36 @@ test("an app that did not offer films is never asked for one", () => {
     );
   expect(film).toThrow(expect.objectContaining({ code: "browser_unavailable" }));
   expect(sent).toHaveLength(1);
+});
+
+test("screenshot replies have a separate envelope limit and require the desktop feature", async () => {
+  const features = ["clientRequests", "browserActions", "browserOpen"];
+  const input = {
+    session: params.session,
+    generation: params.generation,
+    document: "e".repeat(32),
+  };
+  const old = setup(features);
+  const signal = new AbortController().signal;
+  await expect(old.requester.screenshot!(input, signal)).rejects.toMatchObject({
+    code: "browser_unavailable",
+  });
+  expect(old.sent).toHaveLength(1);
+  const { requester, connection, sent, logs } = setup([...features, "browserScreenshot"]);
+  const result = { width: 800, height: 600, picture: "/9j/" + "A".repeat(400000) };
+  for (const id of [0, 1]) {
+    const call = requester.screenshot!(input, signal);
+    expect(sent.at(-1)).toEqual({
+      type: "request",
+      method: "browser.screenshot",
+      params: input,
+      id,
+    });
+    const answer = { type: "reply" as const, id, result, extra: "" };
+    answer.extra = "a".repeat(maxVisualReplyBytes + id - encodeMessage(answer).length);
+    connection.receive(encodeMessage(answer));
+    if (id === 0) await expect(call).resolves.toEqual(result);
+    else await expect(call).rejects.toMatchObject({ code: "browser_unavailable" });
+  }
+  expect(logs.join(" ")).not.toContain(result.picture);
 });

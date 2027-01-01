@@ -521,7 +521,19 @@ internal fun NewSessionsPage(
                 settings.discoverSessionPorts?.takeIf {
                     sessions.connection?.features?.contains(SESSION_SERVERS) == true
                 }
-            if (discovery != null || settings.allowPortForwardStreams != null) Group("Browser")
+            val access = AGENT_BROWSER_ACCESS in sessions.connection?.features.orEmpty()
+            if (access || discovery != null || settings.allowPortForwardStreams != null)
+                Group("Browser")
+            if (access)
+                SwitchRow(
+                    "Agent browser access",
+                    "agent-browser-access",
+                    settings.agentBrowserAccess ?: true,
+                    "Let agents use Browser on this computer unless a folder chooses otherwise. Changes apply when the agent next starts.",
+                    enabled = enabled,
+                ) { on ->
+                    targets.save(SettingsChange(agentBrowserAccess = on))
+                }
             discovery?.let {
                 SwitchRow(
                     "Find local servers",
@@ -556,7 +568,7 @@ internal fun NewSessionsPage(
         }
         if (all)
             OfEachComputer(
-                "Every computer has its own writer of titles, permissions, folder trust and port forwarding"
+                "Every computer has its own writer of titles, permissions, folder trust, agent browser access and port forwarding"
             )
         if (writer.presetSheet.open)
             PresetSheet(

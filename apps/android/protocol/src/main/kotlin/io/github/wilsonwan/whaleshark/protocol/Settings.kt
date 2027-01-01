@@ -10,6 +10,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 const val AGENT_UPDATES = "agent-updates"
+const val AGENT_BROWSER_ACCESS = "agent-browser-access"
 
 /** What new sessions start with. A null [model] or [thinkingLevel] is the agent's default. */
 data class NewSessionAgent(
@@ -162,6 +163,7 @@ data class SettingsChange(
     val updateAgents: Boolean? = null,
     val worktreeIdleDays: Int? = null,
     val windowsShell: WindowsShell? = null,
+    val agentBrowserAccess: Boolean? = null,
     val allowPortForwardStreams: Boolean? = null,
     val discoverSessionPorts: Boolean? = null,
     /** Replaces every agent's preferences. */
@@ -246,6 +248,7 @@ data class SettingsChange(
         updateAgents?.let { put("updateAgents", it) }
         worktreeIdleDays?.let { put("worktreeIdleDays", it) }
         windowsShell?.let { put("windowsShell", it.wire) }
+        agentBrowserAccess?.let { put("agentBrowserAccess", it) }
         allowPortForwardStreams?.let { put("allowPortForwardStreams", it) }
         discoverSessionPorts?.let { put("discoverSessionPorts", it) }
         agentPreferences?.let { put("agentPreferences", agentPreferencesJson(it)) }

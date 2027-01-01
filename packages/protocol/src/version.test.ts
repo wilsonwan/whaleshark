@@ -21,6 +21,7 @@ describe("compatibility", () => {
       "browserActions",
       "browserFilm",
       "browserOpen",
+      "browserScreenshot",
       "browserPreview",
       "project-icons",
       "favicons",
@@ -240,6 +241,7 @@ describe("compatibility", () => {
       "pi-extension-ui",
       "pi-fast",
       "windows-shell",
+      "agent-browser-access",
     ]);
   });
 

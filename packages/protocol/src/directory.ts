@@ -751,6 +751,7 @@ export const entityKinds = {
          */
         icon: z.string().max(maxProjectIconLength).optional(),
         folderMark: folderMarkSchema.optional().catch(undefined),
+        agentBrowserAccess: z.boolean().optional(),
         /**
          * How its commits and pull requests are written, on all of the person's computers. Absent
          * while nobody chose it, and from older servers.
@@ -952,6 +953,7 @@ export const entityKinds = {
       worktreeIdleDays: z.int().min(1).max(365).optional(),
       windowsShell: windowsShellSchema.optional(),
       windowsShells: windowsShellsSchema.optional(),
+      agentBrowserAccess: z.boolean().optional(),
       allowPortForwardStreams: z.boolean().optional(),
       discoverSessionPorts: z.boolean().optional(),
       agentSettingsAccess: agentSettingsAccessSchema.optional(),

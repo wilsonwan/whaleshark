@@ -1,4 +1,10 @@
-import { allowPortForwardStreams, discoverSessionPorts } from "./machine-settings";
+import { agentBrowserAccessFeature } from "@whaleshark/protocol";
+import { hasFeature } from "../sessions";
+import {
+  agentBrowserAccess,
+  allowPortForwardStreams,
+  discoverSessionPorts,
+} from "./machine-settings";
 import { useServerDiscovery, useTargets } from "./scope";
 import { SwitchSetting } from "./SettingRows";
 
@@ -8,6 +14,19 @@ export function ForwardSetting({ discoveryOnly = false }: { discoveryOnly?: bool
   const where = targets.length === 1 ? targets[0]!.name : "these computers";
   return (
     <>
+      {targets.map(
+        ({ machine, name, connection, settings }) =>
+          settings?.agentBrowserAccess !== undefined &&
+          hasFeature(connection, agentBrowserAccessFeature) && (
+            <SwitchSetting
+              key={machine}
+              setting={agentBrowserAccess}
+              own={machine ?? true}
+              name="Agent browser access"
+              description={`Let agents use Browser on ${name} unless a folder chooses otherwise. Changes apply when the agent next starts.`}
+            />
+          ),
+      )}
       {discovery && (
         <SwitchSetting
           setting={discoverSessionPorts}

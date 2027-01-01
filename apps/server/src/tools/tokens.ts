@@ -46,6 +46,7 @@ export interface McpLink {
 }
 
 export interface Grant {
+  browserDisabled?: "folder" | "computer";
   pending?: boolean;
   listsOnce?: boolean;
   readonly session: string;

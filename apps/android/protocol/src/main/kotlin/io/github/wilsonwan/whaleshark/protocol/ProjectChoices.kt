@@ -220,3 +220,6 @@ fun reviewRepositoryCommand(project: String, command: FolderCommand, allow: Bool
             put("allow", allow)
         },
     )
+
+fun setProjectBrowserAccess(project: String, allowed: Boolean?): SessionCall<Unit> =
+    choose(project) { put("agentBrowserAccess", allowed) }

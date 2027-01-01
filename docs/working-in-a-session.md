@@ -1062,9 +1062,22 @@ Choose **Show in Browser** in the conversation to see **Agent page**. It has its
 and storage. The agent can read, use and film it. To give it access to **Your page**, use
 **Share with agent**.
 
+Try asking “Open the local shop, add a mug to the cart and show me the result.” The agent can
+take a picture of the visible part of **Agent page** at its current size and colour. Browser covers
+private fields and leaves out the app’s controls and overlays. The picture goes to the agent.
+If your permissions require approval, you can decline the picture separately. Open the proof
+card on desktop or phone to see it full size, even after the page closes.
+
+**Agent browser access** is on by default. In Settings, choose the session’s computer and look
+beside the local server settings. You can also choose a different value in a folder’s settings.
+That choice applies to its worktrees on this computer. **Use computer setting** restores the
+default. Changes apply when the agent next starts. Turning access off also prevents the agent
+from using a page you share or starting a browser recording. You can change this on your phone
+without connecting a desktop. Taking pictures needs a connected, up-to-date desktop app.
+
 Press **Stop** to keep the page for yourself. A later preview opens in a separate tab.
 Close a page to clear its storage. Each time you stop access or close an agent page, the agent
-must wait for your next message before opening another. Pages stay open between replies
+must wait for your next message before opening another, even if you reconnect. Pages stay open between replies
 and close when you archive the session. The phone shows the notices
 when the agent opens a page and when its access ends.
 

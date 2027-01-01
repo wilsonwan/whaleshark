@@ -210,6 +210,8 @@ export const voiceRepliesFeature = "voice-replies";
 export const questionFieldStartFeature = "question-field-start";
 export const queueActionsFeature = "queue-actions";
 export const browserOpenFeature = "browserOpen";
+export const browserScreenshotFeature = "browserScreenshot";
+export const agentBrowserAccessFeature = "agent-browser-access";
 
 export function browserOpenInUse(features: readonly string[]) {
   return (
@@ -446,7 +448,9 @@ export const supportedFeatures: readonly string[] = [
   "pi-extension-ui",
   "pi-fast",
   windowsShellFeature,
+  agentBrowserAccessFeature,
   browserOpenFeature,
+  browserScreenshotFeature,
 ];
 
 /**
@@ -690,6 +694,8 @@ export const androidAppName = "whaleshark-android";
  * `projects.setChoices` for one project.
  * `session-title-instructions`: `titleInstructions` in `settings.update` and `projects.setChoices`
  * guides automatic and requested session titles. A nonblank folder value replaces the computer's.
+ * `agent-browser-access`: settings and folder choices can set local agent access to Browser.
+ * `browserScreenshot`: with `browserOpen`, the desktop can capture the agent's page by document.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
@@ -714,6 +720,7 @@ export const serverFeatures: readonly string[] = [
   "browserActions",
   browserFilmFeature,
   browserOpenFeature,
+  browserScreenshotFeature,
   browserPreviewFeature,
   "project-icons",
   faviconFeature,
@@ -933,6 +940,7 @@ export const serverFeatures: readonly string[] = [
   "pi-extension-ui",
   "pi-fast",
   windowsShellFeature,
+  agentBrowserAccessFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

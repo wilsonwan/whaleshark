@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.AGENT_BROWSER_ACCESS
 import io.github.wilsonwan.whaleshark.protocol.AUTOMATIC_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_PULL
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
@@ -375,11 +376,33 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun browserAccessRequiresSupportAndRestoresTheSavedSwitchOnFailure() = runTest {
+        val fake =
+            connected(FakeMachine.settings("agentBrowserAccess" to JsonPrimitive(true))) {
+                features += AGENT_BROWSER_ACCESS
+            }
+        openSettings("new-sessions")
+        settle()
+        tag("agent-browser-access").performScrollTo().assertIsOn().performClick()
+        settle()
+        assertEquals(
+            JsonObject(mapOf("agentBrowserAccess" to JsonPrimitive(false))),
+            fake.lastChange(),
+        )
+        fake.failNext("settings.update", "failed", "Access could not be saved.")
+        tag("agent-browser-access").assertIsOff().performClick()
+        settle()
+        tag("agent-browser-access").assertIsOff()
+        text("Access could not be saved.").assertExists()
+    }
+
+    @Test
     fun portForwardingIsAServerSwitch() = runTest {
         val fake = connected(FakeMachine.settings("allowPortForwardStreams" to JsonPrimitive(true)))
         openSettings("new-sessions")
         settle()
         tag("find-local-servers").assertDoesNotExist()
+        tag("agent-browser-access").assertDoesNotExist()
         tag("port-forwarding").performScrollTo().assertIsOn().performClick()
         settle()
         assertEquals(

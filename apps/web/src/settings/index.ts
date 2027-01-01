@@ -33,6 +33,7 @@ export {
   useEveryTarget,
 } from "./scope";
 export { settingNameMark } from "./reveal";
+export { FolderBrowserAccess } from "./FolderBrowserAccess";
 export { TitleInstructionsRow } from "./TitleInstructionsRow";
 export { SameEverywhereSetting } from "./SameEverywhereSetting";
 export { SwitchSetting } from "./SettingRows";

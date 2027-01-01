@@ -433,6 +433,12 @@ internal class MachineProjects(private val machine: MachineSessions) {
     fun setGitText(id: String, text: ProjectGitText, failed: (String) -> Unit) =
         send(id, setProjectGitText(id, text), failed)
 
+    fun setBrowserAccess(id: String, allowed: Boolean?, failed: (String) -> Unit) {
+        if (AGENT_BROWSER_ACCESS !in machine.connection?.features.orEmpty())
+            return failed("Update the server to change Agent browser access.")
+        send(id, setProjectBrowserAccess(id, allowed), failed)
+    }
+
     fun setTitleInstructions(id: String, text: String, failed: (String) -> Unit) {
         if (SESSION_TITLE_INSTRUCTIONS !in machine.connection?.features.orEmpty())
             return failed("Update the server to set instructions for session titles.")

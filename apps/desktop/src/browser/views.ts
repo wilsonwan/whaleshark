@@ -14,7 +14,7 @@ import {
   type BrowserOpenResult,
   type BrowserReadResult,
 } from "@whaleshark/protocol";
-import { markPicture, picture, pointedAt } from "./point";
+import { markPicture, picture, pointedAt, screenshot } from "./point";
 import { readPage, metadata, perform, settled, documentCurrent, discard } from "./reader";
 import {
   screen,
@@ -279,6 +279,24 @@ export function browsers(
       );
     });
   }
+  async function capture(row: View, document: string, signal: AbortSignal) {
+    const wc = row.wc;
+    if (!wc || !row.agentPage || row.sharing !== "shared" || !row.actions)
+      throw new BrowserReadError("browser_not_shared");
+    if (row.reading || row.action) throw new BrowserReadError("limit_reached");
+    const valid = () =>
+      current(row) &&
+      row.wc === wc &&
+      row.sharing === "shared" &&
+      row.document === document &&
+      readable(row);
+    return screenshot(
+      wc,
+      signal,
+      async () => !!(valid() && (await documentCurrent(wc, document)) && valid()),
+    );
+  }
+
   function act(row: View, input: BrowserActInput, signal: AbortSignal) {
     return new Promise<BrowserActResult>((resolve, reject) => {
       if (!row.actions || row.sharing !== "shared")
@@ -456,6 +474,7 @@ export function browsers(
       actions ? ({ input }, signal) => act(row, input, signal) : undefined,
       actions ? (line, signal) => film(row, line, signal) : undefined,
       row.agentPage?.generation,
+      row.agentPage ? ({ document }, signal) => capture(row, document, signal) : undefined,
     );
     if (!row.withdraw) {
       row.actions = undefined;

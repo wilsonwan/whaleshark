@@ -3,7 +3,7 @@ import { browserAddress } from "./browser-address.ts";
 import { entityIdSchema } from "./directory.ts";
 import { jsonObject, safeCount, type ReplyError } from "./messages.ts";
 import { transferSchema } from "./terminals.ts";
-import { visualCheck } from "./visual-check.ts";
+import { visualCheck, maxPictureBytes } from "./visual-check.ts";
 
 export const maxBrowserMessageBytes = 16 * 1024;
 export const browserDeadlineMs = 15_000;
@@ -190,6 +190,8 @@ export const browserActInput = z
   );
 export type BrowserActInput = z.output<typeof browserActInput>;
 
+export const browserScreenshotInput = z.strictObject(documentField);
+
 export const browserOpenInput = z.strictObject({
   url: url.refine((text) => !!browserAddress(text, true)).meta({ maxLength: 2048 }),
 });
@@ -205,6 +207,18 @@ export const clientMethods = {
       .refine((p) => p.part === "text" || p.from <= 5000),
     result: bounded.pipe(result),
   },
+  "browser.screenshot": {
+    params: browserScreenshotInput.extend(share),
+    result: z.strictObject({
+      width: z.int().positive(),
+      height: z.int().positive(),
+      picture: z
+        .string()
+        .max(Math.ceil(maxPictureBytes / 3) * 4)
+        .startsWith("/9j/")
+        .pipe(z.base64()),
+    }),
+  },
   "browser.act": {
     params: z.strictObject({ ...share, input: browserActInput }),
     result: bounded.pipe(z.object({ ...metadata, changed: z.boolean() })),
@@ -219,6 +233,12 @@ export const clientMethods = {
 export type BrowserOpenParams = z.output<(typeof clientMethods)["browser.open"]["params"]>;
 export type BrowserOpenResult = z.output<(typeof clientMethods)["browser.open"]["result"]>;
 export type BrowserFilmParams = z.output<(typeof clientMethods)["browser.film"]["params"]>;
+export type BrowserScreenshotParams = z.output<
+  (typeof clientMethods)["browser.screenshot"]["params"]
+>;
+export type BrowserScreenshotResult = z.output<
+  (typeof clientMethods)["browser.screenshot"]["result"]
+>;
 export type BrowserActParams = z.output<(typeof clientMethods)["browser.act"]["params"]>;
 export type BrowserActResult = z.output<(typeof clientMethods)["browser.act"]["result"]>;
 export type BrowserReadParams = z.output<(typeof clientMethods)["browser.read"]["params"]>;

@@ -101,6 +101,7 @@ import {
   deleteSessionWorktreeFeature,
   gitAutoPullFeature,
   gitTextRulesFeature,
+  agentBrowserAccessFeature,
   sessionTitleInstructionsFeature,
   windowsShellFeature,
   settingsEntityId,
@@ -434,6 +435,7 @@ type SharedFields = {
       | "gitAutoPull"
       | "gitAutoPullStatus"
       | "gitText"
+      | "agentBrowserAccess"
       | "titleInstructions"
   ]?: Project[Name] | undefined;
 };
@@ -453,6 +455,7 @@ const sharing = ({
   gitText,
   gitAutoPull,
   gitAutoPullStatus,
+  agentBrowserAccess,
   titleInstructions,
 }: SharedFields): Partial<Project> => ({
   ...(withoutFolder && { withoutFolder }),
@@ -469,6 +472,7 @@ const sharing = ({
   ...(gitText && { gitText }),
   ...(gitAutoPull !== undefined && { gitAutoPull }),
   ...(gitAutoPullStatus && { gitAutoPullStatus }),
+  ...(agentBrowserAccess !== undefined && { agentBrowserAccess }),
   ...(titleInstructions && { titleInstructions }),
 });
 
@@ -795,6 +799,7 @@ export function createServerSource(
           displayName,
           displayIcon,
           worktreeIdleDays,
+          agentBrowserAccess,
           allowPortForwardStreams,
           windowsShell,
           windowsShells,
@@ -857,6 +862,9 @@ export function createServerSource(
           ...(announces(windowsShellFeature) && {
             windowsShell: windowsShell ?? "auto",
             windowsShells,
+          }),
+          ...(announces(agentBrowserAccessFeature) && {
+            agentBrowserAccess: agentBrowserAccess ?? true,
           }),
           ...(allowPortForwardStreams !== undefined && { allowPortForwardStreams }),
           ...(discoverSessionPorts !== undefined &&
@@ -2689,6 +2697,11 @@ export function createServerSource(
           "Update the server to keep the default branch up to date.",
           errorCode.unsupported,
         );
+      if ("agentBrowserAccess" in change && (!live || !announces(agentBrowserAccessFeature)))
+        return failed(
+          "Connect to an updated server to change Agent browser access.",
+          errorCode.unsupported,
+        );
       if (change.gitText && !announces(gitTextRulesFeature))
         return failed(updateForGitText, errorCode.unsupported);
       if (change.titleInstructions !== undefined) {
@@ -2865,6 +2878,11 @@ export function createServerSource(
       if ("prepareWorktrees" in change && (!live || !announces(worktreePreparationFeature)))
         return failed(
           "Update the server to prepare worktrees while typing.",
+          errorCode.unsupported,
+        );
+      if ("agentBrowserAccess" in change && (!live || !announces(agentBrowserAccessFeature)))
+        return failed(
+          "Connect to an updated server to change Agent browser access.",
           errorCode.unsupported,
         );
       if (

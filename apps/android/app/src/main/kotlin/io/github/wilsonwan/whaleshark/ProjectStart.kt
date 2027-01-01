@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.AGENT_BROWSER_ACCESS
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
@@ -114,6 +115,34 @@ internal fun ProjectStart(
         StartRow(OWN_SETTINGS, "project-trust", trust.words, LineIcons.settings, enabled) {
             sheet.choosing = StartPart.TRUST
         }
+    val browsers = places.filter { AGENT_BROWSER_ACCESS in it.connection.features }
+    if (browsers.isNotEmpty()) Group("Browser")
+    for (place in browsers) {
+        val choice = place.project.data.agentBrowserAccess
+        val computer = place.machine.settings()?.agentBrowserAccess ?: true
+        val allowed = choice ?: computer
+        val origin = if (choice == null) "Using the computer setting" else "Chosen for this folder"
+        val where = if (several) " on ${place.sessions.name.marked()}" else ""
+        val id = place.project.id
+        SwitchRow(
+            "Agent browser access$where",
+            "project-browser-access-$id",
+            allowed,
+            "${onOff(allowed)} · $origin. Changes apply when the agent next starts.",
+            enabled = enabled,
+        ) { on ->
+            place.projects.setBrowserAccess(id, on, failed)
+        }
+        if (choice != null)
+            NavRow(
+                "Use computer setting",
+                "project-browser-reset-$id",
+                value = onOff(computer),
+                enabled = enabled,
+            ) {
+                place.projects.setBrowserAccess(id, null, failed)
+            }
+    }
     val titles = places.filter { SESSION_TITLE_INSTRUCTIONS in it.connection.features }
     if (titles.isNotEmpty()) ProjectTitleInstructions(titles, several, enabled)
     val writing = places.filter { GIT_TEXT_RULES in it.connection.features }

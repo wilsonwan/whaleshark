@@ -327,6 +327,20 @@ describe("folder icon choices", () => {
     expect(directory.get("project", project)?.data).not.toHaveProperty("folderMark");
   });
 
+  test("a folder can keep either browser choice across restarts and go back to inheritance", () => {
+    const { db, projects } = setup();
+    const { id: project } = projects.add("/code/shop");
+    for (const agentBrowserAccess of [false, true, null]) {
+      projects.setChoices({ project, agentBrowserAccess });
+      projects.setChoices({ project, startMode: "ask" });
+      const again = load(db);
+      const entry = again.directory.get("project", project)?.data;
+      expect(entry).toMatchObject({ startMode: "ask" });
+      if (agentBrowserAccess === null) expect(entry).not.toHaveProperty("agentBrowserAccess");
+      else expect(entry).toMatchObject({ agentBrowserAccess });
+    }
+  });
+
   test("a restart keeps each choice and a legacy icon write clears only the mark", () => {
     const { db, projects, changes } = setup();
     const { id: project } = projects.add("/code/api");

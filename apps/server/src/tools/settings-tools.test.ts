@@ -59,6 +59,8 @@ const privateNames = [
   "agentSettingsAccess",
   "agentAnswerScope",
   "windowsShell",
+  "agentBrowserAccess",
+  "prepareWorktrees",
   "allowPortForwardStreams",
   "discoverSessionPorts",
   "agentPreferences",
@@ -323,6 +325,7 @@ test.each(["default", "widened"])(
       displayName: "",
       displayIcon: "",
       windowsShell: "git-bash",
+      prepareWorktrees: true,
       agentSettingsAccess: access,
     };
     const all = await h.read();
@@ -335,7 +338,8 @@ test.each(["default", "widened"])(
       next: null,
     });
     expect(await h.read(readable.toReversed())).toEqual(all);
-    for (const name of denied) {
+    for (const [at, name] of denied.entries()) {
+      if (at === 20) h.clock.jump(60_000);
       expect(await h.call("settings_read", { names: ["branchPrefix", name] })).toEqual(
         refusal("not_allowed"),
       );

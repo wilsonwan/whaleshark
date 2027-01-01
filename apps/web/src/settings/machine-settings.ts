@@ -228,6 +228,7 @@ export const updateAgents = flag("updateAgents");
 export const promptSuggestions = flag("promptSuggestions");
 export const keepAwake = flag("keepAwake");
 export const keepRecord = flag("keepRecord");
+export const agentBrowserAccess = flag("agentBrowserAccess");
 export const allowPortForwardStreams = flag("allowPortForwardStreams");
 export const discoverSessionPorts = flag("discoverSessionPorts");
 export const subagentDepth = count("subagentDepth");

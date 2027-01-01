@@ -80,7 +80,8 @@ export const projectChoicesMethods = {
   /**
     Changes what was chosen for a project. Null lets it follow its computer again, and what is left
     out stays. The agent, icon, `gitText` and `titleInstructions` count for the same project on
-    the person's other computers. The mode and automatic updates stay on this computer.
+    the person's other computers. The mode, automatic updates and agent browser access stay on
+    this computer.
   */
   "projects.setChoices": {
     params: z
@@ -92,6 +93,7 @@ export const projectChoicesMethods = {
         startMode: permissionModeSchema.nullable().optional(),
         icon: projectIconSchema.nullable().optional(),
         folderMark: folderMarkSchema.nullable().optional(),
+        agentBrowserAccess: z.boolean().nullable().optional(),
         /** Requires `git-text-rules`. */
         gitText: projectGitTextSchema.optional(),
         gitAutoPull: z.boolean().nullable().optional(),
@@ -101,6 +103,7 @@ export const projectChoicesMethods = {
         ({
           startAgent,
           startMode,
+          agentBrowserAccess,
           icon,
           folderMark,
           commands,
@@ -113,6 +116,7 @@ export const projectChoicesMethods = {
           startMode !== undefined ||
           icon !== undefined ||
           folderMark !== undefined ||
+          agentBrowserAccess !== undefined ||
           gitText !== undefined ||
           gitAutoPull !== undefined ||
           titleInstructions !== undefined,

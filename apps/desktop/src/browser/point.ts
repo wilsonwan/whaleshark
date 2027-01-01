@@ -1,6 +1,7 @@
 import { pageProperties, type PageMarkCommand, type PageMarkResult } from "@whaleshark/protocol";
 import { markPage } from "./selection";
 import { nativeImage, type WebContents } from "electron";
+import { BrowserReadError, maxPictureBytes } from "@whaleshark/protocol";
 import { inAppWorld } from "../page-view";
 import { controls } from "./controls";
 
@@ -257,14 +258,64 @@ async function shadowMasks(wc: WebContents, width: number, height: number) {
 }
 
 export async function picture(wc: WebContents) {
+  const masked = await capture(wc);
+  if (masked) return "data:image/jpeg;base64," + masked.safe.toJPEG(90).toString("base64");
+}
+
+export async function screenshot(
+  wc: WebContents,
+  signal: AbortSignal,
+  current: () => Promise<boolean>,
+) {
+  const check = async () => {
+    signal.throwIfAborted();
+    if (!(await current())) throw new BrowserReadError("not_found");
+    signal.throwIfAborted();
+  };
+  await check();
+  const masked = await capture(wc, signal);
+  await check();
+  if (!masked) throw new BrowserReadError();
+  const { width, height, safe } = masked;
+  for (const quality of [90, 75, 55, 35, 15]) {
+    const jpeg = safe.toJPEG(quality);
+    if (jpeg.length && jpeg.length <= maxPictureBytes)
+      return { width, height, picture: jpeg.toString("base64") };
+  }
+  throw new BrowserReadError("too_large");
+}
+
+const capturing = new WeakSet<WebContents>();
+
+async function capture(wc: WebContents, signal?: AbortSignal) {
+  if (capturing.has(wc)) return;
+  capturing.add(wc);
+  try {
+    return await captureMasked(wc, signal);
+  } finally {
+    capturing.delete(wc);
+  }
+}
+
+async function captureMasked(wc: WebContents, signal?: AbortSignal) {
   const before = await inspect(wc);
-  if (!before || before === "changed" || !("masks" in before) || !before.masks) return;
+  if (
+    !before ||
+    before === "changed" ||
+    !("masks" in before) ||
+    !before.masks ||
+    before.width <= 0 ||
+    before.height <= 0
+  )
+    return;
   const own = !wc.debugger.isAttached();
   if (own) wc.debugger.attach("1.3");
   try {
     const shadows = () => shadowMasks(wc, before.width, before.height);
     const extra = await shadows();
+    signal?.throwIfAborted();
     const image = await wc.capturePage();
+    signal?.throwIfAborted();
     if (
       image.isEmpty() ||
       JSON.stringify(extra) !== JSON.stringify(await shadows()) ||
@@ -280,7 +331,7 @@ export async function picture(wc: WebContents) {
 function maskedPicture(image: Electron.NativeImage, masks: Box[]) {
   const { width, height } = image.getSize();
   const pixels = image.toBitmap();
-  if (pixels.length !== width * height * 4) return;
+  if (width <= 0 || height <= 0 || pixels.length !== width * height * 4) return;
   for (const box of masks) {
     if (box.width <= 0 || box.height <= 0) continue;
     const left = Math.max(0, Math.floor(box.x * width) - 2);
@@ -290,7 +341,7 @@ function maskedPicture(image: Electron.NativeImage, masks: Box[]) {
       pixels.fill(255, 4 * (y * width + left), 4 * (y * width + right));
   }
   const safe = nativeImage.createFromBitmap(pixels, { width, height });
-  return "data:image/jpeg;base64," + safe.toJPEG(90).toString("base64");
+  return { width, height, safe };
 }
 
 export function pointedAt(wc: WebContents, x: unknown, y: unknown) {

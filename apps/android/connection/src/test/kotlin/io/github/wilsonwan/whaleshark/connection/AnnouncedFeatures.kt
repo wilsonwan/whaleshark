@@ -132,6 +132,7 @@ internal val announcedFeatures =
         "pi-extension-ui",
         "pi-fast",
         "windows-shell",
+        "agent-browser-access",
         "github-sign-in",
         "github-tool",
         "forge-confirmation",

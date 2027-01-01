@@ -67,6 +67,10 @@ export const clientMethodExamples = {
     params: [{ ...share, page: "8".repeat(32), url: "http://localhost:5050/preview" }],
     result: [{ url: "http://127.0.0.1:5050/preview", title: "Preview" }],
   },
+  "browser.screenshot": {
+    params: [{ ...share, document: documentHandle }],
+    result: [{ width: 800, height: 600, picture: "/9j/2Q==" }],
+  },
   "browser.act": {
     params: [
       { ...share, input: { document: documentHandle, action: "click", ref: elementHandle } },
@@ -8502,6 +8506,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("browser.filmEnded", 3410, filmEnded.params),
     {
       type: "request",
+      method: "browser.screenshot",
+      id: 7,
+      params: clientMethodExamples["browser.screenshot"].params[0],
+    },
+    {
+      type: "request",
       method: "browser.open",
       id: 6,
       params: clientMethodExamples["browser.open"].params[0],
@@ -8791,6 +8801,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(3410, filmEnded.result),
     ...replies(3, clientMethodExamples["browser.act"].result),
     ...replies(6, clientMethodExamples["browser.open"].result),
+    ...replies(7, clientMethodExamples["browser.screenshot"].result),
     ...replies(1, clientMethodExamples["browser.read"].result),
     ...replies(4, clientMethodExamples["visual.check"].result),
     refusal(

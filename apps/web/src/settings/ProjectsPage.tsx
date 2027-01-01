@@ -21,7 +21,12 @@ import {
   RelocateFolder,
 } from "../projects";
 import { Clones } from "../projects/Clones";
-import { folderCommandsFeature, sessionTitleInstructionsFeature } from "@whaleshark/protocol";
+import { FolderBrowserAccess } from "./FolderBrowserAccess";
+import {
+  agentBrowserAccessFeature,
+  folderCommandsFeature,
+  sessionTitleInstructionsFeature,
+} from "@whaleshark/protocol";
 import { DefaultSource, RepositoryError } from "./RepositoryDefaults";
 import { ProjectCommands } from "./ProjectCommands";
 import { FolderApprovals, supportsApprovals } from "./FolderApprovals";
@@ -419,6 +424,7 @@ function JoinedRow({
       )}
       <div id={id} hidden={!details.open} className="ps-8.5 pb-1.5">
         {details.hasOpened && <TitleInstructionsRow targets={changeable(root, machines, entry)} />}
+        {details.hasOpened && <FolderBrowserAccess targets={changeable(root, machines, entry)} />}
         {details.open && (
           <ProjectComputers
             entry={entry}
@@ -518,8 +524,10 @@ function ProjectRow({
   const machine = useSourceState()?.machines.find((row) => row.id === project.machine);
   const repository = useRepository(project, machine?.name ?? project.machine);
   const offline = !!machine && directorySummary(machine).tone !== "connected";
-  const supportsTitles =
-    !offline && hasFeature(source.getConnection(), sessionTitleInstructionsFeature);
+  const supportsDetails =
+    !offline &&
+    (hasFeature(source.getConnection(), sessionTitleInstructionsFeature) ||
+      hasFeature(source.getConnection(), agentBrowserAccessFeature));
   const titles = useFolderDetails(isRevealed);
   const [worktrees, showWorktrees] = useState(false);
   const [commands, showCommands] = useState(false);
@@ -556,7 +564,7 @@ function ProjectRow({
             </span>
           ) : (
             <span id={nameId} className="min-w-0 truncate text-ui font-medium" title={project.name}>
-              {supportsTitles ? (
+              {supportsDetails ? (
                 <button
                   type="button"
                   className="max-w-full truncate rounded-row text-start hover:underline"
@@ -653,9 +661,10 @@ function ProjectRow({
         </div>
       </div>
       {!ofEntry && archive.notice}
-      {titles.hasOpened && supportsTitles && (
+      {titles.hasOpened && supportsDetails && (
         <div hidden={!titles.open} className="mx-3.5">
           <TitleInstructionsRow targets={[{ source, project }]} />
+          <FolderBrowserAccess targets={[{ source, project }]} />
         </div>
       )}
       <RepositoryError project={project} />
