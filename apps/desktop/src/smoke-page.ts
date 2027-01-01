@@ -1276,7 +1276,32 @@ async function withSummary(check: () => Promise<void>) {
   if (popup(document, summaryLabel)) await closePopup(summaryLabel);
 }
 
+async function showContextUsage() {
+  const section = () =>
+    document.querySelector(`[aria-label="${summaryLabel}"] [data-summary-section]`);
+  await until(() => !!section(), "the session summary to show its sections");
+  section()!.dispatchEvent(
+    new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }),
+  );
+  const choice = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
+      (item) => item.textContent === "Context usage",
+    );
+  await until(
+    () => choice()?.getAttribute("aria-checked") === "false",
+    "Context usage to be off by default",
+  );
+  choice()!.click();
+  await until(
+    () => choice()?.getAttribute("aria-checked") === "true",
+    "Context usage to be checked",
+  );
+  pressKey(choice()!, "Escape");
+  await until(() => !choice(), "the summary menu to close");
+}
+
 async function checkCompaction() {
+  await showContextUsage();
   await until(
     () => contextPercentShown(document) !== null,
     () => `the context meter to show a percentage, not "${contextMeter(document)?.ariaLabel}"`,

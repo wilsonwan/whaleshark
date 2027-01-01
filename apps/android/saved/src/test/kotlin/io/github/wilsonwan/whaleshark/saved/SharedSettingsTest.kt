@@ -285,11 +285,16 @@ class SharedSettingsTest {
         val storage = MemoryStorage()
         val phone = phone(storage)
         val (forge, kiln) = computer() to computer()
+        val layout =
+            Json.parseToJsonElement("""[{"id":"usage","rows":[{"id":"context","shown":true}]}]""")
         forge.savedSettings.keep("messageTextSize", JsonPrimitive(20), NOW)
+        forge.savedSettings.keep("session.summaryLayout", layout, NOW)
         forge.savedSettings.keep("dictation.cloud/0123456789ab", JsonPrimitive(true), NOW)
         meet(phone, "forge", forge)
         meet(phone, "kiln", kiln)
+        quiet()
         assertNull(storage.value("messageTextSize"))
+        assertNull(storage.value("session.summaryLayout"))
         assertEquals(emptyList<Any>(), kiln.puts())
     }
 

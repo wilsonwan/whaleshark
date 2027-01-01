@@ -347,7 +347,7 @@ describe.each(["Linux", "macOS", "Windows launcher", "Windows batch"])("%s", (ki
     ]);
   });
 
-  test("the terminal host follows the program's detachment option", async () => {
+  test("the terminal host starts detached on Unix and is unavailable on Windows", async () => {
     inherited();
     const args = ["host.js"];
     calls.spawn.mockImplementationOnce(() => {
@@ -363,9 +363,17 @@ describe.each(["Linux", "macOS", "Windows launcher", "Windows batch"])("%s", (ki
       environment: async () => env,
       launch: () => ({ kind: "detached", command: "host", args }),
     });
-    await expect(
-      terminals.create({ session: "s" }, { cols: 80, rows: 24 }, "user"),
-    ).rejects.toThrow(stopped);
+    const creating = terminals.create({ session: "s" }, { cols: 80, rows: 24 }, "user");
+    if (windows) {
+      await expect(creating).rejects.toMatchObject({
+        code: "terminals_unavailable",
+        message: "The terminal host is unavailable on Windows.",
+      });
+      expect(calls.spawn).not.toHaveBeenCalled();
+      expect(terminals.offersFolderCommands).toBe(false);
+      return;
+    }
+    await expect(creating).rejects.toThrow(stopped);
     expect(calls.spawn.mock.calls).toEqual([
       expected("host", args, { detached: true, stdio: "ignore", cwd: "/" }),
     ]);
