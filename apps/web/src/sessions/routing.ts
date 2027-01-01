@@ -146,6 +146,10 @@ export function routed(
     checkWorktree: (id) => entity(id, (s, key) => s.checkWorktree(key)),
     removeWorktree: (id, fingerprint, remove) =>
       entity(id, (s, key) => s.removeWorktree(key, fingerprint, remove)),
+    listCopilotAgents: (target) =>
+      target.session !== undefined
+        ? entity(target.session, (s, session) => s.listCopilotAgents({ session }))
+        : entity(target.project!, (s, project) => s.listCopilotAgents({ project })),
     listSkills: (agent, target) => {
       if ((target.session !== undefined) === (target.project !== undefined))
         return Promise.resolve(failed(missingMachine));

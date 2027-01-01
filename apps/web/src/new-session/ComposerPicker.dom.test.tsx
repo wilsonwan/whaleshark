@@ -856,3 +856,114 @@ describe("the name on the button", () => {
     expect(screen.getByRole("button", { name: "Agent and model, Pi Sample Large" })).toBeTruthy();
   });
 });
+
+function copilotApp(tiers: NonNullable<Model["contextTiers"]>) {
+  const source = createMockSource(
+    { projects: [project("p1", "alpha")], sessions: [] },
+    {
+      agents: [{ ...claude, id: "copilot", name: "Copilot" }],
+      models: {
+        copilot: [
+          {
+            ...opus,
+            contextTiers: tiers,
+            defaultContextTier: "small",
+            retirementDate: new Date(Date.now() - 86400000).toISOString().slice(0, 10),
+            retentionNote: "Kept for a week",
+          },
+        ],
+      },
+    },
+  );
+  source.listCopilotAgents = async () =>
+    ok({
+      agents: [
+        { id: "a", name: "Editor", source: "user", description: "Checks grammar" },
+        {
+          id: "b",
+          name: "Editor",
+          source: "project",
+          description: "Checks style",
+          unavailableReason: "Invalid file name",
+        },
+      ],
+    });
+  return { start: vi.spyOn(source, "startSession"), ...renderApp({ source }) };
+}
+const smallTier = { id: "small", tokens: 200000, extraCost: false };
+const bigTier = { id: "big", tokens: 1000000, extraCost: false };
+
+test("Copilot shows one window only as model information and distinguishes agent sources", async () => {
+  const { user } = copilotApp([smallTier]);
+  await user.click(
+    await screen.findByRole("button", { name: /Agent and model, GitHub Copilot Opus/ }),
+  );
+  expect(await screen.findByText(/Retirement was scheduled for .*Kept for a week/)).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await user.click(effortButton()!);
+  expect(screen.queryByText(/Context window/)).toBeNull();
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "Agent, Ordinary session" }));
+  expect(await screen.findByText("Checks grammar")).toBeTruthy();
+  expect(screen.getByText("Invalid file name").closest("button")?.disabled).toBe(true);
+  await user.click(screen.getByText("Checks grammar"));
+  expect(screen.getByRole("button", { name: "Agent, Editor · Personal" })).toBeTruthy();
+});
+test.each([false, true, null])(
+  "Copilot context pricing %s keeps the default separate from a keyboard choice",
+  async (extraCost) => {
+    const { user } = copilotApp([smallTier, { ...bigTier, extraCost }]);
+    await screen.findByRole("button", { name: /Agent and model, GitHub Copilot Opus/ });
+    await user.click(effortButton()!);
+    await user.click(await screen.findByRole("button", { name: /^Context window/ }));
+    const preferred = extraCost === false ? "1M" : "200K";
+    expect(
+      screen.getByRole("button", { name: new RegExp(preferred + " tokens .*Default") }).ariaPressed,
+    ).toBe("true");
+    if (extraCost) expect(screen.getByText("Each token costs more")).toBeTruthy();
+    const choice = screen.getByRole("button", {
+      name: extraCost === false ? /200K tokens/ : /1M tokens/,
+    });
+    choice.focus();
+    await user.keyboard("{Enter}");
+    expect(effortButton()?.textContent).toContain(extraCost === false ? "200K" : "1M");
+  },
+);
+
+test("Escape keeps the window, and choosing the priced window sends both Copilot choices", async () => {
+  const { user, start } = copilotApp([
+    smallTier,
+    { ...bigTier, extraCost: true, priceNote: "2× per token" },
+  ]);
+  await screen.findByRole("button", { name: /Agent and model, GitHub Copilot Opus/ });
+  await user.click(screen.getByRole("button", { name: "Agent, Ordinary session" }));
+  await user.click(await screen.findByText("Checks grammar"));
+  await user.click(effortButton()!);
+  await user.click(await screen.findByRole("button", { name: /^Context window/ }));
+  const big = await screen.findByRole("button", { name: /1M tokens.*2× per token/ });
+  expect(big.ariaPressed).toBe("false");
+  expect(screen.getByRole("button", { name: /200K tokens/ }).ariaPressed).toBe("false");
+  big.focus();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog", { name: "Context window" })).toBeNull();
+  expect(effortButton()?.textContent).not.toContain("200K");
+  await user.click(await screen.findByRole("button", { name: /^Context window/ }));
+  await user.click(await screen.findByRole("button", { name: /1M tokens.*2× per token/ }));
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Check this draft");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  expect(start.mock.lastCall?.[0]).toMatchObject({
+    agent: "copilot",
+    copilotAgent: "a",
+    contextTier: "big",
+    model: "opus",
+  });
+});
+
+test("the larger equal-price window shown for the default model reaches the start request", async () => {
+  const { user, start } = copilotApp([smallTier, bigTier]);
+  await screen.findByRole("button", { name: /Agent and model, GitHub Copilot Opus/ });
+  expect(effortButton()?.textContent).toContain("1M");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  expect(start.mock.lastCall?.[0]).toMatchObject({ model: "opus", contextTier: "big" });
+});

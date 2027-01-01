@@ -1,3 +1,4 @@
+import { checkedTier, discoverCopilot } from "./copilot-agents.ts";
 import type { ProgramTree } from "./program-tree.ts";
 import { activeSideChat } from "./side-chats/store.ts";
 import { z } from "zod";
@@ -468,6 +469,7 @@ export interface SessionsOptions {
   /** How long after a message to a coordinator its agent gets it at the earliest. */
   gatherMs?: number;
   maxQueued: number;
+  copilotHome?: string;
   models: Pick<AgentModels, "checkChoice">;
   clock?: SessionClock;
   turnEnded?: (session: string) => void;
@@ -1215,6 +1217,29 @@ export class Sessions implements ToolSessions {
     return project;
   }
 
+  copilotAgents(project: string, folder: string, session?: string) {
+    const { db, copilotHome } = this.#options;
+    if (!copilotHome)
+      throw new MethodError(errorCode.invalidParams, "Choose a folder for this Copilot agent.");
+    const current = this.checkProject(project);
+    const id = session ? this.#store.session(session)?.copilotAgent : undefined;
+    const prefix = previousFolderKey(project, "");
+    const previousFolders = id
+      ? db
+          .prepare("SELECT name FROM settings WHERE name GLOB ?")
+          .all(prefix + "*")
+          .map((row) => String(row.name).slice(prefix.length))
+      : [];
+    if (id && folder !== current.path) previousFolders.push(current.path);
+    return discoverCopilot(
+      copilotHome,
+      project,
+      folder,
+      current.trust === "trusted",
+      id ? { id, previousFolders } : undefined,
+    );
+  }
+
   checkStart(
     params: ParsedParams<"sessions.start">,
     withoutFolder = false,
@@ -1226,6 +1251,15 @@ export class Sessions implements ToolSessions {
       ? this.#options.projects.get(params.project)
       : this.checkProject(params.project);
     const adapter = this.adapter(params.agent);
+    if ((params.copilotAgent || params.contextTier) && adapter.id !== "copilot")
+      throw new MethodError(errorCode.invalidParams, "Choose Copilot to use these options.");
+    if (params.contextTier && !params.model)
+      throw new MethodError(errorCode.invalidParams, "Choose a model for this context window.");
+    if (params.copilotAgent) {
+      if (!project)
+        throw new MethodError(errorCode.invalidParams, "Choose a folder for this Copilot agent.");
+      this.copilotAgents(params.project, project.path).resolve(params.copilotAgent);
+    }
     if (params.ultracode !== undefined && adapter.id !== "claudecode")
       throw new MethodError(errorCode.invalidParams, "Ultracode requires Claude Code");
     if (
@@ -1262,6 +1296,14 @@ export class Sessions implements ToolSessions {
   ): Result<"sessions.start"> {
     const source = activeSender(params);
     const { adapter, mode } = this.checkStart(params);
+    let copilotAgent = params.copilotAgent;
+    if (copilotAgent && worktree) {
+      const project = this.checkProject(params.project);
+      copilotAgent = this.copilotAgents(params.project, project.path).forWorktree(
+        copilotAgent,
+        worktree.sessionFolder,
+      );
+    }
     if (source) this.#message(source.session, mode, undefined, source.isPersonsWish);
     const schedule = scheduled(params);
     const now = this.#clock.now();
@@ -1284,6 +1326,8 @@ export class Sessions implements ToolSessions {
       reference: history?.reference,
       mode,
       queueVersion: 0,
+      ...(params.contextTier && { contextTier: params.contextTier }),
+      ...(copilotAgent && { copilotAgent }),
       ...(params.ultracode && { ultracode: true }),
       ...(params.fast && { fast: true }),
       model: params.model ?? null,
@@ -1775,6 +1819,14 @@ export class Sessions implements ToolSessions {
     const { model, thinkingLevel } = params;
     try {
       const offered = await this.#options.models.checkChoice(adapter, model, thinkingLevel, fast);
+      if (params.contextTier !== undefined && adapter.id !== "copilot")
+        throw new MethodError(errorCode.invalidParams, "Context windows require Copilot.");
+      const contextTier =
+        adapter.id !== "copilot"
+          ? undefined
+          : params.contextTier === undefined && model === live.record.model
+            ? live.record.contextTier
+            : checkedTier(offered, params.contextTier);
       const storedFast = adapter.id === "codex" && !offered?.fast ? false : fast;
       activeSender(params);
       await this.#switch(
@@ -1785,9 +1837,18 @@ export class Sessions implements ToolSessions {
             ? "another model"
             : `${model ?? "default"} at ${thinkingLevel ?? "default"}`,
           target: source ? "another model" : modelTarget(model, thinkingLevel),
-          run: (opened) => opened.setModel(model, thinkingLevel, ultracode, fast),
+          run: (opened) => opened.setModel(model, thinkingLevel, ultracode, fast, contextTier),
           store: () =>
-            this.#storeModel(live, model, thinkingLevel, !!source, ultracode, storedFast, offered),
+            this.#storeModel(
+              live,
+              model,
+              thinkingLevel,
+              !!source,
+              ultracode,
+              storedFast,
+              offered,
+              contextTier,
+            ),
           refused: (text) => new MethodError(errorCode.modelUnavailable, text),
         },
         params,
@@ -5811,6 +5872,8 @@ export class Sessions implements ToolSessions {
       const model = startAnew ? latest.record.model : null;
       const thinkingLevel = startAnew ? latest.record.thinkingLevel : null;
       const ultracode = startAnew ? latest.record.ultracode : undefined;
+      const contextTier = startAnew ? latest.record.contextTier : undefined;
+      const copilotAgent = startAnew ? latest.record.copilotAgent : undefined;
       const fast = startAnew ? latest.record.fast : undefined;
       const { handover, leftOut, kept } = record;
       const earlierAgents = [from, ...(latest.record.earlierAgents ?? [])]
@@ -5834,6 +5897,8 @@ export class Sessions implements ToolSessions {
           thinkingLevel,
           fast,
           ultracode,
+          contextTier,
+          copilotAgent,
           mode,
           seq: item.seq,
           pendingHandover: giveSummary === false ? undefined : item.seq,
@@ -5857,6 +5922,8 @@ export class Sessions implements ToolSessions {
         model,
         thinkingLevel,
         ultracode,
+        contextTier,
+        copilotAgent,
         fast,
         context: null,
         plan: undefined,
@@ -6094,6 +6161,7 @@ export class Sessions implements ToolSessions {
     ultracode?: boolean,
     fast?: boolean,
     offered?: AgentModel,
+    contextTier?: string,
   ): void {
     const before = live.record;
     const next = {
@@ -6101,6 +6169,7 @@ export class Sessions implements ToolSessions {
       model,
       thinkingLevel,
       ultracode,
+      contextTier,
       fast: fast ?? live.record.fast,
     };
     inTransaction(this.#options.db, () => this.#store.setModel(next));
@@ -6395,6 +6464,14 @@ export class Sessions implements ToolSessions {
                 modelDefaultsFile: this.#modelDefaultsFile(id),
               }),
               latestLimits: () => this.#options.limits?.latest(adapter.id),
+              ...(adapter.id === "copilot" && {
+                contextTier: live.record.contextTier,
+                copilotAgent: live.record.copilotAgent
+                  ? this.copilotAgents(live.record.project, path, id).resolve(
+                      live.record.copilotAgent,
+                    )
+                  : undefined,
+              }),
               folder: path,
               offerFolder,
               movedFrom: this.#movedFrom(live.record.project),

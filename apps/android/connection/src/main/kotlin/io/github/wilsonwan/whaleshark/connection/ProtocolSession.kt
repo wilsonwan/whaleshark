@@ -21,6 +21,7 @@ import io.github.wilsonwan.whaleshark.protocol.COMMAND_PAGES
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_PROCESSES
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_USE
 import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
+import io.github.wilsonwan.whaleshark.protocol.COPILOT_OPTIONS
 import io.github.wilsonwan.whaleshark.protocol.CUSTOM_ACP
 import io.github.wilsonwan.whaleshark.protocol.CUSTOM_LIMITS
 import io.github.wilsonwan.whaleshark.protocol.CallException
@@ -374,6 +375,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         REPOSITORY_DEFAULTS,
         COMMAND_PAGES,
         WORKTREE_RESTORE,
+        COPILOT_OPTIONS,
         WORKTREE_SETUP,
         WORKTREE_SETUP_WAIT,
         WORKTREE_ARCHIVE_COMMAND,

@@ -36,6 +36,7 @@ export function setup(
   options: {
     db?: DatabaseSync;
     agent?: string;
+    copilotHome?: string;
     clock?: TestClock;
     limit?: number;
     maxQueued?: number;
@@ -83,6 +84,7 @@ export function setup(
   });
   const attachments = testAttachments(db, clock, options.attachments);
   const sessions = new Sessions({
+    copilotHome: options.copilotHome,
     ...(options.mission && { mission: options.mission }),
     ...(options.away && { away: options.away }),
     ...(options.turnEnded ? { turnEnded: options.turnEnded } : {}),

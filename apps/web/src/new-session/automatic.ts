@@ -40,8 +40,12 @@ function seatsOf(state: SourceState | undefined, project: string | null) {
 }
 
 /** What only the computer has that the message is written on. */
-const staysHome = ({ attachments, worktree, ultracode }: StartRequest) =>
-  !!attachments?.length || !!ultracode || (!!worktree && worktree.base.kind !== "remote");
+const staysHome = ({ attachments, worktree, ultracode, copilotAgent, contextTier }: StartRequest) =>
+  !!copilotAgent ||
+  !!contextTier ||
+  !!attachments?.length ||
+  !!ultracode ||
+  (!!worktree && worktree.base.kind !== "remote");
 
 /**
  * Leaves it to the computers where a new session starts. Undefined while none of those that have the

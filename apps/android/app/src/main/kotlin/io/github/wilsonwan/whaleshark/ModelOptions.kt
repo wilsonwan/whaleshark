@@ -122,7 +122,13 @@ internal fun ColumnScope.ModelOptions(
                         selected = runs,
                         plain = true,
                         mark = DEFAULT_MARK.takeIf { model.default },
-                        detail = model.ownDescription?.oneLine()?.takeIf { it.isNotEmpty() },
+                        detail =
+                            listOfNotNull(
+                                    model.ownDescription?.oneLine()?.takeIf { it.isNotEmpty() },
+                                    model.notes(),
+                                )
+                                .joinToString(" · ")
+                                .ifEmpty { null },
                         trailing = { star(model) },
                     )
                 }

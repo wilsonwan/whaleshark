@@ -228,7 +228,12 @@ private fun ColumnScope.StarredModels(
                 } ?: chooses(ref == current) { pick(ref) },
                 selected = choices.comparison?.rows?.contains(ref) ?: (ref == current),
                 plain = true,
-                detail = choices.source(star.agent, model?.provider ?: star.provider),
+                detail =
+                    listOfNotNull(
+                            choices.source(star.agent, model?.provider ?: star.provider),
+                            model?.notes(),
+                        )
+                        .joinToString(" · "),
                 icon = { AgentIcon(star.agent, size = 24.dp) },
                 trailing = { StarToggle(true, name) { stars.toggle(star) } },
             )
@@ -269,7 +274,9 @@ private fun ColumnScope.FoundModels(
                     } ?: chooses(ref == current) { pick(ref) },
                     selected = choices.comparison?.rows?.contains(ref) ?: (ref == current),
                     plain = true,
-                    detail = choices.source(agent, model.provider),
+                    detail =
+                        listOfNotNull(choices.source(agent, model.provider), model.notes())
+                            .joinToString(" · "),
                     icon = { AgentIcon(agent, size = 24.dp) },
                     trailing = { ModelStar(choices, agent, model) },
                 )

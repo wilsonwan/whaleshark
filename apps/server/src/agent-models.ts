@@ -189,7 +189,12 @@ export class AgentModels {
       const run = agentEnvironment(await environment(), adapter.id, variables);
       scrub = run.scrub;
       return adapter.listModels(
-        { env: run.env, clean: run.clean, signal: controller.signal },
+        {
+          env: run.env,
+          clean: run.clean,
+          signal: controller.signal,
+          addedModelIds: this.#options.added?.(adapter.id)?.map((row) => row.id),
+        },
         refresh,
       );
     })();

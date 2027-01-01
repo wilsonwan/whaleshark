@@ -159,6 +159,7 @@ describe("compatibility", () => {
       "repository-defaults",
       "command-pages",
       "worktree-restore",
+      "copilot-options",
       "worktree-setup",
       "worktree-setup-wait",
       "worktree-archive-command",

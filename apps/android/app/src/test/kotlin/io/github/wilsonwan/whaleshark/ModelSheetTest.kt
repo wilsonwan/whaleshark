@@ -5,8 +5,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.AgentModel
+import io.github.wilsonwan.whaleshark.protocol.COPILOT_OPTIONS
+import io.github.wilsonwan.whaleshark.protocol.ContextTier
+import io.github.wilsonwan.whaleshark.protocol.CopilotAgent
 import io.github.wilsonwan.whaleshark.protocol.setModel
 import io.github.wilsonwan.whaleshark.sessions.*
+import java.time.LocalDate
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -18,6 +23,99 @@ import org.robolectric.annotation.Config
 private val seven = arrayOf("minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 
 class ModelSheetTest : ConversationFixture() {
+    @Test
+    fun windowsSeparatePricesAndMarkPastSchedules() {
+        val small = ContextTier("standard", 200000, false)
+        val large = ContextTier("large", 1000000, false)
+        val yesterday = LocalDate.now().minusDays(1)
+        val model =
+            AgentModel(
+                "a",
+                "Alpha",
+                null,
+                true,
+                emptyList(),
+                null,
+                contextTiers = listOf(small),
+                retirementDate = yesterday.toString(),
+                retentionNote = "One day",
+            )
+        assertTrue(model.windows().isEmpty())
+        assertEquals("Retirement was scheduled for $yesterday · One day", model.notes())
+        assertEquals("1M", large.sizeLabel())
+        assertEquals("200K", small.sizeLabel())
+        assertEquals(large, model.copy(contextTiers = listOf(small, large)).preferredTier())
+        for (cost in listOf(true, null)) {
+            val expensive = large.copy(extraCost = cost)
+            assertEquals(small, model.copy(contextTiers = listOf(small, expensive)).preferredTier())
+        }
+        assertEquals("Each token costs more", large.copy(extraCost = true).price())
+        assertEquals(
+            "2× per token",
+            large.copy(extraCost = true, priceNote = "2× per token").price(),
+        )
+        val editor = CopilotAgent("a", "Editor", "user", "Checks spelling")
+        assertEquals("Personal · Checks spelling", editor.details())
+        assertEquals(
+            "Repository · Checks spelling · Invalid file name",
+            editor.copy(source = "project", unavailableReason = "Invalid file name").details(),
+        )
+    }
+
+    private suspend fun TestScope.windowSheet(saved: String? = null): FakeMachine {
+        val fake =
+            open(0) {
+                features = features + COPILOT_OPTIONS
+                agents = catalogue(capable("copilot", "models"))
+                models["copilot"] =
+                    listing(
+                        model("a", "low", "high", default = true).changed {
+                            putJsonArray("contextTiers") {
+                                addJsonObject {
+                                    put("id", "standard")
+                                    put("tokens", 200000)
+                                    put("extraCost", false)
+                                }
+                                addJsonObject {
+                                    put("id", "large")
+                                    put("tokens", 936000)
+                                    put("extraCost", true)
+                                }
+                            }
+                            put("defaultContextTier", "standard")
+                        }
+                    )
+                change(
+                    conversation("copilot").sessionData {
+                        if (saved != null) put("contextTier", saved)
+                    }
+                )
+                drop()
+                connect()
+            }
+        settle()
+        tap("message")
+        tap("model")
+        settle()
+        return fake
+    }
+
+    @Test
+    fun anUnsetWindowHasNoSelection() = runTest {
+        windowSheet()
+        tag("context-standard").assertIsNotSelected()
+        tag("context-large").assertIsNotSelected()
+    }
+
+    @Test
+    fun choosesTheWindowWithoutChangingEffort() = runTest {
+        val fake = windowSheet("standard")
+        tag("context-standard").assertIsSelected()
+        tag("context-large").performScrollTo().performClick()
+        settle()
+        assertEquals(setModel("s", "a", "high", contextTier = "large").params, fake.sent().single())
+    }
+
     private fun tag(value: String) = compose.onNodeWithTag(value)
 
     private fun tap(value: String) = tag(value).performClick()

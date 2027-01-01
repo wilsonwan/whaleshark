@@ -5,6 +5,34 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ModelRulesTest {
+    @Test
+    fun copilotChoicesAreBoundedAndResetIsDifferentFromOmission() {
+        val tier = buildJsonObject {
+            put("id", "standard")
+            put("tokens", 200000)
+            put("extraCost", JsonNull)
+        }
+        val offered =
+            model
+                .with("contextTiers", JsonArray(listOf(tier)))
+                .with("defaultContextTier", "standard")
+        assertNull(read(offered).single().contextTiers.orEmpty().single().extraCost)
+        broken { read(offered.with("contextTiers", JsonArray(listOf(tier, tier)))) }
+        broken { read(offered.with("defaultContextTier", "other")) }
+        broken { read(offered.with("retirementDate", "2025-02-29")) }
+        val id = "b".repeat(64)
+        val call =
+            startSession("p", "copilot", model = "a", contextTier = "standard", copilotAgent = id)
+        assertEquals(id, call.params.str("copilotAgent"))
+        assertEquals("standard", call.params.str("contextTier"))
+        assertFalse("contextTier" in setModel("s", "a", null).params)
+        assertEquals(
+            JsonNull,
+            setModel("s", "a", null, resetContextTier = true).params["contextTier"],
+        )
+        refused { startSession("p", "copilot", copilotAgent = "/x.md") }
+    }
+
     private val methods = ExportedExamples.table("methods")
     private val result = methods.obj("agents.models").objects("result").first()
     private val model = result.objects("models").last()

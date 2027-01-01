@@ -1,5 +1,11 @@
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { memoryDatabase } from "./test-connection.ts";
+import { discoverCopilot } from "./copilot-agents.ts";
+import { deleteProjectRecords, deleteSessionRecords } from "./project-records.ts";
 import type { DatabaseSync } from "node:sqlite";
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, onTestFinished, test } from "vite-plus/test";
 import { lateModelSwitchText } from "./session-errors.ts";
 import { SessionStore } from "./session-store.ts";
 import { modeSwitchMs } from "./sessions.ts";
@@ -15,6 +21,82 @@ import {
 function storedModel(db: DatabaseSync, id: string) {
   return db.prepare("SELECT model, thinking_level FROM sessions WHERE id = ?").get(id);
 }
+
+test.each([false, true])(
+  "session and project removal clean up Copilot options (existing table: %s)",
+  (existing) => {
+    const db = memoryDatabase();
+    db.prepare(
+      "INSERT INTO projects (id, name, path, trust) VALUES (?, 'api', '/srv/api', 'trusted')",
+    ).run(projectId);
+    if (existing)
+      db.exec(
+        "CREATE TABLE session_copilot_options (session_id TEXT PRIMARY KEY REFERENCES sessions(id), tier TEXT, agent_id TEXT) STRICT",
+      );
+    const { sessions } = setup({ agent: "copilot", db });
+    const start = () =>
+      sessions.start({ project: projectId, agent: "copilot", model: "large", contextTier: "big" })
+        .session.id;
+    const first = start();
+    const second = start();
+    const options = db.prepare("SELECT session_id, tier FROM session_copilot_options");
+    expect(options.all()).toHaveLength(2);
+    deleteSessionRecords(db, first);
+    expect(options.all()).toEqual([{ session_id: second, tier: "big" }]);
+    deleteProjectRecords(db, projectId, 1234);
+    expect(options.all()).toEqual([]);
+  },
+);
+
+test.each(["user", "project"] as const)(
+  "a saved %s agent reopens after the project moves",
+  async (source) => {
+    const home = mkdtempSync(join(tmpdir(), "copilot-move-"));
+    onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+    const before = join(home, "before");
+    const after = join(home, "after");
+    mkdirSync(before);
+    mkdirSync(join(before, ".git"));
+    const agents =
+      source === "user" ? join(home, ".copilot", "agents") : join(before, ".github", "agents");
+    mkdirSync(agents, { recursive: true });
+    writeFileSync(join(agents, "editor.agent.md"), "Edit");
+    const options = { agent: "copilot", copilotHome: home };
+    const { sessions, projects, db, opened, report } = setup(options);
+    projects.relocate(projectId, before, "null");
+    const agent = discoverCopilot(home, projectId, before, true).agents[0]!;
+    const { id } = sessions.start({
+      project: projectId,
+      agent: "copilot",
+      copilotAgent: agent.id,
+    }).session;
+    sessions.send({ session: id, text: "first" });
+    await tick();
+    expect(opened[0]?.options.copilotAgent).toBe("editor");
+    report({ type: "reference", reference: "original" });
+    report({ type: "turn-ended", outcome: "done" });
+    await sessions.close();
+    renameSync(before, after);
+    projects.relocate(projectId, after, "null");
+    const next = setup({ ...options, db });
+    expect(next.sessions.copilotAgents(projectId, after, id).agents[0]?.id).toBe(agent.id);
+    expect(() => next.sessions.copilotAgents(projectId, after).resolve(agent.id)).toThrow();
+    next.sessions.send({ session: id, text: "second" });
+    await tick();
+    expect(next.opened[0]?.options).toMatchObject({
+      folder: after,
+      copilotAgent: "editor",
+      reference: "original",
+    });
+    if (source === "project") {
+      next.projects.setTrust(projectId, "ask");
+      expect(() => next.sessions.copilotAgents(projectId, after, id).resolve(agent.id)).toThrow(
+        /trust/,
+      );
+    }
+    await next.sessions.close();
+  },
+);
 
 describe("choosing a model", () => {
   test("Pi status leaves the rest of the session unchanged and clears on exit", async () => {
@@ -57,6 +139,42 @@ describe("choosing a model", () => {
     await next.sessions.setModel({ session: id, model: "small", thinkingLevel: null });
     expect(next.directory.get("session", id)?.data.fast).toBeUndefined();
   });
+  test("Copilot keeps a window across a restart and an effort change, resets it and clears incompatible choices", async () => {
+    const agent = "copilot";
+    const first = setup({ agent });
+    const { id } = first.sessions.start({
+      project: projectId,
+      agent,
+      model: "large",
+      contextTier: "big",
+    }).session;
+    await first.sessions.close();
+    const next = setup({ db: first.db, agent });
+    const store = new SessionStore(first.db);
+    next.listing.models = next.listing.models.map((row) =>
+      row.id === "large"
+        ? {
+            ...row,
+            contextTiers: [
+              { id: "base", tokens: 200000, extraCost: false },
+              { id: "big", tokens: 936000, extraCost: true },
+            ],
+            defaultContextTier: "base",
+          }
+        : row,
+    );
+    const change = { session: id, model: "large", thinkingLevel: null };
+    expect(store.session(id)?.contextTier).toBe("big");
+    await next.sessions.setModel(change);
+    expect(store.session(id)?.contextTier).toBe("big");
+    await next.sessions.setModel({ ...change, contextTier: null });
+    expect(store.session(id)?.contextTier).toBe("base");
+    await expect(next.sessions.setModel({ ...change, contextTier: "missing" })).rejects.toThrow();
+    expect(store.session(id)?.contextTier).toBe("base");
+    await next.sessions.setModel({ ...change, model: "small" });
+    expect(store.session(id)?.contextTier).toBeUndefined();
+  });
+
   test("Codex keeps Fast mode across a restart before its first prompt", async () => {
     const agent = "codex";
     const first = setup({ agent });

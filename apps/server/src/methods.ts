@@ -1,3 +1,4 @@
+import { checkedTier } from "./copilot-agents.ts";
 import type { BuiltInSsh } from "./phones/built-in-ssh.ts";
 import type { DataDir } from "./data-dir.ts";
 import { comparisons } from "./model-comparisons.ts";
@@ -864,6 +865,7 @@ function serverHandlers(
     checkControl,
   });
   const sessions: Sessions = new Sessions({
+    copilotHome: parts.home,
     agentLaunched: (session, pid, mark) => servers.launches.agent(session, pid, mark),
     removedAgent: (id) => custom.removedName(id),
     ownAgentName: ownName,
@@ -1393,7 +1395,14 @@ function serverHandlers(
     activeSender(params);
     if (check.state !== "ready") throw new ActionError(errorCode.agentUnavailable, check.message);
     if (params.model !== undefined) {
-      await models.checkChoice(adapter, params.model, params.thinkingLevel ?? null, params.fast);
+      const offered = await models.checkChoice(
+        adapter,
+        params.model,
+        params.thinkingLevel ?? null,
+        params.fast,
+      );
+      if (adapter.id === "copilot" && params.contextTier !== undefined)
+        checkedTier(offered, params.contextTier);
       activeSender(params);
     }
   }
@@ -2162,6 +2171,11 @@ function serverHandlers(
         }),
         removed,
       };
+    },
+    "copilot.agents": async ({ target }) => {
+      const { path, project } = await gitTargets.workingFolder(target);
+      const { agents, message } = sessions.copilotAgents(project, path, target.session);
+      return { agents, message };
     },
     "agents.models": async (params) => ({
       models: await models.list(sessions.adapter(params.agent), params.refresh),

@@ -121,7 +121,9 @@ private fun ShortRow(
         selected = runs,
         detail =
             if (gone) NO_LONGER_OFFERED
-            else listOfNotNull(choices.agentName(ref.agent), level?.oneLine()).joinToString(" · "),
+            else
+                listOfNotNull(choices.agentName(ref.agent), level?.oneLine(), model?.notes())
+                    .joinToString(" · "),
         icon = { AgentIcon(ref.agent, size = 24.dp) },
     )
 }
@@ -178,12 +180,21 @@ private fun ModelSettings(choices: AgentChoices, running: Running, permissions: 
             (choices.starting || agent == SWITCHES_SPEED || agent == "pi")
     val ultracode = choices.ultracode && agent == ULTRACODE_AGENT
     val mode = choices.mode.takeIf { choices.offers.isNotEmpty() }
-    if (!thinks && !speed && !ultracode && mode == null && !choices.modeMissing) return
+    if (
+        !thinks &&
+            !speed &&
+            !ultracode &&
+            mode == null &&
+            !choices.modeMissing &&
+            !choices.copilotOptions
+    )
+        return
     SheetGroup {
         if (thinks)
             ThinkingRow(running, !choices.busy) {
                 choices.chooseModel(choices.choice.copy(model = model?.id, level = it))
             }
+        if (choices.copilotOptions) CopilotOptions(choices, running)
         if (speed)
             SwitchSetting(
                 "Fast mode",

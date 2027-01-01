@@ -41,6 +41,7 @@ internal data class StartChoices(
     val base: Base?,
     /** The mode that [mode] stands for. */
     val wanted: String? = null,
+    val copilotAgent: String? = null,
 ) {
     val attachmentProblem
         get() = draft.attachmentProblem(agent)
@@ -91,6 +92,14 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     /** No folder stands here only because there is none yet. The first one added replaces it. */
     private var untilAFolder = false
     private var agentId by mutableStateOf<String?>(null)
+    private var custom by mutableStateOf<Pair<String, String?>?>(null)
+
+    fun chooseCopilot(project: String, id: String?) {
+        if (project != projectId || pending != null) return
+        stopWaiting()
+        custom = project to id
+    }
+
     private var chosen by mutableStateOf(ModelChoice())
     private var savedModel = false
     private val draftModels = mutableMapOf<String, ModelChoice>()
@@ -164,6 +173,8 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     fun mayShare(sent: StartChoices) =
         comparison.rows == null &&
             conversation == null &&
+            sent.copilotAgent == null &&
+            sent.choice.contextTier == null &&
             sent.canShare() &&
             (proposal == null || proposedFrom == null)
 
@@ -290,6 +301,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         startingOn = null
         val kept = proposal == null && !draft.empty && projectId != null && visit > 1
         if (pending == null && !kept) {
+            custom = null
             val list = directory.projectList(filter, forNewSession = true)
             if (made?.under != filter) made = null
             draftModels.clear()
@@ -368,7 +380,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     private fun keepModel(agent: String, choice: ModelChoice) {
         val over = settings()?.agentDefault(agent).orEmpty()
         val own = chosenProject()?.ownAgent()
-        val kept = KeptModel(agent, choice.copy(ultracode = false), over, own)
+        val kept = KeptModel(agent, choice.copy(ultracode = false, contextTier = null), over, own)
         draftModels[agent] = kept.choice
         pickedModel = true
         followed = kept
@@ -474,7 +486,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         }
         val used = directory.lastUsed().takeIf { preset == null && it?.agent == agent }
         if (used != null) {
-            chosen = used.choice.copy(ultracode = false)
+            chosen = used.choice.copy(ultracode = false, contextTier = null)
             savedModel = true
             unavailable = false
             return
@@ -695,6 +707,13 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             snapshot.cursor?.epoch,
             worktree.base.takeUnless { projectId == NO_FOLDER },
             wantedMode(snapshot),
+            custom
+                ?.takeIf {
+                    it.first == project?.id &&
+                        agent?.id == "copilot" &&
+                        machine.connection?.features?.contains(COPILOT_OPTIONS) == true
+                }
+                ?.second,
         )
     }
 
@@ -772,6 +791,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                         previous.draft === sent.draft &&
                         previous.agent?.id == agent.id &&
                         previous.mode == sent.mode &&
+                        previous.copilotAgent == sent.copilotAgent &&
                         previous.choice == sent.choice
                 }
                 ?.second
@@ -820,6 +840,17 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 startingOn = there
                 if (there !== machine) remote = there.drafts.Start(DraftKey(there.machineId, null))
                 val start = remote ?: source
+                val windowModel =
+                    if (
+                        agent.id == "copilot" &&
+                            COPILOT_OPTIONS in on.features &&
+                            (sent.choice.model != null || sent.copilotAgent == null)
+                    )
+                        sent.choice.running(there.models.offered(on, agent.id).orEmpty())
+                    else null
+                val tier =
+                    sent.choice.contextTier
+                        ?: windowModel?.takeIf { it.windows().isNotEmpty() }?.preferredTier()?.id
                 val result =
                     there.actions.start(
                         project = local,
@@ -828,10 +859,12 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                         attachments = sent.draft.attachments,
                         mode = sent.mode,
                         connection = on,
-                        model = sent.choice.model,
+                        model = sent.choice.model ?: windowModel?.id?.takeIf { tier != null },
                         thinkingLevel = sent.choice.level,
                         fast = sent.choice.fast,
                         worktree = sent.base,
+                        copilotAgent = sent.copilotAgent,
+                        contextTier = tier,
                         ultracode = sent.choice.ultracode && agent.id == ULTRACODE_AGENT,
                         from = proposedFrom.takeIf { proposal != null },
                         key = message,

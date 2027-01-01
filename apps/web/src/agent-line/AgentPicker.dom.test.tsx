@@ -48,6 +48,32 @@ const large = (extra: Partial<Model> = {}): Model => ({
 });
 
 describe("the model and thinking pickers of a session", () => {
+  test("a Copilot session without a stored window shows the default without selecting it", async () => {
+    const { user } = startApp({
+      features: ["copilot-options"],
+      sessions: [session("a", { agent: "copilot", model: "large-2", state: "done" })],
+      agents: [agentWith("copilot", allCapabilities)],
+      models: {
+        copilot: [
+          large({
+            defaultContextTier: "small",
+            contextTiers: [
+              { id: "small", tokens: 200000, extraCost: false },
+              { id: "big", tokens: 1000000, extraCost: false },
+            ],
+          }),
+        ],
+      },
+    });
+    await openSession();
+    await waitFor(() => expect(pickerName()).toContain("Large two"));
+    expect(effortButton()?.textContent).not.toContain("1M");
+    await user.click(effortButton()!);
+    await user.click(await screen.findByRole("button", { name: "Context window" }));
+    expect(screen.getByRole("button", { name: /1M tokens .*Default/ }).ariaPressed).toBe("false");
+    expect(screen.getByRole("button", { name: /200K tokens/ }).ariaPressed).toBe("false");
+  });
+
   test("a removed command shows its name or keeps the saved model on older servers", async () => {
     const { source } = startApp({
       sessions: [

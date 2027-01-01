@@ -2,6 +2,7 @@ import type { AcpSignInCheck } from "./acp-hooks.ts";
 import { signedOutError } from "./signed-out.ts";
 
 export const acpTexts = {
+  contextRefused: "Copilot could not confirm the context window, model and effort.",
   notInstalled: (name: string) =>
     `${name} is not installed on this connection. Install it, then send the message again.`,
   unreadableVersion: (name: string) =>

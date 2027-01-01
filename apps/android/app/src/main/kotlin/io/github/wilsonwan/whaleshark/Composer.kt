@@ -448,6 +448,8 @@ internal fun ComposerState.agentChoices(
             if (connection != null) switch(connection, it)
         },
         agents = machine.agents.cached,
+        customTarget = FileTarget.Session(id),
+        customId = session.copilotAgent,
         removedName = machine.agents.removedName(session.agent),
         preferences = machine.agentPreferences.current,
         stars = machine.stars.on(connection),

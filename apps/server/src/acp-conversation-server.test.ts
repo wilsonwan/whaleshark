@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
@@ -120,6 +120,76 @@ test("Copilot reports live commands, context and corrected model names and lists
   expect(await declaration()).toEqual(before);
 });
 
+test("Copilot selects a trusted local agent, keeps the explicit model and only forwards allowed commands", async () => {
+  await serve("copilot-conversation");
+  const client = await connect();
+  const project = await projectFor(client);
+  mkdirSync(join(folder, ".git"), { recursive: true });
+  await client.client.call("projects.setTrust", { project, trust: "trusted" });
+  const read = () => client.client.call("copilot.agents", { target: { project } });
+  for (const [root, dir, file] of [
+    [home, ".copilot", "personal"],
+    [folder, ".github", "team"],
+  ] as const) {
+    const path = join(root, dir, "agents");
+    mkdirSync(path, { recursive: true });
+    writeFileSync(
+      join(path, file + ".agent.md"),
+      "---\nname: Editor\ndescription: Check spelling\nmodel: three\n---\nPrivate instructions",
+    );
+  }
+  const trusted = await read();
+  expect(trusted.agents.map((a) => [a.name, a.source, a.description])).toEqual([
+    ["Editor", "user", "Check spelling"],
+    ["Editor", "project", "Check spelling"],
+  ]);
+  expect(JSON.stringify(trusted)).not.toContain("Private instructions");
+  const params = {
+    project,
+    agent: "copilot",
+    model: "two",
+    thinkingLevel: "high",
+    contextTier: "long_context",
+    copilotAgent: trusted.agents[1]!.id,
+  };
+  await client.client.call("projects.setTrust", { project, trust: "ask" });
+  expect(await read()).toMatchObject({
+    agents: [{ source: "user" }],
+    message: expect.stringContaining("trust"),
+  });
+  await expect(client.client.call("sessions.start", params)).rejects.toThrow();
+  await client.client.call("projects.setTrust", { project, trust: "trusted" });
+  await expect(
+    client.client.call("sessions.start", { ...params, contextTier: "unlisted" }),
+  ).rejects.toThrow();
+  const session = (await client.client.call("sessions.start", params)).session.id;
+  expect(await turn(client, session, "models")).toBe("done");
+  expect(lastAgentText(await items(client, session))).toBe("team two high");
+  expect(await entityData(client, "session", session)).toMatchObject({
+    contextTier: "long_context",
+    copilotAgent: params.copilotAgent,
+  });
+  await client.client.call("sessions.setModel", { session, model: "two", thinkingLevel: "low" });
+  expect((await entityData(client, "session", session)).contextTier).toBe("long_context");
+  await client.client.call("sessions.setModel", {
+    session,
+    model: "two",
+    thinkingLevel: "low",
+    contextTier: null,
+  });
+  expect((await entityData(client, "session", session)).contextTier).toBe("default");
+  await turn(client, session, "native-commands");
+  const commands = (await client.client.call("sessions.commands", { session })).commands.map(
+    (c) => c.name,
+  );
+  for (const name of ["review", "research", "init"]) {
+    expect(commands).toContain(name);
+    expect(await turn(client, session, "/" + name + " test")).toBe("done");
+    expect(lastAgentText(await items(client, session))).toBe("/" + name + " test");
+  }
+  expect(commands).not.toContain("agent");
+  expect(commands).not.toContain("permissions");
+});
 test("Copilot restores a default selected before the first message after restart", async () => {
   await serve("copilot-conversation");
   let client = await connect();

@@ -30,7 +30,13 @@ import { AcpTools } from "./acp-tools.ts";
 import { titleOperation } from "./acp-title.ts";
 import { AcpSteering } from "./acp-steering.ts";
 import { AcpModels } from "./acp-models.ts";
-import { acpCli, isolatedAcp, listAcpModels, sessionlessFailure } from "./acp-listing.ts";
+import {
+  acpCli,
+  inspectModelLevels,
+  isolatedAcp,
+  listAcpModels,
+  sessionlessFailure,
+} from "./acp-listing.ts";
 import { AcpOpening, advertised, authentication, launchSession } from "./acp-opening.ts";
 import { AcpModes, currentMode, offeredModes } from "./acp-modes.ts";
 import { AcpRequests } from "./acp-requests.ts";
@@ -275,7 +281,23 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       if (hooks.headlessModels) {
         try {
           const run = await headlessCommand(options, prepareCommand);
-          const models = await hooks.headlessModels(run, options.clean);
+          const inspect = new Set(options.addedModelIds);
+          const models = await hooks.headlessModels(run, options.clean, inspect);
+          if (inspect.size && models.length) {
+            try {
+              await isolatedAcp(
+                hooks,
+                options,
+                clock,
+                (folder) => auxiliary(options, folder),
+                initializeParams(hooks),
+                learn,
+                (session) => inspectModelLevels(session, options, models, inspect),
+              );
+            } catch {
+              options.signal.throwIfAborted();
+            }
+          }
           if (!models.length || options.signal.aborted) throw new Error(sessionlessFailure);
           return models;
         } catch {
@@ -550,6 +572,17 @@ class AcpSession implements AdapterSession {
     }
     if (this.#phase.type !== "ready" || this.#processGone) return;
     if (!this.#modes.verified) throw new Error(acpTexts.modeUnavailable(this.#hooks.name));
+    const confirmed = this.#confirmed;
+    const current = this.#models.selection;
+    if (
+      confirmed &&
+      (confirmed.model !== current?.model ||
+        confirmed.level !== current.level ||
+        confirmed.tier !== current.tier)
+    )
+      throw new AcpFailure(
+        "Copilot changed the model, effort or context window. Reopen the session.",
+      );
     if (this.#stopAsked) {
       this.#stopAsked = false;
       this.#mapping.endTurn({ outcome: "interrupted" });
@@ -608,13 +641,25 @@ class AcpSession implements AdapterSession {
     this.#requests.answer(key, answer);
   }
 
-  async setModel(model: string | null, level: string | null): Promise<ModelSwitch> {
+  async setModel(
+    model: string | null,
+    level: string | null,
+    _ultracode?: boolean,
+    _fast?: boolean,
+    contextTier?: string,
+  ): Promise<ModelSwitch> {
     if (!this.#hooks.models)
       return { outcome: "refused", text: acpTexts.modelSwitch(this.#hooks.name) };
     const failed = { outcome: "failed", text: acpTexts.modelRefused(this.#hooks.name) } as const;
     if (this.#changing) return failed;
     if (this.#phase.type === "idle") {
-      this.#open = { ...this.#open, model, thinkingLevel: level, onModelFallback: undefined };
+      this.#open = {
+        ...this.#open,
+        model,
+        thinkingLevel: level,
+        contextTier,
+        onModelFallback: undefined,
+      };
       return { outcome: "switched" };
     }
     const previous = this.#switching;
@@ -630,7 +675,7 @@ class AcpSession implements AdapterSession {
         await this.#opening;
         await previous;
         await this.#restoring;
-        return this.#change(model, level);
+        return this.#change(model, level, contextTier);
       })();
       return await Promise.race([this.#changing, timeout]);
     } catch {
@@ -642,8 +687,13 @@ class AcpSession implements AdapterSession {
     }
   }
 
-  async #change(model: string | null, level: string | null): Promise<ModelSwitch> {
-    const text = acpTexts.modelRefused(this.#hooks.name);
+  #confirmed?: { model: string; level: string | null; tier?: string };
+  async #change(
+    model: string | null,
+    level: string | null,
+    contextTier?: string,
+  ): Promise<ModelSwitch> {
+    const text = contextTier ? acpTexts.contextRefused : acpTexts.modelRefused(this.#hooks.name);
     const failed = { outcome: "failed", text } as const;
     if (!this.#link || !this.#sessionId || this.#ended() || !this.#modes.verified) return failed;
     const result = await this.#models.change(
@@ -659,7 +709,10 @@ class AcpSession implements AdapterSession {
         !this.#modes.update({ ...answer, sessionUpdate: "config_option_update" }) &&
         this.#modes.verified,
       () => this.#fail(text),
+      contextTier,
     );
+    if (result.outcome === "switched" && this.#hooks.id === "copilot")
+      this.#confirmed = this.#models.selection;
     if (this.#ended() || this.#outputEnded) return failed;
     if (!this.#modes.verified) {
       this.#fail(text);
@@ -726,7 +779,8 @@ class AcpSession implements AdapterSession {
     if (
       prior &&
       (prior.model !== this.#models.selection?.model ||
-        prior.level !== this.#models.selection?.level)
+        prior.level !== this.#models.selection?.level ||
+        prior.tier !== this.#models.selection?.tier)
     ) {
       const text = acpTexts.modelRefused(this.#hooks.name);
       this.#fail(text);
@@ -918,7 +972,7 @@ class AcpSession implements AdapterSession {
         (selected?.model !== model || (thinkingLevel !== null && selected.level !== thinkingLevel))
       : (!fresh && this.#models.resetOnResume) || model !== null || thinkingLevel !== null;
     if (this.#hooks.models && restore) {
-      const choice = await this.#change(model, thinkingLevel);
+      const choice = await this.#change(model, thinkingLevel, this.#open.contextTier);
       if (choice.outcome !== "switched") {
         if (!onModelFallback || this.#stopAsked || this.#ended() || !this.#modes.verified)
           throw new AcpFailure(choice.text);
@@ -989,6 +1043,7 @@ class AcpSession implements AdapterSession {
           args: [
             ...this.#program.args,
             ...(this.#hooks.opening?.args(this.#modes.mode) ?? this.#hooks.args),
+            ...(this.#open.copilotAgent ? ["--agent", this.#open.copilotAgent] : []),
             ...this.#tools.args,
             ...(this.#isolation()?.args ?? []),
           ],

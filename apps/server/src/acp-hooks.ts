@@ -104,7 +104,11 @@ export interface AcpHooks {
   readonly titleDelete?: boolean;
   readonly models?: boolean;
   readonly initializeModels?: (reply: unknown, clean: TextCleaner) => AgentModel[];
-  readonly headlessModels?: (run: AcpCommand, clean: TextCleaner) => Promise<AgentModel[]>;
+  readonly headlessModels?: (
+    run: AcpCommand,
+    clean: TextCleaner,
+    inspect: Set<string>,
+  ) => Promise<AgentModel[]>;
   readonly inspectLevels?: boolean;
   readonly reopenMode?: AgentAdapter["reopenMode"];
   readonly sessionModelDefaults?: boolean;

@@ -9900,6 +9900,7 @@ export const methodExamples: Record<
   "agents.setupStop": setupStop,
   "agents.setupRuns": setupRuns,
   "agents.list": agentsList,
+  "copilot.agents": { params: [{ target: { project: apiId } }], result: [{ agents: [] }] },
   "agents.models": agentsModels,
   "sessions.cli": cliList,
   "sessions.continueCli": cliTake,

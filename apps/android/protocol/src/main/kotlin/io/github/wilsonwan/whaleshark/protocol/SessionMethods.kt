@@ -253,6 +253,7 @@ object SessionMethods {
     val searchFiles = SessionMethod("files.search", ::readFileSearch)
     val findFiles = SessionMethod("files.find", ::readFoundFiles)
     val locateFiles = SessionMethod("files.locate", ::readLocatedFiles)
+    val copilotAgents = SessionMethod("copilot.agents", ::readCopilotAgents)
     val models = SessionMethod("agents.models", ::readModels)
     val setModel = SessionMethod("sessions.setModel") { Unit }
     val compact = SessionMethod("sessions.compact") { Unit }
@@ -528,6 +529,7 @@ object SessionMethods {
                 page,
                 restorePage,
                 agents,
+                copilotAgents,
                 setupStart,
                 acp,
                 setupProviders,
@@ -677,6 +679,9 @@ const val MAX_RECORDING_BYTES = 5L * 1024 * 1024
 
 fun listAgents() = SessionCall(SessionMethods.agents, JsonObject(emptyMap()))
 
+fun listCopilotAgents(target: FileTarget) =
+    SessionCall(SessionMethods.copilotAgents, buildJsonObject { fileTarget(target) })
+
 fun listModels(agent: String, refresh: ModelsRefresh? = null) =
     SessionCall(
         SessionMethods.models,
@@ -697,6 +702,8 @@ fun setModel(
     thinkingLevel: String?,
     fast: Boolean? = null,
     ultracode: Boolean? = null,
+    contextTier: String? = null,
+    resetContextTier: Boolean = false,
 ) =
     SessionCall(
         SessionMethods.setModel,
@@ -708,6 +715,10 @@ fun setModel(
             if (fast != null) {
                 require(!fast || model != null)
                 put("fast", fast)
+            }
+            if (contextTier != null || resetContextTier) {
+                require(contextTier == null || validChoice(model, contextTier))
+                put("contextTier", contextTier)
             }
             if (ultracode != null) put("ultracode", ultracode)
         },
@@ -726,6 +737,8 @@ fun startSession(
     worktree: Base? = null,
     ultracode: Boolean = false,
     from: StartedFrom? = null,
+    contextTier: String? = null,
+    copilotAgent: String? = null,
 ) =
     SessionCall(
         SessionMethods.start,
@@ -741,6 +754,14 @@ fun startSession(
             put("project", entityId(project))
             put("agent", agent)
             if (mode != null) put("mode", mode.wire)
+            if (contextTier != null) {
+                require(agent == "copilot" && validChoice(model, contextTier))
+                put("contextTier", contextTier)
+            }
+            if (copilotAgent != null) {
+                require(agent == "copilot" && Regex("[a-f0-9]{64}").matches(copilotAgent))
+                put("copilotAgent", copilotAgent)
+            }
             if (ultracode) put("ultracode", true)
             if (worktree != null) putJsonObject("worktree") { put("base", worktree.json()) }
             if (from != null) {
