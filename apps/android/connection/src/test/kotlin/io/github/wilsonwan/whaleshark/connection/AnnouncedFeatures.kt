@@ -98,6 +98,7 @@ internal val announcedFeatures =
         "replace-side-chat",
         "side-chat-keys",
         "file-names",
+        "linked-file-read",
         "file-views",
         "media",
         "go-on",

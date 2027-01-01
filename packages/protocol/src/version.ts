@@ -53,7 +53,7 @@ import { sessionPortsFeature, sessionServersFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
 import { scheduleDeliveryFeature } from "./schedules.ts";
 import { skillsFeature, skillTextFeature } from "./commands.ts";
-import { fileNamesFeature, fileViewsFeature } from "./files.ts";
+import { linkedFileReadFeature, fileNamesFeature, fileViewsFeature } from "./files.ts";
 import { goingBackFeature, guardedEditsFeature } from "./going-back.ts";
 import {
   conversationSearchFeature,
@@ -335,6 +335,7 @@ export const supportedFeatures: readonly string[] = [
   buildFilesFeature,
   proofsFeature,
   fileNamesFeature,
+  linkedFileReadFeature,
   fileViewsFeature,
   mediaFeature,
   cancelUploadFeature,
@@ -575,6 +576,7 @@ export const androidAppName = "whaleshark-android";
  * `proofs`: its agents show their work as items of the kind `proof`. To a client without it, such an
  * item is a notice with its title and advice.
  * `file-views`: files can be shown as Markdown, tables or drawings with SVG support in `images.read`.
+ * `linked-file-read`: files.readLinked reads one file named by a completed answer.
  * `file-names`: it says which files the names in a text mean with `files.locate`.
  * `cancel-upload`: `attachments.cancelUpload` discards an unfinished transfer on this connection.
  * `media`: it gives parts of files and attachments with `media.read`.
@@ -826,6 +828,7 @@ export const serverFeatures: readonly string[] = [
   buildFilesFeature,
   proofsFeature,
   fileNamesFeature,
+  linkedFileReadFeature,
   fileViewsFeature,
   mediaFeature,
   cancelUploadFeature,

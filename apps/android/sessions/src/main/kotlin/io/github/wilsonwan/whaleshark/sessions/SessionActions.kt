@@ -20,6 +20,7 @@ import io.github.wilsonwan.whaleshark.protocol.ForgeWrites
 import io.github.wilsonwan.whaleshark.protocol.GitComparison
 import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.protocol.ImageSource
+import io.github.wilsonwan.whaleshark.protocol.LINKED_FILE_READ
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_SECRETS
 import io.github.wilsonwan.whaleshark.protocol.McpMethods
@@ -96,6 +97,7 @@ import io.github.wilsonwan.whaleshark.protocol.projectIcon as projectIconCall
 import io.github.wilsonwan.whaleshark.protocol.projectRemoval as removalCall
 import io.github.wilsonwan.whaleshark.protocol.readFile
 import io.github.wilsonwan.whaleshark.protocol.readImage
+import io.github.wilsonwan.whaleshark.protocol.readLinkedFile
 import io.github.wilsonwan.whaleshark.protocol.readMedia
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.readQueue
@@ -427,12 +429,16 @@ class SessionActions(
         path: String,
         offset: Long?,
         known: String?,
+        linkedItem: String? = null,
         beforeCall: () -> Boolean = { true },
     ) =
         withContext(dispatcher) {
             if (!beforeCall()) return@withContext null
+            if (linkedItem != null && LINKED_FILE_READ !in connection.features)
+                return@withContext Failure("This server cannot open this file.", "unsupported")
             client.call(
-                readFile(FileTarget.Session(session), path, offset, known),
+                if (linkedItem != null) readLinkedFile(session, linkedItem, path, offset, known)
+                else readFile(FileTarget.Session(session), path, offset, known),
                 writeOn = connection,
             )
         }

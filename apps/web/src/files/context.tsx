@@ -72,11 +72,14 @@ function show(target: () => HTMLElement | null) {
   if (!overlayOpen()) queueMicrotask(() => target()?.focus());
 }
 export function showFiles() {
+  opened()?.closeLinked();
   opened()?.edit("");
   show(treeTarget);
 }
 export function searchFiles() {
-  const selected = window.getSelection();
+  const store = opened();
+  const selected = store?.file?.linkedItem ? null : window.getSelection();
+  store?.closeLinked();
   const anchor = selected?.anchorNode;
   const element = anchor instanceof Element ? anchor : anchor?.parentElement;
   const block = element?.closest("[data-line], [data-leaf]:not(tr), th, td");
@@ -86,19 +89,19 @@ export function searchFiles() {
     viewerTarget()?.contains(block) &&
     validQuery(selected.toString())
   )
-    opened()?.edit(selected.toString());
+    store?.edit(selected.toString());
   show(searchTarget);
 }
 export function refreshFiles() {
   opened()?.refresh();
   showToolsTab("files");
 }
-export function openFile(path: string, line?: number) {
+export function openFile(path: string, line?: number, linkedItem?: string) {
   const store = opened();
   if (!store) return;
   store.edit("");
-  store.reveal(path);
-  store.open(path, line);
+  if (!linkedItem) store.reveal(path);
+  store.open(path, line, linkedItem);
   show(viewerTarget);
 }
 
@@ -108,6 +111,7 @@ export function openFolder(path: string) {
   const store = opened();
   if (!store) return;
   store.edit("");
+  store.closeLinked();
   store.reveal(path, true);
   show(treeTarget);
 }

@@ -123,6 +123,7 @@ export const systemClock: Clock = {
 };
 
 export interface ConnectionOptions {
+  canReadFiles?: Call["canReadFiles"];
   io: ConnectionIo;
   /** The program and its version, for the hello. */
   app: { name: string; version: string };
@@ -156,6 +157,7 @@ export class ServerConnection {
   #app = "";
   #helloTimer: unknown;
   #failed = false;
+  #canReadFiles: Call["canReadFiles"];
   #handlers: Handlers;
   #disconnect?: () => void;
   #escalate: (error: unknown) => void;
@@ -185,6 +187,7 @@ export class ServerConnection {
     this.#io = options.io;
     this.#log = options.log;
     this.#clock = options.clock ?? systemClock;
+    this.#canReadFiles = options.canReadFiles;
     this.#handlers = options.handlers;
     this.#escalate = options.escalate ?? (() => {});
     this.#maxHeldOutputBytes = options.maxHeldOutputBytes ?? maxHeldOutputBytes;
@@ -431,6 +434,7 @@ export class ServerConnection {
       for (const { stream, entry } of started) this.#unsubscribe(stream, entry);
     };
     const call: Call = {
+      canReadFiles: (session) => this.#state === "open" && !!this.#canReadFiles?.(session),
       requester: this.#requester,
       features: this.#features,
       app: this.#app,

@@ -26,6 +26,7 @@ data class SessionCommands(val commands: List<AgentCommand>, val known: Boolean)
 data class ListedSkills(val skills: List<AgentCommand>, val localFailure: String?)
 
 /** Servers with this say which files the names in a text mean. */
+const val LINKED_FILE_READ = "linked-file-read"
 const val FILE_NAMES = "file-names"
 
 const val FILE_VIEWS = "file-views"

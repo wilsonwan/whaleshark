@@ -1,4 +1,9 @@
-import { mediaTypeFor } from "@whaleshark/protocol";
+import {
+  mediaTypeFor,
+  linkedFileReadFeature,
+  isLinkedFilePath,
+  isInsideHostFolder,
+} from "@whaleshark/protocol";
 import { FileCode, FileImage, FileText, Folder } from "lucide-react";
 import {
   type ComponentType,
@@ -11,7 +16,14 @@ import {
 import { PathText } from "../git";
 import type { FileLinkProps } from "../markdown";
 import { readSavedSetting } from "../saved-settings";
-import { useFileActions, folderOwner, MediaFile, useFromSource } from "../sessions";
+import {
+  hasFeature,
+  useConnection,
+  useFileActions,
+  folderOwner,
+  MediaFile,
+  useFromSource,
+} from "../sessions";
 import { useToolsPaneBeside } from "../shell";
 import { currentFiles, openFile, openFolder, SessionFolder, useFiles } from "./context";
 import { FileDialog } from "./FileDialog";
@@ -30,6 +42,7 @@ function FileButton({
   session,
   path,
   isFolder,
+  outside,
   line,
   words,
   parent,
@@ -39,6 +52,7 @@ function FileButton({
   session: string;
   path: string;
   isFolder: boolean;
+  outside: boolean;
   line?: number;
   /** What the link says. A line it leaves out is added. */
   words?: string;
@@ -47,7 +61,7 @@ function FileButton({
   children: ReactNode;
 }) {
   const actions = useFileActions(
-    isFolder ? undefined : { source: { session, path }, name: path.split("/").at(-1)! },
+    isFolder || outside ? undefined : { source: { session, path }, name: path.split("/").at(-1)! },
   );
   const Icon = isFolder
     ? Folder
@@ -82,7 +96,7 @@ function FileButton({
   );
 }
 
-/** Words that open the file they name in the reply’s session folder, or plain words without one. */
+/** Words that open a session file or a file named by a finished answer. */
 export function NamedFile({
   reply,
   file,
@@ -90,7 +104,10 @@ export function NamedFile({
   children,
   preview,
   Picture,
-}: FileLinkProps & { reply: { session: string }; Picture: ComponentType<FilePictureProps> }) {
+}: FileLinkProps & {
+  reply: { session: string; item?: string; answer?: boolean };
+  Picture: ComponentType<FilePictureProps>;
+}) {
   const branch = useFromSource((state) => {
     const sessions = state?.sessions;
     const row = sessions?.find((candidate) => candidate.id === reply.session);
@@ -98,10 +115,16 @@ export function NamedFile({
   });
   const { store, connection } = useFiles(reply.session, branch);
   const root = useContext(SessionFolder);
+  const outside =
+    root !== null && isLinkedFilePath(file.name) && !isInsideHostFolder(file.name, root);
+  const supported = hasFeature(useConnection(), linkedFileReadFeature);
+  const linkedItem =
+    outside && reply.answer && supported && connection !== null ? reply.item : undefined;
   const named = store.namedFiles(reply, root);
   useSyncExternalStore(named.subscribe, named.snapshot);
   const beside = useToolsPaneBeside();
   const candidate =
+    !outside &&
     beside &&
     !preview &&
     file.line === undefined &&
@@ -111,22 +134,35 @@ export function NamedFile({
       : undefined;
   const isMissing = named.missingOn(file.name, connection);
   useEffect(() => {
-    if (connection === null) return;
+    if (outside || connection === null) return;
     named.want(file.name, connection);
     if (candidate && isMissing)
       void named.wantFolder(candidate, connection, () =>
         store.source.list(store.session, candidate),
       );
-  }, [named, file.name, connection, candidate, isMissing, store]);
+  }, [outside, named, file.name, connection, candidate, isMissing, store]);
   const [opening, setOpening] = useState<{
     named: NamedFiles;
     path: string;
     opener: HTMLButtonElement;
+    item?: string;
   }>();
   if (opening && (opening.named !== named || !beside)) setOpening(undefined);
   const folder = candidate && named.isFolder(candidate) ? candidate : undefined;
-  const path = named.pathOf(file.name) ?? folder;
-  if (!path && !opening) return children;
+  const path = outside
+    ? linkedItem && !preview
+      ? file.name
+      : undefined
+    : (named.pathOf(file.name) ?? folder);
+  if (!path && !opening) {
+    if (outside && reply.answer && label !== undefined && !label.includes(file.name))
+      return (
+        <>
+          {children} <PathText text={file.name} />
+        </>
+      );
+    return children;
+  }
   if (preview)
     return path && mediaTypeFor(path) ? (
       <MediaFile session={reply.session} path={path} name={path.split("/").at(-1)!} />
@@ -139,14 +175,22 @@ export function NamedFile({
           session={reply.session}
           path={path}
           isFolder={folder !== undefined}
+          outside={outside}
           line={file.line}
           words={label}
-          parent={folder || (label ?? file.name).includes(path) ? undefined : named.parentOf(path)}
+          parent={
+            folder || (label ?? file.name).includes(path)
+              ? undefined
+              : outside
+                ? path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))) || "/"
+                : named.parentOf(path)
+          }
           open={(opener) => {
             if (!currentFiles(store)) return;
             if (folder) openFolder(folder);
-            else if (readSavedSetting("reader.fileLinks") === "pane") openFile(path, file.line);
-            else setOpening({ named, path, opener });
+            else if (readSavedSetting("reader.fileLinks") === "pane")
+              openFile(path, file.line, linkedItem);
+            else setOpening({ named, path, opener, item: linkedItem });
           }}
         >
           {children}
@@ -158,6 +202,7 @@ export function NamedFile({
         <FileDialog
           origin={store}
           path={opening.path}
+          linkedItem={opening.item}
           line={file.line}
           opener={opening.opener}
           close={() => setOpening(undefined)}

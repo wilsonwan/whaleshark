@@ -1,4 +1,9 @@
-import { mediaTypeFor, type NamedThreads } from "@whaleshark/protocol";
+import {
+  isInsideHostFolder,
+  isLinkedFilePath,
+  mediaTypeFor,
+  type NamedThreads,
+} from "@whaleshark/protocol";
 import { Square, SquareCheck } from "lucide-react";
 import {
   type ComponentType,
@@ -131,13 +136,18 @@ export interface ThreadEntryProps {
   draw: (className?: string) => ReactNode;
 }
 
+interface Preview extends FileName {
+  nested?: true;
+}
+
 interface Options {
   ProjectLink: ComponentType<ProjectLinkProps> | undefined;
   ThreadLink: ComponentType<ThreadLinkProps> | undefined;
   ThreadEntry: ComponentType<ThreadEntryProps> | undefined;
   /** The thread that the entry around these blocks is about. */
   about?: string;
-  previews?: Map<string, FileName>;
+  previews?: Map<string, Preview>;
+  sessionFolder: string | null;
   FileLink: ComponentType<FileLinkProps> | undefined;
   Picture: ComponentType<PictureProps> | undefined;
   secretMarks?: boolean;
@@ -146,8 +156,16 @@ interface Options {
   streaming: boolean;
 }
 
-function inlines(nodes: readonly Inline[], options: Options, linked = false): ReactNode[] {
-  const { FileLink } = options;
+function inlines(
+  nodes: readonly Inline[],
+  options: Options,
+  files: "all" | "session" | "none" = "all",
+): ReactNode[] {
+  const FileLink = files === "none" ? undefined : options.FileLink;
+  const allowed = (name: string) =>
+    files === "all" ||
+    !isLinkedFilePath(name) ||
+    (options.sessionFolder !== null && isInsideHostFolder(name, options.sessionFolder));
   const words = (value: string, key?: number) =>
     options.reveal ? <Revealed key={key} text={value} /> : value;
   const text = (value: string, key?: number, code = false) => {
@@ -169,10 +187,13 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
           )}
         </Fragment>
       );
-    if (!FileLink || linked) return words(value, key);
+    if (!FileLink) return words(value, key);
     const pieces = namedPieces(value, code);
-    for (const { file } of pieces)
-      if (file && mediaTypeFor(file.name)) options.previews?.set(file.name, file);
+    for (const piece of pieces) {
+      const { file } = piece;
+      if (file && !allowed(file.name)) delete piece.file;
+      else if (file && mediaTypeFor(file.name)) options.previews?.set(file.name, file);
+    }
     if (!pieces.some(({ file }) => file)) return words(value, key);
     return (
       <Fragment key={key}>
@@ -203,30 +224,34 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
       case "softbreak":
         return options.breaks ? <br key={index} /> : "\n";
       case "emphasis":
-        return <em key={index}>{inlines(node.children, options, linked)}</em>;
+        return <em key={index}>{inlines(node.children, options, files)}</em>;
       case "strong":
         return (
           <strong key={index} className="font-semibold">
-            {inlines(node.children, options, linked)}
+            {inlines(node.children, options, files)}
           </strong>
         );
       case "delete":
-        return <del key={index}>{inlines(node.children, options, linked)}</del>;
+        return <del key={index}>{inlines(node.children, options, files)}</del>;
       case "code":
         return (
           <code key={index} className="rounded-mark bg-control px-1 py-px font-code text-[0.9em]">
             {text(node.value, undefined, true)}
           </code>
         );
+      case "caption": {
+        const mode = files === "none" ? "none" : "session";
+        return <Fragment key={index}>{inlines(node.children, options, mode)}</Fragment>;
+      }
       case "link":
         return (
           <Link streaming={options.streaming} key={index} href={node.href}>
-            {inlines(node.children, options, true)}
+            {inlines(node.children, options, "none")}
           </Link>
         );
       case "thread": {
         const { ThreadLink } = options;
-        const children = inlines(node.children, options, true);
+        const children = inlines(node.children, options, "none");
         const plain = node.isNamed ? <>@{children}</> : children;
         return ThreadLink ? (
           <ThreadLink key={index} id={node.id} plain={plain}>
@@ -238,7 +263,7 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
       }
       case "project": {
         const { ProjectLink } = options;
-        const children = inlines(node.children, options, true);
+        const children = inlines(node.children, options, "none");
         return ProjectLink ? (
           <ProjectLink
             key={index}
@@ -253,23 +278,26 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
         );
       }
       case "file": {
+        const children = inlines(node.children, options, "none");
+        if (!allowed(node.file.name)) return <Fragment key={index}>{children}</Fragment>;
+        if (!FileLink) {
+          const { previews } = options;
+          if (options.FileLink && mediaTypeFor(node.file.name) && !previews?.has(node.file.name))
+            previews?.set(node.file.name, { ...node.file, nested: true });
+          return <Fragment key={index}>{children}</Fragment>;
+        }
         if (mediaTypeFor(node.file.name)) options.previews?.set(node.file.name, node.file);
-        const children = inlines(node.children, options, true);
-        return FileLink ? (
+        return (
           <FileLink key={index} file={node.file} label={plain(node.children)}>
             {children}
           </FileLink>
-        ) : (
-          <Fragment key={index}>{children}</Fragment>
         );
       }
       case "image":
-        return node.href ? (
+        return (
           <Link image streaming={options.streaming} key={index} href={node.href}>
             {words(node.text)}
           </Link>
-        ) : (
-          words(node.text, index)
         );
       case "picture": {
         const { Picture } = options;
@@ -318,7 +346,7 @@ function withPreviews(
   options: Options,
   wrap: (content: ReactNode) => ReactNode = (content) => content,
 ) {
-  const previews = new Map<string, FileName>();
+  const previews = new Map<string, Preview>();
   const content = inlines(nodes, { ...options, previews });
   const { FileLink } = options;
   return (
@@ -326,9 +354,12 @@ function withPreviews(
       {wrap(content)}
       {FileLink &&
         Array.from(previews.values(), (file) => (
-          <FileLink key={file.name} file={file} preview>
-            {null}
-          </FileLink>
+          <Fragment key={file.name}>
+            {file.nested && <FileLink file={file}>{file.name}</FileLink>}
+            <FileLink file={file} preview>
+              {null}
+            </FileLink>
+          </Fragment>
         ))}
     </>
   );
@@ -477,6 +508,7 @@ export const Markdown = memo(function Markdown({
   names,
   Picture,
   FileLink,
+  sessionFolder = null,
   ThreadLink,
   ThreadEntry,
 }: {
@@ -494,6 +526,7 @@ export const Markdown = memo(function Markdown({
   Picture?: ComponentType<PictureProps>;
   /** Draws the words that may name a file. Without it, they are plain words. */
   FileLink?: ComponentType<FileLinkProps>;
+  sessionFolder?: string | null;
   /** Draws the words that lead to a thread. Without it, they are plain words. */
   ThreadLink?: ComponentType<ThreadLinkProps>;
   /** Draws the paragraphs of a list entry that is about one thread. Without it, as any other. */
@@ -516,6 +549,7 @@ export const Markdown = memo(function Markdown({
           streaming: streaming && !reveal,
           Picture,
           FileLink,
+          sessionFolder,
           ThreadLink,
           ThreadEntry,
           ProjectLink,

@@ -45,6 +45,7 @@ export interface FilesSource {
     path: string,
     offset: number,
     known?: string,
+    linkedItem?: string,
   ): Promise<Outcome<FilesReadResult>>;
   /** The files whose path matches, best match first. */
   find(session: string, query: string, refresh?: boolean): Promise<Outcome<FilesFindResult>>;

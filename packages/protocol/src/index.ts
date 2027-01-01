@@ -28,6 +28,7 @@ export * from "./speech-recommendation.ts";
 export * from "./directory.ts";
 export * from "./examples.ts";
 export * from "./favorites.ts";
+export * from "./file-names.ts";
 export * from "./files.ts";
 export * from "./folders.ts";
 export * from "./server-activity.ts";

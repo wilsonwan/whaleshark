@@ -157,8 +157,10 @@ internal class SessionFiles(
         private set
 
     /** The file that was open when the page was left, until it is open again. */
-    var returning by mutableStateOf(from.file)
+    var returning by mutableStateOf(if (first == null) from.file else null)
         private set
+
+    val linkedItem = (first ?: from.file)?.item
 
     /** The first line of the open file on the page. */
     var line: () -> Long? = { null }
@@ -171,7 +173,9 @@ internal class SessionFiles(
                 regex,
                 matchCase,
                 first != null,
-                returning ?: book?.let { FilePlace(it.path, it.jump ?: line()) } ?: first,
+                returning
+                    ?: book?.let { FilePlace(it.path, it.jump ?: line(), linkedItem) }
+                    ?: first,
             )
 
     val opensFirst
@@ -273,7 +277,7 @@ internal class SessionFiles(
 
     private fun resumeView() {
         returning?.let {
-            return read(false, FileBook(it.path, it.line))
+            return read(false, FileBook(it.path, it.line, it.item != null && it.line != null))
         }
         first?.let {
             return read(false, FileBook(it.path, it.line, it.line != null))
@@ -456,7 +460,7 @@ internal class SessionFiles(
         val offset = next ?: file.held
         val result =
             readCall.run(machine.scope) {
-                actions.read(connection, session, file.path, offset, null) {
+                actions.read(connection, session, file.path, offset, null, linkedItem) {
                     isLoading(file, connection)
                 }
             }
@@ -507,6 +511,7 @@ internal class SessionFiles(
                         file.path,
                         offset,
                         if (check) file.version else null,
+                        linkedItem,
                     ) {
                         current(token, connection)
                     }
@@ -647,6 +652,7 @@ internal class SessionFiles(
                 when {
                     book?.rest == Rest.FAILED -> load()
                     book != null -> read(checkPending)
+                    first != null -> resumeView()
                     searching && namesFailed && failure == null -> retryNames()
                     searching -> submit()
                     else -> browse(path, true)

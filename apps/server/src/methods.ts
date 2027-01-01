@@ -166,6 +166,7 @@ import { recordHandlers } from "./record/handlers.ts";
 import { RecordReceiver } from "./record/receiver.ts";
 import { ActionError, quickMessage, activeSender, maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
+import { readLinked } from "./files-linked.ts";
 import { SessionStore } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
 import { WorktreeArchiveCommands } from "./worktree-archive-command.ts";
@@ -236,6 +237,7 @@ import { LoadedTools } from "./tools/loaded-tools.ts";
 
 export interface Call {
   requester?: ClientRequester;
+  canReadFiles?: (session: string) => boolean;
   features?: readonly string[];
   /** The `app.name` of the client's hello. */
   app?: string;
@@ -1241,6 +1243,7 @@ function serverHandlers(
     dataDir: parts.dataDir,
     log: parts.log,
   });
+  const fileItems = new SessionStore(parts.db);
   const files = new Files({
     dataDir: parts.dataDir,
     folder: (target) => gitTargets.workingFolder(target),
@@ -1285,7 +1288,7 @@ function serverHandlers(
     attachments,
     files,
     git,
-    items: new SessionStore(parts.db),
+    items: fileItems,
     proofs: sessions.proofs,
   });
   const moves = new SessionMoves({
@@ -2833,6 +2836,7 @@ function serverHandlers(
     "pullRequests.generate": (params) => pullRequests.generate(params),
     "pullRequests.publish": (params) => pullRequests.publish(params),
     "files.list": (params) => files.list(params),
+    "files.readLinked": (params, call) => readLinked(files, fileItems, params, call),
     "files.read": (params) => files.read(params),
     "images.favicon": ({ host }) => favicons.read(host),
     "images.read": (params, call) =>

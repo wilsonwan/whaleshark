@@ -58,25 +58,38 @@ export function readFile(
   maxBytes?: number,
   opened?: (path: string) => void,
 ): Promise<FilesReadResult> {
-  return withFile<FilesReadResult>(call, params.path, async (file, stat, real) => {
+  return withFile<FilesReadResult>(call, params.path, (file, stat, real) => {
     opened?.(real.toString());
-    const version = `${stat.dev}-${stat.ino}-${stat.size}-${stat.mtimeNs}`;
-    const size = Number(stat.size);
-    if (maxBytes !== undefined && size > maxBytes) {
-      throw new MethodError(errorCode.tooLarge, "The file exceeds the size limit.");
-    }
-    const offset = params.offset ?? 0;
-    if (params.known === version) {
-      return { version, size, start: offset, next: null, content: { kind: "unchanged" } };
-    }
-    const page = await readPage(call, file, offset, size);
-    if (maxBytes !== undefined) {
-      const after = await call.fs(() => file.stat());
-      if (after.size !== stat.size || after.mtimeNs !== stat.mtimeNs)
-        throw new MethodError(errorCode.invalidParams, "The file changed during the read.");
-    }
-    return { version, size, ...page };
+    return readOpenedPage(call, file, stat, params, maxBytes);
   });
+}
+
+export async function readOpenedPage(
+  call: FileCall,
+  file: OpenFile,
+  stat: OpenFileStat,
+  params: ParsedParams<"files.read"> | ParsedParams<"files.readLinked">,
+  maxBytes?: number,
+): Promise<FilesReadResult> {
+  const version = `${stat.dev}-${stat.ino}-${stat.size}-${stat.mtimeNs}`;
+  const size = Number(stat.size);
+  if (maxBytes !== undefined && size > maxBytes) {
+    throw new MethodError(errorCode.tooLarge, "The file exceeds the size limit.");
+  }
+  const offset = params.offset ?? 0;
+  if (params.known === version) {
+    return { version, size, start: offset, next: null, content: { kind: "unchanged" } };
+  }
+  const page = await readPage(call, file, offset, size);
+  if (maxBytes !== undefined || "item" in params) {
+    const after = await call.fs(() => file.stat());
+    if (after.size !== stat.size || after.mtimeNs !== stat.mtimeNs)
+      throw new MethodError(
+        "item" in params ? errorCode.changed : errorCode.invalidParams,
+        "The file changed during the read.",
+      );
+  }
+  return { version, size, ...page };
 }
 
 export async function readHtmlFile(call: FileCall, path: string): Promise<string> {

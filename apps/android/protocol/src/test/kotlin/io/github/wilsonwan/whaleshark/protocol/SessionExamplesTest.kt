@@ -172,6 +172,22 @@ class SessionExamplesTest {
     }
 
     @Test
+    fun linkedFileLimits() {
+        val path = "/" + "a".repeat(ProtocolLimits.MAX_PATH_LENGTH - 1)
+        assertEquals("files.readLinked", readLinkedFile("s", "i", path).method.name)
+        for (bad in
+            listOf(
+                path + "a",
+                "relative",
+                "//remote/file",
+                "/dir/../file",
+                "/.git/config",
+            )) assertThrows(IllegalArgumentException::class.java) { readLinkedFile("s", "i", bad) }
+        assertThrows(IllegalArgumentException::class.java) { readLinkedFile("s", "i", path, -1) }
+        assertThrows(IllegalArgumentException::class.java) { readLinkedFile("s", "", path) }
+    }
+
+    @Test
     fun thePhoneReadsBothBrowserNoticesWithoutFollowingTheDesktopPage() {
         val notice = itemExamples.first { it.str("kind") == "notice" }
         val opened = "The agent opened a page on port 5050 in Browser."
@@ -1145,6 +1161,14 @@ class SessionExamplesTest {
                     if ("emulator" in p) emulatorSettings("emulator") else null,
                 )
             "devices.cancelTools" -> cancelDeviceTools()
+            "files.readLinked" ->
+                readLinkedFile(
+                    session(),
+                    p.str("item"),
+                    p.str("path"),
+                    p["offset"]?.jsonPrimitive?.long,
+                    p["known"]?.jsonPrimitive?.content,
+                )
             "files.list",
             "files.read",
             "files.search",
@@ -1705,6 +1729,7 @@ class SessionExamplesTest {
                 "skills.read",
                 "files.list",
                 "files.read",
+                "files.readLinked",
                 "files.search",
                 "files.find",
                 "files.locate",
@@ -2538,6 +2563,7 @@ class SessionExamplesTest {
                 "skills.read",
                 "files.list",
                 "files.read",
+                "files.readLinked",
                 "files.search",
                 "files.find",
                 "files.locate",

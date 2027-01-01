@@ -18,6 +18,7 @@ import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
 import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
 import io.github.wilsonwan.whaleshark.protocol.ImageSource
+import io.github.wilsonwan.whaleshark.protocol.LINKED_FILE_READ
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.async
@@ -168,6 +169,42 @@ class PicturesTest : ShellFixture() {
                 it["session"] == JsonPrimitive("s1") &&
                     it["path"] == JsonPrimitive("clips/preview.webm")
             }
+        )
+    }
+
+    @Test
+    fun onlySessionRecordingsInLinkCaptionsGetPlayers() = runTest {
+        val text =
+            "[![demo](out/demo.mp4)](https://example.org/a) " +
+                "[**run** ![take](/demo/out/take.wav)](docs/a.md) " +
+                "[![other](/reports/other.mp4)](#x)"
+        val fake =
+            conversation(reply(text)) {
+                mediaReplies()
+                features = features + LINKED_FILE_READ
+                locatedFiles["out/demo.mp4"] = "out/demo.mp4"
+                locatedFiles["/demo/out/take.wav"] = "out/take.wav"
+                locatedFiles["docs/a.md"] = "docs/a.md"
+            }
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithTag("media-play").fetchSemanticsNodes().size == 2
+        }
+        val paths =
+            fake.params("media.read").map {
+                it.getValue("source").jsonObject.getValue("path").jsonPrimitive.content
+            }
+        assertEquals(setOf("out/demo.mp4", "out/take.wav"), paths.toSet())
+        val prose =
+            compose
+                .onNodeWithText("run take", substring = true)
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.Text]
+                .single()
+        val links = prose.getLinkAnnotations(0, prose.length)
+        assertEquals(
+            setOf("demo", "run take", "out/demo.mp4", "/demo/out/take.wav"),
+            links.map { prose.substring(it.start, it.end) }.toSet(),
         )
     }
 

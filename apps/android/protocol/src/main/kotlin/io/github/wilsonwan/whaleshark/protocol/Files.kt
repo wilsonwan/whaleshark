@@ -115,6 +115,39 @@ fun listFiles(target: FileTarget, path: String = "") =
         },
     )
 
+fun validLinkedFile(path: String): Boolean {
+    if (
+        path.codePointCount(0, path.length) !in 1..Limits.MAX_PATH_LENGTH ||
+            path.any { it.isISOControl() }
+    )
+        return false
+    val rest =
+        when {
+            path.startsWith('/') && '\\' !in path -> path.drop(1)
+            Regex("^[a-zA-Z]:[/\\\\]").containsMatchIn(path) -> path.drop(3).replace('\\', '/')
+            else -> return false
+        }
+    return validFilePath(rest)
+}
+
+fun readLinkedFile(
+    session: String,
+    item: String,
+    path: String,
+    offset: Long? = null,
+    known: String? = null,
+) =
+    SessionCall(
+        SessionMethods.readLinkedFile,
+        buildJsonObject {
+            put("session", entityId(session))
+            put("item", itemId(item))
+            require(validLinkedFile(path))
+            put("path", path)
+            pagePosition(offset, known)
+        },
+    )
+
 fun readFile(target: FileTarget, path: String, offset: Long? = null, known: String? = null) =
     SessionCall(
         SessionMethods.readFile,
@@ -122,16 +155,20 @@ fun readFile(target: FileTarget, path: String, offset: Long? = null, known: Stri
             fileTarget(target)
             require(validFilePath(path))
             put("path", path)
-            if (offset != null) {
-                require(offset in 0..MAX_SAFE_INTEGER)
-                put("offset", offset)
-            }
-            if (known != null) {
-                require(known.codePointCount(0, known.length) in 1..Limits.MAX_FILE_VERSION_LENGTH)
-                put("known", known)
-            }
+            pagePosition(offset, known)
         },
     )
+
+private fun JsonObjectBuilder.pagePosition(offset: Long?, known: String?) {
+    if (offset != null) {
+        require(offset in 0..MAX_SAFE_INTEGER)
+        put("offset", offset)
+    }
+    if (known != null) {
+        require(known.codePointCount(0, known.length) in 1..Limits.MAX_FILE_VERSION_LENGTH)
+        put("known", known)
+    }
+}
 
 fun searchFiles(
     target: FileTarget,

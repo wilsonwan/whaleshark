@@ -212,7 +212,9 @@ private fun Answer(
         },
         read = speech?.from,
     ) {
-        CompositionLocalProvider(LocalReadingPart provides marked) { Markdown(shown) }
+        CompositionLocalProvider(LocalReadingPart provides marked) {
+            Markdown(shown, agent = !source.streaming)
+        }
     }
     below()
     if (last && parsed.blocks.isNotEmpty() && !source.streaming)

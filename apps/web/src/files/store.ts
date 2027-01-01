@@ -120,8 +120,11 @@ export class FilesStore {
   }
   attach(view: "pane" | "file" = "pane") {
     this.#attached = true;
-    if (view === "file") this.more();
-    else {
+    if (view === "file") {
+      if (this.file?.linkedItem && this.file.version !== undefined)
+        this.#check = this.#read(this.file, true);
+      else this.more();
+    } else {
       this.#refreshFiles();
       if (this.#refreshPending) this.#resumeSearch();
       else if (!this.results || this.#findPending) this.#scheduleSearch();
@@ -145,6 +148,10 @@ export class FilesStore {
     };
   }
   refresh = () => {
+    if (this.file?.linkedItem) {
+      if (this.#attached && !this.file.loading) this.#check = this.#read(this.file, true);
+      return;
+    }
     if (validQuery(this.query)) {
       clearTimeout(this.#delay);
       this.#refreshPending = true;
@@ -248,8 +255,16 @@ export class FilesStore {
     this.active = path;
     this.#publish();
   }
-  open(path: string, to?: SearchLine | number) {
-    if (this.file?.path !== path) this.#replace(new OpenFile(path));
+  closeLinked() {
+    if (!this.file?.linkedItem) return;
+    this.#transfers.drop(this.file);
+    this.#loading = undefined;
+    this.file = undefined;
+    this.#publish();
+  }
+  open(path: string, to?: SearchLine | number, linkedItem?: string) {
+    if (linkedItem || this.file?.path !== path || this.file.linkedItem)
+      this.#replace(new OpenFile(path, undefined, undefined, linkedItem));
     else if (to === undefined) return;
     if (to !== undefined) this.file!.navigate(to);
     this.#publish();
@@ -276,6 +291,7 @@ export class FilesStore {
         path,
         undefined,
         isInBeginning ? Math.floor(scroll / lineHeight) + 1 : undefined,
+        this.file.linkedItem,
       ),
     );
     Object.assign(this.file, { raw, size });
@@ -323,7 +339,7 @@ export class FilesStore {
       else
         await this.#transfers.reads.run(async () => {
           if (!isLoading()) return;
-          const outcome = await this.source.read(this.session, file.path, file.held);
+          const outcome = await this.#page(file, file.held);
           if (!isLoading()) return;
           if (outcome.ok) file.extend(outcome.value);
           else file.failure = outcome.failure;
@@ -374,6 +390,11 @@ export class FilesStore {
     file.failure = undefined;
     void this.#read(file, file.next === null || file.changed);
   }
+  #page(file: OpenFile, offset: number, known?: string) {
+    return file.linkedItem
+      ? this.source.read(this.session, file.path, offset, known, file.linkedItem)
+      : this.source.read(this.session, file.path, offset, known);
+  }
   async #read(file: OpenFile, check: boolean) {
     const epoch = this.#epoch;
     const current = () => epoch === this.#epoch && this.file === file;
@@ -384,7 +405,7 @@ export class FilesStore {
       const known = check ? file.version : undefined;
       const offset = check ? 0 : file.next;
       if (offset !== null && (check || !file.changed)) {
-        const outcome = await this.source.read(this.session, file.path, offset, known);
+        const outcome = await this.#page(file, offset, known);
         if (!current()) return;
         if (outcome.ok) file.append(outcome.value);
         else if (!check || file.rest !== "loading") file.failure = outcome.failure;

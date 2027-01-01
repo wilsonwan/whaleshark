@@ -353,6 +353,8 @@ Escape or Back on the phone. Your draft stays where you left it.
 
 - The name of a file in an answer is a link when the file is in the folder. A name that several
   files share stays plain unless the answer also gives the path of one of them.
+  If a link has an empty or unsupported destination, a file name in its caption can still
+  open a file in the session folder.
   On the desktop and web, click the link or press **Enter** or **Space** to read the file in a dialog
   over the conversation. If the link names a line, the dialog highlights it. Press **Escape** or
   **Close** to return to the link, keeping your place in **Changes** or **Files**.
@@ -371,6 +373,18 @@ Escape or Back on the phone. Your draft stays where you left it.
 - To use the browser every time on desktop or web, go to **Settings → General → Conversations**
   and change **Open commit and pull request links in** to **Browser**. This takes effect right
   away on this device. For one link, use **Ctrl+click** or **Cmd+click**.
+- A finished answer can also link to one file elsewhere on the session’s computer. The agent
+  must give its full path in the text, in inline code or as a link destination. A path that
+  appears only in a link’s caption does not count. The app reads the file only when you open
+  the link. On Android, **Back** returns to the conversation.
+  Older servers leave these names as text.
+- **Read only · Outside the session folder** shows the full path. You can select it, copy text
+  and read large files in parts. A line such as `:12` or `#L12` opens highlighted in **Raw**.
+  For supported formats, switch between **Shown** and **Raw**. HTML pages up to 4 MiB open
+  without scripts or linked resources, including pictures beside the page. Binary files such as
+  PDFs have no preview here.
+- This link cannot open a folder, search nearby files, edit the file or launch an editor.
+  Network paths, symbolic links, Git’s private folder and server data are off limits.
 - If the desktop app cannot open a web or email link, choose **Copy address** to paste it into
   another app.
 - **Your message** takes you back to what you asked, when it has scrolled away.

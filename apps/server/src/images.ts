@@ -8,6 +8,7 @@ import {
   maxReadImageBytes,
   maxReadSvgBytes,
   svgMediaType,
+  unescaped,
   type ImageMediaType,
   type ImagesReadResult,
   type ImageSource,
@@ -86,16 +87,6 @@ export function namesAddress(text: string, address: string): boolean {
       return true;
   }
   return false;
-}
-
-function unescaped(address: string): string {
-  return address.replaceAll(/(?:%[0-9a-f]{2})+/gi, (run) => {
-    try {
-      return decodeURIComponent(run);
-    } catch {
-      return run;
-    }
-  });
 }
 
 /** The file that the address of a Markdown image names, as a path from `root`, which holds it. */

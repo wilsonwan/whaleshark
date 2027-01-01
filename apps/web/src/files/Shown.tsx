@@ -19,7 +19,8 @@ function formatOf(file: OpenFile) {
     return file.fitsInMemory ? "markdown" : undefined;
   if (extension === "html" || extension === "htm")
     return file.size <= maxPageBytes ? "html" : undefined;
-  if (extension === "svg") return file.size <= maxReadSvgBytes ? "svg" : undefined;
+  if (!file.linkedItem && extension === "svg")
+    return file.size <= maxReadSvgBytes ? "svg" : undefined;
   if (extension === "csv" || extension === "tsv") return extension;
 }
 

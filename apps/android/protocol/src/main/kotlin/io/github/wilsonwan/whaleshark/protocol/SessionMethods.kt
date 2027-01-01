@@ -260,6 +260,7 @@ object SessionMethods {
     val skills = SessionMethod("skills.list", ::readSkills)
     val skillText = SessionMethod("skills.read", ::readSkillText)
     val listFiles = SessionMethod("files.list", ::readFileListing)
+    val readLinkedFile = SessionMethod("files.readLinked", ::readFilePage)
     val readFile = SessionMethod("files.read", ::readFilePage)
     val searchFiles = SessionMethod("files.search", ::readFileSearch)
     val findFiles = SessionMethod("files.find", ::readFoundFiles)
@@ -571,6 +572,7 @@ object SessionMethods {
                 skillText,
                 listFiles,
                 readFile,
+                readLinkedFile,
                 searchFiles,
                 findFiles,
                 locateFiles,
