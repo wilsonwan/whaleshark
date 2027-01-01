@@ -851,6 +851,7 @@ describe("Sessions page", () => {
         .map((heading) => heading.textContent),
     ).toEqual([
       "New sessions",
+      "Folder approvals",
       "Sending",
       "Messages",
       "Snooze",

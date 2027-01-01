@@ -70,7 +70,7 @@ describe("settings window", () => {
       expect(fireEvent.click(await link(), options)).toBe(true);
     expect(read).not.toHaveBeenCalled();
     await user.click(await link());
-    await waitFor(() => expect(read).toHaveBeenCalledWith("s1", 0, "aaaaaaa"));
+    await waitFor(() => expect(read).toHaveBeenCalledWith("s1", 0, undefined, "aaaaaaa"));
     const setting = await group();
     expect(setting.getByRole("button", { name: "Whaleshark" }).getAttribute("aria-pressed")).toBe(
       "true",
