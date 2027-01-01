@@ -47,7 +47,7 @@ export function SessionsPage() {
   const [wait, setWait] = useSavedSetting("sessions.waitForEnd");
   const archive = useSetting(archiveAfterMerge);
   const supported = useDeliveryChoice();
-  const { discovery, forwarding } = useServerDiscovery();
+  const { discovery, forwarding, browserAccess } = useServerDiscovery();
   const platform = useDesktop().platform;
   const { chosen, all } = useScope();
   const [target] = useTargets(false);
@@ -172,7 +172,7 @@ export function SessionsPage() {
           description={updatesByItself}
         />
       </SettingsGroup>
-      {platform !== "windows" && discovery && (
+      {platform !== "windows" && (discovery || browserAccess) && (
         <SettingsGroup title={forwarding ? "Local servers" : undefined} label="Local servers">
           <ForwardSetting discoveryOnly={!forwarding} />
         </SettingsGroup>

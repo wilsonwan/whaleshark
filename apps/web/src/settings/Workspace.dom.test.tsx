@@ -290,6 +290,21 @@ describe("Projects page", () => {
       return { user, source, dialog, open };
     }
 
+    test("a folder can override browser access then follow the computer again", async () => {
+      const { user, source, dialog } = await openAlpha();
+      const row = within(rowOf(dialog, "Alpha"));
+      const save = vi.spyOn(source, "setProjectChoices");
+      await user.click(row.getByRole("button", { name: "Alpha" }));
+      const toggle = row.getByRole("switch", { name: "Agent browser access" });
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+      await user.click(toggle);
+      expect(save).toHaveBeenLastCalledWith("a", { agentBrowserAccess: false });
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      await user.click(row.getByRole("button", { name: "Use computer setting" }));
+      expect(save).toHaveBeenLastCalledWith("a", { agentBrowserAccess: null });
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+    });
+
     test("choosing a folder reveals its title instructions in Settings", async () => {
       const { user, source, dialog } = await openAlpha();
       const row = within(rowOf(dialog, "Alpha"));

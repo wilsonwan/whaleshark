@@ -59,6 +59,7 @@ export interface Project {
   gitText?: ProjectGitText;
   gitAutoPull?: boolean;
   gitAutoPullStatus?: GitAutoPullStatus;
+  agentBrowserAccess?: boolean;
   titleInstructions?: string;
   /** The picture chosen as its icon, by its path, or empty for its letter. */
   icon?: string;

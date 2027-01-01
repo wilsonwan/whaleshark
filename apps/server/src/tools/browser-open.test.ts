@@ -1,3 +1,6 @@
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   ClientConnection,
   androidAppName,
@@ -9,8 +12,9 @@ import {
   type ClientOptions,
   type PermissionMode,
 } from "@whaleshark/protocol";
-import { expect, test, vi } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { ServerConnection, type ClientRequester } from "../connection.ts";
+import { encodeJpeg } from "../devices/jpeg.ts";
 import { previewJson } from "../given-secrets.ts";
 import { sender } from "../sessions.ts";
 import { setupConnection } from "../test-connection.ts";
@@ -47,11 +51,23 @@ function desktop() {
     ...result,
     changed: false,
   }));
-  return { features, open, read, act, release: vi.fn() };
+  const screenshot = vi.fn<NonNullable<ClientRequester["screenshot"]>>(async () => ({
+    width: 16,
+    height: 16,
+    picture: "/9j/2Q==",
+  }));
+  return {
+    features: [...features, "browserScreenshot"],
+    open,
+    read,
+    act,
+    screenshot,
+    release: vi.fn(),
+  };
 }
 
-async function running(mode: PermissionMode = "full-access") {
-  const h = setup({ mode });
+async function running(mode: PermissionMode = "full-access", dataDir?: string) {
+  const h = setup({ mode, dataDir });
   const session = h.caller;
   h.sessions.send({ session, text: "Try the page" });
   await tick();
@@ -200,6 +216,11 @@ test("the app and server negotiate an agent page, use it and deliver the two not
     browserOpen: { open, release: vi.fn() },
     browserRead: read,
     browserAct: act,
+    browserScreenshot: async () => ({
+      width: 800,
+      height: 600,
+      picture: "/9j/" + "A".repeat(400000),
+    }),
     unsentBytes: () => 0,
     write: (bytes) => server.receive(bytes),
     close: () => server.closed(),
@@ -232,6 +253,16 @@ test("the app and server negotiate an agent page, use it and deliver the two not
       { session, generation, input: action },
       expect.any(AbortSignal),
     );
+    await h.result("browser_read", {});
+    vi.spyOn(h.optionsForTools.screenshots!(), "keep").mockReturnValueOnce(undefined);
+    const shot = await h.call("browser_screenshot", { document });
+    if (!("picture" in shot)) throw new Error("No picture");
+    expect(shot.picture).toHaveLength(400004);
+    expect(JSON.parse(shot.text)).toEqual({
+      width: 800,
+      height: 600,
+      note: expect.stringContaining("cannot be shown as proof"),
+    });
     const closing = { session, generation, shared: false };
     await client.call("browser.announce", { ...closing, retained: true });
     const timeline = await client.call("timeline.fetch", { session });
@@ -747,3 +778,124 @@ test.each([true, false])(
     other.connection.closed();
   },
 );
+
+test("open the local shop, click Add to cart and show its picture after Stop", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "shop-proof-"));
+  onTestFinished(() => rmSync(folder, { recursive: true }));
+  const h = await running("full-access", folder);
+  const { desktop, session } = h;
+  const shop = { url: "http://127.0.0.1:5050/shop", title: "Shop" };
+  desktop.open.mockResolvedValueOnce(shop);
+  await h.result(name, { url: "http://localhost:5050/shop" });
+  const button = { role: "button" as const, ref: "a".repeat(32), name: "Add to cart" };
+  desktop.read.mockResolvedValueOnce({
+    ...shop,
+    document,
+    part: "outline",
+    items: [button],
+    next: null,
+    truncated: false,
+  });
+  expect(await h.result("browser_read", { part: "outline" })).toMatchObject({
+    document,
+    items: [button],
+  });
+  const click = { document, action: "click", ref: button.ref };
+  desktop.act.mockResolvedValueOnce({ ...shop, changed: false });
+  await h.result("browser_act", click);
+  expect(desktop.act.mock.calls[0]![0].input).toEqual(click);
+  const jpeg = encodeJpeg({ width: 32, height: 16, pixels: Buffer.alloc(32 * 16 * 4, 150) }, 80);
+  const picture = jpeg.toString("base64");
+  desktop.screenshot.mockResolvedValueOnce({ width: 32, height: 16, picture });
+  const answer = await h.call("browser_screenshot", { document });
+  if (!("picture" in answer)) throw new Error("No picture");
+  expect(answer.picture).toBe(picture);
+  expect(desktop.screenshot).toHaveBeenCalledExactlyOnceWith(
+    { session, generation: h.generation(), document },
+    expect.any(AbortSignal),
+  );
+  const data = JSON.parse(answer.text) as { screenshot: string };
+  expect(data).toEqual({ width: 32, height: 16, screenshot: expect.stringMatching(/^shot-/) });
+  h.stopPage();
+  const proof = {
+    title: "One item in the cart",
+    recommend: "Keep this layout.",
+    picture: data.screenshot,
+  };
+  expect(await h.call("show_proof", proof, h.start())).toMatchObject({
+    error: expect.stringMatching(/^not_found/),
+  });
+  expect(await h.call("show_proof", proof)).toEqual({ text: "Shown." });
+  const [id] = readdirSync(join(folder, "proofs", session));
+  expect((await h.sessions.proofs.picture(session, id!, "picture"))?.bytes).toEqual(jpeg);
+  expect(h.logs.join(" ")).not.toContain(picture);
+});
+
+test("pictures need a turn, the latest document, an agent page and an updated desktop", async () => {
+  const h = await running();
+  const take = () => h.call("browser_screenshot", { document });
+  expect(await take()).toMatchObject({
+    error: expect.stringMatching(/^browser_not_shared: .*connected desktop/),
+  });
+  expect(await h.call("browser_screenshot", { document }, h.start())).toEqual({
+    error: needsTurnText,
+  });
+  h.browser.announce(
+    { session: h.session, shared: true, actions: true, generation: "b".repeat(32) },
+    h.desktop,
+  );
+  await h.result("browser_read", {});
+  expect(await take()).toMatchObject({ error: expect.stringMatching(/^not_allowed/) });
+  await h.open();
+  expect(await take()).toMatchObject({ error: expect.stringMatching(/^not_found/) });
+  await h.result("browser_read", {});
+  h.desktop.features = features;
+  expect(await take()).toMatchObject({
+    error: expect.stringMatching(/^browser_unavailable: Update the desktop/),
+  });
+  expect(h.desktop.screenshot).not.toHaveBeenCalled();
+});
+
+test.each(["stop", "disconnect", "cancel"])("discard a picture after %s", async (end) => {
+  const h = await running();
+  await h.open();
+  await h.result("browser_read", {});
+  const keep = vi.spyOn(h.optionsForTools.screenshots!(), "keep");
+  const controller = new AbortController();
+  let finish!: () => void;
+  const late = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  h.desktop.screenshot.mockImplementation(async () => {
+    await late;
+    return { width: 1, height: 1, picture: "/9j/2Q==" };
+  });
+  const answer = h.call("browser_screenshot", { document }, h.session, controller.signal);
+  await tick();
+  expect(h.desktop.screenshot).toHaveBeenCalledOnce();
+  if (end === "stop") h.stopPage();
+  else if (end === "disconnect") h.browser.disconnect(h.desktop);
+  else controller.abort();
+  finish();
+  expect(await answer).toHaveProperty("error");
+  expect(h.desktop.screenshot.mock.calls[0]![1].aborted).toBe(true);
+  expect(keep).not.toHaveBeenCalled();
+});
+
+test("picture approval explains who gets it and denial never reaches the desktop", async () => {
+  const h = await running("ask");
+  const opening = h.open();
+  await tick();
+  h.answer("allow");
+  await opening;
+  await h.result("browser_read", {});
+  const taking = h.call("browser_screenshot", { document });
+  await tick();
+  expect(h.items().at(-1)).toMatchObject({
+    kind: "request",
+    details: { reason: expect.stringMatching(/receive a picture.*conversation/) },
+  });
+  h.answer("deny");
+  expect(await taking).toMatchObject({ error: expect.stringMatching(/^not_allowed/) });
+  expect(h.desktop.screenshot).not.toHaveBeenCalled();
+});

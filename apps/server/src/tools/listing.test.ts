@@ -14,7 +14,7 @@ import { project, setup } from "./test-session-tools.ts";
 import { callsPerMinute, maxRunningCalls } from "./tokens.ts";
 
 async function fixture(db?: DatabaseSync, loaded?: LoadedToolNames) {
-  const h = setup({ db });
+  const h = setup({ db, features: ["agent-browser-access"] });
   const clock = new TestClock();
   const logs: string[] = [];
   const endpoint = await ToolsEndpoint.open({
@@ -321,4 +321,64 @@ test("tools load for the connection when what a session loaded cannot be read or
     "Cannot keep which tools a session loaded",
   ]);
   expect(logs.join("\n")).not.toContain("disk");
+});
+
+test("Agent browser access is fixed for a grant, including saved tools, discovery and recording", async () => {
+  const { connect, h } = await fixture();
+  const session = h.caller;
+  const other = h.sessions.start({ project: "other", agent: "test" }).session.id;
+  const names = ["browser_open", "browser_read", "browser_act", "browser_screenshot"];
+  const write = async (
+    method: "settings.update" | "projects.setChoices",
+    value: boolean | null,
+  ) => {
+    const id = h.peer.sent.length;
+    h.peer.request(id, method, {
+      ...(method === "projects.setChoices" && { project }),
+      agentBrowserAccess: value,
+    });
+    expect(await h.peer.reply(id)).toMatchObject({ result: {} });
+  };
+  const first = await connect(session, false);
+  await load(first.tools, "browser");
+  expect(await first.tools.names()).toEqual(expect.arrayContaining(names));
+  await write("projects.setChoices", false);
+  expect(await first.tools.names()).toEqual(expect.arrayContaining(names));
+  for (const once of [false, true]) {
+    const { tools, client, access } = await connect(session, once);
+    const found = await load(tools, "browser");
+    for (const name of names) {
+      expect(await tools.names()).not.toContain(name);
+      expect(access.asksPerson).not.toContain(name);
+      expect(JSON.stringify(found)).not.toContain(name);
+      expect(await tools.call(name, {})).toMatchObject({
+        isError: true,
+        text: expect.stringMatching(
+          /^not_allowed: Agent browser access.*folder.*settings.*next starts.*HTTP/,
+        ),
+      });
+    }
+    await load(tools, "record_start");
+    const start = (await client.listTools()).tools.find((t) => t.name === "record_start")!;
+    expect(start.inputSchema.properties).toHaveProperty("device");
+    expect(JSON.stringify(start)).not.toContain("browser");
+    expect(await tools.call("record_start", { browser: true })).toMatchObject({
+      isError: true,
+      text: expect.stringMatching(/^not_allowed/),
+    });
+    expect(await tools.call("record_start", {})).toMatchObject({
+      text: expect.stringContaining("turn"),
+    });
+  }
+  expect(await (await connect(other)).tools.names()).toEqual(expect.arrayContaining(names));
+  await write("settings.update", false);
+  expect(await (await connect(other)).tools.call("browser_open")).toMatchObject({
+    text: expect.stringContaining("off for this computer"),
+  });
+  await write("projects.setChoices", true);
+  expect(await (await connect(session)).tools.names()).toEqual(expect.arrayContaining(names));
+  await write("projects.setChoices", null);
+  expect(await (await connect(session)).tools.names()).not.toContain("browser_open");
+  await write("settings.update", true);
+  expect(await (await connect(session)).tools.names()).toEqual(expect.arrayContaining(names));
 });

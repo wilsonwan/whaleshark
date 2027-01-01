@@ -24,6 +24,7 @@ import {
   useSourceState,
 } from "../sessions";
 import {
+  FolderBrowserAccess,
   ProjectCommands,
   RepositoryError,
   SettingsGroup,
@@ -90,6 +91,7 @@ function Page({ entry, sessions }: { entry: JoinedProject } & Pick<ProjectPagePr
         {sessions(entry)}
         <StartRows entry={entry} isAlone={isAlone} />
         <TitleInstructionsRow targets={targets} />
+        <FolderBrowserAccess targets={targets} />
         <GitTextRows entry={entry} />
         <AutoPullRows entry={entry} />
         {archive.visible && (

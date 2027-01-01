@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.wilsonwan.whaleshark.protocol.AGENT_BROWSER_ACCESS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
 import io.github.wilsonwan.whaleshark.protocol.AUTOMATIC_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.EntityData
@@ -106,6 +107,10 @@ internal class ServerSettings(private val machine: MachineSessions) {
         }
         if (change.prepareWorktrees != null && WORKTREE_PREPARATION !in connection.features) {
             lastFailure = SaveFailure("Update the server to prepare worktrees while typing.", false)
+            return
+        }
+        if (change.agentBrowserAccess != null && AGENT_BROWSER_ACCESS !in connection.features) {
+            lastFailure = SaveFailure("Update the server to change Agent browser access.", false)
             return
         }
         if (

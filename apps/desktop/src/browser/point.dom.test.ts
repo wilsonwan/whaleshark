@@ -3,7 +3,7 @@ import type { WebContents } from "electron";
 import { controls } from "./controls";
 import { pageMarkResult, pageProperties, type PageMarkCommand } from "@whaleshark/protocol";
 import { markPage } from "./selection";
-import { inspectPage, markPicture, pageTools, picture } from "./point";
+import { inspectPage, markPicture, pageTools, picture, screenshot } from "./point";
 
 vi.mock("electron", () => ({
   nativeImage: { createFromBitmap: (pixels: Buffer) => ({ toJPEG: () => pixels }) },
@@ -396,4 +396,28 @@ test("reset, erasure and stop restore script-set styles when style attributes ar
   expect(getComputedStyle(first).fontSize).toBe("22px");
   expect(first.style.getPropertyPriority("font-size")).toBe("important");
   expect(second.hasAttribute("style")).toBe(false);
+});
+
+test("the agent gets only the masked viewport and no picture after a change or cancellation", async () => {
+  const { wc, pixels, inspect, boxes } = shadowPage();
+  const controller = new AbortController();
+  const current = vi.fn(async () => true);
+  const take = () => screenshot(wc, controller.signal, current);
+  const note = picture(wc);
+  await expect(take()).rejects.toMatchObject({ code: "browser_unavailable" });
+  await note;
+  expect(await take()).toEqual({ width: 40, height: 40, picture: pixels.toString("base64") });
+  expect(pixels[(3 * 40 + 3) * 4]).toBe(255);
+  expect(pixels[(15 * 40 + 15) * 4]).toBe(255);
+  expect(pixels[39 * 4]).toBe(0);
+  current.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  await expect(take()).rejects.toMatchObject({ code: "not_found" });
+  inspect.mockResolvedValueOnce({ ...boxes, masks: [] });
+  await expect(take()).rejects.toMatchObject({ code: "browser_unavailable" });
+  const capture = wc.capturePage.bind(wc);
+  vi.spyOn(wc, "capturePage").mockImplementation(async () => {
+    controller.abort();
+    return capture();
+  });
+  await expect(take()).rejects.toMatchObject({ name: "AbortError" });
 });

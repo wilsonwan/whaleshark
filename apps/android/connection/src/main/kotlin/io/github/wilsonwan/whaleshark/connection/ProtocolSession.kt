@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.connection
 
 import io.github.wilsonwan.whaleshark.protocol.ACP_DOWNLOADS
 import io.github.wilsonwan.whaleshark.protocol.ACP_UPDATE_TARGET
+import io.github.wilsonwan.whaleshark.protocol.AGENT_BROWSER_ACCESS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_DESKTOPS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_FIELDS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_LAUNCH
@@ -380,6 +381,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         "pi-extension-ui",
         "pi-fast",
         WINDOWS_SHELL,
+        AGENT_BROWSER_ACCESS,
         GITHUB_SIGN_IN,
         GITHUB_TOOL,
         "forge-confirmation",

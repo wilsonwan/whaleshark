@@ -330,6 +330,7 @@ export const sampleSettings: MachineSettings = {
   subagentFailures: 3,
   subagentsRunning: 4,
   subagentDepth: 4,
+  agentBrowserAccess: true,
   allowPortForwardStreams: true,
   discoverSessionPorts: true,
   updateAgents: false,
@@ -2547,6 +2548,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         gitText,
         gitAutoPull,
         titleInstructions,
+        agentBrowserAccess,
       },
     ) {
       const project = state.projects.find((candidate) => candidate.id === id);
@@ -2567,6 +2569,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       if (gitAutoPull === null) delete next.gitAutoPull;
       else if (gitAutoPull !== undefined) next.gitAutoPull = gitAutoPull;
       if (gitText) next.gitText = gitText;
+      if (agentBrowserAccess === null) delete next.agentBrowserAccess;
+      else if (agentBrowserAccess !== undefined) next.agentBrowserAccess = agentBrowserAccess;
       if (titleInstructions !== undefined) {
         const error = machineSettingsError({ titleInstructions });
         if (error) return Promise.resolve(failed(error, "invalid_params"));

@@ -83,6 +83,7 @@ export const defaultSettings: SettingsValues = {
   pullRequestTemplate: true,
   dropAgentCredit: false,
   gitAutoPull: false,
+  agentBrowserAccess: true,
   allowPortForwardStreams: true,
   discoverSessionPorts: true,
   agentSettingsAccess: "default",
@@ -143,6 +144,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   worktreeSweep: z.boolean(),
   worktreeIdleDays: z.int().min(1).max(365),
   windowsShell: windowsShellSchema,
+  agentBrowserAccess: z.boolean(),
   allowPortForwardStreams: z.boolean(),
   discoverSessionPorts: z.boolean(),
   agentSettingsAccess: agentSettingsAccessSchema,
@@ -226,6 +228,7 @@ const settingAccess: Record<Name, Rule> = {
   agentSettingsAccess: { access: "person", confirm: false },
   agentAnswerScope: { access: "person", confirm: false },
   windowsShell: { access: "person", confirm: false },
+  agentBrowserAccess: { access: "person", confirm: false },
   allowPortForwardStreams: { access: "person", confirm: false },
   discoverSessionPorts: { access: "person", confirm: false },
   agentPreferences: { access: "person", confirm: false },
@@ -359,7 +362,7 @@ export class Settings {
     const { db, log } = this.#options;
     const rows = db
       .prepare(
-        `SELECT name, CASE WHEN name IN ('priceOverrides','modelAliases','allowPortForwardStreams','discoverSessionPorts') AND octet_length(value) > ?
+        `SELECT name, CASE WHEN name IN ('priceOverrides','modelAliases','agentBrowserAccess','allowPortForwardStreams','discoverSessionPorts') AND octet_length(value) > ?
            THEN NULL ELSE value END AS value
          FROM settings WHERE name IN (${names.map(() => "?").join(", ")})`,
       )
@@ -371,6 +374,9 @@ export class Settings {
       if (value === undefined && name === "allowPortForwardStreams") {
         values[name] = false;
         log("The stored allowPortForwardStreams value is invalid, so port forwarding is off");
+      } else if (value === undefined && name === "agentBrowserAccess") {
+        values[name] = false;
+        log("The stored agentBrowserAccess value is invalid, so agent browser access is off");
       } else if (value === undefined && name === "discoverSessionPorts") {
         values[name] = false;
         log("The stored discoverSessionPorts value is invalid, so discovery is off");

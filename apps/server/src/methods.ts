@@ -31,6 +31,7 @@ import {
   sideChatListFeature,
   folderApprovalsFeature,
   sessionFolderMoveFeature,
+  agentBrowserAccessFeature,
   restartAgentFeature,
   modelComparisonFeature,
   usageChoiceFeature,
@@ -236,6 +237,11 @@ import type { Conversation, ConversationMethods } from "./tools/session-tools.ts
 import type { ToolsEndpoint } from "./tools/endpoint.ts";
 import { catalogueOf } from "./tools/find-tools.ts";
 import { LoadedTools } from "./tools/loaded-tools.ts";
+
+function checkBrowserSetting(value: boolean | null | undefined, call: Call) {
+  if (value !== undefined && !call.features?.includes(agentBrowserAccessFeature))
+    throw new MethodError(errorCode.unsupported, "Update the app to change Agent browser access.");
+}
 
 export interface Call {
   requester?: ClientRequester;
@@ -891,6 +897,12 @@ function serverHandlers(
   const catalogue = catalogueOf(options.tools);
   const sessionTools = parts.tools.serve({
     catalogue,
+    browserDisabled: (session) => {
+      const { project } = sessions.conversation().session(session).data;
+      const choice = projects.get(project)?.choices?.agentBrowserAccess;
+      if (choice !== undefined) return choice ? undefined : "folder";
+      return settings.values.agentBrowserAccess ? undefined : "computer";
+    },
     browser: () => browser,
     visuals: () => visuals,
     forge: () => toolForge,
@@ -2650,6 +2662,7 @@ function serverHandlers(
       return {};
     },
     "settings.update": (params, call) => {
+      checkBrowserSetting(params.agentBrowserAccess, call);
       if (
         params.prepareWorktrees !== undefined &&
         !call.features?.includes(worktreePreparationFeature)
@@ -2943,6 +2956,7 @@ function serverHandlers(
     "projects.setChoices": async (params, call) => {
       if (params.gitAutoPull !== undefined && !call.features?.includes(gitAutoPullFeature))
         throw new MethodError(errorCode.unsupported, "Automatic updates are unavailable.");
+      checkBrowserSetting(params.agentBrowserAccess, call);
       await shared.setChoices(params);
       return {};
     },

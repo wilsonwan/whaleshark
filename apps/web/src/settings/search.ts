@@ -12,6 +12,7 @@ export interface SettingsItem {
   terms?: string;
   needsDeliveryChoice?: boolean;
   needsMergeArchive?: boolean;
+  needsBrowserAccess?: boolean;
   needsServerDiscovery?: boolean;
   needsServerForwarding?: boolean;
   needsTitleInstructions?: boolean;
@@ -192,6 +193,18 @@ export const settingsItems: readonly SettingsItem[] = [
   },
   {
     page: "windows",
+    name: "Agent browser access",
+    terms: "screenshot picture local pages",
+    needsBrowserAccess: true,
+  },
+  {
+    page: "sessions",
+    name: "Agent browser access",
+    terms: "screenshot picture local pages",
+    needsBrowserAccess: true,
+  },
+  {
+    page: "windows",
     name: "Allow port forwarding",
     terms: "windows wsl browser open pages dev server",
   },
@@ -358,7 +371,10 @@ export function findSettings(
   system: DesktopPlatform | undefined,
   deliveryChoice = true,
   mergeArchive = true,
-  servers = { discovery: true, forwarding: false },
+  servers: { discovery: boolean; forwarding: boolean; browserAccess?: boolean } = {
+    discovery: true,
+    forwarding: false,
+  },
   titleInstructions = true,
   windowsShell = false,
   autoPull = true,
@@ -371,6 +387,11 @@ export function findSettings(
     if (
       item.needsServerDiscovery &&
       (!servers.discovery || (item.page === "windows") !== (system === "windows"))
+    )
+      return false;
+    if (
+      item.needsBrowserAccess &&
+      (servers.browserAccess === false || (item.page === "windows") !== (system === "windows"))
     )
       return false;
     if (item.needsServerForwarding && !servers.forwarding) return false;

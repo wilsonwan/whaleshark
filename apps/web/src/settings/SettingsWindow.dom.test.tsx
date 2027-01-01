@@ -942,6 +942,22 @@ describe("Notifications page", () => {
   });
 });
 
+test("Agent browser access saves locally and keeps its confirmed value on refusal", async () => {
+  const source = createMockSource({ projects: [], sessions: [] });
+  const save = vi.spyOn(source, "updateSettings");
+  const { user } = renderApp({ source });
+  act(() => openSettings("sessions"));
+  const toggle = await screen.findByRole("switch", { name: "Agent browser access" });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  await user.click(toggle);
+  expect(save).toHaveBeenCalledExactlyOnceWith({ agentBrowserAccess: false });
+  await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
+  save.mockResolvedValueOnce(failed("Could not save access."));
+  await user.click(toggle);
+  await screen.findByText(/Could not save access/);
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+});
+
 describe("session title instructions", () => {
   async function open() {
     const source = createMockSource({ projects: [], sessions: [] });

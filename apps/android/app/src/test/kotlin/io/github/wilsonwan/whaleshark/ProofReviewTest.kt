@@ -90,6 +90,7 @@ class ProofReviewTest : ConversationFixture() {
         images: Boolean = true,
         keys: Boolean = false,
         withDictation: Boolean = false,
+        proofId: String = "pairing",
     ): FakeMachine {
         val fake =
             open(1, { item }) {
@@ -111,7 +112,7 @@ class ProofReviewTest : ConversationFixture() {
                 }
                 .also { film = it }
         }
-        until { count("proof-pairing") == 1 }
+        until { count("proof-$proofId") == 1 }
         return fake
     }
 
@@ -168,6 +169,34 @@ class ProofReviewTest : ConversationFixture() {
             .assertContentDescriptionEquals("Pairing. Take it. Video, 21 seconds")
             .assertHasClickAction()
         awaitPreview()
+    }
+
+    @Test
+    fun aSavedCartPictureOpensWithoutABrowser() = runTest {
+        val cart =
+            JsonObject(
+                picture +
+                    mapOf(
+                        "title" to JsonPrimitive("One item in the cart"),
+                        "proof" to JsonPrimitive("cart"),
+                        "advice" to JsonPrimitive("Keep this layout."),
+                    )
+            )
+        val fake = start(cart, proofId = "cart")
+        awaitPreview()
+        tag("proof-cart").performClick()
+        settle()
+        tag("proof-review").assertExists()
+        until {
+            compose
+                .onAllNodesWithTag("proof-picture", useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        val source = fake.params("images.read").first().getValue("source").jsonObject
+        assertEquals("proof", source.getValue("kind").jsonPrimitive.content)
+        assertEquals("p1", source.getValue("item").jsonPrimitive.content)
+        assertEquals("picture", source.getValue("picture").jsonPrimitive.content)
     }
 
     @Test

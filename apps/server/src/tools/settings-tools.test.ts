@@ -59,6 +59,7 @@ const privateNames = [
   "agentSettingsAccess",
   "agentAnswerScope",
   "windowsShell",
+  "agentBrowserAccess",
   "allowPortForwardStreams",
   "discoverSessionPorts",
   "agentPreferences",

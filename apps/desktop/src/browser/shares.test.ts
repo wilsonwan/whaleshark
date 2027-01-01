@@ -115,6 +115,59 @@ async function setup(
   };
 }
 
+test("a picture stays with the agent generation that started it", async () => {
+  const peer = await setup([
+    "clientRequests",
+    "browserActions",
+    "browserOpen",
+    "browserScreenshot",
+  ]);
+  const generation = "a".repeat(32);
+  const document = "b".repeat(32);
+  const params = { session, generation, document };
+  const act = vi.fn(async () => ({ url: peer.result.url, title: "", changed: false }));
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const capture = vi.fn(async () => {
+    await pending;
+    return { width: 8, height: 8, picture: "/9j/2Q==" };
+  });
+  const stop = peer.connection.browser?.(
+    session,
+    "fixture",
+    peer.read,
+    peer.update,
+    act,
+    undefined,
+    generation,
+    capture,
+  );
+  expect(stop).toBeDefined();
+  for (const [id, input] of [
+    { ...params, session: "other" },
+    { ...params, generation: "f".repeat(32) },
+    params,
+  ].entries()) {
+    peer.socket.send({ type: "request", method: "browser.screenshot", id, params: input });
+    await settle();
+    if (id < 2)
+      expect(peer.socket.received.at(-1)).toMatchObject({
+        id,
+        error: { code: "browser_not_shared" },
+      });
+  }
+  expect(capture).toHaveBeenCalledExactlyOnceWith(params, expect.any(AbortSignal));
+  stop?.("retained");
+  finish();
+  await settle();
+  expect(peer.socket.received.at(-1)).toMatchObject({
+    id: 2,
+    error: { code: "browser_not_shared" },
+  });
+});
+
 test("open uses the connected session and agent, and a release can retire only its own generation", async () => {
   const peer = await setup(["clientRequests", "browserActions", "browserOpen"]);
   const generation = "a".repeat(32);

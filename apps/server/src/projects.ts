@@ -96,6 +96,7 @@ export interface ProjectChoices {
   startMode?: PermissionMode;
   icon?: string;
   folderMark?: FolderMark;
+  agentBrowserAccess?: boolean;
   gitText?: ProjectGitText;
   gitAutoPull?: boolean;
   titleInstructions?: string;
@@ -218,6 +219,7 @@ export class Projects {
           (SELECT value FROM settings WHERE name = 'folder-commands:' || projects.id) AS commands,
           (SELECT value FROM settings WHERE name = 'folder-mark:' || projects.id) AS folder_mark,
           (SELECT value FROM settings WHERE name = 'git-auto-pull:' || projects.id) AS git_auto_pull,
+          (SELECT value FROM settings WHERE name = 'agent-browser-access:' || projects.id) AS agent_browser_access,
           (SELECT value FROM settings WHERE name = 'git-text:' || projects.id) AS git_text,
           (SELECT value FROM settings WHERE name = 'title-instructions:' || projects.id) AS title_instructions
           FROM projects WHERE removed_at IS NULL ORDER BY rowid`,
@@ -560,6 +562,8 @@ export class Projects {
         keepValue(db, "folder-mark:" + id, choices.folderMark);
       if (sent.gitAutoPull !== undefined)
         keepValue(db, "git-auto-pull:" + id, choices.gitAutoPull ?? null);
+      if (sent.agentBrowserAccess !== undefined)
+        keepValue(db, "agent-browser-access:" + id, choices.agentBrowserAccess);
       if (sent.gitText !== undefined) keepValue(db, "git-text:" + id, choices.gitText);
       if (sent.titleInstructions !== undefined)
         keepValue(db, "title-instructions:" + id, choices.titleInstructions ?? "");
@@ -747,6 +751,7 @@ function withoutNull({
   startMode,
   icon,
   folderMark,
+  agentBrowserAccess,
   gitText,
   gitAutoPull,
   titleInstructions,
@@ -760,6 +765,7 @@ function withoutNull({
     ...(typeof icon === "string" && { icon }),
     ...(icon === letterIcon && folderMark && { folderMark }),
     ...(typeof gitAutoPull === "boolean" && { gitAutoPull }),
+    ...(typeof agentBrowserAccess === "boolean" && { agentBrowserAccess }),
     ...(gitText && !isNoGitText(gitText) && { gitText }),
     ...(titleInstructions?.trim() && { titleInstructions }),
   };
@@ -823,6 +829,8 @@ function storedChoices(row: Record<string, unknown>): ProjectChoices {
     folderMark: folderMarkSchema.safeParse(parseJson(row.folder_mark)).data,
     gitAutoPull:
       row.git_auto_pull === "true" ? true : row.git_auto_pull === "false" ? false : undefined,
+    agentBrowserAccess:
+      row.agent_browser_access == null ? undefined : row.agent_browser_access === "true",
     gitText: projectGitTextSchema.safeParse(parseJson(row.git_text)).data,
     titleInstructions: titleInstructionsSchema.safeParse(parseJson(row.title_instructions)).data,
   });

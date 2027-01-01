@@ -131,6 +131,7 @@ describe("the defaults", () => {
       archiveOnClose: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      agentBrowserAccess: true,
       allowPortForwardStreams: true,
       discoverSessionPorts: true,
       agentSettingsAccess: "default",
@@ -217,6 +218,7 @@ describe("an update", () => {
       archiveOnClose: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      agentBrowserAccess: true,
       allowPortForwardStreams: true,
       discoverSessionPorts: true,
       agentSettingsAccess: "default",
@@ -270,6 +272,7 @@ describe("an update", () => {
           archiveOnClose: false,
           worktreeSweep: false,
           worktreeIdleDays: 14,
+          agentBrowserAccess: true,
           allowPortForwardStreams: true,
           discoverSessionPorts: true,
           agentSettingsAccess: "default",
@@ -326,6 +329,7 @@ describe("an update", () => {
       archiveOnClose: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      agentBrowserAccess: true,
       allowPortForwardStreams: true,
       discoverSessionPorts: true,
       agentSettingsAccess: "default",
@@ -400,6 +404,7 @@ describe("an update", () => {
       archiveOnClose: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
+      agentBrowserAccess: true,
       allowPortForwardStreams: true,
       discoverSessionPorts: true,
       agentSettingsAccess: "default",
@@ -698,6 +703,16 @@ test.each([
   }
 });
 
+test("the computer browser default persists across unrelated writes and a restart", () => {
+  const first = setup();
+  first.settings.load();
+  first.settings.update("person", { agentBrowserAccess: false });
+  first.settings.update("person", { discoverSessionPorts: false });
+  const next = setup(first.db);
+  next.settings.load();
+  expect(next.settings.values.agentBrowserAccess).toBe(false);
+});
+
 test("discovery defaults on and persists on this computer independently from forwarding", () => {
   const { db, settings } = setup();
   settings.load();
@@ -708,6 +723,7 @@ test("discovery defaults on and persists on this computer independently from for
   next.settings.load();
   expect(next.directory.get("settings", "machine")?.data).toMatchObject({
     discoverSessionPorts: false,
+    agentBrowserAccess: true,
     allowPortForwardStreams: true,
   });
   next.settings.update("person", { discoverSessionPorts: true, allowPortForwardStreams: false });

@@ -56,6 +56,7 @@ describe("the catalogue check", () => {
     const catalogue = catalogueOf(firstTools());
     expect(catalogueProblem([...catalogue.entries.values()])).toBeUndefined();
     expect(catalogue.entries.has("browser_open")).toBe(true);
+    expect(catalogue.entries.has("browser_screenshot")).toBe(true);
     expect(catalogue.entries.has("browser_act")).toBe(true);
     expect(catalogue.entries.has("browser_read")).toBe(true);
     expect(catalogue.entries.get("mcp_add_server")).toMatchObject({

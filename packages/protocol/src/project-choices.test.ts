@@ -1,5 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { entityKinds } from "./directory.ts";
+import { settingsUpdateParamsSchema } from "./settings.ts";
 import {
   folderMarkColors,
   folderSymbolGroups,
@@ -159,4 +160,18 @@ test("initials count Unicode letters and decimal digits by code point", () => {
     expect(validFolderInitials(text)).toBe(true);
   for (const text of ["", "a b", "abc", "🦊", "A!", "²", "Ⅵ", "A\n", "١٢٣"])
     expect(validFolderInitials(text)).toBe(false);
+});
+
+test("only a folder update can use null to restore inherited browser access", () => {
+  const machine = { defaultPermissionMode: "ask", defaultProjectTrust: "ask" };
+  for (const agentBrowserAccess of [true, false, null, 0, "off"]) {
+    const update = { agentBrowserAccess };
+    const flag = typeof agentBrowserAccess === "boolean";
+    expect(settingsUpdateParamsSchema.safeParse(update).success).toBe(flag);
+    expect(choices.safeParse({ project: "shop", ...update }).success).toBe(
+      flag || agentBrowserAccess === null,
+    );
+    expect(entityKinds.project.data.safeParse({ ...project, ...update }).success).toBe(flag);
+    expect(entityKinds.settings.data.safeParse({ ...machine, ...update }).success).toBe(flag);
+  }
 });

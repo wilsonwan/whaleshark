@@ -53,6 +53,17 @@ your own computers.
 - Websites use temporary storage separate from development pages, agent pages and your system
   browser. Closing the page clears that storage. Switching from a shared development page to
   a website stops sharing. Websites have no **Share with agent** switch.
+- **Agent browser access** is on by default on each computer. Only you can change it. A folder
+  can override that computer’s setting for itself and its worktrees. Choose **Use computer setting**
+  to undo the override. Changes apply when the agent next starts, including for pages you share.
+- **Agent page** has separate cookies and storage. Only **Share with agent** gives access to
+  **Your page**. **Stop** leaves the agent’s page with you. After Stop or closing the page, the
+  agent must wait for your next message to open another, even across a reconnect.
+- A picture of **Agent page** goes from the desktop to the session’s computer and the agent.
+  Private fields are covered and app controls and overlays are left out. Other visible words and
+  images can still be private. Use made-up data. The computer keeps the picture for up to a day
+  for the agent to use as proof. A proof keeps its own copy in the conversation, available on
+  desktop and phone after the page closes. The server’s activity log leaves out the image bytes.
 - When an agent films the browser that you share, the film goes from your app to the computer of the
   session and stays there. One that the agent never shows you is deleted after a day. Whaleshark's record
   holds nothing of the page.

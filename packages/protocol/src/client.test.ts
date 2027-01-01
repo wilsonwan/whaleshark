@@ -29,6 +29,11 @@ function setup(browserPreview = false) {
           throw new Error("Unexpected browser action");
         }
       : undefined,
+    browserScreenshot: browserPreview
+      ? async () => {
+          throw new Error("Unexpected screenshot");
+        }
+      : undefined,
     browserOpen: browserPreview
       ? {
           async open() {
@@ -315,9 +320,11 @@ describe("client connection", () => {
           "pi-extension-ui",
           "pi-fast",
           "windows-shell",
+          "agent-browser-access",
           ...(preview
             ? [
                 "browserOpen",
+                "browserScreenshot",
                 "portForwardStreams",
                 "portForwardFamily",
                 "phoneDoor",

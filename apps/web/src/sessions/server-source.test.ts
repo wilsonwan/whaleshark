@@ -1592,6 +1592,43 @@ describe("answering and the other actions", () => {
   });
 
   test.each([true, false])(
+    "browser settings preserve false and send neither write to older servers, supported %s",
+    async (known) => {
+      const settings = settingsEntity(1);
+      const { source, fake } = await liveSource({
+        state: connectedState(1, "1", known ? ["agent-browser-access"] : []),
+        entities: [
+          { ...settings, data: { ...settings.data, agentBrowserAccess: false } } as Entity,
+          {
+            kind: "project",
+            id: "p1",
+            seq: 1,
+            data: { name: "Shop", path: "/shop", ...(known && { agentBrowserAccess: false }) },
+          },
+        ],
+      });
+      expect(source.getState()?.settings?.agentBrowserAccess).toBe(known ? false : undefined);
+      expect(source.getState()?.projects[0]?.agentBrowserAccess).toBe(known ? false : undefined);
+      const changes = [
+        source.updateSettings({ agentBrowserAccess: true }),
+        source.setProjectChoices("p1", { agentBrowserAccess: null }),
+      ];
+      await flush();
+      const calls = fake.requests.filter(
+        (r) => r.method === "settings.update" || r.method === "projects.setChoices",
+      );
+      expect(calls.map((r) => r.params)).toEqual(
+        known ? [{ agentBrowserAccess: true }, { project: "p1", agentBrowserAccess: null }] : [],
+      );
+      if (known) {
+        fake.replyTo("settings.update", resultOf({}));
+        fake.replyTo("projects.setChoices", resultOf({}));
+      }
+      for (const result of await Promise.all(changes)) expect(result.ok).toBe(known);
+    },
+  );
+
+  test.each([true, false])(
     "title instructions in the directory and the two writes, supported %s",
     async (known) => {
       const { fake, source } = await liveSource({

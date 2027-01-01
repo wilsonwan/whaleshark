@@ -31,7 +31,7 @@ interface Kept {
   takenAt: number;
 }
 
-/** The pictures that agents took of devices, each for a day at most, to show them in a proof. */
+/** The pictures that agents took of devices or browser pages, each for a day at most, to show them in a proof. */
 export class Screenshots {
   readonly #options: ScreenshotsOptions;
   readonly #folder: string;
@@ -65,7 +65,7 @@ export class Screenshots {
       this.#prune();
       return this.take(session, id) && id;
     } catch {
-      log("Cannot keep a picture of a device.");
+      log("Cannot keep a screenshot.");
       return undefined;
     }
   }

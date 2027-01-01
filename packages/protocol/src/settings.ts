@@ -109,6 +109,7 @@ export type SettingsValues = {
   priceOverrides?: PriceRow[];
   windowsShell?: WindowsShell;
   modelAliases?: ModelAlias[];
+  agentBrowserAccess?: boolean;
   allowPortForwardStreams?: boolean;
   discoverSessionPorts?: boolean;
   updateAgents?: boolean;
@@ -202,6 +203,7 @@ export const settingsUpdateParamsSchema = z
     worktreeSweep: z.boolean().optional(),
     worktreeIdleDays: z.int().min(1).max(365).optional(),
     windowsShell: windowsShellSchema.optional(),
+    agentBrowserAccess: z.boolean().optional(),
     allowPortForwardStreams: z.boolean().optional(),
     discoverSessionPorts: z.boolean().optional(),
     updateAgents: z.boolean().optional(),
@@ -261,6 +263,7 @@ export const settingsUpdateParamsSchema = z
       params.displayName !== undefined ||
       params.displayIcon !== undefined ||
       params.windowsShell !== undefined ||
+      params.agentBrowserAccess !== undefined ||
       params.allowPortForwardStreams !== undefined ||
       params.discoverSessionPorts !== undefined ||
       params.updateAgents !== undefined ||

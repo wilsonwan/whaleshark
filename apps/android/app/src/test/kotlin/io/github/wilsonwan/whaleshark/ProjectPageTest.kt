@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.AGENT_BROWSER_ACCESS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_ORDER
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
@@ -841,6 +842,29 @@ class ProjectPageTest : ComputersFixture() {
         assertEquals(JsonNull, laptop.chosen().last()["gitAutoPull"])
         scrollTo(row).assertTextContains("Use computer setting (Off)")
         assertTrue(office.chosen().isEmpty())
+    }
+
+    @Test
+    fun browserAccessInheritsOverridesAndResetsOnOneComputer() = runTest {
+        val laptop =
+            shown(
+                    "laptop" to
+                        listOf(
+                            atlas("a"),
+                            FakeMachine.settings("agentBrowserAccess" to JsonPrimitive(false)),
+                        )
+                ) {
+                    features += AGENT_BROWSER_ACCESS
+                }
+                .getValue("laptop")
+        val access = "project-browser-access-a"
+        scrollTo(access).assertIsOff()
+        open(access)
+        assertEquals(JsonPrimitive(true), laptop.chosen().single()["agentBrowserAccess"])
+        scrollTo(access).assertIsOn()
+        open("project-browser-reset-a")
+        assertEquals(JsonNull, laptop.chosen().last()["agentBrowserAccess"])
+        scrollTo(access).assertIsOff()
     }
 
     @Test

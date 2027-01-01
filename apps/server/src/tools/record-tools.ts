@@ -110,6 +110,14 @@ const start = recordTool({
   },
 });
 
+export const deviceRecording: ToolEntry = {
+  ...start,
+  title: "Record a device",
+  description:
+    "Record a device screen for show_proof. Show only the change, using made-up data. Use record_say before each step, aim for under a minute and finish with record_stop. Recording ends after three minutes or when the turn ends. Name a real phone only when the person asks.",
+  input: z.strictObject({ device: deviceInput }),
+};
+
 const say = recordTool({
   name: "record_say",
   title: "Say a sentence in a recording",

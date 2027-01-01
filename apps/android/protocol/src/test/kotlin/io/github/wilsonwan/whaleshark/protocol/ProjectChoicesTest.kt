@@ -80,6 +80,21 @@ class ProjectChoicesTest {
     }
 
     @Test
+    fun aFolderCanRestoreInheritedBrowserAccessWithoutChangingOtherSettings() {
+        for (allowed in listOf(false, true)) {
+            val computer = changeSettings(SettingsChange(agentBrowserAccess = allowed)).params
+            val choice = setProjectBrowserAccess("shop", allowed).params
+            assertEquals(buildJsonObject { put("agentBrowserAccess", allowed) }, computer)
+            assertEquals(JsonPrimitive("shop"), choice["project"])
+            assertEquals(computer, JsonObject(choice - "project"))
+            assertEquals(allowed, entity(computer).agentBrowserAccess)
+        }
+        assertEquals(JsonNull, setProjectBrowserAccess("shop", null).params["agentBrowserAccess"])
+        assertNull(entity(JsonObject(emptyMap())).agentBrowserAccess)
+        assertFalse("agentBrowserAccess" in changeSettings(SettingsChange(keepAwake = true)).params)
+    }
+
+    @Test
     fun titleInstructionsHaveTheSameByteAndControlLimitsOnBothScopes() {
         val most = "🌊".repeat(499) + "\n\té"
         for (text in listOf(most, "", "\t \n", "  Short titles.  ")) {
