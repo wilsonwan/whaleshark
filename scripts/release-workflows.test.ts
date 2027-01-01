@@ -133,6 +133,7 @@ jobs:
   expect(jobs(build)).toEqual([
     "version",
     "server-x64",
+    "server-windows",
     "server-arm64",
     "guest-way",
     "release-list",
@@ -204,7 +205,7 @@ test("both cold native builds supply the one list to both desktop packages", () 
     expect(job(build, os)).toEqual([
       steps(
         linux ? "Linux app" : "Windows app",
-        linux ? "[version, guest-way, release-list]" : "[version, release-list]",
+        linux ? "[version, guest-way, release-list]" : "[version, release-list, server-windows]",
         30,
         env,
         linux ? "ubuntu-latest" : "windows-latest",
@@ -214,7 +215,10 @@ test("both cold native builds supply the one list to both desktop packages", () 
       download("server-release" + suffix, "list"),
       ...(linux
         ? [download("release-guest-way" + suffix, "way"), "run: pnpm package --way way"]
-        : ["run: pnpm package"]),
+        : [
+            download("release-server-windows" + suffix, "server"),
+            "run: pnpm package --server server",
+          ]),
       ...(linux
         ? [
             'run: node scripts/allow-electron-userns.ts "$WHALESHARK_PACKAGE_CHECK_DIR/squashfs-root/whaleshark"',

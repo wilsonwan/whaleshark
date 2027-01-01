@@ -19,7 +19,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { verifyPackage } from "../apps/desktop/src/update/inventory.ts";
 import { checkDisplay, onDisplay } from "./electron-process.ts";
-import { bundleDir } from "./server-bundle.ts";
+import { bundleDir, bundlePlatforms } from "./server-bundle.ts";
+import { bundleProblem } from "./bundle-problems.ts";
 import { describeFile } from "./server-release.ts";
 import { parseServerRelease, releaseListFileName } from "../apps/server/src/bundle/release.ts";
 import { desktopTimeoutMs, smokeResult } from "../apps/desktop/src/smoke-timing.ts";
@@ -285,6 +286,19 @@ async function helperDigest(path: string, limit: number) {
   return hash.digest("hex");
 }
 
+const windowsServerFolder = "server";
+
+/** Throws unless the app carries the whole server for Windows x64 of its own version. */
+export function checkWindowsServer(resources: string, version: string) {
+  const server = join(resources, windowsServerFolder);
+  const manifest = readManifest(server, "win32");
+  if (manifest.version !== version)
+    throw Error(`The packaged server is version ${manifest.version}, and the app is ${version}`);
+  const problem =
+    verifyBundle(server, manifest) ?? bundleProblem(server, bundlePlatforms["win32-x64"]);
+  if (problem !== undefined) throw Error(`The packaged server is not whole: ${problem}`);
+}
+
 export async function checkWindowsResources(
   resources: string,
   helper: string,
@@ -301,7 +315,7 @@ export async function checkWindowsResources(
     if (!actual.equals(desktopRelease(list, version)))
       throw Error("The packaged release list changed");
   }
-  const files = readdirSync(resources);
+  const files = readdirSync(resources).filter((name) => name !== windowsServerFolder);
   if (files.length !== expected.length || expected.some((name) => !files.includes(name)))
     throw Error("Unexpected Windows resources");
   if (
@@ -402,6 +416,7 @@ async function checkWindowsPackage(file?: string) {
       version,
       process.env.WHALESHARK_RELEASE_LIST,
     );
+    checkWindowsServer(resources, version);
     await verifyPackage(app, version);
     windowsSmoke(root, process.env.SystemRoot ?? "");
     console.log(`${installer.path} (${installer.size} bytes)`);

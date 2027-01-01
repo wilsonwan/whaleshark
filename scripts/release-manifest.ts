@@ -1,7 +1,7 @@
 const MiB = 1024 * 1024;
 export const limits = {
   linux: 256 * MiB,
-  windows: 160 * MiB,
+  windows: 256 * MiB,
   server: 160 * MiB,
   way: 24 * MiB,
   android: 200 * MiB,
