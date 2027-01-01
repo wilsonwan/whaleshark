@@ -65,6 +65,16 @@ class FilesScreenTest : ShellFixture() {
         tap("entry-0")
         settle()
         compose.onNodeWithText("Rose, red").assertExists()
+        fun clipboard() =
+            compose.activity
+                .getSystemService(ClipboardManager::class.java)
+                .primaryClip!!
+                .getItemAt(0)
+                .text
+                .toString()
+        tag("copy-file-cells").assertHeightIsAtLeast(48.dp).assertTextEquals(COPY_CELLS)
+        tap("copy-file-cells")
+        assertEquals("Name\tCount\nRose, red\t3", clipboard())
         tap("file-raw")
         tag("line-2").assertExists()
         tap("back")
@@ -72,6 +82,10 @@ class FilesScreenTest : ShellFixture() {
         settle()
         tag("file-shown").assertIsSelected()
         compose.onNodeWithText("More rows or columns are not shown.").assertExists()
+        tag("copy-file-cells")
+            .assertTextEquals("Copy displayed rows and columns as tab-separated cells")
+        tap("copy-file-cells")
+        assertEquals("Name\tCount" + "\nRose\t3".repeat(1999), clipboard())
         tag("file-table").performScrollToIndex(100)
         compose.onNodeWithText("Name").assertIsDisplayed()
         compose.onAllNodesWithText("Rose").onFirst().assertExists()

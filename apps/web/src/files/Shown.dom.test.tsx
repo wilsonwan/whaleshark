@@ -1,3 +1,4 @@
+import { copySelection } from "../test/copy-selection";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { maxFilePageBytes, maxReadSvgBytes } from "@whaleshark/protocol";
@@ -370,3 +371,25 @@ test("contents that cannot be copied say so", async () => {
   fireEvent.focus(copyContents()!);
   expect(await screen.findByText("This file is too large to copy")).toBeTruthy();
 });
+
+test.each(["csv", "tsv"])(
+  "copying through shown %s cells keeps columns, lines, quotes and only selected headers",
+  async (extension) => {
+    const text = ["A|B|C", '1|"two\n""lines"""|', '4|"a\tb"|6']
+      .join("\n")
+      .replaceAll("|", extension === "csv" ? "," : "\t");
+    await start({ ["data." + extension]: { text } });
+    await click(item(/^data\./));
+    const [head, first, last] = screen.getByRole<HTMLTableElement>("table").rows;
+    expect(copySelection(first!.cells[1]!, last!.cells[1]!)).toHaveBeenCalledWith(
+      "text/plain",
+      '\t"two\n""lines"""\t\n4\t"a\tb"',
+    );
+    expect(copySelection(head!.cells[0]!, first!.cells[0]!)).toHaveBeenCalledWith(
+      "text/plain",
+      "A\tB\tC\n1",
+    );
+    expect(copySelection(first!.cells[1]!)).not.toHaveBeenCalled();
+    expect(copySelection(screen.getByText("Shown"))).not.toHaveBeenCalled();
+  },
+);

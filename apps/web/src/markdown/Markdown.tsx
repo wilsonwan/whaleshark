@@ -263,7 +263,7 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
   });
 }
 
-function plain(nodes: readonly Inline[]): string {
+function plain(nodes: readonly Inline[], newline = " "): string {
   return nodes
     .map((node) =>
       node.type === "formula" || node.type === "text" || node.type === "code"
@@ -271,8 +271,8 @@ function plain(nodes: readonly Inline[]): string {
         : node.type === "image" || node.type === "picture"
           ? node.text
           : node.type === "break" || node.type === "softbreak"
-            ? " "
-            : plain(node.children),
+            ? newline
+            : plain(node.children, newline),
     )
     .join("");
 }
@@ -385,14 +385,20 @@ function blocks(nodes: readonly Block[], options: Options): ReactNode[] {
         );
       case "table":
         return (
-          <Table key={index} source={node.source}>
+          <Table
+            key={index}
+            source={node.source}
+            rows={[node.head, ...node.rows].map((row) =>
+              node.head.map((_, column) => plain(row[column] ?? [], "\n")),
+            )}
+          >
             <thead className="bg-fill text-small text-muted">
               <tr data-leaf>
                 {node.head.map((cell, column) => (
                   <th
                     key={column}
                     className={cx(
-                      "px-3.5 py-2 text-left font-normal whitespace-nowrap last:pr-11",
+                      "px-3.5 py-2 text-left font-normal whitespace-nowrap",
                       node.align[column] && alignClass[node.align[column]],
                     )}
                   >

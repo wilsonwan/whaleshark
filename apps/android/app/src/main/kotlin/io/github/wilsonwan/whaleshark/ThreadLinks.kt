@@ -58,12 +58,14 @@ internal fun String.withWholeLink(): String? {
 /** The words as they were written, without the room for signs. */
 internal fun AnnotatedString.written(): String {
     val signs = getStringAnnotations(SIGN, 0, length)
-    if (signs.isEmpty()) return text
+    val formulas = getStringAnnotations(FORMULA, 0, length)
+    if (signs.isEmpty() && formulas.isEmpty()) return text
     return buildString {
         var at = 0
-        for (sign in signs.sortedBy { it.start }) {
-            append(this@written.text, at, sign.start)
-            at = sign.end
+        for (part in (signs + formulas).sortedBy { it.start }) {
+            append(this@written.text, at, part.start)
+            if (part.tag == FORMULA) append(part.item)
+            at = part.end
         }
         append(this@written.text, at, this@written.length)
     }

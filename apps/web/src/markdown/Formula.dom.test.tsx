@@ -1,5 +1,7 @@
+import { copySelection } from "../test/copy-selection";
 import { render, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
+import { TooltipProvider } from "../ui/Tooltip";
 import { Markdown } from "./Markdown";
 
 const loaded = vi.fn();
@@ -126,4 +128,92 @@ test("an escaped dollar before the closing pair stays in the formula", async () 
   const { container } = render(<Markdown formulas text={"$$100\\$$$"} />);
   await vi.dynamicImportSettled();
   expect(container.querySelector(".katex-display .katex-html")?.textContent).toBe("100$");
+});
+
+test("copy replaces even part of the rendered math with the delimited source once", async () => {
+  const text = "Find $x^2$ and \\( y_1 \\)\n\n$$\n\\frac{a}{b}\n$$\n\nDone";
+  const { container } = render(<Markdown formulas text={text} />);
+  await waitFor(() => expect(container.querySelectorAll(".katex")).toHaveLength(3));
+  expect(copySelection(container.querySelector(".katex .mord")!)).toHaveBeenCalledWith(
+    "text/plain",
+    "$x^2$",
+  );
+  expect(copySelection(container.querySelector(".katex-display")!)).toHaveBeenCalledWith(
+    "text/plain",
+    "$$\n\\frac{a}{b}\n$$",
+  );
+  expect(copySelection(container)).toHaveBeenCalledWith(
+    "text/plain",
+    text.replaceAll("\n\n", "\n"),
+  );
+  expect(copySelection(container.querySelector("p:last-child")!)).not.toHaveBeenCalled();
+});
+
+test("copy keeps columns across a formula and a table and within a single row", async () => {
+  const text = "Measure $x$\n\nName | Total | Unit\n--- | --- | ---\nOak | 3 | m\nAsh | $x^2$ | m";
+  const { container } = render(
+    <TooltipProvider>
+      <Markdown formulas text={text} />
+    </TooltipProvider>,
+  );
+  await waitFor(() => expect(container.querySelectorAll(".katex")).toHaveLength(2));
+  expect(copySelection(container)).toHaveBeenCalledWith(
+    "text/plain",
+    "Measure $x$\nName\tTotal\tUnit\nOak\t3\tm\nAsh\t$x^2$\tm",
+  );
+  const row = container.querySelectorAll("tbody tr:last-child td");
+  expect(copySelection(row[0]!, row[2]!)).toHaveBeenCalledWith("text/plain", "Ash\t$x^2$\tm");
+});
+
+test("a formula in a list stays separate from the code heading and code below it", async () => {
+  const { container } = render(
+    <TooltipProvider>
+      <Markdown formulas text={"- one\n- two $y$\n\n```ts\nconst a = 1;\n```"} />
+    </TooltipProvider>,
+  );
+  await waitFor(() => expect(container.querySelector(".katex")).toBeTruthy());
+  expect(copySelection(container)).toHaveBeenCalledWith(
+    "text/plain",
+    "one\ntwo $y$\nTypeScript\nconst a = 1;",
+  );
+});
+
+test("copy separates the question, time and answer while keeping inline words together", async () => {
+  const { container } = render(
+    <>
+      <article>
+        <div>User question</div>
+        <div>
+          <time>10:30</time>
+          <button>Copy message</button>
+        </div>
+      </article>
+      <Markdown formulas text="Intro **bold** $x^2$ words" />
+      <div>Next message</div>
+    </>,
+  );
+  await waitFor(() => expect(container.querySelector(".katex")).toBeTruthy());
+  expect(copySelection(container)).toHaveBeenCalledWith(
+    "text/plain",
+    "User question\n10:30\nIntro bold $x^2$ words\nNext message",
+  );
+});
+
+test("copy keeps a linked file name beside a formula and drops only the controls", async () => {
+  const { container } = render(
+    <>
+      <div>
+        <Markdown formulas text="The sum $x^2$ is in" />
+      </div>
+      <p>
+        See <button className="select-text">src/app.ts</button> at the top.
+        <button>Copy message</button>
+      </p>
+    </>,
+  );
+  await waitFor(() => expect(container.querySelector(".katex")).toBeTruthy());
+  expect(copySelection(container)).toHaveBeenCalledWith(
+    "text/plain",
+    "The sum $x^2$ is in\nSee src/app.ts at the top.",
+  );
 });

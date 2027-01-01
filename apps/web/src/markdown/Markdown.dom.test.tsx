@@ -1,5 +1,6 @@
 import { clipboardItems } from "../test/clipboard";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { TooltipProvider } from "../ui/Tooltip";
 import { copiedFor } from "../ui/CopyButton";
@@ -81,6 +82,7 @@ describe("Markdown", () => {
   });
 
   test("copies just the table as source and spreadsheet cells", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { items, write } = clipboardItems();
     const source = "| Name | Total |\n| --- | ---: |\n| **A & B** | 3 |";
     markdown("Intro\n\n" + source + "\n\nEnd");
@@ -90,7 +92,12 @@ describe("Markdown", () => {
     const html = await (await items[0]!["text/html"]!).text();
     expect(html).toContain("<th>Name</th><th>Total</th>");
     expect(html).toContain("<td>A &amp; B</td><td>3</td>");
-    expect(screen.getByRole("status").textContent).toBe("Copied table");
+    const status = screen.getByRole("status");
+    expect(status.textContent).toBe("Copied table");
+    await act(() => vi.advanceTimersByTimeAsync(1999));
+    expect(status.textContent).toBe("Copied table");
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(status.textContent).toBe("");
   });
 
   test("a text-only clipboard still gets Markdown", async () => {
@@ -289,4 +296,97 @@ test("only the words that arrive while a text is written appear softly", () => {
   expect(container.querySelector("p")!.textContent).toBe(`${long} And more`);
   rerender(<Markdown text={`${long} And more\n\nNew`} />);
   expect(soft()).toEqual([]);
+});
+
+test("Escape returns from the keyboard menu to the table control", async () => {
+  const user = userEvent.setup();
+  markdown("A | B\n--- | ---\n1 | 2");
+  const trigger = screen.getByRole("button", { name: "Copy table as" });
+  trigger.focus();
+  await user.keyboard("{Enter}");
+  await screen.findByRole("menuitem", { name: "Markdown" });
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+});
+
+async function choose(name: string) {
+  fireEvent.click(screen.getByRole("button", { name: "Copy table as" }));
+  const option = await screen.findByRole("menuitem", { name });
+  await act(async () => fireEvent.click(option));
+}
+
+test("table choices use parsed cells, keeping TeX, empty cells, line breaks and escaped text", async () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const source = 'A | B | C\n--- | --- | ---\n**a,"b"** | | $x^2$\n&lt;&amp; | hi&#10;bye | end';
+  draw(<Markdown formulas text={"Before\n\n" + source + "\n\nAfter"} />);
+  await choose("Markdown");
+  expect(writeText).toHaveBeenLastCalledWith(source);
+  await choose("CSV");
+  expect(writeText).toHaveBeenLastCalledWith('A,B,C\n"a,""b""",,$x^2$\n<&,"hi\nbye",end');
+  await choose("HTML");
+  expect(writeText.mock.calls.at(-1)![0]).toContain(
+    '<td>a,"b"</td><td></td><td>$x^2$</td></tr><tr><td>&lt;&amp;</td><td>hi\nbye</td>',
+  );
+  await choose("Plain columns");
+  expect(writeText).toHaveBeenLastCalledWith(
+    'A      B    C\na,"b"       $x^2$\n<&     hi   end\n       bye',
+  );
+  await choose("Picture");
+  expect(screen.getByRole("status").textContent).toMatch(/unavailable/);
+  writeText.mockRejectedValueOnce(new Error("Denied"));
+  await choose("Markdown");
+  expect(screen.getByRole("status").textContent).toMatch(/Could not copy/);
+  await choose("CSV");
+  expect(screen.getByRole("status").textContent).toBe("Copied table");
+});
+
+test("a PNG draws the entire table independent of the visible width", async () => {
+  const { items } = clipboardItems();
+  const fillText = vi.fn<(text: string, x: number, y: number) => void>();
+  const context = {
+    fillStyle: "",
+    strokeStyle: "",
+    fillText,
+    fillRect: vi.fn((): string => context.fillStyle),
+    strokeRect: vi.fn(),
+    measureText: () => ({ width: 800 }),
+  };
+  const canvas = HTMLCanvasElement.prototype;
+  const get = vi
+    .spyOn(canvas, "getContext")
+    .mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  const blob = vi
+    .spyOn(canvas, "toBlob")
+    .mockImplementation((callback, type) => callback(new Blob(["image"], { type })));
+  const computed = window.getComputedStyle;
+  const colours = vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+    if (!(element instanceof HTMLCanvasElement)) return computed(element, pseudo);
+    expect(element.isConnected).toBe(true);
+    expect(element.style.colorScheme).toBe("light");
+    const style = document.createElement("span").style;
+    style.backgroundColor = "ivory";
+    style.borderTopColor = "silver";
+    style.color = "navy";
+    return style;
+  });
+  try {
+    markdown("First | Last\n--- | ---\nLeft | Right");
+    await choose("Picture");
+    expect((await items[0]!["image/png"]!).type).toBe("image/png");
+    expect(context.fillRect).toHaveReturnedWith("ivory");
+    expect(context.strokeStyle).toBe("silver");
+    expect(context.fillStyle).toBe("navy");
+    expect(document.querySelector("canvas")).toBeNull();
+    expect(fillText.mock.calls.map((call) => call[0])).toEqual(["First", "Last", "Left", "Right"]);
+    expect(fillText.mock.calls[3]![1]).toBeGreaterThan(800);
+    blob.mockImplementationOnce((callback) => callback(null));
+    await choose("Picture");
+    expect(screen.getByRole("status").textContent).toBe("Could not copy table");
+  } finally {
+    colours.mockRestore();
+    get.mockRestore();
+    blob.mockRestore();
+  }
 });

@@ -141,22 +141,29 @@ internal suspend fun parseMarkdown(
     val parser =
         MarkdownParser(GFMFlavourDescriptor(), cancellationToken = { context.ensureActive() })
     val whole = if (answer?.streaming == true) source.withWholeLink() else null
-    if (whole != null) {
-        val root = parser.buildMarkdownTreeFromString(whole as CharSequence)
-        if (root.endsWithLink(whole.length))
-            return MarkdownReader(
-                    whole,
-                    LinkMap.buildLinkMap(root, whole),
-                    pictures,
-                    answer,
-                    guide,
-                    arrived = source.length,
-                )
-                .blocks(root)
+    fun parse(text: String): List<MarkdownBlock>? {
+        val original = parser.buildMarkdownTreeFromString(text as CharSequence)
+        if (text != source && !original.endsWithLink(text.length)) return null
+        val math =
+            if (guide == null) text.formulas(original, answer?.streaming == true)
+            else FormulaRanges(text)
+        val root =
+            if (math.masked == text) original
+            else parser.buildMarkdownTreeFromString(math.masked as CharSequence)
+        return MarkdownReader(
+                text,
+                LinkMap.buildLinkMap(root, text),
+                pictures,
+                answer,
+                guide,
+                math.ranges,
+                arrived = source.length,
+            )
+            .blocks(root)
     }
-    val root = parser.buildMarkdownTreeFromString(source as CharSequence)
-    val reader = MarkdownReader(source, LinkMap.buildLinkMap(root, source), pictures, answer, guide)
-    return reader.blocks(root).ifEmpty { listOf(MarkdownBlock.Prose(AnnotatedString(source))) }
+    return (whole?.let { parse(it) } ?: parse(source).orEmpty()).ifEmpty {
+        listOf(MarkdownBlock.Prose(AnnotatedString(source)))
+    }
 }
 
 private fun ASTNode.endsWithLink(end: Int): Boolean =
@@ -172,6 +179,7 @@ internal const val FILE = "file"
 internal const val CODE = "code"
 internal const val ANSWER_PART = "answer-part"
 internal const val TABLE_SOURCE = "table-source"
+internal const val TABLE_CELLS = "table-cells"
 
 /** The marker of what an answer quotes, where the others are of entries of a list. */
 internal const val QUOTED = "│"
@@ -183,6 +191,7 @@ private class MarkdownReader(
     private val pictures: Boolean,
     private val answer: MarkdownSource?,
     private val guide: URI?,
+    private val formulas: List<IntRange>,
     /** How much of the [source] was written. The rest only closes a link. */
     private val arrived: Int = source.length,
 ) {
@@ -241,21 +250,26 @@ private class MarkdownReader(
                 }
                 Gfm.TABLE -> {
                     val table = node.raw
+                    val rows =
+                        node.children
+                            .filter { it.type == Gfm.HEADER || it.type == Gfm.ROW }
+                            .map { row ->
+                                row.children
+                                    .filter { it.type == GfmToken.CELL }
+                                    .map { inline(it).trimmed() }
+                            }
+                    val cells = tabSeparated(rows)
                     add(
                         MarkdownBlock.Table(
-                            node.children
-                                .filter { it.type == Gfm.HEADER || it.type == Gfm.ROW }
-                                .map { row ->
-                                    row.children
-                                        .filter { it.type == GfmToken.CELL }
-                                        .map { cell ->
-                                            val value = inline(cell).trimmed()
-                                            buildAnnotatedString {
-                                                append(value)
-                                                addStringAnnotation(TABLE_SOURCE, table, 0, length)
-                                            }
-                                        }
+                            rows.map { row ->
+                                row.map { value ->
+                                    buildAnnotatedString {
+                                        append(value)
+                                        addStringAnnotation(TABLE_SOURCE, table, 0, length)
+                                        addStringAnnotation(TABLE_CELLS, cells, 0, length)
+                                    }
                                 }
+                            }
                         )
                     )
                 }
@@ -351,16 +365,38 @@ private class MarkdownReader(
     }
 
     private fun AnnotatedString.Builder.words(from: Int, until: Int) {
-        if (answer == null || answer.ends.isEmpty()) {
-            append(source.substring(from, until))
-            return
+        var at = from
+        if (formulas.isNotEmpty()) {
+            val index = formulas.binarySearchBy(from) { it.first }
+            var i = if (index < 0) -index - 1 else index
+            while (i < formulas.size && formulas[i].last < until) {
+                val range = formulas[i++]
+                rawWords(at, range.first)
+                val start = length
+                val value = buildAnnotatedString {
+                    source.formulaLines(range) { first, end -> rawWords(first, end) }
+                }
+                append(value)
+                addStringAnnotation(FORMULA, value.text, start, length)
+                at = range.last + 1
+            }
         }
+        rawWords(at, until)
+    }
+
+    private fun AnnotatedString.Builder.rawWords(from: Int, until: Int) {
+        val before = length
+        append(source.substring(from, until))
+        if (answer == null || answer.ends.isEmpty()) return
         var at = from
         while (at < until) {
             val end = minOf(until, answer.ends.firstOrNull { it > at } ?: until)
-            val start = length
-            append(source.substring(at, end))
-            addStringAnnotation(ANSWER_PART, answer.itemAt(at), start, length)
+            addStringAnnotation(
+                ANSWER_PART,
+                answer.itemAt(at),
+                before + at - from,
+                before + end - from,
+            )
             at = end
         }
     }

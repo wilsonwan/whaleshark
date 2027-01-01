@@ -1352,6 +1352,92 @@ class ConversationTest : ConversationFixture() {
     }
 
     @Test
+    @Config(qualifiers = "w360dp-h640dp-mdpi", fontScale = 1.5f)
+    fun aWideFormulaHasItsOwnScrollAndItsOriginalWords() {
+        val source = "\\[\n" + "x+".repeat(160) + "\\sqrt{y}\n\\]"
+        render(examples.first().copy(content = ItemContent.Agent("A", null, source, false)))
+        await(hasText(source))
+        val axis =
+            compose
+                .onNodeWithTag("formula", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.HorizontalScrollAxisRange]
+        assertTrue(axis.maxValue() > 0)
+    }
+
+    @Test
+    fun inlineFractionsFitBetweenTheSurroundingLines() {
+        val source = "Above\nSee \\(\\frac{1}{2}\\) and \\(\\frac{\\frac{a}{b}}{c}\\)\nBelow"
+        render(examples.first().copy(content = ItemContent.Agent("A", null, source, false)))
+        await(hasText(source))
+        val results = mutableListOf<TextLayoutResult>()
+        text(source).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            assertTrue(it(results))
+        }
+        val layout = results.single()
+        assertEquals(3, layout.lineCount)
+        assertEquals(2, layout.placeholderRects.size)
+        for (rect in layout.placeholderRects) {
+            val bounds = checkNotNull(rect)
+            assertTrue(bounds.top >= layout.getLineBottom(0))
+            assertTrue(bounds.bottom <= layout.getLineTop(2))
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h900dp-xhdpi", fontScale = 1.5f)
+    fun aFractionOnlyEnlargesItsOwnWrappedLine() {
+        val source =
+            "Above\nNormal line\nSee \\(\\frac{\\frac{a}{b}}{c}\\)" +
+                " followed by words that wrap onto several lines.".repeat(3)
+        render(examples.first().copy(content = ItemContent.Agent("A", null, source, false)))
+        await(hasText(source))
+        val results = mutableListOf<TextLayoutResult>()
+        text(source).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            assertTrue(it(results))
+        }
+        val layout = results.single()
+        val line = layout.getLineForOffset(source.indexOf("\\("))
+        assertEquals(2, line)
+        assertTrue(line + 2 < layout.lineCount)
+        fun height(index: Int) = layout.getLineBottom(index) - layout.getLineTop(index)
+        val normal = height(1)
+        val fraction = checkNotNull(layout.placeholderRects.single())
+        assertTrue(fraction.height > normal)
+        assertTrue(fraction.top >= layout.getLineBottom(line - 1))
+        assertTrue(fraction.bottom <= layout.getLineTop(line + 1))
+        for (i in line + 1 until layout.lineCount - 1) {
+            assertEquals("Line $i", normal, height(i), 1f)
+        }
+    }
+
+    @Test
+    fun aFenceColoursTheWordsAndCopiesUnchangedCode() {
+        val code = "  const n = 12"
+        val source = "```javascript\n$code\n```"
+        render(examples.first().copy(content = ItemContent.Agent("A", null, source, false)))
+        await(hasText(code))
+        text("javascript").assertExists()
+        val words = text(code).fetchSemanticsNode().config[SemanticsProperties.Text].single()
+        assertTrue(words.spanStyles.any { it.start == 2 && it.end == 7 })
+        tag("copy-code").performClick()
+        assertEquals(code, copied())
+    }
+
+    @Test
+    @Config(qualifiers = "w480dp-h900dp-mdpi")
+    fun widthsAreSharedAndFitTheWidestCellIncludingTheHeading() {
+        val heading = "Long heading ".repeat(6).trim()
+        val body = "ID | $heading | Unit\n--- | --- | ---\n1 | 2 | Longer body cell"
+        render(examples.first().copy(content = ItemContent.Agent("A", null, body, false)))
+        await(hasTestTag("markdown-table"))
+        fun left(value: String) = text(value).getUnclippedBoundsInRoot().left
+        assertEquals(left(heading), left("2"))
+        assertEquals(left("Unit"), left("Longer body cell"))
+        assertTrue(left("Unit") - left(heading) > left(heading) - left("ID"))
+    }
+
+    @Test
     fun wideTableScrollsWithoutMakingTheMessageScrollSideways() {
         val header = (1..30).joinToString("|") { "col$it" }
         val body = "$header\n" + List(30) { "---" }.joinToString("|") + "\n$header"
