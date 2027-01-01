@@ -2601,6 +2601,131 @@ describe("the timeline in the app", () => {
     expect(target.querySelectorAll("button, input, textarea, select")).toHaveLength(1);
   });
 
+  const reports = (): ItemDraft[] =>
+    ["First", "Second", "Third"].flatMap((word, index): ItemDraft[] => [
+      {
+        id: "u" + index,
+        kind: "user",
+        text: "Update " + index,
+        time: T0,
+        turn: { model: null, effort: null },
+        ...(index === 1
+          ? { from: { session: "child" }, text: 'Subagent "Build" (child) ended its turn: ready' }
+          : { automatic: "watch", automaticId: "45" }),
+      },
+      agentDraft("a" + index, word + " report"),
+    ]);
+
+  test("earlier reports open in place, follow the local choice and reveal a search result", async () => {
+    restoreRealTimers();
+    const { source } = setUp({ items: reports() });
+    const region = await open();
+    const user = userEvent.setup();
+    const button = () => within(region).getByRole("button", { name: "2 earlier reports" });
+    const order = () =>
+      [...region.querySelectorAll("[data-seq]")].map((row) => row.getAttribute("data-seq"));
+    const original = order();
+    expect(original).toHaveLength(6);
+    act(() => writeSavedSetting("reader.foldReports", true));
+    expect(button().getAttribute("aria-expanded")).toBe("false");
+    expect(within(region).queryByText("Second report")).toBeNull();
+    within(region).getByText("Third report");
+    await user.click(button());
+    expect(button().getAttribute("aria-expanded")).toBe("true");
+    expect(order()).toEqual(original);
+    await user.keyboard("{Enter}");
+    expect(button().getAttribute("aria-expanded")).toBe("false");
+    await user.keyboard(" ");
+    expect(order()).toEqual(original);
+    await user.click(button());
+    act(() => writeSavedSetting("reader.mode", "Full"));
+    expect(order()).toEqual(original);
+    act(() => writeSavedSetting("reader.mode", "Minimal"));
+    expect(button().getAttribute("aria-expanded")).toBe("false");
+    act(() => openSessionAt(source, session("a"), 4));
+    expect(region.querySelector("[data-target]")?.textContent).toContain("Second report");
+    expect(button().getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(button());
+    act(() => writeSavedSetting("reader.foldReports", false));
+    expect(order()).toEqual(original);
+  });
+
+  test("loading older reports keeps the group open and the same answer in view", async () => {
+    const items = Array.from({ length: 40 }, (_, i) => i + 1).flatMap((n): ItemDraft[] => [
+      {
+        id: "u" + n,
+        kind: "user",
+        text: "Update " + n,
+        time: T0,
+        turn: { model: null, effort: null },
+        automatic: "watch",
+        automaticId: "45",
+      },
+      agentDraft("a" + n, "Answer " + n),
+    ]);
+    setUp({ items });
+    const region = await open();
+    act(() => writeSavedSetting("reader.foldReports", true));
+    const page = within(region);
+    fireEvent.click(page.getByRole("button", { name: "24 earlier reports" }));
+    const answer = page.getByText("Answer 16");
+    fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
+    fireEvent.wheel(region, { deltaY: -100 });
+    fireEvent.scroll(region);
+    await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+
+    const button = page.getByRole("button", { name: "39 earlier reports" });
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(page.getByText("Answer 16")).toBe(answer);
+    page.getByText("Answer 1");
+    fireEvent.click(button);
+    expect(page.queryByText("Answer 16")).toBeNull();
+    page.getByText("Answer 40");
+  });
+
+  test.each(["stopped", "error"] as const)(
+    "a %s session cannot replace an earlier report with a partial answer",
+    async (state) => {
+      setUp({ items: reports().slice(0, 4), sessions: [session("a", { state })] });
+      const region = await open();
+      act(() => writeSavedSetting("reader.foldReports", true));
+      within(region).getByText("First report");
+      within(region).getByText("Second report");
+    },
+  );
+
+  test("earlier reports stay visible in project conversations", async () => {
+    setUp({
+      items: reports(),
+      sessions: [session("a", { mission: { id: "project", part: "thread" } })],
+    });
+    const region = await open();
+    act(() => writeSavedSetting("reader.foldReports", true));
+    expect(within(region).queryByText("2 earlier reports")).toBeNull();
+    within(region).getByText("First report");
+  });
+
+  test("a quote opens earlier reports and lands on the original answer", async () => {
+    setUp({
+      items: [
+        ...reports(),
+        {
+          id: "sent",
+          kind: "user",
+          text: "> First\n\nWhy?",
+          time: T0,
+          turn: { model: null, effort: null },
+          quotes: [{ item: "a0", seq: 2, start: 0, end: 5 }],
+        },
+      ],
+    });
+    const region = await open();
+    act(() => writeSavedSetting("reader.foldReports", true));
+    expect(within(region).queryByText("First report")).toBeNull();
+    fireEvent.click(within(region).getByTitle("Go to answer"));
+    expect(region.querySelector("[data-target]")?.textContent).toContain("First report");
+  });
+
   test("a search result reveals the matching intermediate answer in Minimal", async () => {
     const { source } = setUp({
       items: [

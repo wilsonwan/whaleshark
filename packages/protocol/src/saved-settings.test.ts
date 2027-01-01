@@ -27,6 +27,7 @@ describe("a value that is not allowed", () => {
     ["composer.showSkillsInSlash", ["true", 0, null]],
     ["sessions.openAtLastMessage", ["true", 0, null]],
     ["reader.mode", ["Compact", null, 1]],
+    ["reader.foldReports", ["true", 1]],
     ["reader.expandReasoning", ["true", 1]],
     ["theme", ["sepia", null, 1]],
     ["ask.archive", ["on", 0]],
@@ -300,4 +301,9 @@ test("browser search choices and unfinished templates stay on the device", () =>
   expect(url.read("a".repeat(512))).toHaveLength(512);
   expect(url.read("a".repeat(513))).toBeUndefined();
   expect(url.read(42)).toBeUndefined();
+});
+
+test("folding reports is a device-only choice that starts off", () => {
+  const setting = savedSettings["reader.foldReports"];
+  expect([setting.belongs, setting.initial, setting.read(true)]).toEqual(["device", false, true]);
 });

@@ -1,7 +1,7 @@
 import { Fragment, memo, type ReactNode } from "react";
 import type { SessionLinks } from "@whaleshark/protocol";
 import { Suggestion } from "../composer";
-import { CardSlot, MadeFiles } from "../missions";
+import { CardSlot, MadeFiles, lineButton } from "../missions";
 import { arrivalWords, requestTitle } from "../requests";
 import type { Session } from "../sessions";
 import { EditCards } from "./EditCards";
@@ -11,11 +11,11 @@ import { rowKey } from "./keep-rows";
 import { RequestButton } from "./RequestButton";
 import { RowMarks } from "./RowMarks";
 import { mayHaveMore } from "./news";
-import { NewsLine, NewsText } from "./NewsLine";
+import { Chevron, NewsLine, NewsText } from "./NewsLine";
 import { OpenedPulls } from "./OpenedPulls";
-import { placeOf, type RowGroup } from "./row-groups";
+import { placeOf, type DisplayRow, type RowGroup } from "./row-groups";
 import { StepView, TurnDivider, WorkView, type RowLook } from "./Rows";
-import type { PlacedRow } from "./card-places";
+import { useKeepInPlace } from "../ui/keep-in-place";
 import type { StepRow } from "./work";
 
 export interface CardFacts {
@@ -45,6 +45,7 @@ export const RowGroupView = memo(function RowGroupView({
   machine,
   toggled,
   onToggle,
+  toggleReports,
   ...look
 }: RowLook & {
   group: RowGroup;
@@ -60,10 +61,27 @@ export const RowGroupView = memo(function RowGroupView({
   session: string;
   machine: string;
   toggled: ReadonlyMap<string, boolean>;
+  toggleReports: (id: string) => void;
   onToggle: (steps: readonly StepRow[], open: boolean) => void;
 }) {
-  function show(row: PlacedRow): ReactNode {
+  const keep = useKeepInPlace();
+  function show(row: DisplayRow): ReactNode {
     switch (row.kind) {
+      case "reports":
+        return (
+          <button
+            key={rowKey(row)}
+            type="button"
+            aria-expanded={row.open}
+            data-reports=""
+            data-seq={row.open ? undefined : row.seq}
+            className={lineButton + " self-start text-small text-muted"}
+            onClick={() => keep(() => toggleReports(row.id))}
+          >
+            {row.count === 1 ? "1 earlier report" : row.count + " earlier reports"}
+            <Chevron open={row.open} />
+          </button>
+        );
       case "request": {
         const request = cards?.session.state === "needs-you" ? cards.session.request : null;
         return (

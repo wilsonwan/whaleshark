@@ -87,6 +87,9 @@ internal class ReadingSettings(
     var mode by mutableStateOf(ReaderMode.BALANCED)
         private set
 
+    var foldReports by mutableStateOf(false)
+        private set
+
     var messages by mutableStateOf(TextSize.NORMAL)
         private set
 
@@ -179,13 +182,14 @@ internal class ReadingSettings(
 
     suspend fun load() {
         shared.load()
-        val stored = store.read { it.all.mapValues { (_, value) -> value as? String } } ?: return
-        val hiddenPlaces = stored[HIDDEN]?.let(::places).orEmpty()
+        val stored = store.read { it.all } ?: return
+        val hiddenPlaces = (stored[HIDDEN] as? String)?.let(::places).orEmpty()
         shared.moveEarlier("reading") {
-            this[Settings.sidebarOrder] = stored[ORDER]?.let(::places)?.map { it.word }
+            this[Settings.sidebarOrder] = (stored[ORDER] as? String)?.let(::places)?.map { it.word }
             for ((place, shown) in sharedPlaces) if (place in hiddenPlaces) this[shown] = false
         }
         if (changed) return
+        foldReports = stored[FOLD_REPORTS] == true
         mode = ReaderMode.entries.find { it.label == stored[MODE] } ?: ReaderMode.BALANCED
         TextSize.entries.find { it.name == stored[MESSAGES] }?.let { messages = it }
         TextSize.entries.find { it.name == stored[CODE] }?.let { code = it }
@@ -201,6 +205,11 @@ internal class ReadingSettings(
     fun mode(choice: ReaderMode) {
         mode = choice
         save { putString(MODE, choice.label) }
+    }
+
+    fun foldReports(value: Boolean) {
+        foldReports = value
+        save { putBoolean(FOLD_REPORTS, value) }
     }
 
     fun messages(size: TextSize) {
@@ -243,6 +252,7 @@ internal class ReadingSettings(
     }
 
     private companion object {
+        const val FOLD_REPORTS = "reader.foldReports"
         const val MODE = "reader.mode"
         const val MESSAGES = "messages"
         const val CODE = "code"
@@ -286,6 +296,14 @@ internal fun ReadingSection() {
         stacks = true,
     ) {
         reading.mode(ReaderMode.entries[it])
+    }
+    SwitchRow(
+        "Fold earlier reports",
+        "reader-fold-reports",
+        reading.foldReports,
+        "In Balanced and Minimal, open earlier short updates from subagents and watched pull requests whenever you need them.",
+    ) {
+        reading.foldReports(it)
     }
     Group("Message size", "In conversations, on top of the text size of this phone")
     Segments(

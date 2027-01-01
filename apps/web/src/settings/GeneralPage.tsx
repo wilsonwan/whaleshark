@@ -145,6 +145,7 @@ function LinuxBackgroundSetting() {
 
 function ConversationSettings() {
   const [mode, setMode] = useSavedSetting("reader.mode");
+  const [reports, setReports] = useSavedSetting("reader.foldReports");
   const [expand, setExpand] = useSavedSetting("reader.expandReasoning");
   const [fileLinks, setFileLinks] = useSavedSetting("reader.fileLinks");
   const [gitLinks, setGitLinks] = useSavedSetting("reader.gitLinks");
@@ -160,6 +161,13 @@ function ConversationSettings() {
             value={mode}
             onValueChange={setMode}
           />
+        )}
+      />
+      <SettingsRow
+        name="Fold earlier reports"
+        description="In Balanced and Minimal, open earlier short updates from subagents and watched pull requests whenever you need them."
+        control={(id) => (
+          <Switch aria-labelledby={id} checked={reports} onCheckedChange={setReports} />
         )}
       />
       <SettingsRow

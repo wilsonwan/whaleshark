@@ -115,7 +115,14 @@ internal class ConversationPage(
     val mode: ReaderMode = ReaderMode.BALANCED,
     coordinator: Boolean = false,
     side: Boolean = false,
+    foldReports: Boolean = false,
+    unfinished: Boolean = false,
 ) {
+    val reports =
+        if (foldReports && !coordinator && !side && mode != ReaderMode.FULL)
+            snapshot.reportFolds(unfinished)
+        else emptyList()
+
     private val boundary = snapshot.pageBoundary.takeIf { mode == ReaderMode.MINIMAL }
     private val base = conversationRows(snapshot.items, previousKeys, mode, boundary)
     private val turns =

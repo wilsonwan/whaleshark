@@ -20,6 +20,7 @@ internal enum class RowPart {
     NEWS,
     THREADS,
     EARLIER,
+    REPORTS,
     CARD,
     SUGGESTED,
     MADE,

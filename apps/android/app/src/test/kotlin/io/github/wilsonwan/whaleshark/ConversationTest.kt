@@ -137,6 +137,119 @@ class MinimalConversationTest : ReaderFixture() {
         closeSteps()
     }
 
+    private fun watch(index: Int) =
+        newTurn(index).changed {
+            put("automatic", "watch")
+            put("automaticId", "31")
+        }
+
+    @Test
+    fun pagingAnOpenReportGroupKeepsTheAnswerInPlaceAndFetchesOnlyOnePage() = runTest {
+        reading.foldReports(true)
+        val machine =
+            open(
+                120,
+                rowAt = {
+                    when {
+                        it > 100 -> newTurn(it)
+                        it % 2 == 1 -> watch(it)
+                        else -> update(it, "Answer $it")
+                    }
+                },
+            )
+        await(hasText("message 120"))
+        val gate = machine.hold("timeline.fetch")
+        timeline.performScrollToIndex(1)
+        val pixels = with(compose.density) { 32.dp.toPx() }
+        timeline.performSemanticsAction(SemanticsActions.ScrollBy) { assertTrue(it(0f, -pixels)) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("14 earlier reports").performClick()
+        settle()
+        text("Answer 72").assertIsDisplayed()
+        assertTrue(machine.params("timeline.fetch").isEmpty())
+
+        timeline.performScrollToIndex(0)
+        settle()
+        await(hasTestTag("timeline-loading"))
+        fun answerTop() =
+            text("Answer 72").assertIsDisplayed().getUnclippedBoundsInRoot().top -
+                timeline.getUnclippedBoundsInRoot().top
+        val before = answerTop()
+        gate.complete(Unit)
+        repeat(3) { settle() }
+        compose.awaitNodes(hasTestTag("timeline-loading"), count = 0)
+        assertEquals(before, answerTop())
+        assertEquals(21L, sessions.timeline.value!!.snapshot.value.pageBoundary)
+        assertEquals(1, machine.params("timeline.fetch").size)
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1400dp-mdpi")
+    fun foldingReportsReactsToSettingsAndAQuoteOpensTheRightAnswer() = runTest {
+        val report =
+            newTurn(3).changed {
+                putJsonObject("from") { put("session", "child") }
+                put("text", "Subagent \"Build\" (child) ended its turn: done.")
+            }
+        val question =
+            newTurn(7).changed {
+                put("text", "> First\n\nWhich one?")
+                putJsonArray("quotes") {
+                    addJsonObject {
+                        put("item", "a2")
+                        put("seq", 2)
+                        put("start", 0)
+                        put("end", 5)
+                    }
+                }
+            }
+        open(1, { watch(it) }) {
+            drop()
+            features = listOf(QUOTE_PLACES)
+            connect()
+            publish(
+                "s",
+                update(2, "First report"),
+                report,
+                update(4, "Second report"),
+                watch(5),
+                update(6, "Third report"),
+                question,
+            )
+        }
+        settle()
+        await(hasText("First report"))
+        compose.runOnIdle { reading.foldReports(true) }
+        await(hasContentDescription("2 earlier reports"))
+        val line = compose.onNodeWithContentDescription("2 earlier reports")
+        line.assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        line.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+        text("First report").assertDoesNotExist()
+        text("Second report").assertDoesNotExist()
+        text("Third report").assertIsDisplayed()
+        line.performClick()
+        settle()
+        text("First report").assertIsDisplayed()
+        text("Second report").assertIsDisplayed()
+        line.performClick()
+        compose.runOnIdle { reading.mode(ReaderMode.MINIMAL) }
+        settle()
+        text("First report").assertDoesNotExist()
+        compose.onNodeWithTag("sent-quote-0").performClick()
+        settle()
+        await(hasText("First report"))
+        compose.onNodeWithTag("marked-answer").assertExists()
+        line.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+        line.performClick()
+        settle()
+        compose.runOnIdle { reading.foldReports(false) }
+        await(hasText("Second report"))
+        line.assertDoesNotExist()
+        text("First report").assertIsDisplayed()
+        text("Second report").assertIsDisplayed()
+        text("Third report").assertIsDisplayed()
+    }
+
     @Test
     fun followingAQuoteRevealsTheUpdateAndLeavesItsTurnClosed() = runTest {
         reading.mode(ReaderMode.MINIMAL)

@@ -305,6 +305,13 @@ You can change it offline. The conversation you have open and earlier messages u
 - **Full** shows progress updates, tool calls and reasoning in order. Press a step to inspect
   its details or output.
 
+Turn on **Fold earlier reports** beside **What to show** to keep the newest answer in view
+when subagents or watched pull requests send several updates in a row. In **Balanced** and
+**Minimal**, choose **2 earlier reports** (or the count shown) to read the earlier messages,
+work and replies. Only short replies of up to 200 characters fold. Your own messages and their
+answers stay in place. This setting starts off on each device. **Full** always shows the original
+sequence.
+
 In **Minimal**, press **Show steps** beside an answer to see the work for that turn, including
 successful calls and reasoning. If the agent stops without answering, look for **Show steps** at
 the end of the turn.

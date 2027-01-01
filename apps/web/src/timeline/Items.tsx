@@ -28,6 +28,7 @@ import { ReadAloudButton, registerAnswer } from "../read-aloud";
 import { cx } from "../ui/classes";
 import {
   outcomeLabel,
+  validWatchId,
   type AgentMessage,
   type PageItem,
   type ThreadsItem,
@@ -62,9 +63,7 @@ import { McpApp } from "../pages";
 import { ToolLine, type LineCall } from "./ToolLine";
 
 function watchLabel(id?: string) {
-  return id && /^[1-9][0-9]{0,9}$/.test(id) && Number(id) <= 2 ** 31 - 1
-    ? "From watching #" + id
-    : "From watching a pull request";
+  return validWatchId(id) ? "From watching #" + id : "From watching a pull request";
 }
 
 function SentMessage({ item }: { item: UserMessage }) {

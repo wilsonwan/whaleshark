@@ -78,6 +78,18 @@ class ReadingSettingsTest {
     }
 
     @Test
+    fun reportFoldingIsAnOptInOnThisPhone() = runTest {
+        val storage = NewestFirst()
+        val reading = ReadingSettings(backgroundScope, app, storage)
+        assertFalse(reading.foldReports)
+        reading.foldReports(true)
+        storage.runAll()
+        val again = ReadingSettings(null, app)
+        again.load()
+        assertTrue(again.foldReports)
+    }
+
+    @Test
     fun choicesAreKeptAndMovesStayInsideTheList() = runTest {
         val storage = NewestFirst()
         val reading = ReadingSettings(backgroundScope, app, storage)
@@ -204,6 +216,8 @@ class ReadingShellTest : ShellFixture() {
         openSettings("appearance")
         awaitTag("appearance")
         compose.onNodeWithText("What to show").performScrollTo().assertIsDisplayed()
+        tag("reader-fold-reports").performScrollTo().assertIsOff().performClick().assertIsOn()
+        assertTrue(app.reading.foldReports)
         tag("reader-mode-BALANCED").performScrollTo().assertIsSelected()
         val bounds =
             ReaderMode.entries.map { mode ->

@@ -81,6 +81,10 @@ internal fun ConversationItem(
         RowPart.MODEL -> return ModelLine(row.words)
         RowPart.NEWS -> return NewsLine(row) { open(row.key) }
         RowPart.THREADS -> return SentLine(row) { open(row.key) }
+        RowPart.REPORTS ->
+            return QuietLine(row.words, row.key, hidden = false, opened = row.opened) {
+                open(row.key)
+            }
         RowPart.EARLIER ->
             return QuietLine(row.words, FOLDED_DAYS, hidden = false) { open(row.key) }
         RowPart.CARD,
@@ -261,14 +265,7 @@ internal fun Mark(
 
 internal fun ItemContent.User.watchAuthor(): String? {
     if (automatic != "watch") return null
-    val id = automaticId
-    return if (
-        id != null &&
-            id.length <= 10 &&
-            id.toIntOrNull()?.let { it > 0 && it.toString() == id } == true
-    )
-        "From watching #$id"
-    else "From watching a pull request"
+    return watchNumber()?.let { "From watching #$it" } ?: "From watching a pull request"
 }
 
 internal class Sender(val name: String, val open: (() -> Unit)?)
