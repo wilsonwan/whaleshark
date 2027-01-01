@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.*
@@ -58,6 +59,8 @@ private fun clone(
     code: String? = null,
     message: String? = null,
     percent: Int? = null,
+    speed: Long? = null,
+    details: String? = null,
 ) = buildJsonObject {
     put("id", id)
     put("url", "https://github.com/sample/tide-tables.git")
@@ -65,6 +68,8 @@ private fun clone(
     put("name", name)
     put("phase", "receiving")
     put("percent", percent)
+    put("bytesPerSecond", speed)
+    put("gitDetails", details)
     put("received", null as Long?)
     put("startedAt", 1)
     put("endedAt", if (state == "running") null else 2)
@@ -402,20 +407,307 @@ class FindProjectTest : ShellFixture() {
         pause()
         row("tide-tables").performClick()
         settle()
-        fake.tell(clone("running", percent = 42))
+        tag("find").assertDoesNotExist()
+        tag("message").assertIsFocused().performTextInput("Keep writing")
+        fake.tell(clone("running", name = "tide-tables-2", percent = 42, speed = 2048))
         settle()
-        compose.onNodeWithText("Downloading").assertExists()
-        compose.onNodeWithText("42%").assertExists()
+        tag("incoming-folder").assertTextContains("tide-tables-2")
+        said("Downloading · 42% · 2 KiB/s").assertExists()
+        compose.mainClock.advanceTimeBy(10100)
+        settle()
+        said("No progress").assertExists()
+        fake.tell(clone("running", name = "tide-tables-2", percent = 43))
+        settle()
+        said("No progress").assertDoesNotExist()
         fake.tell(clone("done", project = "tides"))
         settle()
-        tag("following-clone").assertExists()
+        tag("clone-strip").assertExists()
         fake.answers("projects.toTrust") { buildJsonObject { put("holds", true) } }
         fake.change(FakeMachine.project("tides", "tide-tables", "/home/projects/tide-tables"))
         settle()
-        tag("following-clone").assertDoesNotExist()
+        tag("trust-step").assertExists()
+        compose.onNodeWithText("/home/projects/tide-tables").assertExists()
+        fake.change(FakeMachine.project("tides", "tide-tables", "/work/tide-tables"))
+        settle()
+        compose.onNodeWithText("/work/tide-tables").assertExists()
+        compose.onNodeWithText("/home/projects/tide-tables").assertDoesNotExist()
         tap("trust-new")
         settle()
         newSessionIn("tide-tables")
+        tag("message").assertTextContains("Keep writing")
+        assertTrue(fake.params("sessions.start").isEmpty())
+    }
+
+    private suspend fun TestScope.waitForClone(): FakeMachine {
+        val fake = openAdding(FakeMachine.project())
+        type("sample/tide-tables")
+        pause()
+        row("tide-tables").performClick()
+        settle()
+        fake.tell(clone("running", percent = 20))
+        settle()
+        tag("message").performTextInput("Check tides")
+        tag("message").performKeyInput { pressKey(Key.Enter) }
+        settle()
+        tag("edit-clone").assertExists()
+        assertTrue(fake.params("sessions.start").isEmpty())
+        return fake
+    }
+
+    @Test
+    fun aWaitingCloneKeepsTheAgentAndModelShownAtSend() = runTest {
+        val own =
+            FakeMachine.project().sessionData {
+                putJsonObject("startAgent") {
+                    put("agent", "two")
+                    put("model", "b")
+                    put("thinkingLevel", JsonNull)
+                    put("fast", false)
+                }
+            }
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(own, FakeMachine.settings()),
+                agents = catalogue(capable("one", "models"), capable("two", "models")),
+            )
+        fake.features = features
+        fake.models["one"] = fullList
+        fake.models["two"] = fullList
+        fake.answers("clones.subscribe") { clones() }
+        fake.answers("projects.toTrust") { buildJsonObject { put("holds", false) } }
+        fake.connect()
+        val machine =
+            MachineSessions(
+                fake,
+                "office",
+                backgroundScope,
+                MutableStateFlow(null),
+                StandardTestDispatcher(testScheduler),
+            )
+        val form = machine.newSession
+        form.open("p")
+        testScheduler.runCurrent()
+        machine.clones.write(CLONE, "Tables")
+        form.edit("Check tides")
+        val snapshot = machine.link.directory.snapshot.value
+        val sent = form.choices(snapshot, snapshot.projectList(null))
+        assertEquals("two", sent.agent?.id)
+        assertEquals("b", sent.choice.model)
+        assertTrue(checkNotNull(machine.clones.incoming).send(sent))
+        form.close()
+        fake.change(FakeMachine.project("tides", "Tables", "/work/tides"))
+        fake.tell(clone("done", project = "tides"))
+        testScheduler.runCurrent()
+        val start = fake.params("sessions.start").single()
+        assertEquals(JsonPrimitive("tides"), start["project"])
+        assertEquals(JsonPrimitive("two"), start["agent"])
+        assertEquals(JsonPrimitive("b"), start["model"])
+        assertEquals(JsonPrimitive("ask"), start["mode"])
+        assertEquals(JsonPrimitive("Check tides"), fake.params("sessions.send").single()["text"])
+    }
+
+    private suspend fun TestScope.finishWaitingClone(fake: FakeMachine) {
+        settle()
+        tag("edit-clone").assertExists()
+        tag("message").assertTextContains("Check tides")
+        assertTrue(fake.params("sessions.start").isEmpty())
+        fake.tell(clone("done", project = "tides"))
+        settle()
+        fake.change(FakeMachine.project("tides", "Tables", "/work/tides"))
+        settle()
+        assertEquals(JsonPrimitive("tides"), fake.params("sessions.start").single()["project"])
+        assertEquals(JsonPrimitive("Check tides"), fake.params("sessions.send").single()["text"])
+    }
+
+    @Test
+    fun proposedMessagesLeaveTheWaitingSendInItsClonedFolder() = runTest {
+        val fake = waitForClone()
+        compose.runOnIdle {
+            val machine = shell.machines.value!!.single().sessions!!
+            val form = machine.newSession
+            assertTrue(checkNotNull(blocked(machine)).contains("Edit"))
+            assertFalse(form.propose("p", "Fix issue 7", StartedFrom(false, 7)))
+            assertFalse(form.propose("p", "Create an automation"))
+            assertFalse(form.propose(null, "Check diagnostics"))
+        }
+        finishWaitingClone(fake)
+    }
+
+    @Test
+    fun newSessionHereKeepsTheWaitingClone() = runTest {
+        val fake = waitForClone()
+        systemBack()
+        settle()
+        openSettings("projects")
+        awaitTag("project-row-p")
+        tap("project-row-p")
+        settle()
+        tap("new-session-here")
+        finishWaitingClone(fake)
+    }
+
+    @Test
+    fun anotherCloneCannotTakeAWaitingMessage() = runTest {
+        val fake = waitForClone()
+        systemBack()
+        settle()
+        fake.answers("projects.clone") { buildJsonObject { put("clone", SECOND) } }
+        openSettings("projects")
+        awaitTag("projects")
+        tap("add-project")
+        settle()
+        type("harbour")
+        pause()
+        row("harbour-notes").performClick()
+        settle()
+        assertEquals(2, fake.params("projects.clone").size)
+        fake.tell(clone("running"), clone("done", SECOND, "harbour-notes", project = "p"))
+        finishWaitingClone(fake)
+    }
+
+    @Test
+    fun choosingAnotherFolderMovesTheDraftAndIgnoresLateCompletion() = runTest {
+        val fake = waitForClone()
+        tap("edit-clone")
+        settle()
+        tap("new-project")
+        tap("new-project-p")
+        settle()
+        fake.tell(clone("done", project = "tides"))
+        fake.change(FakeMachine.project("tides", "Tables", "/work/tides"))
+        settle()
+        newSessionIn("Demo")
+        tag("clone-strip").assertDoesNotExist()
+        tag("message").assertTextContains("Check tides")
+        assertTrue(fake.params("sessions.start").isEmpty())
+        tap("start")
+        settle()
+        assertEquals(JsonPrimitive("p"), fake.params("sessions.start").single()["project"])
+    }
+
+    @Test
+    fun returnSendsOnceWhenTheCloneAndFolderAreBothThere() = runTest {
+        val fake = waitForClone()
+        fake.tell(clone("done", project = "tides"))
+        settle()
+        assertTrue(fake.params("sessions.start").isEmpty())
+        fake.change(FakeMachine.project("tides", "Tables", "/work/tides"))
+        settle()
+        fake.tell(clone("done", project = "tides"))
+        settle()
+        val start = fake.params("sessions.start").single()
+        assertEquals(JsonPrimitive("tides"), start["project"])
+        assertNull(start["worktree"])
+        assertEquals(JsonPrimitive("Check tides"), fake.params("sessions.send").single()["text"])
+        awaitTag("conversation")
+    }
+
+    @Test
+    fun aBackgroundCloneKeepsItsNoticeUntilTrustIsAnswered() = runTest {
+        val fake = waitForClone()
+        systemBack()
+        settle()
+        fake.answers("projects.toTrust") { buildJsonObject { put("holds", true) } }
+        fake.change(FakeMachine.project("tides", "Tables", "/work/tides"))
+        fake.tell(clone("done", project = "tides"))
+        settle()
+        tag("trust-step").assertDoesNotExist()
+        said("Needs your answer").assertExists()
+        tap("open-clone-draft")
+        settle()
+        tag("trust-step").assertExists()
+        assertTrue(fake.params("sessions.start").isEmpty())
+        tap("distrust-new")
+        settle()
+        tag("open-clone-draft").assertDoesNotExist()
+        assertEquals(JsonPrimitive("tides"), fake.params("sessions.start").single()["project"])
+        assertEquals(JsonPrimitive("Check tides"), fake.params("sessions.send").single()["text"])
+    }
+
+    @Test
+    fun aWaitingMessageFollowsTheComputerAfterReconnectingAndLeavingTheForm() = runTest {
+        val fake = waitForClone()
+        systemBack()
+        settle()
+        tap("open-clone-draft")
+        settle()
+        tag("edit-clone").assertExists()
+        systemBack()
+        settle()
+        fake.change(FakeMachine.project("tides", "Tables", "/work/tides"))
+        settle()
+        assertTrue(fake.params("sessions.start").isEmpty())
+        fake.drop()
+        settle()
+        fake.answers("clones.subscribe") { clones(clone("done", project = "tides")) }
+        fake.connect()
+        settle()
+        assertEquals(JsonPrimitive("tides"), fake.params("sessions.start").single()["project"])
+        assertEquals(1, fake.params("sessions.send").size)
+        tag("conversation").assertDoesNotExist()
+    }
+
+    @Test
+    fun aLostCloneDoesNotSendEvenIfAnOldCompletionTurnsUp() = runTest {
+        val fake = waitForClone()
+        fake.drop()
+        settle()
+        fake.connect()
+        settle()
+        said("outcome is unknown").assertExists()
+        tag("edit-clone").assertDoesNotExist()
+        fake.tell(clone("done", project = "p"))
+        settle()
+        tag("message").assertTextContains("Check tides")
+        assertTrue(fake.params("sessions.start").isEmpty())
+        tap("new-project")
+        tap("new-project-p")
+        settle()
+        newSessionIn("Demo")
+        tag("clone-strip").assertDoesNotExist()
+        tag("message").assertTextContains("Check tides")
+    }
+
+    @Test
+    fun cancellingAWaitingCloneRestoresTheComposer() = runTest {
+        val fake = waitForClone()
+        tap("stop-draft-clone")
+        settle()
+        assertEquals(JsonPrimitive(CLONE), fake.params("clones.cancel").single()["clone"])
+        fake.tell(clone("cancelled"))
+        settle()
+        tag("message").assertTextContains("Check tides").performTextReplacement("Still here")
+        tag("retry-draft-clone").assertExists()
+        assertTrue(fake.params("sessions.start").isEmpty())
+    }
+
+    @Test
+    fun editAndFailureKeepTheMessageAndRetryNeedsAnotherSend() = runTest {
+        val fake = waitForClone()
+        tap("edit-clone")
+        settle()
+        tag("message").assertTextContains("Check tides").performTextReplacement("Later")
+        tap("start")
+        settle()
+        fake.tell(
+            clone("failed", code = "git_failed", message = "Stopped", details = "First\nLast")
+        )
+        settle()
+        tap("clone-details")
+        said("First\nLast").assertExists()
+        dialogBack()
+        fake.answers("projects.clone") { buildJsonObject { put("clone", SECOND) } }
+        tap("retry-draft-clone")
+        settle()
+        fake.tell(clone("done", project = "p"))
+        settle()
+        said("outcome is unknown").assertDoesNotExist()
+        fake.tell(clone("done", project = "p"), clone("cancelled", id = SECOND))
+        settle()
+        tag("message").assertTextContains("Later")
+        said("Cloning stopped").assertExists()
+        assertTrue(fake.params("sessions.start").isEmpty())
     }
 
     @Test
@@ -867,10 +1159,8 @@ class FindProjectTest : ShellFixture() {
         settle()
         fake.tell(clone("running"))
         settle()
-        tap("back")
-        tag("clone-$CLONE").assertExists()
-        tap("back")
-        tap("place-SESSIONS")
+        systemBack()
+        settle()
         tag("clone-$CLONE").assertExists()
         tap("cancel-clone")
         settle()

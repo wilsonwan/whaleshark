@@ -659,6 +659,18 @@ Each entry gives `id`, `url`, the real `parent`, `name` and the following fields
 - `state` is `running`, `done`, `failed` or `cancelled`. Times `startedAt` and `endedAt` are milliseconds since the epoch. Only running clones have a null end time. Only a completed add sets `project` to the project id. Only failure sets `code` and `message` (up to 500 characters). Other values are null.
 - `phase` starts at `connecting` and can change to `counting`, `compressing`, `receiving`, `resolving` or `checking-out`. Git may omit progress. `percent` (0 to 100) and `received` (bytes) are null when unknown. Progress updates arrive at most four times a second per clone. State changes arrive immediately.
 
+With `clone-details` on both sides, the snapshot and events also include two optional fields.
+`bytesPerSecond` is a non-negative safe integer in bytes per second from Git's receiving
+progress, or null when unavailable or outside that phase. `gitDetails` is the available Git
+diagnosis on failure, or null. It preserves line breaks, omits progress and unsafe control
+characters, and hides credentials, remotes and paths before the 16,384-character limit is
+applied. Neither field is sent to older clients.
+
+A client can hold a first message while cloning. It waits for a current snapshot of that
+computer showing the same clone id as `done` and for its `project` in the current directory,
+in either order. It asks the usual trust question before starting in that checkout. The
+client keeps the message locally. A missing clone after reconnect gives no destination.
+
 ### Where projects come from
 
 A server that has this announces `project-places`. With an older server, a client offers what [Git folders](#git-folders) and [Repositories on GitHub](#repositories-on-github) give.

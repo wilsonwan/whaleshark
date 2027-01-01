@@ -117,14 +117,12 @@ internal class IssueProposal(
                     connection !== machine.connection
             )
                 return false
+            val reason = blocked(machine)
             warning =
                 when {
                     machine.link.directory.snapshot.value.project(store.project)?.archived ==
                         true -> ARCHIVED_DRAFT
-                    form.pending != null || drafts.protected(key) ->
-                        "Finish starting the pending session first."
-                    drafts[key].chips.isNotEmpty() ->
-                        "Finish or remove attachments in Start a session first."
+                    reason != null -> reason
                     original !== drafts[key] || edit != drafts.editVersion(key) ->
                         "The message in Start a session changed. Try again."
                     else -> null

@@ -11,6 +11,8 @@ export { ProjectComputers } from "./ProjectComputers";
 export { gitFolderRowClass, GitFolderRows, inWindowsNote, inWindowsTitle } from "./GitFolderRows";
 export { CliDialog } from "./CliDialog";
 export { useGitFolderSearch, type GitFolderGroup } from "./git-folder-search";
+export { CloneStrip } from "./CloneStrip";
+export { useIncoming, waitForClone } from "./incoming";
 export { AllCloneNotices, CloneFollower, CloneItem, CloneNotices } from "./Clones";
 export { cloneRepository, resetFollowedClones } from "./followed-clones";
 export { FoldersToAdd } from "./FoldersToAdd";

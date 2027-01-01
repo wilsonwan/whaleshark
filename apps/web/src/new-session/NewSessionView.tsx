@@ -12,7 +12,7 @@ import { commandById, registerSendNext } from "../commands";
 import { useSpeechTarget } from "../dictation/place";
 import { localMachine } from "../desktop/server";
 import { useFolderOrder } from "../folder-pins";
-import { FolderDialog, ProjectIcon } from "../projects";
+import { FolderDialog, ProjectIcon, CloneStrip, useIncoming, waitForClone } from "../projects";
 import {
   useCallback,
   useEffect,
@@ -193,6 +193,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const sendKey = useSendKey();
   const state = useSourceState();
   const {
+    incoming: cloneDestination,
     draft: rememberedDraft,
     project: rememberedProject,
     starting,
@@ -202,6 +203,10 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     prepared,
     named,
   } = useMemory();
+  const destinationKey = cloneDestination?.target;
+  const incoming = useIncoming(source);
+  const cloning = destinationKey && incoming?.target === destinationKey ? incoming : undefined;
+  const locked = starting || !!cloning?.waiting;
   const { list, reload } = useOfferedAgents(source);
   useListAgentsWhenShown(source, newSessionKey);
   const target = state?.machines.find((row) => row.id === source.machineId);
@@ -241,9 +246,11 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       ? none
       : startingProject(projects, wantedProject);
   const wantedArchived = state?.projects.some((row) => row.id === wantedProject && row.archived);
-  const archivedDraft = wantedArchived && (inputs.occupied || !!rememberedDraft);
+  const archivedDraft = !destinationKey && wantedArchived && (inputs.occupied || !!rememberedDraft);
   const project =
-    archivedDraft || (source.forMachine && inputs.occupied && available !== wantedProject)
+    destinationKey ||
+    archivedDraft ||
+    (source.forMachine && inputs.occupied && available !== wantedProject)
       ? null
       : available;
   const withoutFolder = project === none;
@@ -444,17 +451,23 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     live &&
     (!selected || (!isAutomatic && !!tree.worktree)) &&
     (!source.forMachine || !offersModels || models.status !== "loading") &&
-    (withoutFolder || tree.ready) &&
+    (cloning
+      ? !cloning.unknown &&
+        !cloning.retrying &&
+        cloning.job?.state !== "failed" &&
+        cloning.job?.state !== "cancelled" &&
+        !cloning.trust
+      : project !== null && (withoutFolder || tree.ready)) &&
     !reason &&
-    project !== null &&
     agent !== null &&
-    !starting &&
+    !locked &&
     !pendingStart(inputs);
   const canStart = startable && !isSeeking && (sendable || speaking);
   const conversing = useConversationSession() === beforeSession;
   const startConversation = useStartConversation(beforeSession);
   const talks =
     !selected &&
+    !destinationKey &&
     !!startConversation &&
     !!target &&
     startable &&
@@ -506,7 +519,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       const offered = await source.acpOffers({
         agent,
         model,
-        target: withoutFolder ? undefined : { project },
+        target: withoutFolder || project === null ? undefined : { project },
       });
       if (!offered.ok) {
         inputs.update({ failure: offered.failure.message });
@@ -514,16 +527,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       }
       choices = offeredChoices(offered.value.options, choices);
     }
-    const written: StartRequest = again?.request ?? {
-      ...(!withoutFolder &&
-        tree.worktree && {
-          worktree: {
-            ...tree.worktree,
-            ...(preparation.current &&
-              !preparation.current.sent && { preparation: preparation.current.id }),
-          },
-        }),
-      project,
+    const first = {
       agent,
       ...(choices?.length && { acpOptions: choices }),
       text: withExcerpts(excerpts, sentText),
@@ -537,7 +541,12 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       ...(ultracode && { ultracode }),
     };
     if (selected) {
-      if (!isShown || !tree.worktree || !isCurrentDraft(machine, newSessionKey, inputs))
+      if (
+        !isShown ||
+        project === null ||
+        !tree.worktree ||
+        !isCurrentDraft(machine, newSessionKey, inputs)
+      )
         return notReadyText;
       const sent = comparison.start(
         source,
@@ -546,7 +555,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
         {
           key: newKey(),
           project,
-          text: written.text,
+          text: first.text,
           base: tree.worktree.base,
           choices: selected.map((row) => {
             const same = row.agent === agent && row.model === running?.id;
@@ -563,6 +572,24 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       );
       return sent ? null : notReadyText;
     }
+    if (cloning) {
+      return isShown && waitForClone(cloning, { request: first, revision, text: draft })
+        ? null
+        : notReadyText;
+    }
+    if (project === null) return notReadyText;
+    const written: StartRequest = again?.request ?? {
+      ...first,
+      project,
+      ...(!withoutFolder &&
+        tree.worktree && {
+          worktree: {
+            ...tree.worktree,
+            ...(preparation.current &&
+              !preparation.current.sent && { preparation: preparation.current.id }),
+          },
+        }),
+    };
     const seat =
       again ?? (isAutomatic ? await automatic.find(written) : { source, request: written });
     if (
@@ -617,6 +644,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
 
   const destination = [
     project,
+    cloning?.id,
     agent,
     isAutomatic,
     tree.choice,
@@ -652,12 +680,13 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     if (dictation && !micBusy(dictation)) inputs.update({ dictation: undefined });
     finishBeforeSend(inputs, agent, () => setDue({ inputs, destination, inBackground }));
   };
-  const canSendNext = canStart && !sending && !conversing;
+  const canSendNext = !destinationKey && canStart && !sending && !conversing;
   useLayoutEffect(() => {
     if (canSendNext && field.current) return registerSendNext(field.current, () => send(true));
   });
   const sendNext = commandById("session.sendNext");
-  const offersCli = !automation && live && hasFeature(connection, cliConversationsFeature);
+  const offersCli =
+    !destinationKey && !automation && live && hasFeature(connection, cliConversationsFeature);
 
   return (
     <div
@@ -736,7 +765,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
               automation ? "Say what to do, and when" : "Describe a task or ask a question"
             }
             readOnly={
-              starting ||
+              locked ||
               isSeeking ||
               (!!source.forMachine && !target) ||
               (dictation?.kind === "recording" && sending)
@@ -808,7 +837,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                         ? undefined
                         : () => remember({ prepared: { ...prepared, ultracode: !ultracode } })
                     }
-                    disabled={starting}
+                    disabled={locked}
                     retryAgents={reload}
                     retryModels={reloadModels}
                   />
@@ -820,7 +849,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                     project={project}
                     agent={agent}
                     hears={hears}
-                    disabled={!live || starting || isSeeking || conversing}
+                    disabled={!live || locked || isSeeking || conversing}
                   />
                 )}
                 {canSendNext && (
@@ -868,6 +897,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
               </>
             }
           />
+          {cloning && <CloneStrip item={cloning} focus={() => field.current?.focus()} />}
           <div role="status" className="px-3 pt-2 text-small text-muted empty:hidden">
             {starting ? (creating ? "Creating the worktree…" : "Starting the session") : null}
             {isSeeking && (
@@ -913,64 +943,80 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             </p>
           )}
           <div className="session-options flex flex-wrap items-center gap-x-2 gap-y-1 px-1 pt-2">
-            {(live || project !== null) && (projects.length > 0 || offersNoFolder) && (
-              <div className="@container w-56 max-w-full min-w-0">
-                <Select
-                  aria-label="Folder"
-                  placeholder="Choose a folder"
-                  icon={
-                    chosenProject && (
-                      <ProjectIcon own project={chosenProject.id} name={chosenProject.name} />
-                    )
-                  }
-                  items={[
-                    ...projects.map((entry) => ({
-                      value: entry.id,
-                      label: entry.name,
-                      icon: <ProjectIcon own project={entry.id} name={entry.name} />,
-                    })),
-                    {
-                      value: addsProject,
-                      label: "Add a folder…",
-                      icon: <FolderPlus />,
-                    },
-                    ...(offersNoFolder
-                      ? [{ value: none, label: "No folder", icon: <MessageSquare /> }]
-                      : []),
-                  ]}
-                  disabled={starting || !live}
-                  value={project}
-                  onValueChange={(id) =>
-                    id === addsProject
-                      ? openAddProject("elsewhere", target?.id)
-                      : remember({ project: id })
-                  }
-                />
-              </div>
-            )}
-            <MachineChoice
-              compact
-              automatic={
-                automatic && {
-                  isOn: isAutomatic,
-                  onChoose: () => remember({ named: false }),
-                }
-              }
-              onChoose={chooseMachine}
-            />
-            {source.forMachine && !target ? (
-              <p className="px-3 text-small text-muted">Choose a connection to start a session.</p>
-            ) : !live || withoutFolder ? null : projects.length === 0 ? (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 text-small text-muted">
-                <span>
-                  {target
-                    ? "Add a folder on " + inSentence(target.name) + " to start a session"
-                    : "Add a folder to start a session"}
+            {destinationKey && (
+              <>
+                <span aria-label="Incoming folder">
+                  {cloning?.name ?? "Waiting for the original computer"}
                 </span>
-                <Button onClick={() => openAddProject("elsewhere", target?.id)}>Add folder</Button>
-              </div>
-            ) : (
-              tree.controls
+                {(!source.forMachine || cloning?.waiting) && <span>{place}</span>}
+              </>
+            )}
+            {!cloning?.waiting && (
+              <>
+                {(live || project !== null) && (projects.length > 0 || offersNoFolder) && (
+                  <div className="@container w-56 max-w-full min-w-0">
+                    <Select
+                      aria-label="Folder"
+                      placeholder={destinationKey ? "Change folder" : "Choose a folder"}
+                      icon={
+                        chosenProject && (
+                          <ProjectIcon own project={chosenProject.id} name={chosenProject.name} />
+                        )
+                      }
+                      items={[
+                        ...projects.map((entry) => ({
+                          value: entry.id,
+                          label: entry.name,
+                          icon: <ProjectIcon own project={entry.id} name={entry.name} />,
+                        })),
+                        {
+                          value: addsProject,
+                          label: "Add a folder…",
+                          icon: <FolderPlus />,
+                        },
+                        ...(offersNoFolder
+                          ? [{ value: none, label: "No folder", icon: <MessageSquare /> }]
+                          : []),
+                      ]}
+                      disabled={starting || !live}
+                      value={project}
+                      onValueChange={(id) =>
+                        id === addsProject
+                          ? openAddProject("elsewhere", target?.id)
+                          : remember({ project: id })
+                      }
+                    />
+                  </div>
+                )}
+                <MachineChoice
+                  compact
+                  automatic={
+                    automatic && {
+                      isOn: isAutomatic,
+                      onChoose: () => remember({ named: false }),
+                    }
+                  }
+                  onChoose={chooseMachine}
+                />
+                {source.forMachine && !target ? (
+                  <p className="px-3 text-small text-muted">
+                    Choose a connection to start a session.
+                  </p>
+                ) : !live || withoutFolder ? null : projects.length === 0 ? (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 text-small text-muted">
+                    <span>
+                      {target
+                        ? "Add a folder on " + inSentence(target.name) + " to start a session"
+                        : "Add a folder to start a session"}
+                    </span>
+                    <Button onClick={() => openAddProject("elsewhere", target?.id)}>
+                      Add folder
+                    </Button>
+                  </div>
+                ) : (
+                  !destinationKey && tree.controls
+                )}
+              </>
             )}
           </div>
         </div>
@@ -993,7 +1039,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
           <StartRows
             box={box}
             blocked={
-              starting || isSeeking
+              locked || isSeeking
                 ? "The message in the box is being sent"
                 : micBusy(dictation)
                   ? "Finish dictating first"

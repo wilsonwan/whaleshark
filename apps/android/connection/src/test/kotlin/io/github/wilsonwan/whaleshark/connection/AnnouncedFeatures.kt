@@ -150,6 +150,7 @@ internal val announcedFeatures =
         "forge-start-remote",
         "no-folder",
         "github-repositories",
+        "clone-details",
         "github-run-approval",
         "shared-projects",
         "project-places",

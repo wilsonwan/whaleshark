@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.RepositoryAddress.Found
 import io.github.wilsonwan.whaleshark.protocol.RepositoryAddress.NoRepository
+import kotlinx.serialization.json.*
 import kotlinx.serialization.json.JsonArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -91,6 +92,31 @@ class RepositoriesTest {
             val rows = JsonArray(listOf(clone.with("parent", path)))
             assertEquals(path, readClonesEvent(events.first().with("clones", rows)).single().parent)
         }
+    }
+
+    @Test
+    fun cloneDetailsAreOptionalAndBounded() {
+        val event =
+            ExportedExamples.table("events").objects(CLONES_CHANGED).first {
+                it.getValue("clones").jsonArray.isNotEmpty()
+            }
+        val job = event.getValue("clones").jsonArray.first().jsonObject
+        fun read(speed: Long, details: String): Clone {
+            val extended = buildJsonObject {
+                for ((key, value) in job) put(key, value)
+                put("bytesPerSecond", speed)
+                put("gitDetails", details)
+            }
+            return readClonesEvent(buildJsonObject { putJsonArray("clones") { add(extended) } })
+                .single()
+        }
+        val text = "first\n" + "x".repeat(16378)
+        val clone = read(2048, text)
+        assertEquals(2048L, clone.bytesPerSecond)
+        assertEquals(text, clone.gitDetails)
+        assertTrue(runCatching { read(-1, text) }.exceptionOrNull() is JsonReadException)
+        assertTrue(runCatching { read(1, text + "x") }.exceptionOrNull() is JsonReadException)
+        assertNull(readClonesEvent(event).first().bytesPerSecond)
     }
 
     @Test

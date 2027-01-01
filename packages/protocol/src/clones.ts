@@ -4,6 +4,7 @@ import { boundedText, errorCode, safeCount } from "./messages.ts";
 import { clientPathSchema, localPathSchema, realPathSchema } from "./paths.ts";
 import { controlCharacter, folderNameSchema } from "./projects.ts";
 
+export const cloneDetailsFeature = "clone-details";
 export const maxRunningClones = 2;
 export const maxEndedClones = 8;
 
@@ -99,6 +100,8 @@ const common = z.object({
   ]),
   percent: safeCount().max(100).nullable(),
   received: safeCount().nullable(),
+  bytesPerSecond: safeCount().nullish(),
+  gitDetails: boundedText(16384).nullish(),
   startedAt: safeCount(),
   endedAt: safeCount(),
   project: z.null(),

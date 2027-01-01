@@ -24,7 +24,7 @@ import {
   type ProjectTrust,
 } from "@whaleshark/protocol";
 import { afterEach, expect, onTestFinished, test, vi } from "vite-plus/test";
-import { Clones, readRecords, recoverClones, saveRecords } from "./clone.ts";
+import { Clones, cloneSnapshot, readRecords, recoverClones, saveRecords } from "./clone.ts";
 import { Directory } from "./directory.ts";
 import { Folders } from "./folders.ts";
 import { gitBusyMessage, gitRunner, type GitCommand, type RunGit } from "./git-run.ts";
@@ -187,6 +187,8 @@ test("a real checkout publishes the project before completion, without templates
   const server = await start("sessions", env);
   const one = await connect();
   const two = await connect();
+  const legacy = await connect(undefined, "clone-details");
+  await legacy.client.call("clones.subscribe", {});
   await one.client.call("clones.subscribe", {});
   await two.client.call("clones.subscribe", {});
   await two.client.call("clones.subscribe", {});
@@ -224,6 +226,17 @@ test("a real checkout publishes the project before completion, without templates
   expect(index).toBeGreaterThanOrEqual(0);
   expect(index).toBeLessThan(two.events.indexOf(changes.at(-1)!));
   expect((await (await connect()).client.call("clones.subscribe", {})).clones).toEqual([result]);
+  expect(result).toMatchObject({ bytesPerSecond: null, gitDetails: null });
+  const old = (await legacy.client.call("clones.subscribe", {})).clones[0];
+  expect(old).not.toHaveProperty("bytesPerSecond");
+  expect(old).not.toHaveProperty("gitDetails");
+  expect(
+    legacy.events.some(
+      (event) =>
+        event.name === "clones.changed" &&
+        event.data.clones.some((job) => "bytesPerSecond" in job || "gitDetails" in job),
+    ),
+  ).toBe(false);
   expect(server.stderr()).toContain("example.test");
   expect(server.stderr()).not.toMatch(/private\.git|git@example|Counting objects/);
   expect(read(records())).toBe("[]");
@@ -652,6 +665,19 @@ test("a bounded parser coalesces each clone's latest progress, retaining bytes a
     expect(updates).toHaveLength(before + 1);
     expect(updates.at(-1)?.[0]).toMatchObject({ phase, percent: value, received });
   }
+  for (const [rate, expected] of [
+    ["1.8 MiB/s", 1887437],
+    ["512 bytes/s", 512],
+    ["2 KiB/s", 2048],
+    ["999999 PiB/s", null],
+    ["", null],
+  ] as const) {
+    send("Receiving objects: 42% (42/100), 12.4 MiB | ");
+    send(rate.slice(0, 2));
+    send(rate.slice(2) + "\r");
+    clock.advance(250);
+    expect(clones.list()[0]?.bytesPerSecond).toBe(expected);
+  }
   send("Receiving objects: 55%\r");
   await clones.cancel(clone);
   expect(updates.at(-1)?.[0]).toMatchObject({ state: "cancelled", percent: 55 });
@@ -761,6 +787,34 @@ test("a queued clone can be cancelled and a full shared runner reports git_busy"
     controller.abort();
     await Promise.all(others);
   }
+});
+
+test("a clone keeps bounded multiline diagnostics without progress, paths or credentials", async () => {
+  const { clones, logs, finish } = harness(async (cmd) => {
+    cmd.clone!.onStderr("remote: Counting objects: 55%\rReceiving objects: 90% (9/10)\r\n");
+    cmd.clone!.onStderr(
+      "error: " +
+        remote +
+        " " +
+        folder +
+        "\r\n\r\n" +
+        "fatal: https://user:secret@example.test/private.git " +
+        cmd.args.at(-1) +
+        "\u0007\n",
+    );
+    cmd.clone!.onStderr("🐋".repeat(18000));
+    return { code: 1, stdout: Buffer.alloc(0), cut: false, stderr: "fatal: stopped" };
+  });
+  const { clone } = await clones.start(source());
+  const result = await finish(clone);
+  expect(result.gitDetails).toMatch(
+    /^error: the remote the folder\n\nfatal: the remote the folder\n/,
+  );
+  const legacy = cloneSnapshot([result], false).clones[0];
+  expect(legacy).not.toHaveProperty("bytesPerSecond");
+  expect(legacy).not.toHaveProperty("gitDetails");
+  expect(Array.from(result.gitDetails!).length).toBe(16384);
+  expect(logs.join(" ")).not.toMatch(/secret|🐋|fatal/);
 });
 
 test("every English failure uses plain advice, the fallback hides paths and the ninth result evicts the oldest", async () => {

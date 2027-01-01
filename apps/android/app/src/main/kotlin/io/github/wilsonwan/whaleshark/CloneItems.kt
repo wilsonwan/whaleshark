@@ -13,7 +13,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 
-private val ClonePhase.words
+internal val ClonePhase.words
     get() =
         when (this) {
             ClonePhase.CONNECTING -> "Connecting"
@@ -26,7 +26,7 @@ private val ClonePhase.words
 
 internal const val AUTHENTICATION_FAILED = "authentication_failed"
 
-/** One clone that runs or failed: how far it is or why it stopped, and what a person can do. */
+/** A clone in progress or awaiting a decision. */
 @Composable
 internal fun CloneItem(
     machine: MachineSessions,
@@ -52,7 +52,12 @@ internal fun CloneItem(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         Arrangement.spacedBy(8.dp),
     ) {
-        Text(label, style = MaterialTheme.typography.titleSmall)
+        val writing = clones.incoming?.id == clone.id
+        if (writing)
+            QuietAction("Open draft · $label", "open-clone-draft") {
+                clones.openDraft = true
+            }
+        else Text(label, style = MaterialTheme.typography.titleSmall)
         Text(
             listOfNotNull(computer, entryPath(clone.parent, clone.name))
                 .joinToString(" · ")
@@ -63,6 +68,7 @@ internal fun CloneItem(
         when (val state = clone.state) {
             is CloneState.Running -> CloneProgress(state)
             is CloneState.Failed -> MessageLine(state.message.marked())
+            is CloneState.Done -> if (writing) Text("Needs your answer")
             else -> Unit
         }
         clones.problems[clone.id]?.let { MessageLine(it.marked()) }
@@ -87,7 +93,7 @@ internal fun CloneItem(
                     Action("Try again", "clone-again", enabled = live) {
                         clones.again(clone.id, begun)
                     }
-                    more()
+                    if (!writing) more()
                 }
                 else -> Unit
             }
@@ -117,7 +123,7 @@ internal fun CloneProgress(state: CloneState.Running) {
 }
 
 /**
- * Running clones and failures awaiting a decision. A project that is brought there tells of its
+ * Running clones and clones awaiting a decision. A project that is brought there tells of its
  * failure itself, and with [apart] of its clone too.
  */
 @Composable

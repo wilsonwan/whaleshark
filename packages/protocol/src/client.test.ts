@@ -160,6 +160,7 @@ describe("client connection", () => {
           "review-requests",
           "pull-chains",
           "github-repositories",
+          "clone-details",
           "github-run-approval",
           "hub",
           "hub-mcp",

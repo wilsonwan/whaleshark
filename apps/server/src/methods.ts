@@ -32,6 +32,7 @@ import {
   folderApprovalsFeature,
   sessionFolderMoveFeature,
   agentBrowserAccessFeature,
+  cloneDetailsFeature,
   restartAgentFeature,
   modelComparisonFeature,
   usageChoiceFeature,
@@ -87,7 +88,7 @@ import { Favorites } from "./favorites.ts";
 import { createReadAloudHandlers, type ReadAloudHandlerOptions } from "./read-aloud/handlers.ts";
 import { Files } from "./files-methods.ts";
 import { allKeys, openCloudKeys } from "./cloud-keys.ts";
-import { Clones } from "./clone.ts";
+import { Clones, cloneSnapshot } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import {
   cleanPrivateFolders,
@@ -2281,11 +2282,12 @@ function serverHandlers(
       return {};
     },
     "clones.subscribe": (_params, call) => {
+      const details = call.features?.includes(cloneDetailsFeature) ?? false;
       call.subscribe(
         "clones",
-        clones.subscribe((list) => call.sendEvent("clones.changed", { clones: list })),
+        clones.subscribe((list) => call.sendEvent("clones.changed", cloneSnapshot(list, details))),
       );
-      return { clones: clones.list() };
+      return cloneSnapshot(clones.list(), details);
     },
     "clones.cancel": ({ clone }) => clones.cancel(clone),
     ...mcp.handlers,

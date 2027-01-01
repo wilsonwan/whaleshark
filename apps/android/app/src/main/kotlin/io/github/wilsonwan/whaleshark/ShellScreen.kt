@@ -867,7 +867,8 @@ internal fun ShellScreen(shell: Shell) {
                             (composing ||
                                 form?.draft?.empty == false ||
                                 form?.waiting?.files?.isNotEmpty() == true ||
-                                form?.made != null)
+                                form?.made != null ||
+                                it.sessions?.clones?.incoming != null)
                     }
                     val written = all.find {
                         composingOn == null && it.entry.id == it.sessions?.drafts?.newestStart()
@@ -897,6 +898,26 @@ internal fun ShellScreen(shell: Shell) {
                         over = null
                         session = null
                         composing = true
+                    }
+                    val draftMachine = all.find { it.sessions?.clones?.openDraft == true }
+                    LaunchedEffect(draftMachine) {
+                        if (draftMachine != null) {
+                            draftMachine.sessions?.clones?.openDraft = false
+                            compose(draftMachine)
+                            draftMachine.sessions?.newSession?.expand(refresh = true)
+                        }
+                    }
+                    val sentHere = all.find { it.sessions?.clones?.startedHere == true }
+                    LaunchedEffect(sentHere) {
+                        if (sentHere == null) return@LaunchedEffect
+                        sentHere.sessions?.clones?.startedHere = false
+                        if (
+                            sentHere == starting && composing && pages.isEmpty() && session == null
+                        ) {
+                            selected = sentHere.entry.id
+                            composing = false
+                            over = STARTING
+                        }
                     }
                     val adding = all.find { it.sessions?.projects?.startsSession == true }
                     LaunchedEffect(adding) {

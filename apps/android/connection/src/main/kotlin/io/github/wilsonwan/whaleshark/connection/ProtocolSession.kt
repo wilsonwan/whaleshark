@@ -24,6 +24,7 @@ import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_LIST_WRITES
 import io.github.wilsonwan.whaleshark.protocol.CLI_CONVERSATIONS
+import io.github.wilsonwan.whaleshark.protocol.CLONE_DETAILS
 import io.github.wilsonwan.whaleshark.protocol.COMMAND_PAGES
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_PROCESSES
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_USE
@@ -400,6 +401,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         "forge-start-remote",
         NO_FOLDER,
         GITHUB_REPOSITORIES,
+        CLONE_DETAILS,
         "github-run-approval",
         SHARED_PROJECTS,
         PROJECT_PLACES,

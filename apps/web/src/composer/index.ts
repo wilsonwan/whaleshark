@@ -9,6 +9,7 @@ export { ExcerptChips } from "./ExcerptChips";
 export {
   Draft,
   draftFor,
+  isCurrentDraft,
   resetDrafts,
   closeMachineDrafts,
   unsentMessageCount,
