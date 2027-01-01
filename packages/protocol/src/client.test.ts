@@ -287,6 +287,7 @@ describe("client connection", () => {
           "computer-processes",
           "agent-updates",
           "custom-acp",
+          "acp-downloads",
           "acp-details",
           "acp-update-target",
           "archive-after-merge",

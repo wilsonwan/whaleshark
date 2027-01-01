@@ -2106,6 +2106,21 @@ describe("the queue, models, compaction and the session's new fields", () => {
     }
   });
 
+  test("ACP downloads wait for transfer, inspection and cleanup", async () => {
+    const { fake } = await call((source) =>
+      source.changeAcp({
+        action: "download",
+        key: "pebble",
+        version: "1.2.3",
+        requestId: "attempt",
+      }),
+    );
+    expect(fake.requests[0]).toMatchObject({
+      method: "agents.acp",
+      options: { timeoutMs: 600_000 },
+    });
+  });
+
   test("ACP changes allow time for inspection and cleanup", async () => {
     const { fake } = await call((source) =>
       source.changeAcp({ action: "signIn", id: "pebble", method: "login" }),

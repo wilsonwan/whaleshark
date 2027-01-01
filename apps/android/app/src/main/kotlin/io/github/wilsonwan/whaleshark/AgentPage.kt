@@ -16,6 +16,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
@@ -137,7 +138,7 @@ internal fun AgentPage(
         return
     }
     val listState = rememberLazyListState()
-    var updating by remember(agent.id) { mutableStateOf<Pair<Connected, AcpEntry>?>(null) }
+    var updating by retain(agent.id) { mutableStateOf<Pair<Connected, AcpEntry>?>(null) }
     updating?.let { (source, entry) ->
         val target = computers.find { it.connection === source }
         if (target != null) {

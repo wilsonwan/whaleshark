@@ -1,5 +1,5 @@
 import { envNameSchema } from "./mcp.ts";
-import { acpAuthentication, acpCommand } from "./custom-acp.ts";
+import { acpAuthentication, acpCommand, acpRegistryInfo } from "./custom-acp.ts";
 import { agentText } from "./agent-identity.ts";
 import { z } from "zod";
 import {
@@ -107,6 +107,7 @@ export const agentSetupSchema = z.object({
 export const agentSchema = z.object({
   acp: z
     .object({
+      registry: acpRegistryInfo.optional(),
       auth: z.array(acpAuthentication).max(16),
       program: acpCommand
         .omit({ name: true })

@@ -145,7 +145,7 @@ internal fun AgentsScreen(machines: List<Machine>, back: (() -> Unit)?, first: S
     val supportedAcp = online.filter { CUSTOM_ACP in it.connection.features }
     var adding by rememberSaveable { mutableStateOf(false) }
     if (adding) {
-        AddAgent(supportedAcp, machines) { adding = false }
+        AddAgent(supportedAcp, machines, ::open) { adding = false }
         return
     }
     for (machine in machines) {
@@ -198,6 +198,13 @@ internal fun AgentsScreen(machines: List<Machine>, back: (() -> Unit)?, first: S
                     .takeIf { online.any { it.result is SessionResult.Success } }
             ),
     ) {
+        for (machine in away) {
+            val changes = machine.sessions?.acp ?: continue
+            if (changes.interruptedDownload)
+                Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    AcpNotice(changes, if (machines.size > 1) "${machine.name.marked()} · " else "")
+                }
+        }
         if (machines.size == 1 && online.isEmpty()) {
             Text("Connect to ${machines.single().name} to see its agents.", Modifier.padding(16.dp))
             return@Page

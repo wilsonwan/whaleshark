@@ -14,6 +14,8 @@ import {
   errorCode,
   windowsShellFeature,
   gitAutoPullFeature,
+  acpDownloadsFeature,
+  customAcpFeature,
   runningJob,
   deleteSessionFeature,
   fileViewsFeature,
@@ -727,11 +729,12 @@ function serverHandlers(
   const wasRemoved = (agent: string) =>
     settings.values.agentDetails?.[agent]?.removed === true &&
     settings.values.agentPreferences?.[agent]?.off === true;
-  const agentsByUsualName = async (): Promise<Result<"agents.list">> => ({
+  const agentsByUsualName = async (downloads = false): Promise<Result<"agents.list">> => ({
     agents: (await checks.list()).map((agent) =>
       custom.describe(
         agent,
         settings.values.agentPreferences?.[agent.id]?.env?.map(({ name }) => name) ?? [],
+        downloads,
       ),
     ),
     removed: custom.removed(),
@@ -2210,6 +2213,7 @@ function serverHandlers(
           browser.disconnect(peer.requester);
           visuals.disconnect(peer.requester);
         }
+        custom.disconnect(peer.transfers);
         mcp.list.oauth.disconnect(peer.transfers);
         phones.disconnected(peer.transfers);
         others.disconnected(peer.transfers);
@@ -2222,8 +2226,7 @@ function serverHandlers(
     "agents.setupInput": (params, call) => setups.input(params, call),
     "agents.setupStop": ({ run }, call) => setups.stop(run, call),
     "agents.setupRuns": () => setups.list(),
-    "agents.acp": async (params) => {
-      const env = await environments.get();
+    "agents.acp": async (params, call) => {
       if (params.action === "remove" && sessions.hasRunningTurn(params.id))
         throw new MethodError(
           errorCode.invalidParams,
@@ -2231,7 +2234,8 @@ function serverHandlers(
         );
       return custom.change(
         params,
-        env,
+        call,
+        () => environments.get(),
         variables,
         (id) => {
           if (params.action === "remove") {
@@ -2251,8 +2255,10 @@ function serverHandlers(
         ownName,
       );
     },
-    "agents.list": async () => {
-      const { agents, removed } = await agentsByUsualName();
+    "agents.list": async (_?: unknown, call?: Call) => {
+      const { agents, removed } = await agentsByUsualName(
+        call?.features?.includes(customAcpFeature) && call.features.includes(acpDownloadsFeature),
+      );
       return {
         agents: agents.map((agent) => {
           const name = ownName(agent.id);

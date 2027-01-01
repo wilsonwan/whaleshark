@@ -7,6 +7,8 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import {
   acpAuthentication,
   acpCommand,
+  acpDownloadsFeature,
+  customAcpFeature,
   agentIdSchema,
   agentModelsSchema,
   errorCode,
@@ -23,7 +25,10 @@ import type { AcpHooks } from "./acp-hooks.ts";
 import { inspectLevels, isolatedAcp } from "./acp-listing.ts";
 import { advertised } from "./acp-opening.ts";
 import { modelOptions } from "./acp-models.ts";
-import { registry, savedRegistry } from "./acp-registry.ts";
+import type { Call } from "./methods.ts";
+import type { Transfers } from "./connection.ts";
+import { AcpDownload, recoverDownloads } from "./acp-download.ts";
+import { registry, savedRegistry, type Release } from "./acp-registry.ts";
 import { isObject } from "./acp-updates.ts";
 import { acpAdapter, initializeParams, validateInitialize } from "./acp.ts";
 import type { AgentAdapter, CheckOptions } from "./adapter.ts";
@@ -263,6 +268,8 @@ export class CustomAcp {
   #rows: Definition[] = [];
   #adapters: AgentAdapter[];
   #busy = false;
+  #reviewed = new WeakMap<Transfers, Release[]>();
+  #pending?: { owner: Transfers; requestId: string; stop: AbortController };
   #backup = false;
   #stop = new AbortController();
   #inspected: (id: string, modelsChanged: boolean) => void;
@@ -281,6 +288,10 @@ export class CustomAcp {
         id TEXT NOT NULL, name TEXT NOT NULL
       ) STRICT`,
     );
+    db.exec(`CREATE TABLE IF NOT EXISTS acp_registry_programs (
+      id TEXT NOT NULL, version TEXT NOT NULL, command TEXT NOT NULL, args TEXT NOT NULL,
+      overridden INTEGER NOT NULL, PRIMARY KEY (id, version)
+    ) STRICT`);
     this.#dir = dir;
     this.#file = join(dir, "custom-acp.json");
     this.#adapters = adapters;
@@ -290,7 +301,7 @@ export class CustomAcp {
     } catch {
       saved = null;
     }
-    if (saved === undefined) return;
+    if (saved === undefined) saved = [];
     if (!Array.isArray(saved)) {
       log("Could not read custom-acp.json. Skipping saved commands.");
       this.#backup = true;
@@ -315,6 +326,31 @@ export class CustomAcp {
         this.#backup = true;
       }
     }
+    if (!this.#backup)
+      bestEffort(() =>
+        recoverDownloads(dir, new Set(this.#rows.map((row) => dirname(row.command)))),
+      );
+  }
+  disconnect(owner: Transfers) {
+    if (this.#pending?.owner === owner) this.#pending.stop.abort();
+    this.#reviewed.delete(owner);
+  }
+  #original(row: Definition) {
+    if (!row.key || !row.version) return;
+    const record = this.#db
+      .prepare("SELECT command, args FROM acp_registry_programs WHERE id=? AND version=?")
+      .get(row.id, row.version);
+    if (!record) return;
+    const args: unknown = JSON.parse(String(record.args));
+    return acpCommand.omit({ name: true }).parse({ command: record.command, args });
+  }
+  #overridden(row: Definition) {
+    return (
+      !!row.version &&
+      this.#db
+        .prepare("SELECT overridden FROM acp_registry_programs WHERE id=? AND version=?")
+        .get(row.id, row.version)?.overridden === 1
+    );
   }
   #saveInspection = (row: Definition, copy: Definition) => {
     if (!this.#rows.includes(row)) return;
@@ -348,44 +384,92 @@ export class CustomAcp {
       ? Object.fromEntries(rows.map(({ id, name }) => [String(id), String(name)]))
       : undefined;
   }
-  describe(agent: Agent, env: string[]) {
+  describe(agent: Agent, env: string[], downloads: boolean) {
     const row = this.#rows.find((entry) => entry.id === agent.id);
     if (!row) return agent;
     const variables = [...new Set([...Object.keys(row.defaults ?? {}), ...env])];
     return {
       ...agent,
-      acp: { auth: row.auth, program: { command: row.command, args: row.args, variables } },
+      acp: {
+        ...(downloads &&
+          row.key &&
+          row.version && {
+            registry: { key: row.key, version: row.version, overridden: this.#overridden(row) },
+          }),
+        auth: row.auth,
+        program: { command: row.command, args: row.args, variables },
+      },
     };
   }
   async change(
     change: AcpChange,
-    env: AgentEnvironment,
+    call: Call,
+    environment: () => Promise<AgentEnvironment>,
     variables: Variables,
     changed: (id: string) => void,
     ownName: (id: string) => string | undefined,
   ): Promise<AcpResult> {
+    const downloads =
+      call.features?.includes(customAcpFeature) && call.features.includes(acpDownloadsFeature);
+    const owner = call.transfers;
+    if (!downloads && ["download", "cancelDownload", "setProgram"].includes(change.action))
+      refuse("Update both the app and the server to use downloadable agents.");
+    if (change.action === "cancelDownload") {
+      if (this.#pending?.owner === owner && this.#pending.requestId === change.requestId)
+        this.#pending.stop.abort();
+      return {};
+    }
     if (change.action === "registry") {
-      const { entries, cached } = await registry(this.#dir);
+      const env = await environment();
+      const { entries, cached } = await registry(this.#dir, fetch, (rows) =>
+        this.#reviewed.set(owner, rows),
+      );
       return {
         cached,
-        entries: entries.flatMap((entry) => {
+        entries: entries.flatMap(({ download, docs, source, ...entry }) => {
+          if (download && !downloads) return [];
           const old = this.#rows.find((row) => row.key === entry.key);
-          if (old && !newer(entry.version, old)) return [];
-          return [{ ...entry, update: old?.id, missing: !executable(entry.command, env) }];
+          if (old && (!newer(entry.version, old) || this.#overridden(old))) return [];
+          return [
+            {
+              ...entry,
+              ...(downloads && { download, docs, source }),
+              update: old?.id,
+              missing: !download && !executable(entry.command, env),
+            },
+          ];
         }),
       };
     }
     if (this.#busy) refuse("Another change is in progress. Try again in a moment.");
     this.#busy = true;
+    const stop = new AbortController();
+    if (change.action === "download") this.#pending = { owner, requestId: change.requestId, stop };
+    const signal = AbortSignal.any([
+      stop.signal,
+      this.#stop.signal,
+      AbortSignal.timeout(
+        change.action === "download" ? 570_000 : change.action === "setProgram" ? 30_000 : 120_000,
+      ),
+    ]);
+    let candidate: AcpDownload | undefined;
+    let published = false;
+    let checkRelease: (() => void) | undefined;
     try {
       const old = this.#rows.find((row) =>
         "id" in change
           ? row.id === change.id
-          : change.action === "install" && row.key === change.key,
+          : (change.action === "install" || change.action === "download") && row.key === change.key,
       );
       if ("id" in change && !old) refuse("This agent has been removed.");
-      if (change.action === "install" && change.update !== undefined && change.update !== old?.id)
+      if (
+        (change.action === "install" || change.action === "download") &&
+        (change.update !== undefined || change.action === "download") &&
+        change.update !== old?.id
+      )
         refuse("This agent has been removed.");
+      const env = await environment();
+      signal.throwIfAborted();
       const id = old?.id ?? "acp" + randomUUID().replaceAll("-", "");
       const rows = this.#rows.filter((row) => row.id !== id);
       let next: AgentAdapter | undefined;
@@ -394,18 +478,52 @@ export class CustomAcp {
         if (change.action !== "remove") {
           if (!old && this.#adapters.length >= maxAgents) refuse("Remove an agent first.");
           let row: Definition;
-          if (change.action === "install") {
-            const match = savedRegistry(this.#dir).find((entry) => entry.key === change.key);
-            if (
-              !match ||
-              match.version !== change.version ||
-              match.command !== change.command ||
-              !isDeepStrictEqual(match.args, change.args) ||
-              !isDeepStrictEqual(match.defaults, change.defaults) ||
-              (old && !newer(change.version, old))
-            )
+          if (change.action === "install" || change.action === "download") {
+            if (old && this.#overridden(old))
+              refuse("Switch back to the registry program before updating.");
+            const release = () => {
+              try {
+                return savedRegistry(this.#dir).find((item) => item.entry.key === change.key);
+              } catch {
+                return undefined;
+              }
+            };
+            const selected = release();
+            const match = selected?.entry;
+            if (!match || match.version !== change.version || (old && !newer(change.version, old)))
               refuse("Open the list again to check the version.");
-            row = definition.parse({ ...match, id });
+            if (change.action === "download") {
+              const reviewed = this.#reviewed
+                .get(owner)
+                ?.find((item) => item.entry.key === change.key);
+              if (!selected?.archive || !isDeepStrictEqual(reviewed, selected))
+                refuse("Open the list again to check this download.");
+              checkRelease = () => {
+                if (!isDeepStrictEqual(selected, release()))
+                  refuse("The release changed. Open the list again.");
+              };
+              candidate = new AcpDownload(this.#dir);
+              const requestId = change.requestId;
+              const command = await candidate.prepare(match, selected.archive, signal, () => {
+                if (z.uuid().safeParse(requestId).success)
+                  call.sendEvent("agents.setupOutput", { run: requestId, text: "Checking…" });
+              });
+              checkRelease();
+              row = definition.parse({ ...match, id, command });
+            } else {
+              if (
+                match.download ||
+                match.command !== change.command ||
+                !isDeepStrictEqual(match.args, change.args) ||
+                !isDeepStrictEqual(match.defaults, change.defaults)
+              )
+                refuse("Open the list again to check the version.");
+              row = definition.parse({ ...match, id });
+            }
+          } else if (change.action === "setProgram") {
+            if (!old?.key || !old.version) refuse("Choose a registry agent.");
+            const original = this.#original(old) ?? { command: old.command, args: old.args };
+            row = definition.parse({ ...old, ...(change.program ?? original) });
           } else if (change.action === "signIn") {
             row = { ...old! };
           } else {
@@ -417,15 +535,34 @@ export class CustomAcp {
           }
           const options = {
             ...agentEnvironment(env, id, (owner) => variables.values(owner)),
-            signal: AbortSignal.any([this.#stop.signal, AbortSignal.timeout(120_000)]),
+            signal,
           };
           if (change.action === "signIn") await inspect(row, options, change.method);
           await inspect(row, options);
           if (change.action === "signIn" && row.signedOut)
             refuse(`Could not sign in with ${row.command}.`);
+          signal.throwIfAborted();
+          checkRelease?.();
+          if (candidate) row.command = candidate.publish(row.command);
           next = adapter(row, this.#saveInspection);
           rows.push(row);
-          this.#save(rows);
+          if (change.action === "setProgram" && old?.version) {
+            const version = old.version;
+            inTransaction(this.#db, () => {
+              this.#db
+                .prepare(`INSERT INTO acp_registry_programs (id,version,command,args,overridden)
+                 VALUES (?,?,?,?,?) ON CONFLICT(id,version) DO UPDATE SET overridden=excluded.overridden`)
+                .run(
+                  id,
+                  version,
+                  old.command,
+                  JSON.stringify(old.args),
+                  Number(change.program !== null),
+                );
+              this.#save(rows);
+            });
+          } else this.#save(rows);
+          published = true;
         } else {
           variables.checkRemoval(id);
           inTransaction(this.#db, () => {
@@ -450,8 +587,20 @@ export class CustomAcp {
       else bestEffort(() => variables.remove(id));
       changed(id);
       return { id };
+    } catch (error) {
+      if (stop.signal.aborted || this.#stop.signal.aborted) refuse("Download cancelled.");
+      if (signal.aborted) refuse("The program took too long. Check the command and try again.");
+      if (candidate && error instanceof MethodError && error.message.startsWith("Could not start "))
+        refuse(
+          "Could not start the downloaded program. Check that this release supports ACP on this computer.",
+        );
+      if (candidate && !(error instanceof MethodError))
+        refuse("Could not download or unpack the program. Check the release and try again.");
+      throw error;
     } finally {
+      this.#pending = undefined;
       this.#busy = false;
+      bestEffort(() => candidate?.finish(published));
     }
   }
 }

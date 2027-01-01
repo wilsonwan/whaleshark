@@ -2961,7 +2961,7 @@ export function createServerSource(
         "agents.acp",
         change,
         (result) => result,
-        change.action === "registry" ? undefined : 150_000,
+        change.action === "registry" ? undefined : change.action === "download" ? 600_000 : 150_000,
       ),
     listAgents,
     currentMcp,

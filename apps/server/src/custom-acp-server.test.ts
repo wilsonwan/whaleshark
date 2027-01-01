@@ -1,3 +1,7 @@
+import { createHash, randomUUID } from "node:crypto";
+import { Directory } from "./directory.ts";
+import { tgzOf } from "./read-aloud/test-tar.ts";
+import { testZip } from "./test-zip.ts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -12,10 +16,10 @@ import {
   readdirSync,
 } from "node:fs";
 import { join } from "node:path";
-import { settingsEntityId } from "@whaleshark/protocol";
-import { setupConnection, setupHandlers } from "./test-connection.ts";
+import { sessionsStartResultSchema, settingsEntityId } from "@whaleshark/protocol";
+import { memoryDatabase, setupConnection, setupHandlers } from "./test-connection.ts";
 import { acpTexts } from "./acp-texts.ts";
-import { expect, test, vi } from "vite-plus/test";
+import { expect, test, vi, onTestFinished } from "vite-plus/test";
 import { commitAll, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
 import {
   begin,
@@ -813,3 +817,300 @@ test.each(["session", "prompt"])(
   },
   60000,
 );
+
+function binaryFixture() {
+  mkdirSync(dataDir, { mode: 0o700 });
+  const db = memoryDatabase();
+  const closes: Array<() => Promise<void>> = [];
+  const close = async () => {
+    for (const fn of closes.splice(0)) await fn();
+  };
+  function serve() {
+    const directory = new Directory();
+    const handlers = setupHandlers({
+      db,
+      home,
+      dataDir,
+      directory,
+      environment: async () => ({ HOME: home, PATH: "/bin:/usr/bin" }),
+      onStop: (fn) => closes.push(fn),
+    });
+    return (features = ["custom-acp", "acp-downloads"]) => {
+      const peer = setupConnection({ handlers, directory });
+      peer.hello(features);
+      closes.unshift(async () => peer.connection.stop(false));
+      let seq = 0;
+      const call = (method: string, params: object) => {
+        peer.request(++seq, method, params);
+        return peer.reply(seq);
+      };
+      return { peer, directory, call, change: (params: object) => call("agents.acp", params) };
+    };
+  }
+  const address = "https://example.org/pebble";
+  const script = Buffer.from(`#!${process.execPath}
+require("node:fs").writeFileSync(process.env.HOME+"/args",JSON.stringify(process.argv.slice(2)));
+require("node:readline").createInterface({input:process.stdin}).on("line", line=>{
+ const {id,method}=JSON.parse(line);
+ if(id===undefined)return;
+ let result={};
+ if(method==="initialize")result={protocolVersion:1,agentCapabilities:{},authMethods:[]};
+ if(method==="session/new")result={sessionId:"one"};
+ if(method==="session/prompt"){
+   console.log(JSON.stringify({jsonrpc:"2.0",method:"session/update",params:{sessionId:"one",update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:"Done"}}}}));
+   result={stopReason:"end_turn"};
+ }
+ console.log(JSON.stringify({jsonrpc:"2.0",id,result}));
+});
+`);
+  const args = ["--acp"];
+  const file = { archive: address + ".tar.gz", cmd: "./bin/pebble", args, sha256: "" };
+  let version = "1.0.0";
+  let payload = tgzOf([{ name: "bin/pebble", content: script }]);
+  const checksum = () => createHash("sha256").update(payload).digest("hex");
+  file.sha256 = checksum();
+  const requests: string[] = [];
+  const request = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    if (typeof url !== "string") throw new Error("Expected a registry or download address");
+    requests.push(url);
+    if (url.endsWith("/registry.json"))
+      return Response.json({
+        version: "1.0.0",
+        agents: [
+          {
+            name: "Pebble",
+            id: "pebble",
+            version,
+            distribution: { binary: { [process.platform + "-" + process.arch]: file } },
+          },
+        ],
+      });
+    if (url !== file.archive) throw new Error("Unexpected request");
+    return new Response(new Uint8Array(payload));
+  });
+  onTestFinished(async () => {
+    request.mockRestore();
+    await close();
+    db.close();
+  });
+  const download = (update?: string) => ({
+    action: "download",
+    key: "pebble",
+    version,
+    update,
+    requestId: randomUUID(),
+  });
+  return {
+    serve,
+    close,
+    download,
+    request,
+    requests,
+    file,
+    script,
+    update: (bytes: Buffer) => {
+      version = "2.0.0";
+      payload = bytes;
+      file.sha256 = checksum();
+      file.archive = address + ".zip";
+    },
+  };
+}
+
+test("a downloaded registry program completes a turn and switches commands across restart", async () => {
+  const fixture = binaryFixture();
+  const clients = fixture.serve();
+  const { change, call, directory, peer } = clients();
+  const legacy = clients(["custom-acp"]);
+  expect((await legacy.change({ action: "registry" })).result).toMatchObject({ entries: [] });
+  expect((await legacy.change(fixture.download())).error).toBeDefined();
+  expect((await change({ action: "registry" })).result).toMatchObject({
+    entries: [{ command: "./bin/pebble", missing: false }],
+  });
+  expect(fixture.requests.every((url) => url.endsWith("registry.json"))).toBe(true);
+  const installation = fixture.download();
+  const reply = await change(installation);
+
+  expect(reply.error).toBeUndefined();
+  const id = String(reply.result?.id);
+  expect(peer.sent).toContainEqual(
+    expect.objectContaining({
+      name: "agents.setupOutput",
+      data: { run: installation.requestId, text: "Checking…" },
+    }),
+  );
+  await change({ action: "cancelDownload", requestId: installation.requestId });
+  const list = await call("agents.list", {});
+  expect(list.result).toMatchObject({
+    agents: [
+      {
+        id,
+        state: "ready",
+        acp: { registry: { key: "pebble", version: "1.0.0", overridden: false } },
+      },
+    ],
+  });
+  expect(JSON.stringify((await legacy.call("agents.list", {})).result)).not.toContain("registry");
+  const start = await call("sessions.start", { agent: id, project: "no-folder", mode: "auto" });
+  expect(start.error).toBeUndefined();
+  const session = sessionsStartResultSchema.parse(start.result).session.id;
+  expect((await call("sessions.send", { session, text: "default" })).error).toBeUndefined();
+  await vi.waitFor(() => expect(directory.get("session", session)?.data.state).toBe("done"), {
+    timeout: 10000,
+  });
+  const command = join(home, "local");
+  writeFileSync(command, fixture.script, { mode: 0o700 });
+  const program = { command, args: ["two words", '"literal"'] };
+  expect((await change({ action: "setProgram", id, program })).result).toEqual({ id });
+  expect(JSON.parse(readFileSync(join(home, "args"), "utf8"))).toEqual(program.args);
+  await fixture.close();
+  const again = fixture.serve()();
+  expect((await again.call("agents.list", {})).result).toMatchObject({
+    agents: [{ id, acp: { registry: { overridden: true }, program } }],
+  });
+  fixture.update(testZip([["bin/pebble", fixture.script]]));
+  expect((await again.change({ action: "registry" })).result).toMatchObject({ entries: [] });
+  expect((await again.change(fixture.download(id))).error?.message).toContain("Switch back");
+  expect((await again.change({ action: "setProgram", id, program: null })).result).toEqual({ id });
+  expect((await again.call("agents.list", {})).result).toEqual(list.result);
+  await again.change({ action: "registry" });
+  expect((await again.change(fixture.download(id))).result).toEqual({ id });
+  expect((await again.call("agents.list", {})).result).toMatchObject({
+    agents: [{ id, state: "ready", version: "2.0.0" }],
+  });
+  expect(readdirSync(join(dataDir, "acp-programs"))).toHaveLength(2);
+}, 60000);
+
+function installedFixture() {
+  const f = binaryFixture();
+  const id = "acppebble";
+  const dir = join(dataDir, "acp-programs", randomUUID());
+  mkdirSync(dir, { recursive: true });
+  const command = join(dir, "pebble");
+  writeFileSync(command, f.script, { mode: 0o700 });
+  writeFileSync(
+    join(dataDir, "custom-acp.json"),
+    JSON.stringify([
+      { id, key: "pebble", name: "Pebble", version: "1.0.0", command, args: f.file.args },
+    ]),
+  );
+  return { ...f, id, command };
+}
+
+test("a changed or unsafe download and a failed check leave the working program intact", async () => {
+  const f = installedFixture();
+  const { id } = f;
+  const { change, call } = f.serve()();
+  const saved = readFileSync(join(dataDir, "custom-acp.json"), "utf8");
+  const marker = join(home, "started");
+  f.update(testZip([["bin/pebble", Buffer.from('#!/bin/sh\ntouch "' + marker + '"\n')]]));
+  await change({ action: "registry" });
+  f.file.sha256 = "0".repeat(64);
+  writeFileSync(
+    join(dataDir, "acp-registry.json"),
+    readFileSync(join(dataDir, "acp-registry.json"), "utf8").replace(/[a-f0-9]{64}/, f.file.sha256),
+  );
+  expect((await change(f.download(id))).error?.message).toContain("list again");
+  await change({ action: "registry" });
+  expect((await change(f.download(id))).error?.message).toContain("verification failed");
+  expect(existsSync(marker)).toBe(false);
+  f.update(
+    testZip([
+      ["../unsafe", Buffer.from("bad")],
+      ["bin/pebble", f.script],
+    ]),
+  );
+  await change({ action: "registry" });
+  expect((await change(f.download(id))).error?.message).toContain("unsafe");
+  f.update(testZip([["bin/pebble", Buffer.from("#!/bin/sh\nexit 1\n")]]));
+  await change({ action: "registry" });
+  expect((await change(f.download(id))).error?.message).toContain("Could not start");
+  expect(readFileSync(join(dataDir, "custom-acp.json"), "utf8")).toBe(saved);
+  expect(readdirSync(join(dataDir, "acp-programs"))).toHaveLength(1);
+  expect((await call("agents.list", {})).result).toMatchObject({
+    agents: [{ id, state: "ready", version: "1.0.0" }],
+  });
+}, 30000);
+
+test("an unresponsive local command cannot replace a downloaded program", async () => {
+  const f = installedFixture();
+  const { change, call } = f.serve()();
+  const marker = join(home, "waiting");
+  const command = join(home, "silent");
+  writeFileSync(command, '#!/bin/sh\ntouch "' + marker + '"\nexec sleep 60\n', { mode: 0o700 });
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const deadline = new AbortController();
+  const timer = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockImplementation((ms) => (ms === 30_000 ? deadline.signal : timeout(ms)));
+  try {
+    const pending = change({ action: "setProgram", id: f.id, program: { command, args: [] } });
+    await vi.waitFor(() => expect(existsSync(marker)).toBe(true), { timeout: 5000 });
+    deadline.abort();
+    expect((await pending).error?.message).toContain("too long");
+    expect((await call("agents.list", {})).result).toMatchObject({
+      agents: [
+        { id: f.id, acp: { registry: { overridden: false }, program: { command: f.command } } },
+      ],
+    });
+  } finally {
+    deadline.abort();
+    timer.mockRestore();
+  }
+}, 10000);
+
+test("a download refuses a stale target, an insecure redirect, links and missing targets", async () => {
+  const f = binaryFixture();
+  const { change } = f.serve()();
+  await change({ action: "registry" });
+  expect((await change(f.download("acpgone"))).error?.message).toContain("removed");
+  f.request.mockResolvedValueOnce(
+    new Response(null, { status: 302, headers: { location: "http://example.org/file" } }),
+  );
+  expect((await change(f.download())).error?.message).toContain("HTTPS");
+  f.update(tgzOf([{ name: "bin/pebble", type: "link" }]));
+  f.file.archive = "https://example.org/pebble.tgz";
+  await change({ action: "registry" });
+  expect((await change(f.download())).error?.message).toContain("link");
+  f.update(testZip([["other", f.script]]));
+  await change({ action: "registry" });
+  expect((await change(f.download())).error?.message).toContain("expected program");
+  expect(readdirSync(join(dataDir, "acp-programs"))).toEqual([]);
+  expect(existsSync(join(dataDir, "custom-acp.json"))).toBe(false);
+});
+
+test("only the initiating connection can cancel a pending download and restart clears abandoned files", async () => {
+  const f = binaryFixture();
+  const programs = join(dataDir, "acp-programs");
+  mkdirSync(join(programs, ".pending-" + randomUUID()), { recursive: true });
+  const clients = f.serve();
+  const { change } = clients();
+  const other = clients();
+  await change({ action: "registry" });
+  const attempt = f.download();
+  const cancel = { action: "cancelDownload", requestId: attempt.requestId };
+  let started = false;
+  f.request.mockImplementationOnce(
+    async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array([1]));
+            started = true;
+          },
+        }),
+      ),
+  );
+  const deadline = vi.spyOn(AbortSignal, "timeout");
+  onTestFinished(() => deadline.mockRestore());
+  const pending = change(attempt);
+  await vi.waitFor(() => expect(started).toBe(true));
+  await other.change(cancel);
+  await change({ ...cancel, requestId: randomUUID() });
+  expect((await change(f.download())).error?.message).toContain("in progress");
+  await change(cancel);
+  expect((await pending).error?.message).toContain("cancelled");
+  expect(deadline).toHaveBeenCalledWith(570_000);
+  expect(readdirSync(programs)).toEqual([]);
+  expect(existsSync(join(dataDir, "custom-acp.json"))).toBe(false);
+});
