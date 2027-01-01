@@ -712,6 +712,45 @@ describe("switching agent", () => {
     return { ...renderApp({ source }), source };
   }
 
+  test("turning an agent off only on the computer keeps Send and model controls in its session", async () => {
+    const { user, source } = withStartingModel("small");
+    await openSession();
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Continue");
+    await act(async () => {
+      await source.updateSettings({ agentPreferences: { quill: { off: true } } });
+    });
+    expect(button("Send").getAttribute("aria-disabled")).not.toBe("true");
+    expect(screen.queryByRole("button", { name: "Choose folder agents" })).toBeNull();
+    expect(pickerName()).toContain("Quill Large model High");
+    await openPicker(user);
+    expect(agentButton("Quill")).toBeTruthy();
+    expect(agentButton("Opal")).toBeTruthy();
+    await chooseModel(user, "Small model");
+    await waitFor(() => expect(pickerName()).toContain("Quill Small model"));
+  });
+
+  test("turning off a session agent leaves its draft and offers only the other agent", async () => {
+    const { user, source } = withStartingModel("small");
+    await openSession();
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    await user.type(field, "Keep me");
+    await act(async () => {
+      await source.setProjectChoices("p1", { agentOverride: { agent: first.id, enabled: false } });
+    });
+    expect(field.value).toBe("Keep me");
+    expect(source.getState()?.sessions[0]?.agent).toBe(first.id);
+    expect(button("Send").getAttribute("aria-disabled")).toBe("true");
+    expect(button("Choose folder agents")).toBeTruthy();
+    await user.click(button("Switch agent"));
+    await screen.findByRole("button", { name: "Opal" });
+    expect(screen.queryByRole("button", { name: "Quill" })).toBeNull();
+    await user.click(agentButton("Opal"));
+    await user.click(await screen.findByRole("button", { name: "Switch" }));
+    await closed();
+    expect(field.value).toBe("Keep me");
+    expect(source.getState()?.sessions[0]?.agent).toBe(second.id);
+  });
+
   test("switches to the saved starting model and resets the thinking level", async () => {
     const { user, source } = withStartingModel("small");
     await openSession();

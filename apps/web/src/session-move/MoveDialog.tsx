@@ -7,7 +7,7 @@ import {
   type Result,
 } from "@whaleshark/protocol";
 import { useEffect, useState, useSyncExternalStore, useEffectEvent } from "react";
-import { isOff, openAgentSettings, states } from "../agents";
+import { folderAgentEnabled, openAgentSettings, states } from "../agents";
 import { draftFor, sizeText } from "../composer";
 import { formatSize } from "../dictation";
 import { useLinked } from "../hub";
@@ -231,8 +231,13 @@ export function MoveDialog({
       origin && project
         ? destination(origin, machine, project, state.projects, links?.states, sample, compare)
         : { reason: "Not connected" };
-    const preferences = target?.getState()?.settings?.agentPreferences;
-    const all = target && lists.get(target)?.filter((a) => !isOff(preferences, a.id));
+    const settings = target?.getState()?.settings;
+    const destinations = match.folders ?? [];
+    const all =
+      target &&
+      lists
+        .get(target)
+        ?.filter((a) => destinations.some((p) => folderAgentEnabled(settings, p, a.id)));
     const agents = all?.filter((a) => a.state === "ready");
     const blocked =
       !match.reason && !agents?.length
@@ -272,7 +277,13 @@ export function MoveDialog({
     : !selected?.manual && folders.length === 1
       ? folders[0]?.id
       : undefined;
-  const agents = selected?.agents ?? [];
+  const destinationFolder = folders.find((item) => item.id === place);
+  const agents =
+    selected?.agents?.filter(
+      (a) =>
+        !destinationFolder ||
+        folderAgentEnabled(selected.target?.getState()?.settings, destinationFolder, a.id),
+    ) ?? [];
   const same = agents.some((a) => a.id === session.agent);
   const chosen = same ? session.agent : agents.find((a) => a.id === agent)?.id;
   const info = typeof inspection === "object" ? inspection : undefined;

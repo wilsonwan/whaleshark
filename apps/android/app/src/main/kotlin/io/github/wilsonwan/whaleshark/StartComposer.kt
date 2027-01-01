@@ -45,6 +45,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.CLI_CONVERSATIONS
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_AGENTS
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.MODEL_COMPARISON
@@ -115,6 +116,16 @@ internal fun StartComposer(
     val offline = offline(machine.name, state)
     val agent = choices.agent
     val secretProblem = form.input.secretProblem()
+    val agentFolderId = choices.project?.id
+    val agentFolder = agentFolderId?.let(directory::project)
+    val agentPreferences = sessions.folderPreferences(agentFolder)
+    val eligible = offeredAgents(agents.cached, agentPreferences, null)
+    val allOff =
+        agentFolder != null &&
+            connection?.features?.contains(FOLDER_AGENTS) == true &&
+            agents.cached.isNotEmpty() &&
+            eligible.isEmpty()
+    val enableAgent = "Enable an agent for this folder before sending."
     val blocked =
         form.comparison.problem(connection, choices)
             ?: when {
@@ -129,6 +140,7 @@ internal fun StartComposer(
                     else "Checking where the session can work."
                 read == null -> "Loading agents."
                 read is SessionResult.Failure -> read.message
+                allOff -> enableAgent
                 agent == null -> "No agent can run"
                 choices.modeProblem != null -> choices.modeProblem
                 form.unavailable -> "Choose a model and thinking level that the agent offers."
@@ -235,7 +247,7 @@ internal fun StartComposer(
                     form.chooseModel(connection, agent.id, choices.choice, it)
             },
             chooseMode = { if (agent != null) form.chooseMode(agent, it) },
-            agents = agents.cached,
+            agents = eligible,
             starting = true,
             comparison =
                 form.comparison.takeIf { MODEL_COMPARISON in connection?.features.orEmpty() },
@@ -247,7 +259,7 @@ internal fun StartComposer(
             modeMissing = choices.modeProblem != null,
             stars = sessions.stars.on(connection),
             chooseOther = { form.chooseModelOf(it.agent, it.model) },
-            preferences = sessions.agentPreferences.current,
+            preferences = agentPreferences,
         )
     Column(
         Modifier.fillMaxWidth()
@@ -265,8 +277,17 @@ internal fun StartComposer(
                         LinearProgressIndicator(Modifier.fillMaxWidth().testTag("loading-agents"))
                     if (connection != null) AgentFailures(sessions, connection, agent)
                     if (connection != null && read is SessionResult.Success && agent == null) {
-                        MessageLine("No agent can run")
-                        StoppedAgent(machine, read.value)
+                        if (allOff) {
+                            MessageLine(enableAgent)
+                            ChooseFolderAgents(
+                                sessions,
+                                agentFolderId,
+                                agentFolder.startAgent?.agent,
+                            )
+                        } else {
+                            MessageLine("No agent can run")
+                            StoppedAgent(machine, eligible)
+                        }
                     }
                     if (!busy && form.unavailable)
                         MessageLine(

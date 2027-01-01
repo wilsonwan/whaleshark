@@ -161,6 +161,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
 
     /** The start of its project that the agent and model follow, or null. */
     private var followedOwn: String? = null
+    private var disabledAgents = emptySet<String>()
 
     /** The start of a project that its agent turned out not to offer here. */
     private var missingOwn by mutableStateOf<String?>(null)
@@ -438,6 +439,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         val kept = machine.kept.model.takeIf { pickedModel || it?.own == own }
         followed = machine.kept.model
         followedOwn = own
+        disabledAgents = disabledHere()
         val agent =
             kept?.agent
                 ?: ownAgent()?.agent
@@ -453,13 +455,12 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
 
     /** Takes the start of the project where that is another one than before. */
     private fun followProject() {
-        if (
-            incoming != null ||
-                visit == 0 ||
-                pending != null ||
-                chosenProject()?.ownAgent() == followedOwn
-        )
+        if (incoming != null || visit == 0 || pending != null) return
+        if (disabledHere() != disabledAgents) {
+            followAgain()
             return
+        }
+        if (chosenProject()?.ownAgent() == followedOwn) return
         missingOwn = null
         if (pickedModel) followedOwn = chosenProject()?.ownAgent() else followAgain()
     }
@@ -673,8 +674,11 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         observePlaces()
     }
 
+    private fun disabledHere() =
+        machine.folderPreferences(chosenProject()?.data).orEmpty().filterValues { it.off }.keys
+
     private fun readyAgent(list: List<Agent>): Agent? {
-        val preferences = machine.agentPreferences.current
+        val preferences = machine.folderPreferences(chosenProject()?.data)
         val ready = list.filter { it.state == AgentState.READY && !preferences.off(it.id) }
         return ready.find { it.id == agentId }
             ?: ready.find { it.id == settings()?.newSessionAgent?.agent }
@@ -746,7 +750,9 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     fun chooseModelOf(agent: String, model: String?) {
         stopWaiting()
         if (
-            pending != null || agents.cached.none { it.id == agent && it.state == AgentState.READY }
+            pending != null ||
+                agent in disabledHere() ||
+                agents.cached.none { it.id == agent && it.state == AgentState.READY }
         )
             return
         agentId = agent
@@ -873,6 +879,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 matches(snapshot) &&
                 availableProject(project) &&
                 agentId == agent.id &&
+                agent.id !in disabledHere() &&
                 agent.state == AgentState.READY &&
                 agent in read.value &&
                 sent.modeProblem == null &&

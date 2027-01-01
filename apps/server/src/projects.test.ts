@@ -341,6 +341,23 @@ describe("folder icon choices", () => {
     }
   });
 
+  test("folder agent changes merge, survive reload and reset independently", () => {
+    const { db, projects } = setup();
+    const { id: project } = projects.add("/code/api");
+    projects.setChoices({ project, agentOverride: { agent: "one", enabled: false } });
+    projects.setChoices({ project, agentOverride: { agent: "two", enabled: true } });
+    projects.setChoices({ project, startMode: "ask" });
+    const next = load(db);
+    expect(next.directory.get("project", project)?.data).toMatchObject({
+      agentOverrides: { one: false, two: true },
+      startMode: "ask",
+    });
+    next.projects.setChoices({ project, agentOverride: { agent: "one", enabled: null } });
+    expect(load(db).projects.get(project)?.choices?.agentOverrides).toEqual({ two: true });
+    next.projects.setChoices({ project, agentOverride: { agent: "two", enabled: null } });
+    expect(load(db).projects.get(project)?.choices).toEqual({ startMode: "ask" });
+  });
+
   test("a restart keeps each choice and a legacy icon write clears only the mark", () => {
     const { db, projects, changes } = setup();
     const { id: project } = projects.add("/code/api");

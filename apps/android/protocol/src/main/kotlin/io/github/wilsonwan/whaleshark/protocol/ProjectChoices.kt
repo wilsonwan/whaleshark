@@ -10,6 +10,19 @@ import kotlinx.serialization.json.putJsonArray
 
 /** Feature of servers that keep what the new sessions of a project start with, and its icon. */
 const val PROJECT_CHOICES = "project-choices"
+const val FOLDER_AGENTS = "folder-agents"
+
+fun setFolderAgent(project: String, agent: String, enabled: Boolean?) =
+    choose(project) {
+        require(agentId.matches(agent) && agent.length <= ProtocolLimits.MAX_AGENT_ID_LENGTH)
+        put(
+            "agentOverride",
+            buildJsonObject {
+                put("agent", agent)
+                put("enabled", enabled)
+            },
+        )
+    }
 
 /** What stands for the letter of a project in the place of a picture. */
 const val LETTER_ICON = ""

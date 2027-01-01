@@ -57,6 +57,7 @@ internal class AutomationTarget(
     val projects: List<ProjectChoice>,
     val session: SessionRow?,
     val sessions: List<SessionRow>,
+    val blockedSession: String?,
     val agent: Agent?,
     val choices: AgentChoices,
     val place: PlaceChoice,
@@ -87,6 +88,7 @@ internal class AutomationTarget(
             val choice = choices.choice
             return when {
                 wasUntouched -> null
+                draft.continues && blockedSession != null -> "Choose an available session."
                 draft.continues -> "Choose a session.".takeIf { session == null }
                 project == null -> "Choose a folder."
                 choices.connection == null -> "Loading agents."
@@ -135,7 +137,7 @@ internal fun MachineSessions.startingAgent(
     settings: EntityData.Settings?,
     project: EntityData.Project?,
 ): Pair<Agent, ModelChoice>? {
-    val preferences = agentPreferences.current
+    val preferences = folderPreferences(project)
     val ready = agents.cached.filter { it.state == AgentState.READY && !preferences.off(it.id) }
     val connection = connection
     for (preset in listOfNotNull(project?.startAgent, settings?.newSessionAgent)) {
@@ -169,12 +171,13 @@ internal fun rememberAutomationTarget(
     val wanted = draft.project ?: sessions.newSession.lastProject
     val project =
         projects.find { it.id == wanted } ?: projects.firstOrNull().takeIf { draft.project == null }
+    fun blocked(row: SessionRow) = sessions.blocksMessages(row.session.project, row.session.agent)
     val rows =
         remember(directory) { directory.sessions() }
             .filter {
                 it.session.parent == null &&
-                    (it.session.archivedAt == null || it.id == draft.session) &&
-                    (creator == null || it.id == creator)
+                    (creator == null || it.id == creator) &&
+                    (it.id == draft.session || (it.session.archivedAt == null && !blocked(it)))
             }
     val settings =
         directory.entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings
@@ -182,8 +185,10 @@ internal fun rememberAutomationTarget(
         if (draft.agent == null)
             sessions.startingAgent(settings, project?.id?.let(directory::project))
         else null
-    val agent = start?.first ?: sessions.agents.cached.find { it.id == draft.agent }
-    val agentId = agent?.id ?: draft.agent
+    val preferences = sessions.folderPreferences(project?.id?.let(directory::project))
+    val eligible = offeredAgents(sessions.agents.cached, preferences, null)
+    val agent = start?.first ?: eligible.find { it.id == draft.agent }
+    val agentId = agent?.id ?: draft.agent?.takeUnless { preferences.off(it) }
     val read = sessions.agents.current(connection)
     val offers = remember(sessions) { WorktreeChoice(sessions) }
     LaunchedEffect(connection) { connection?.let(sessions.agents::refresh) }
@@ -219,6 +224,7 @@ internal fun rememberAutomationTarget(
         projects,
         session,
         rows,
+        session?.takeIf(::blocked)?.id,
         agent,
         AgentChoices(
             sessions.models,
@@ -232,13 +238,13 @@ internal fun rememberAutomationTarget(
             failure = null,
             chooseModel = { next -> agentId?.let { choose(it, next) } },
             chooseMode = {},
-            agents = sessions.agents.cached,
+            agents = eligible,
             starting = true,
             stars = sessions.stars.on(connection),
             chooseOther = { choose(it.agent, ModelChoice(it.model)) },
             speed = !webhook,
             ultracode = !webhook && choice.ultracode,
-            preferences = sessions.agentPreferences.current,
+            preferences = preferences,
         ),
         FormPlace(offers, draft, sessions.fetchFirst, change),
         delivers = !webhook && sessions.automations.delivers,

@@ -1,7 +1,7 @@
 import { missionLimits } from "@whaleshark/protocol";
 import { FolderX } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
-import { isOff, openAgentSettings, states } from "../../agents";
+import { folderAgentEnabled, openAgentSettings, states } from "../../agents";
 import { firstCommit, insideRepository } from "../../git";
 import { inSentence, useMachineName } from "../../machines";
 import { useAgentList, useListAgentsWhenShown } from "../../new-session";
@@ -36,14 +36,17 @@ function Computer() {
   const source = useSource();
   const { list } = useAgentList(source);
   useListAgentsWhenShown(source, "project-settings");
-  const preferences = useFromSource((state) => state?.settings?.agentPreferences);
+  const settings = useFromSource((state) => state?.settings);
+  const folder = useFromSource((state) =>
+    state?.projects.find((row) => row.id === project.coordinator?.project),
+  );
   const wanted = [detail.mission.coordinator.agent, detail.mission.worker.agent];
   const used = [...new Set(project.coordinator ? [project.coordinator.agent, wanted[1]!] : wanted)];
   const agents = list.status === "listed" ? list.agents : [];
   const troubles = used.flatMap((id) => {
     const agent = agents.find((one) => one.id === id);
     if (!agent) return [{ id, name: id, words: `${id} is not on this computer.` }];
-    if (isOff(preferences, id))
+    if (!folderAgentEnabled(settings, folder, id))
       return [{ id, name: agent.name, words: `${agent.name} is turned off.` }];
     if (agent.state !== "ready")
       return [{ id, name: agent.name, words: `${agent.name}: ${states[agent.state]}.` }];

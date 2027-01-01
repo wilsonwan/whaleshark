@@ -34,6 +34,7 @@ export const fingerprintKeptMs = 10 * 60_000;
 export const uncheckedRemovalMessage = "Check the worktree again before removing it";
 
 export interface SessionWorktreesOptions {
+  checkAgent?: (params: StartParams) => void;
   db: DatabaseSync;
   sessions: Pick<
     Sessions,
@@ -312,6 +313,7 @@ export class SessionWorktrees {
   ): Promise<Result<"sessions.start">> {
     const { db, worktrees, sessions, clock, log } = this.#options;
     await this.#rolledBack;
+    this.#options.checkAgent?.(params);
     const source = activeSender(params);
     const permission = this.#options.setups?.permission(source);
     const started = clock.now();
@@ -321,7 +323,10 @@ export class SessionWorktrees {
     const creation = worktrees.create({
       claim,
       id,
-      check: () => activeSender(params),
+      check: () => {
+        this.#options.checkAgent?.(params);
+        return activeSender(params);
+      },
       measured: (step) => steps.push(step),
       project: params.project,
       base: wanted.base,

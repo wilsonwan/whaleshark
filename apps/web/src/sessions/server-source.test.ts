@@ -5,6 +5,7 @@ import {
   changedSettingsFeature,
   folderCustomIconsFeature,
   projectChoicesFeature,
+  folderAgentsFeature,
   usageChoiceFeature,
   usagePricingFeature,
   gitTextRulesFeature,
@@ -1674,6 +1675,36 @@ describe("answering and the other actions", () => {
         );
     },
   );
+
+  test("a folder agent changes only on servers that announce support", async () => {
+    for (const supported of [true, false]) {
+      const features = supported
+        ? [projectChoicesFeature, folderAgentsFeature]
+        : [projectChoicesFeature];
+      const { fake, source } = await liveSource({
+        state: connectedState(1, "0.0.0", features),
+        entities: [
+          {
+            kind: "project",
+            id: "p1",
+            seq: 1,
+            data: { name: "Map", path: "/map", agentOverrides: { agent: false } },
+          },
+        ],
+      });
+      const change = { agentOverride: { agent: "agent", enabled: null } };
+      const answer = source.setProjectChoices("p1", change);
+      await flush();
+      if (supported) {
+        expect(source.getState()?.projects[0]?.agentOverrides).toEqual({ agent: false });
+        expect(
+          fake.requests.find(({ method }) => method === "projects.setChoices")?.params,
+        ).toEqual({ project: "p1", ...change });
+        fake.replyTo("projects.setChoices", resultOf({}));
+      } else expect(fake.waiting()).not.toContain("projects.setChoices");
+      expect((await answer).ok).toBe(supported);
+    }
+  });
 
   test("a mark needs the new feature but the letter and reset also work on older connections", async () => {
     const mark = { kind: "symbol", name: "folder", color: 12 } as const;

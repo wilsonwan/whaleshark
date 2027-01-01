@@ -650,13 +650,18 @@ internal fun PresetSheet(
     titleWriter: TitleWriter? = null,
     api: TitleApi? = null,
     automatic: String = "The agent used last, or the first ready one",
+    folder: EntityData.Project? = null,
     save: (SettingsChange) -> Unit = sessions.serverSettings::save,
 ) {
     val titles = titleWriter != null
     val writer = sessions.serverSettings
     val connection = sessions.connection
     LaunchedEffect(connection) { connection?.let { sessions.agents.refresh(it) } }
-    val agents = sessions.agents.cached.filter { !titles || it.canWriteTitles }
+    val preferences = sessions.folderPreferences(folder)
+    val agents =
+        sessions.agents.cached.filter {
+            (!titles || it.canWriteTitles) && (folder == null || !preferences.off(it.id))
+        }
     val agent =
         agents.find {
             it.id == preset?.agent && (!titles || it.state == AgentState.READY)
@@ -710,10 +715,7 @@ internal fun PresetSheet(
             ultracode = false,
             chosen = mine != null,
             preferences =
-                sessions.agentPreferences.current?.let { preferences ->
-                    if (titles) preferences.mapValues { it.value.copy(off = false) }
-                    else preferences
-                },
+                if (titles) preferences?.mapValues { it.value.copy(off = false) } else preferences,
         )
     AgentSheet(
         choices,

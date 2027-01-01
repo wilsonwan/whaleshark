@@ -34,7 +34,9 @@ internal fun shortList(
 
 /** The model that runs, or null while the sheet stands for no choice, such as "Automatic". */
 internal fun AgentChoices.current(running: Running): ModelRef? =
-    agentId?.takeIf { chosen }?.let { ModelRef(it, running.model?.id ?: running.wanted) }
+    agentId
+        ?.takeIf { chosen && !blockedAgent }
+        ?.let { ModelRef(it, running.model?.id ?: running.wanted) }
 
 internal fun AgentChoices.shortListBasis(current: ModelRef?, recent: List<UsedModel>) =
     ShortListBasis(

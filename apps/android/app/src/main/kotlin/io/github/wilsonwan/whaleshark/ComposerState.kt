@@ -373,6 +373,7 @@ internal class ComposerState(
         }
         val row = session()?.takeIf(::ready) ?: return false
         if (entry == null && connection != null) {
+            if (machine.blocksMessages(row.project, agent)) return false
             val current = machine.agents.agent(connection, agent)
             val required = if (action == SendAction.INSTEAD) SendAction.STEER else action
             if (nextAction(row, current) != required || sent.attachmentProblem(current) != null)
@@ -737,7 +738,10 @@ internal class ComposerState(
      */
     fun switchAgent(connection: Connected, from: String, to: String, model: String? = null) {
         fun allowed(session: EntityData.Session) =
-            session.agent == from && session.agent != to && session.switchBlock() == null
+            session.agent == from &&
+                session.agent != to &&
+                session.switchBlock() == null &&
+                !machine.offInFolder(session.project, to)
         val offered = machine.models.offered(connection, to).orEmpty()
         val other = model?.takeIf { id -> offered.none { it.id == id && it.default } }
         var switched = false

@@ -18,7 +18,7 @@ import { saveMission, useField } from "./saving";
 
 export function General() {
   const { project, detail, locked } = useSettings();
-  const from = useStartingAgent("project-settings");
+  const from = useStartingAgent("project-settings", project.coordinator?.project);
   const { rules, continueAfterLimit, projectMessages } = detail.mission;
   const { icon, color } = project.data;
   const { hasMessages } = useSyncExternalStore(project.store.subscribe, project.store.missions);

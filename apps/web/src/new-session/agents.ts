@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import { agentUpdateChecksFeature } from "@whaleshark/protocol";
-import { offeredAgents } from "../agents/preferences";
+import { agentUpdateChecksFeature, folderAgentsFeature } from "@whaleshark/protocol";
+import { folderAgentEnabled, offeredAgents } from "../agents/preferences";
 import { newSessionKey } from "./memory";
 import {
-  noCapabilities,
   hasFeature,
+  noCapabilities,
   useConnection,
   useFromSource,
   type Agent,
@@ -15,7 +15,7 @@ import {
 export type AgentList =
   | { status: "loading" }
   | { status: "failed"; message: string }
-  | { status: "listed"; agents: readonly Agent[] };
+  | { status: "listed"; agents: readonly Agent[]; folder?: boolean };
 
 interface AgentStore {
   machine: string | null;
@@ -179,12 +179,37 @@ export function useAgentList(source: SessionSource) {
   return { list, reload, check };
 }
 
-/** The agent list without the agents turned off on the source's connection, though `keep` stays. */
-export function useOfferedAgents(source: SessionSource, keep?: string) {
+export function useOfferedAgents(
+  source: SessionSource,
+  keep?: string,
+  project?: string,
+  purpose: "start" | "continue" = "start",
+) {
   const { list, reload } = useAgentList(source);
-  const preferences = useFromSource((state) => state?.settings?.agentPreferences);
-  const offered = useMemo(() => offeredAgents(list, preferences, keep), [list, preferences, keep]);
-  return { list: offered, reload };
+  const settings = useFromSource((state) => state?.settings);
+  const folder = useFromSource((state) => state?.projects.find((row) => row.id === project));
+  const supported = hasFeature(useConnection(), folderAgentsFeature);
+  const offered = useMemo((): AgentList => {
+    if (!supported || !folder || folder.withoutFolder)
+      return offeredAgents(list, settings?.agentPreferences, keep);
+    if (list.status !== "listed") return list;
+    const agents = list.agents.filter(({ id }) =>
+      purpose === "continue" && id === keep && !settings?.agentDetails?.[id]?.removed
+        ? folder.agentOverrides?.[id] !== false
+        : folderAgentEnabled(settings, folder, id),
+    );
+    return { status: "listed", agents, folder: true };
+  }, [list, settings, keep, folder, supported, purpose]);
+  return {
+    list: offered,
+    reload,
+    allOff:
+      list.status === "listed" &&
+      list.agents.length > 0 &&
+      offered.status === "listed" &&
+      offered.folder &&
+      !offered.agents.length,
+  };
 }
 
 export function useListAgentsWhenShown(source: SessionSource, shown: string) {

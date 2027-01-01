@@ -36,6 +36,7 @@ import { Badge } from "../ui/Badge";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
 import { AutoPullRows } from "./AutoPullRows";
+import { FolderAgents } from "./FolderAgents";
 import { GitTextRows } from "./GitTextRows";
 import { IconDialog } from "./IconDialog";
 import { OnComputer, StartRows, useChooseAll, useStartTargets } from "./StartRows";
@@ -55,6 +56,7 @@ function Page({ entry, sessions }: { entry: JoinedProject } & Pick<ProjectPagePr
   const state = useSourceState();
   const targets = changeable(root, state?.machines, entry);
   const isAlone = (state?.machines.length ?? 0) < 2;
+  const [local] = targets;
   const first = targets.find(({ project }) => !project.archived);
   const archive = useFolderArchive(entry);
   return (
@@ -90,6 +92,11 @@ function Page({ entry, sessions }: { entry: JoinedProject } & Pick<ProjectPagePr
         )}
         {sessions(entry)}
         <StartRows entry={entry} isAlone={isAlone} />
+        {isAlone && local && (
+          <SourceProvider source={local.source}>
+            <FolderAgents project={local.project} />
+          </SourceProvider>
+        )}
         <TitleInstructionsRow targets={targets} />
         <FolderBrowserAccess targets={targets} />
         <GitTextRows entry={entry} />

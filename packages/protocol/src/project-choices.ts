@@ -7,7 +7,7 @@ import { folderMarkSchema } from "./folder-marks.ts";
 import { projectGitTextSchema } from "./git-text.ts";
 import { titleInstructionsSchema } from "./title-instructions.ts";
 import { z } from "zod";
-import { entityIdSchema, maxProjectIconLength } from "./directory.ts";
+import { agentIdSchema, entityIdSchema, maxProjectIconLength } from "./directory.ts";
 import { permissionModeSchema } from "./permissions.ts";
 import {
   controlCharacter,
@@ -22,6 +22,7 @@ import { newSessionAgentUpdateSchema } from "./settings.ts";
  * `projects.setChoices` and `projects.icons`.
  */
 export const projectChoicesFeature = "project-choices";
+export const folderAgentsFeature = "folder-agents";
 
 /** The most pictures `projects.icons` gives. */
 export const maxIconChoices = 12;
@@ -87,6 +88,9 @@ export const projectChoicesMethods = {
     params: z
       .object({
         project: entityIdSchema,
+        agentOverride: z
+          .object({ agent: agentIdSchema, enabled: z.boolean().nullable() })
+          .optional(),
         commands: commandChoicesSchema.optional(),
         expectedCommands: commandChoicesSchema.optional(),
         startAgent: newSessionAgentUpdateSchema.nullable().optional(),
@@ -101,9 +105,10 @@ export const projectChoicesMethods = {
       })
       .refine(
         ({
+          agentBrowserAccess,
+          agentOverride,
           startAgent,
           startMode,
-          agentBrowserAccess,
           icon,
           folderMark,
           commands,
@@ -111,6 +116,7 @@ export const projectChoicesMethods = {
           gitAutoPull,
           titleInstructions,
         }) =>
+          agentOverride !== undefined ||
           commands !== undefined ||
           startAgent !== undefined ||
           startMode !== undefined ||

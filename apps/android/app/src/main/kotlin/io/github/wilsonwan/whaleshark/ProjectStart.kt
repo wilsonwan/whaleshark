@@ -204,20 +204,30 @@ private fun AgentStart(
 ) {
     val lead = places.first()
     val own = lead.project.data.startAgent
+    val (off, on) =
+        places.partition {
+            own != null &&
+                !it.sessions.agentPreferences.removed(own.agent) &&
+                it.sessions.folderPreferences(it.project.data).off(own.agent)
+        }
     val without =
         if (own == null) emptyList()
-        else places.filter { key(it.machine.entry.id) { it.lacks(own) } }.map { it.machine.name }
+        else on.filter { key(it.machine.entry.id) { it.lacks(own) } }.map { it.machine.name }
+    val disabledOn = off.joinToString(" and ") { it.machine.name }
+    val offNote = "The preferred agent is turned off for this folder on $disabledOn."
+    val missing =
+        when (without.size) {
+            0 -> null
+            1 -> "${without.single()} does not have it and starts with its default"
+            else -> "${without.joinToString(" and ")} do not have it and start with their default"
+        }
     StartRow(
         "Agent and model",
         "project-agent",
         presetText(lead.sessions, own ?: lead.machine.settings()?.newSessionAgent),
         LineIcons.bot,
         enabled,
-        when (without.size) {
-            0 -> null
-            1 -> "${without.single()} does not have it and starts with its default"
-            else -> "${without.joinToString(" and ")} do not have it and start with their default"
-        },
+        if (off.isEmpty()) missing else listOfNotNull(offNote, missing).joinToString(" "),
     ) {
         sheet.agents.show()
     }
@@ -226,6 +236,7 @@ private fun AgentStart(
             lead.sessions,
             own,
             sheet.agents,
+            folder = lead.project.data,
             automatic =
                 if (several) "The default of each computer" else "The default of this computer",
             save = { change ->

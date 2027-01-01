@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
+  agentOverridesSchema,
   agentVariablesSchema,
   savedCommandsSchema,
   runnableCommands,
@@ -91,6 +92,7 @@ export interface SharedAs {
 
 /** What a person chose for one project. Each is absent while it follows this server. */
 export interface ProjectChoices {
+  agentOverrides?: Record<string, boolean>;
   commands?: SavedCommand[];
   startAgent?: NewSessionAgent;
   startMode?: PermissionMode;
@@ -215,6 +217,7 @@ export class Projects {
     const rows = this.#options.db
       .prepare(
         `SELECT id, name, path, trust, env, start_agent, start_mode, icon,
+          (SELECT value FROM settings WHERE name = 'folder-agents:' || projects.id) AS agent_overrides,
           (SELECT value FROM settings WHERE name = 'folder-archived:' || projects.id) AS archived,
           (SELECT value FROM settings WHERE name = 'folder-commands:' || projects.id) AS commands,
           (SELECT value FROM settings WHERE name = 'folder-mark:' || projects.id) AS folder_mark,
@@ -537,6 +540,7 @@ export class Projects {
   /** Changes what was chosen for the project. Null lets it follow this server again. */
   setChoices({
     project: id,
+    agentOverride,
     expectedCommands,
     commands,
     ...sent
@@ -549,14 +553,24 @@ export class Projects {
     if (commands && expectedCommands && !sameCommands(saved, expectedCommands)) {
       throw new MethodError(errorCode.conflict, "Commands changed. Check the list and try again.");
     }
+    const agentOverrides = { ...current.choices?.agentOverrides };
+    if (agentOverride) {
+      const { agent, enabled } = agentOverride;
+      if (enabled === null) delete agentOverrides[agent];
+      else agentOverrides[agent] = enabled;
+      if (!agentOverridesSchema.safeParse(agentOverrides).success)
+        throw new MethodError(errorCode.invalidParams, "Reset another folder agent first.");
+    }
     const choices = withoutNull({
       ...current.choices,
+      agentOverrides,
       ...sent,
       ...(sent.icon !== undefined && { folderMark: sent.folderMark }),
       ...(commands && { commands: savedChoices(commands, saved) }),
     });
     if (isDeepStrictEqual(choices, current.choices ?? {})) return current;
     this.#transaction((db) => {
+      if (agentOverride) keepValue(db, "folder-agents:" + id, choices.agentOverrides);
       if (commands !== undefined) keepValue(db, "folder-commands:" + id, choices.commands);
       if (sent.icon !== undefined || sent.folderMark !== undefined)
         keepValue(db, "folder-mark:" + id, choices.folderMark);
@@ -746,6 +760,7 @@ function keepValue(
 const isNoGitText = ({ style, rules }: ProjectGitText) => style === "inherit" && rules === "";
 
 function withoutNull({
+  agentOverrides,
   commands,
   startAgent,
   startMode,
@@ -759,6 +774,7 @@ function withoutNull({
   [Name in keyof ProjectChoices]?: ProjectChoices[Name] | null | undefined;
 }): ProjectChoices {
   return {
+    ...(agentOverrides && Object.keys(agentOverrides).length && { agentOverrides }),
     ...(commands?.length && { commands }),
     ...(startAgent && { startAgent }),
     ...(startMode && { startMode }),
@@ -822,6 +838,7 @@ function savedChoices(sent: readonly CommandChoice[], saved: readonly SavedComma
 /** What a row holds of `ProjectChoices`, without a value that this server cannot read. */
 function storedChoices(row: Record<string, unknown>): ProjectChoices {
   return withoutNull({
+    agentOverrides: agentOverridesSchema.safeParse(parseJson(row.agent_overrides)).data,
     commands: savedCommandsSchema.safeParse(parseJson(row.commands)).data,
     startAgent: newSessionAgentUpdateSchema.safeParse(parseJson(row.start_agent)).data,
     startMode: permissionModeSchema.safeParse(row.start_mode).data,

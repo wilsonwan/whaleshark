@@ -565,7 +565,22 @@ The server looks in the project's folder first, then in folders with names such 
 
 A server that has this announces `project-choices`. With an older server, a client does not offer them.
 
-`projects.setChoices` takes `{ project, startAgent?, startMode?, icon?, folderMark?, commands?, gitText?, titleInstructions? }`, with at least one choice alongside `project`, and replies with an empty object. Send `null` to clear `startAgent`, `startMode`, `icon` or `folderMark`. An omitted choice keeps its value. The project's `data` in the directory carries each choice that was made.
+`projects.setChoices` takes `{ project, startAgent?, startMode?, agentOverride?, icon?, folderMark?, commands?, gitText?, titleInstructions? }`, with at least one choice alongside `project`, and replies with an empty object. Send `null` to clear `startAgent`, `startMode`, `icon` or `folderMark`. An omitted choice keeps its value. The project's `data` in the directory carries each choice that was made.
+
+With `folder-agents`, the optional project field `agentOverrides` maps at most 64 agent IDs
+(`agentIdSchema`) to booleans. A missing entry follows the computer’s `agentPreferences[id].off`.
+Send `agentOverride: { agent, enabled }` to change just one entry. Use `true` to enable the agent,
+`false` to disable it and `null` to remove the entry. Concurrent writes to different agents
+survive. These choices belong to this server’s project ID and never enter `projectAgents`.
+
+Clients hide these controls and omit the field on older servers. The server applies its saved
+choices to every client, including older ones. It checks the destination project for starts,
+worktrees, switches and new messages, including delegated and scheduled work. When an entry
+is missing, the computer’s off setting prevents starts and switches but leaves existing
+sessions able to send and receive messages. An explicit `false` also blocks new messages
+with `agent_unavailable`. Current turns can finish and the server holds blocked queue entries,
+including denial instructions and subagent reports, for manual delivery. Enabling an
+agent leaves removal, installation, sign-in and permissions unchanged.
 
 - With `folder-commands`, `commands` holds up to 20 pairs of `name` and `line` on this computer. Names are distinct and at most 32 characters. Each line holds one command of up to 1,024 characters. An empty list clears them.
   - `expectedCommands` is the list that the person changed. When the saved one has another order, name or line, the server answers `conflict` and changes nothing.

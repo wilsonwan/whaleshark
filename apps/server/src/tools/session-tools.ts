@@ -108,6 +108,7 @@ export interface ConversationMethods {
   ): Result<"sessions.answer">;
   projects: Pick<Projects, "get" | "list" | "worktreeSettings">;
   agents(): Promise<Result<"agents.list">>;
+  agentBlock?: (target: { project: string; agent: string }) => string | undefined;
   models(params: ParsedParams<"agents.models">): Promise<Result<"agents.models">>;
   start(params: ParsedParams<"sessions.start"> & SentBy): Promise<Result<"sessions.start">>;
   send(
@@ -720,6 +721,8 @@ export async function startSession(
   if (place || readAwaySession(caller)?.role === "from") checkDepth(server, caller);
   else if (!child) countStart(server, caller);
   if (!settings) throw new ActionError(errorCode.notFound, projectIdHint);
+  const blocked = server.agentBlock?.({ agent, project });
+  if (blocked) throw new ActionError(errorCode.agentUnavailable, blocked);
   server.adapter(agent);
   server.checkMode(caller, caller);
   const mode = startMode(server, agent, ceiling, input.mode);
@@ -959,12 +962,21 @@ export const sessionTools = [
     name: "agent_list",
     title: "List agents or models",
     description:
-      "List agents for sessions and subagents on this machine, or on the given computer, with availability, permission modes and capabilities. Give an agent id to list its models and thinking levels.",
-    input: z.strictObject({ agent: agentIdSchema.optional(), computer: computerInput }),
-    async run(server, caller, { agent }) {
+      "List agents enabled for your project, with availability, permission modes and capabilities. Give a destination project from project_list to check another folder, or a computer for its agents. Give an agent id to list its models and thinking levels.",
+    input: z.strictObject({
+      agent: agentIdSchema.optional(),
+      project: id.optional(),
+      computer: computerInput,
+    }),
+    async run(server, caller, { agent, project }) {
+      if (project !== undefined && !server.projects.get(project))
+        throw new ActionError(errorCode.notFound, projectIdHint);
+      const destination = project ?? server.session(caller).data.project;
       const clean = (value: string) => server.scrub(caller, value);
+      const reason = (id: string) => server.agentBlock?.({ project: destination, agent: id });
       if (agent === undefined) {
-        const { agents } = await server.agents();
+        const listed = await server.agents();
+        const agents = listed.agents.filter(({ id }) => !reason(id));
         const result = fitText(maxAgentTextLength, (size) => ({
           agents: agents.map(
             ({ id, name, state, message, permissionModes, tools, capabilities }) => ({
@@ -986,6 +998,8 @@ export const sessionTools = [
         }
         return partial;
       }
+      const blocked = reason(agent);
+      if (blocked) throw new ActionError(errorCode.agentUnavailable, blocked);
       const { models } = await server.models({ agent });
       const result = {
         models: models.map(({ id, name, default: preferred, thinkingLevels }) => ({

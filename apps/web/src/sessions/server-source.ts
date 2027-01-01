@@ -67,6 +67,7 @@ import {
   projectChoicesFeature,
   projectRemovalCountFeature,
   faviconFeature,
+  folderAgentsFeature,
   folderCustomIconsFeature,
   folderApprovalsFeature,
   GrowingItems,
@@ -430,6 +431,7 @@ type SharedFields = {
       | "address"
       | "apart"
       | "startAgent"
+      | "agentOverrides"
       | "startMode"
       | "icon"
       | "folderMark"
@@ -450,6 +452,7 @@ const sharing = ({
   address,
   apart,
   startAgent,
+  agentOverrides,
   startMode,
   commands,
   repositoryDefaults,
@@ -469,6 +472,7 @@ const sharing = ({
   ...(startAgent && { startAgent }),
   ...(commands && { commands }),
   ...(repositoryDefaults && { repositoryDefaults }),
+  ...(agentOverrides && { agentOverrides }),
   ...(startMode !== undefined && { startMode }),
   ...(icon !== undefined && { icon }),
   ...(folderMark && { folderMark }),
@@ -2715,6 +2719,8 @@ export function createServerSource(
           "Connect to an updated server to change Agent browser access.",
           errorCode.unsupported,
         );
+      if (change.agentOverride && !announces(folderAgentsFeature))
+        return failed("Update the server to choose folder agents.", errorCode.unsupported);
       if (change.gitText && !announces(gitTextRulesFeature))
         return failed(updateForGitText, errorCode.unsupported);
       if (change.titleInstructions !== undefined) {

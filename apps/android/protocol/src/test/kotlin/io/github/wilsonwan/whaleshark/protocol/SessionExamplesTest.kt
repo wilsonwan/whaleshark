@@ -513,6 +513,11 @@ class SessionExamplesTest {
             is Number -> assertEquals(JsonPrimitive(value), raw)
             is NoticeSubject -> assertEquals(JsonPrimitive(value.id), raw)
             is Boolean -> assertEquals(JsonPrimitive(value), raw)
+            is Map<*, *> -> {
+                val fields = raw?.jsonObject ?: JsonObject(emptyMap())
+                assertEquals(fields.keys, value.keys)
+                value.forEach { (key, item) -> compareFields(fields[key], item) }
+            }
             is SetupAction -> assertEquals(JsonPrimitive(value.wire), raw)
             is Enum<*> -> assertEquals(JsonPrimitive(value.name.lowercase().replace('_', '-')), raw)
             is List<*> -> {

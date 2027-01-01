@@ -10,6 +10,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.AGENT_BROWSER_ACCESS
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_AGENTS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_ORDER
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
@@ -1046,6 +1047,21 @@ class ProjectPageTest : ComputersFixture() {
     }
 
     @Test
+    fun aPreferredAgentCanBeTurnedOffWithoutBeingMissing() = runTest {
+        val folder = atlas("a") { startsWith("one", "b") }
+        shown("laptop" to listOf(folder, FakeMachine.settings())) {
+            features = features + FOLDER_AGENTS
+        }
+        open("folder-agent-a-one")
+        scrollTo("project-agent")
+        val hint = "The preferred agent is turned off for this folder on laptop."
+        compose.onNodeWithText(hint, useUnmergedTree = true).assertExists()
+        open("reset-folder-agent-a-one")
+        scrollTo("project-agent")
+        compose.onNodeWithText(hint, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
     fun aComputerWithoutTheChosenModelIsNamed() = runTest {
         val start: JsonObjectBuilder.() -> Unit = { startsWith("one", "b") }
         val all =
@@ -1138,6 +1154,61 @@ class ProjectPageTest : ComputersFixture() {
     }
 
     @Test
+    fun switchesAndResetApplyOnlyOnTheChosenComputer() = runTest {
+        val all =
+            shown("laptop" to listOf(atlas("a")), "office" to listOf(atlas("b"))) {
+                features = features + FOLDER_AGENTS
+            }
+        val office = all.getValue("office")
+        val toggle = "folder-agent-b-two"
+        scrollTo(toggle).assertIsOn()
+        open(toggle)
+        scrollTo(toggle).assertIsOff()
+        val change = office.chosen().single()
+        assertEquals(JsonPrimitive("b"), change["project"])
+        assertEquals(JsonPrimitive(false), change.getValue("agentOverride").jsonObject["enabled"])
+        open("reset-folder-agent-b-two")
+        scrollTo(toggle).assertIsOn()
+        assertEquals(
+            JsonNull,
+            office.chosen().last().getValue("agentOverride").jsonObject["enabled"],
+        )
+        assertTrue(all.getValue("laptop").chosen().isEmpty())
+        office.failNext("projects.setChoices", "failed", "Could not save.")
+        open(toggle)
+        tag("project-rows").performScrollToNode(hasText("Could not save."))
+        scrollTo(toggle).assertIsOn()
+    }
+
+    @Test
+    fun allOffKeepsTheDraftAndOpensTheSwitchesForThisFolder() = runTest {
+        val all =
+            shown("laptop" to listOf(atlas("a"), FakeMachine.project("b", "Zoo"))) {
+                features = features + FOLDER_AGENTS
+            }
+        press("new-session-here")
+        tag("message").performTextReplacement("Keep this")
+        all.getValue("laptop")
+            .change(
+                atlas("a") {
+                    putJsonObject("agentOverrides") {
+                        put("one", false)
+                        put("two", false)
+                    }
+                }
+            )
+        testScheduler.runCurrent()
+        tag("start").assertIsNotEnabled()
+        tag("message").assertTextContains("Keep this")
+        press("choose-folder-agents")
+        tag("folder-agent-a-one").assertIsDisplayed().assertIsOff()
+        press("folder-agent-a-one")
+        open("new-session-here")
+        tag("message").assertTextContains("Keep this")
+        tag("start").assertIsEnabled()
+    }
+
+    @Test
     fun aNewSessionStartsInTheProject() = runTest {
         shown("laptop" to listOf(FakeMachine.project("z", "zoo", "/z"), atlas("a")))
         press("new-session-here")
@@ -1155,10 +1226,13 @@ class ProjectPageTest : ComputersFixture() {
         tag("new-session-here").assertExists()
         scrollTo("project-trust").assertExists()
         for (name in
-            listOf("project-agent", "project-permissions", "project-place", "add-command")) tag(
-                name
-            )
-            .assertDoesNotExist()
+            listOf(
+                "project-agent",
+                "project-permissions",
+                "project-place",
+                "add-command",
+                "folder-agent-a-one",
+            )) tag(name).assertDoesNotExist()
         press("menu-Atlas")
         tag("change-icon").assertDoesNotExist()
         tag("pin-folder").assertDoesNotExist()

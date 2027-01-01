@@ -130,7 +130,7 @@ export class ImportConversation {
       if (!m.parent || !m.choice) continue;
       signal.throwIfAborted();
       const child = accepted.get(m.id);
-      const wanted = { agent: m.agent, mode: m.mode, ...m.choice };
+      const wanted = { agent: m.agent, mode: m.mode, ...m.choice, project: this.#move.project };
       if (this.#move.children && (wanted.fast || wanted.ultracode)) {
         check(
           child &&

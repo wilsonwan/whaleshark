@@ -1,5 +1,5 @@
 import { useOrderedFolders } from "../folder-pins";
-import type { Schedule } from "@whaleshark/protocol";
+import { folderAgentsFeature, type Schedule } from "@whaleshark/protocol";
 import { ChevronRight } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { defaultModel, findModel, keptLevel, chosenModel } from "../agent-line/choices";
@@ -13,7 +13,10 @@ import { modeItems, modeName, isPermissionMode, type PermissionMode } from "../p
 import { useSavedSetting } from "../saved-settings";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import {
+  hasFeature,
+  useConnection,
   useSource,
+  type Session,
   useSessionReference,
   type Base,
   splitId,
@@ -220,9 +223,16 @@ export function Editor({
   const before = initial?.kind === "self" ? initial.delivery : undefined;
   const saved = initial?.kind === "self" ? whole(source, initial.session) : undefined;
   const offerable = creator ? [creator] : [...ownSessions(state?.sessions).map((s) => s.id), saved];
+  const supportsFolderAgents = hasFeature(useConnection(), folderAgentsFeature);
+  const blocked = (s: Session) =>
+    supportsFolderAgents &&
+    state?.projects.find((p) => p.id === s.project && !p.withoutFolder)?.agentOverrides?.[
+      s.agent
+    ] === false;
   const sessions =
     state?.sessions.filter(
-      (s) => here(s) && !s.parent && s.archivedAt === null && offerable.includes(s.id),
+      (s) =>
+        here(s) && !s.parent && s.archivedAt === null && offerable.includes(s.id) && !blocked(s),
     ) ?? [];
   const place: Target = {
     kind: initial?.kind ?? draft?.target ?? "new",
@@ -246,22 +256,24 @@ export function Editor({
   const project = place.project ?? lastProject ?? projects[0]?.id;
   const chosenProject = projects.find((p) => p.id === project);
   useSessionReference(saved === creator ? undefined : saved);
-  const archived = state?.sessions.find(
-    (s) => s.id === saved && place.session === saved && here(s) && s.archivedAt !== null,
+  const unavailableSession = state?.sessions.find(
+    (s) => s.id === place.session && here(s) && (s.archivedAt !== null || blocked(s)),
   );
   const sessionItems = sessions.map((s) => ({
     value: s.id,
     label: displayTitle(s.title),
     disabled: false,
   }));
-  if (archived)
+  if (unavailableSession)
     sessionItems.push({
-      value: archived.id,
-      label: displayTitle(archived.title) + " (archived)",
+      value: unavailableSession.id,
+      label:
+        displayTitle(unavailableSession.title) +
+        (unavailableSession.archivedAt !== null ? " (archived)" : " (agent off)"),
       disabled: true,
     });
   const session = place.session ?? sessions[0]?.id;
-  const { list, reload } = useOfferedAgents(source, start?.agent);
+  const { list, reload } = useOfferedAgents(source, start?.agent, project);
   useListAgentsWhenShown(source, "schedules");
   const agents = list.status === "listed" ? list.agents : [];
   const listener = state?.sessions.find((s) => s.id === session)?.agent;
@@ -272,15 +284,21 @@ export function Editor({
     list.status === "listed" ? list.agents : null,
     projects.find((row) => row.id === project)?.startAgent,
   );
+  const unavailable =
+    !!place.agent &&
+    list.status === "listed" &&
+    list.folder &&
+    !agents.some((item) => item.id === place.agent);
   const set = !place.agent && !preset.problem && preset.agent ? preset.choice : null;
-  const agent =
-    place.agent ?? set?.agent ?? startingAgent(agents, pickedIn(memory).model?.agent ?? null);
+  const agent = unavailable
+    ? undefined
+    : (place.agent ?? set?.agent ?? startingAgent(agents, pickedIn(memory).model?.agent ?? null));
   const entry = agents.find((a) => a.id === agent);
   const models = useModelsOf(source, entry, preset, kind === "new");
-  const model = set ? set.model : place.model;
+  const model = set ? set.model : unavailable ? null : place.model;
   const found = model === null ? defaultModel(models.list) : findModel(models.list, model);
-  const level = set ? keptLevel(found, set.level) : place.level;
-  const fast = !!found?.fast && (set ? set.fast : place.fast);
+  const level = set ? keptLevel(found, set.level) : unavailable ? null : place.level;
+  const fast = !!found?.fast && (set ? set.fast : !unavailable && place.fast);
   const sentModel = model ?? (level === null && !fast ? null : (found?.id ?? null));
   const {
     bases,

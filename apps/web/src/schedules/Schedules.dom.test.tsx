@@ -948,7 +948,7 @@ async function editTarget(target: Schedule["target"], capabilities = {}) {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     return (await store.get(row(), new AbortController().signal)).target;
   }
-  return { user, keep };
+  return { user, keep, source };
 }
 
 test("keeping permissions preserves Ultracode and the folder chosen elsewhere", async () => {
@@ -1087,6 +1087,31 @@ test.each([
   await user.click(button("Save"));
   expect(sent()).toEqual({ id, target: intoSession(choice.sends), ifUpdatedAt: 2 });
 });
+
+test.each([false, true])(
+  "an automation keeps its session title when the agent is off (folder override %s)",
+  async (folder) => {
+    const { source, user } = await editTarget(intoSession());
+    await act(async () => {
+      if (folder)
+        await source.setProjectChoices("p1", {
+          agentOverride: { agent: "claudecode", enabled: false },
+        });
+      else await source.updateSettings({ agentPreferences: { claudecode: { off: true } } });
+    });
+    const field = screen.getByRole("combobox", { name: "Session" });
+    expect(field.textContent).toContain("Session s");
+    await user.click(field);
+    const saved = await screen.findByRole("option", { name: /^Session s/ });
+    expect(saved.getAttribute("aria-disabled") === "true").toBe(folder);
+    const other = screen.queryByRole("option", { name: "Session other" });
+    if (folder) expect(other).toBeNull();
+    else {
+      await user.click(other!);
+      expect(field.textContent).toContain("Session other");
+    }
+  },
+);
 
 test("starting fresh takes the second line away, and going on brings back what it held", async () => {
   const { user, edit } = await editDelivery(intoSession());

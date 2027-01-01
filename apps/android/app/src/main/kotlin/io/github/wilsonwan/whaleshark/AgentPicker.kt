@@ -80,10 +80,11 @@ internal class AgentChoices(
     val customId: String? = null,
     val chooseCustom: ((String?) -> Unit)? = null,
     val acp: AcpControls? = null,
+    val blockedAgent: Boolean = false,
 ) {
     /** The agents a picker lists: those not turned off, and the one in use. */
     val offered
-        get() = offeredAgents(agents, preferences, agentId)
+        get() = offeredAgents(agents, preferences, agentId.takeUnless { blockedAgent })
 
     val read
         get() =
@@ -238,7 +239,8 @@ internal fun ModelButton(
             if (choices.busy) RunningMark(size = 14.dp)
         }
     }
-    if (sheet.open && (enabled || choices.busy)) AgentSheet(choices, running, sheet)
+    val switching = choices.blockedAgent && choices.switching != null
+    if (sheet.open && (enabled || choices.busy || switching)) AgentSheet(choices, running, sheet)
 }
 
 /** What a conversation needs to give its session to another agent. */

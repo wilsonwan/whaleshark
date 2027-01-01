@@ -461,6 +461,34 @@ describe("starting through the caller's token", () => {
   });
 });
 
+test("agent_list checks the destination folder for agents and models", async () => {
+  const { peer, call, result } = setup();
+  for (const [folder, agent] of [
+    [project, "limited"],
+    ["other", "test"],
+  ] as const) {
+    const id = peer.sent.length;
+    peer.request(id, "projects.setChoices", {
+      project: folder,
+      agentOverride: { agent, enabled: false },
+    });
+    await vi.waitFor(() => expect(peer.sent.at(-1)).toMatchObject({ id, result: {} }));
+  }
+  const ids = async (input: object) =>
+    (await result<{ agents: { id: string }[] }>("agent_list", input)).agents.map((a) => a.id);
+  expect(await ids({})).toEqual(["test", "high", "missing"]);
+  expect(await ids({ project: "other" })).toEqual(["limited", "high", "missing"]);
+  expect(await result("agent_list", { project: "other", agent: "limited" })).toHaveProperty(
+    "models",
+  );
+  expect(await call("agent_list", { project: "other", agent: "test" })).toEqual({
+    error: expect.stringMatching(/^agent_unavailable: .*folder/),
+  });
+  expect(await call("agent_list", { project: "unknown" })).toEqual({
+    error: expect.stringMatching(/^not_found:/),
+  });
+});
+
 test("lists agents and uses the model cache, timeout and errors", async () => {
   const { agent, result, call, clock, limited } = setup();
   expect(await result("agent_list", {})).toMatchObject({

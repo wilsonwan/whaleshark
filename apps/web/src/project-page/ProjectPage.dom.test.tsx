@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import {
   type Entity,
   folderCustomIconsFeature,
+  folderAgentsFeature,
   letterIcon,
   folderArchiveFeature,
   folderPinsFeature,
@@ -25,6 +26,7 @@ import {
 import { closePicker, openModes, openPicker, pickerName, shownMode } from "../test/composer-picker";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import {
+  agent,
   connectedState,
   type FakeServer,
   fakeServer,
@@ -102,6 +104,22 @@ describe("a page for a project", () => {
     expect(row().textContent).toBe("Use computer setting (On)");
   });
 
+  test("a switch saves immediately, resets to inheritance and shows the saved value on failure", async () => {
+    const { user, source, saved, page } = await start();
+    const toggle = await page.findByRole("switch", { name: "Sample agent in this folder" });
+    toggle.focus();
+    await user.keyboard(" ");
+    await waitFor(() => expect(saved().agentOverrides).toEqual({ "sample-ready": false }));
+    await user.click(toggle);
+    expect(saved().agentOverrides).toEqual({ "sample-ready": true });
+    await user.click(page.getByRole("button", { name: "Use computer setting for Sample agent" }));
+    expect(saved().agentOverrides).toBeUndefined();
+    vi.spyOn(source, "setProjectChoices").mockResolvedValueOnce(failed("Could not save"));
+    await user.click(toggle);
+    await page.findByText("Could not save");
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+  });
+
   test("a plain folder on an older server has no Git action", async () => {
     const source = createMockSource({
       projects: [project("p1")],
@@ -123,6 +141,7 @@ describe("a page for a project", () => {
     expect(screen.getByRole("button", { name: "New session here" })).toBeTruthy();
     expect(screen.queryByText("Start Git here")).toBeNull();
     expect(screen.queryByText(/Keep the default branch/)).toBeNull();
+    expect(screen.queryByText("Agents in this folder")).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Title instructions" })).toBeNull();
   });
   test("start Git in the project and replace the action with the first commit hint", async () => {
@@ -214,6 +233,20 @@ describe("a page for a project", () => {
     const { user, page } = await start({ own: { startAgent: opus } });
     await user.click(page.getByRole("button", { name: "New session here" }));
     await waitFor(() => expect(pickerName()).toContain("Sample small"));
+  });
+
+  test("a preferred agent turned off in the folder stays saved and is not reported missing", async () => {
+    const { user, page, saved } = await start({ own: { startAgent: opus } });
+    await waitFor(() => expect(pickerName()).toContain("Sample small"));
+    await user.click(await page.findByRole("switch", { name: "Sample agent in this folder" }));
+    expect(page.queryByText(/is not on this computer/)).toBeNull();
+    expect(
+      page.getByText(/preferred agent is turned off for this folder on this computer/),
+    ).toBeTruthy();
+    expect(saved().startAgent).toEqual(opus);
+    await user.click(page.getByRole("button", { name: "Use computer setting for Sample agent" }));
+    await waitFor(() => expect(pickerName()).toContain("Sample small"));
+    expect(page.queryByText(/preferred agent is turned off/)).toBeNull();
   });
 
   test("a model that the computer does not have gives way to its own, and stays chosen", async () => {
@@ -1053,6 +1086,32 @@ describe("on several computers", () => {
   });
 
   const offered = [sharedProjectsFeature, projectChoicesFeature, gitTextRulesFeature];
+
+  test("a shared folder keeps the switches on the computer that supports them", async () => {
+    const { user, office, laptop, page } = await open([...offered, folderAgentsFeature], offered);
+    await waitFor(() => expect(laptop.waiting()).toContain("agents.list"));
+    await act(async () => {
+      while (laptop.waiting().includes("agents.list"))
+        laptop.replyTo(
+          "agents.list",
+          result({ agents: [agent("one", "One"), agent("two", "Two")] }),
+        );
+    });
+    expect(page.getAllByText("Agents in this folder")).toHaveLength(1);
+    const toggle = await page.findByRole("switch", { name: "One in this folder" });
+    await user.click(toggle);
+    await waitFor(() =>
+      expect(asked(laptop, "projects.setChoices")).toEqual([
+        { project: "b", agentOverride: { agent: "one", enabled: false } },
+      ]),
+    );
+    expect(asked(office, "projects.setChoices")).toEqual([]);
+    expect(toggle.hasAttribute("data-disabled")).toBe(true);
+    expect(
+      page.getByRole("switch", { name: "Two in this folder" }).hasAttribute("data-disabled"),
+    ).toBe(false);
+    await act(async () => laptop.replyTo("projects.setChoices", result({})));
+  });
 
   async function openTitleSettings(officeSupports: boolean, scope: string | null = null) {
     const features = [...offered, sessionTitleInstructionsFeature];

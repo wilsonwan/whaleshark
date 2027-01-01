@@ -316,6 +316,7 @@ export const toolScripts: Record<string, ToolScript> = {
   "tools-own-subagent": launchSubagent("folder", true),
   "tools-slow-subagent": launchSubagent("slow"),
   "tools-launch": launchSession({}),
+  "tools-launch-commander": launchSession({ agent: "commander" }),
   async "tools-launch-move"(player, tools) {
     await tools.call("find_tools", { query: "session_move_to_worktree worktree_list" });
     await tools.call("worktree_list", {});

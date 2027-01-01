@@ -1471,6 +1471,22 @@ test.each(["model", "thinking level"])(
   },
 );
 
+test("a finished child's model choice is checked in the receiving folder", async () => {
+  addMoveFamily(a, "p");
+  a.db.exec("UPDATE sessions SET model='small' WHERE id='child'");
+  b.db.exec("UPDATE projects SET id='destination' WHERE id='p'");
+  const checked: { project: string; agent: string }[] = [];
+  b.choose = async ({ project, ...wanted }) => {
+    checked.push({ project, agent: wanted.agent });
+    return wanted;
+  };
+  const packed = await sender.pack(session, false, []);
+  const move = { ...offer(packed.bytes, false), project: "destination" };
+  await receiver.receive(move, packed.stream);
+  await receiver.finish(move.id);
+  expect(checked).toEqual([{ project: "destination", agent: "fake" }]);
+});
+
 test("a finished child's accepted speed is checked again on import", async () => {
   addMoveFamily(a, "p");
   a.db.exec(

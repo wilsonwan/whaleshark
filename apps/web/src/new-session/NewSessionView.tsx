@@ -12,7 +12,14 @@ import { commandById, registerSendNext } from "../commands";
 import { useSpeechTarget } from "../dictation/place";
 import { localMachine } from "../desktop/server";
 import { useFolderOrder } from "../folder-pins";
-import { FolderDialog, ProjectIcon, CloneStrip, useIncoming, waitForClone } from "../projects";
+import {
+  FolderDialog,
+  ProjectIcon,
+  CloneStrip,
+  useIncoming,
+  waitForClone,
+  showProject,
+} from "../projects";
 import {
   useCallback,
   useEffect,
@@ -207,7 +214,6 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const incoming = useIncoming(source);
   const cloning = destinationKey && incoming?.target === destinationKey ? incoming : undefined;
   const locked = starting || !!cloning?.waiting;
-  const { list, reload } = useOfferedAgents(source);
   useListAgentsWhenShown(source, newSessionKey);
   const target = state?.machines.find((row) => row.id === source.machineId);
   const live = !source.forMachine || !!(target?.active && ready(target.connection));
@@ -255,6 +261,9 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       : available;
   const withoutFolder = project === none;
   const chosenProject = projects.find((row) => row.id === project);
+  const { list, reload, allOff } = useOfferedAgents(source, undefined, chosenProject?.id);
+  const needsAgent = live && !serverDown && allOff && chosenProject;
+  const enableAgent = "Enable an agent for this folder before sending.";
   // Only the lack of a folder chose this, so the first folder added takes its place.
   const onlyForNow =
     withoutFolder && wantedProject === null && !rememberedDraft && !inputs.occupied;
@@ -347,6 +356,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     inputs.secrets.problem(connection, !!automation) ??
     (archivedDraft ? archivedFolderText : undefined) ??
     offline ??
+    (needsAgent ? enableAgent : undefined) ??
     (unable ? `${chosenAgent.name} cannot make automations` : undefined) ??
     unpermitted ??
     blockedBy(chips, chosenAgent && { ...chosenAgent.capabilities, audio: hears }, source);
@@ -899,6 +909,25 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
           />
           {cloning && <CloneStrip item={cloning} focus={() => field.current?.focus()} />}
           <div role="status" className="px-3 pt-2 text-small text-muted empty:hidden">
+            {needsAgent && (
+              <div className="flex flex-wrap items-center gap-2">
+                {enableAgent}
+                <Button
+                  size="small"
+                  onClick={() =>
+                    showProject(
+                      needsAgent.id,
+                      picked.model?.agent ??
+                        needsAgent.startAgent?.agent ??
+                        state?.settings?.newSessionAgent?.agent ??
+                        "*",
+                    )
+                  }
+                >
+                  Choose folder agents
+                </Button>
+              </div>
+            )}
             {starting ? (creating ? "Creating the worktree…" : "Starting the session") : null}
             {isSeeking && (
               <span className="flex flex-wrap items-center gap-x-3 gap-y-1">

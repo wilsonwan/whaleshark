@@ -65,7 +65,7 @@ internal fun AutomationPlace(
     val project = target.project
     if (draft.continues) {
         NavRow(
-            session?.words() ?: "Choose a session",
+            session?.words(target.blockedSession) ?: "Choose a session",
             "automation-where",
             LineIcons.messagesSquare,
             "The same session each time",
@@ -235,8 +235,13 @@ private fun DeliveryRows(target: AutomationTarget, enabled: Boolean, open: (Stri
         }
 }
 
-private fun SessionRow.words() =
-    title.oneLine() + if (session.archivedAt == null) "" else " (archived)"
+private fun SessionRow.words(blocked: String?) =
+    title.oneLine() +
+        when {
+            session.archivedAt != null -> " (archived)"
+            id == blocked -> " (agent off)"
+            else -> ""
+        }
 
 @Composable
 private fun Choices(title: String, close: () -> Unit, options: @Composable () -> Unit) =
@@ -292,7 +297,7 @@ private fun WhereSheet(
                 change(draft.copy(continues = it == 1))
             }
         if (draft.continues)
-            Sessions(target.sessions, target.session?.id) {
+            Sessions(target.sessions, target.session?.id, target.blockedSession) {
                 change(draft.copy(session = it))
                 close()
             }
@@ -328,6 +333,7 @@ private fun WhereSheet(
 private fun ColumnScope.Sessions(
     rows: List<SessionRow>,
     current: String?,
+    blocked: String?,
     choose: (String) -> Unit,
 ) {
     val search = rememberTextFieldState()
@@ -341,10 +347,10 @@ private fun ColumnScope.Sessions(
     ) {
         items(found, { it.id }) { row ->
             Option(
-                row.words(),
+                row.words(blocked),
                 "automation-continues-${row.id}",
                 selected = row.id == current,
-                enabled = row.session.archivedAt == null,
+                enabled = row.session.archivedAt == null && row.id != blocked,
                 detail = row.project,
             ) {
                 choose(row.id)

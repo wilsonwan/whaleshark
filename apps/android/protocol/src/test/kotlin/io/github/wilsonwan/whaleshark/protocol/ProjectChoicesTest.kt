@@ -57,6 +57,33 @@ class ProjectChoicesTest {
     }
 
     @Test
+    fun folderAgentChoicesReadBothValuesAndResetOneAgent() {
+        fun read(choices: JsonObject) =
+            entity(buildJsonObject { put("agentOverrides", choices) }).agentOverrides
+        assertTrue(entity(JsonObject(emptyMap())).agentOverrides.isEmpty())
+        val choices = buildJsonObject {
+            put("one", false)
+            put("two", true)
+        }
+        assertEquals(mapOf("one" to false, "two" to true), read(choices))
+        for (enabled in listOf(true, false, null)) {
+            val request = setFolderAgent("p", "two", enabled)
+            val expected = buildJsonObject {
+                put("project", "p")
+                putJsonObject("agentOverride") {
+                    put("agent", "two")
+                    put("enabled", enabled?.let { JsonPrimitive(it) } ?: JsonNull)
+                }
+            }
+            assertEquals(expected, request.params)
+        }
+        assertThrows(JsonReadException::class.java) { read(buildJsonObject { put("!", true) }) }
+        assertThrows(JsonReadException::class.java) {
+            read(buildJsonObject { for (i in 0..ProtocolLimits.MAX_AGENTS) put("a$i", true) })
+        }
+    }
+
+    @Test
     fun aProjectCarriesWhatWasChosenForItAndNothingElse() {
         val chosen = buildJsonObject {
             putJsonObject("startAgent") {

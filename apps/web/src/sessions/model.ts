@@ -53,6 +53,7 @@ export interface Project {
   startAgent?: NewSessionAgent;
   /** The permission mode chosen for its new sessions, for this computer alone. */
   startMode?: string;
+  agentOverrides?: Record<string, boolean>;
   commands?: SavedCommand[];
   repositoryDefaults?: RepositoryDefaults;
   /** How its commits and pull requests are written. Absent while the computer's settings count. */

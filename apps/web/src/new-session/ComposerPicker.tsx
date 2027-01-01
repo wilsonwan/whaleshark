@@ -292,7 +292,9 @@ export function ComposerPicker({
   const choices = agentChoices(useFromSource((state) => state?.settings));
   const writer = !!onUseSessionAgent;
   const pickerName = writer ? writerLabel : "Agent and model";
-  const offered = writer ? list : offeredAgents(list, choices?.agentPreferences, agent?.id);
+  const folder = list.status === "listed" && list.folder;
+  const offered =
+    writer || folder ? list : offeredAgents(list, choices?.agentPreferences, agent?.id);
   const agents = pickerAgents(offered, agent?.id, writer);
   const current = model === null && !writer ? defaultModel(models) : findModel(models, model);
   const selectedLevel = level ?? current?.defaultLevel ?? "";
@@ -326,13 +328,15 @@ export function ComposerPicker({
   const providers = modelProviders(models);
   const provider = current && providers.get(current.id);
   const listedFavorites = favorites.filter(
-    (item) => (!controls && !keepsAgent) || item.agent === agent?.id,
+    (item) =>
+      (!folder || agents.some(({ id }) => id === item.agent)) &&
+      ((!controls && !keepsAgent) || item.agent === agent?.id),
   );
   /** Undefined while the models of the agent in use, which decide it, are being read. */
   function canChoose(item: ModelRow): boolean | undefined {
     const owner = agents.find((candidate) => candidate.id === item.agent);
     if (!owner?.capabilities.models || !canRun(owner)) return false;
-    if (isOff(choices?.agentPreferences, owner.id)) return false;
+    if (!folder && isOff(choices?.agentPreferences, owner.id)) return false;
     if (owner !== agent) return true;
     return models.status === "loading" ? undefined : !!findModel(models, item.model);
   }
@@ -399,7 +403,7 @@ export function ComposerPicker({
             item !== agent &&
             item.capabilities.models &&
             canRun(item) &&
-            !isOff(choices?.agentPreferences, item.id),
+            (folder || !isOff(choices?.agentPreferences, item.id)),
         );
   useRefreshModelLists(
     source,

@@ -60,6 +60,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.FILE_NAMES
 import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_AGENTS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_APPROVALS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
@@ -409,6 +410,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         SESSION_FOLDER_RECOVERY,
         SESSION_FOLDER_MOVE,
         PROJECT_CHOICES,
+        FOLDER_AGENTS,
         FOLDER_CUSTOM_ICONS,
         PROJECT_REMOVAL_COUNT,
         FOLDER_COMMANDS,
