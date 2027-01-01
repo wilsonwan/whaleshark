@@ -4,8 +4,15 @@ import { programFiles } from "../apps/server/src/guests/files.ts";
 import { videoProgramFile } from "../apps/server/src/devices/video-program.ts";
 import { wayListName } from "../apps/server/src/guests/way/source.ts";
 import { isUnloaded, keptPackages } from "../apps/server/src/bundle/native.ts";
-import { launcherFileName, listTree, type BundleTree } from "../apps/server/src/bundle/manifest.ts";
+import {
+  launcherFileName,
+  listTree,
+  windowsLauncherFileName,
+  windowsNodeFileName,
+  type BundleTree,
+} from "../apps/server/src/bundle/manifest.ts";
 import type { BundlePlatform } from "./server-bundle.ts";
+import { windowsFilesProblem } from "./windows-bundle.ts";
 
 export const maxBundleBytes = 256 * 1024 * 1024;
 
@@ -16,22 +23,28 @@ export const libraryFileName = "libatomic.so.1";
 
 export const guestFolderName = "guest";
 
-const topLevelFiles: ReadonlySet<string> = new Set([
-  "node",
+const sharedTopLevelFiles = [
   "NODE-LICENSE",
-  launcherFileName,
-  libraryFileName,
   noticesFileName,
   videoProgramFile,
   "package.json",
   "bundle.json",
-  wayListName,
-]);
+];
+const topLevelFiles: Readonly<Record<BundlePlatform["system"], ReadonlySet<string>>> = {
+  linux: new Set([...sharedTopLevelFiles, "node", launcherFileName, libraryFileName, wayListName]),
+  win32: new Set([...sharedTopLevelFiles, windowsNodeFileName, windowsLauncherFileName]),
+};
 
-const otherSystemWords: readonly string[] = [
+const systemWords: Readonly<Record<BundlePlatform["system"], readonly string[]>> = {
+  linux: ["linux"],
+  win32: ["win", "win32", "windows"],
+};
+
+const everySystemWord: readonly string[] = [
   "darwin",
   "macos",
   "osx",
+  "linux",
   "win",
   "win32",
   "windows",
@@ -55,7 +68,7 @@ function packageOf(parts: readonly string[]): string {
 }
 
 function layoutProblem(tree: BundleTree, platform: BundlePlatform): string | undefined {
-  const kept = new Set(keptPackages(platform.arch).map((entry) => entry.name));
+  const kept = new Set(keptPackages(platform.arch, platform.system).map((entry) => entry.name));
   for (const path of [...tree.keys()].sort()) {
     const parts = path.split("/");
     const [top = "", ...rest] = parts;
@@ -71,7 +84,7 @@ function layoutProblem(tree: BundleTree, platform: BundlePlatform): string | und
     } else if (top === guestFolderName) {
       if (parts.length !== 2 || !Object.hasOwn(programFiles, parts[1] ?? ""))
         return `${path} is not part of the program for guests`;
-    } else if (parts.length !== 1 || !topLevelFiles.has(top)) {
+    } else if (parts.length !== 1 || !topLevelFiles[platform.system].has(top)) {
       return `${path} is not part of a bundle's layout`;
     }
   }
@@ -81,7 +94,11 @@ function layoutProblem(tree: BundleTree, platform: BundlePlatform): string | und
 }
 
 function foreignFolderProblem(tree: BundleTree, platform: BundlePlatform): string | undefined {
-  const foreignWords = new Set([...otherSystemWords, ...platform.otherCpuWords]);
+  const own = systemWords[platform.system];
+  const foreignWords = new Set([
+    ...everySystemWord.filter((word) => !own.includes(word)),
+    ...platform.otherCpuWords,
+  ]);
   const seen = new Set<string>();
   for (const path of [...tree.keys()].sort()) {
     const parts = path.split("/").slice(0, -1);
@@ -162,7 +179,9 @@ export function bundleProblem(
   return (
     layoutProblem(tree, platform) ??
     foreignFolderProblem(tree, platform) ??
-    foreignFileProblem(dir, tree, platform) ??
+    (platform.system === "win32"
+      ? windowsFilesProblem(dir, tree)
+      : foreignFileProblem(dir, tree, platform)) ??
     sizeProblem(tree, maxBytes)
   );
 }

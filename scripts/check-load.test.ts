@@ -22,7 +22,7 @@ for (const [name, args, status, message] of [
     "server-bundle",
     ["--bundle"],
     2,
-    "Usage: node scripts/check-server-bundle.ts [--bundle <folder>]",
+    "Usage: node scripts/check-server-bundle.ts [--platform linux-x64|linux-arm64|win32-x64] [--bundle <folder>]",
   ],
   [
     "user-service",

@@ -72,12 +72,15 @@ test("the pinned Node version is the one in .node-version", () => {
 
 test("the pinned archives are on nodejs.org, one for each platform the server is built for", () => {
   const runtime = readNodeRuntime(nodeRuntimePath);
-  expect(Object.keys(runtime.platforms).sort()).toEqual([...serverPlatforms].sort());
+  expect(Object.keys(runtime.platforms).sort()).toEqual([...serverPlatforms, "win32-x64"].sort());
   for (const platform of serverPlatforms) {
     expect(runtime.platforms[platform]?.url).toBe(
       `https://nodejs.org/dist/v${runtime.version}/node-v${runtime.version}-${platform}.tar.xz`,
     );
   }
+  expect(runtime.platforms["win32-x64"]?.url).toBe(
+    `https://nodejs.org/dist/v${runtime.version}/node-v${runtime.version}-win-x64.zip`,
+  );
 });
 
 test("the library and patchelf are pinned for each platform the server is built for", () => {

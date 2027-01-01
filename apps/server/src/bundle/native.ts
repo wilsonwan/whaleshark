@@ -1,4 +1,4 @@
-import type { BundleArch } from "./manifest.ts";
+import type { BundleArch, BundleSystem } from "./manifest.ts";
 
 /** A dependency that is copied into the bundle's `node_modules` as a package, not built into `lib`. */
 export interface KeptPackage {
@@ -18,13 +18,13 @@ const unloadedFolders: ReadonlySet<string> = new Set([
   "third_party",
 ]);
 const unloadedFile =
-  /(?:\.(?:[cm]?ts|map|h|hh|hpp|c|cc|cpp|inc|s|asm|def|gyp|gypi|md|markdown)|^CMakeLists\.txt)$/i;
+  /(?:\.(?:[cm]?ts|map|h|hh|hpp|c|cc|cpp|inc|s|asm|def|gyp|gypi|md|markdown|pdb|lib)|^CMakeLists\.txt)$/i;
 const notice = /^(?:licen[cs]e|notice|copying)/i;
 
 /**
  * Whether the server never loads the file at `path`, relative to its package: documentation,
  * headers and sources of native code, vendored source trees, build files, type declarations,
- * TypeScript sources and source maps. Licences and notices are kept, except in those folders.
+ * TypeScript sources, source maps, and the symbols and link libraries of Windows builds. Licences and notices are kept, except in those folders.
  * Node does not strip types from files under `node_modules`, so no TypeScript file there is ever
  * loaded.
  */
@@ -44,8 +44,15 @@ const nodePtyPrebuilds = [
   "win32-x64",
 ];
 
-/** Every dependency the bundle for `arch` keeps as a package, copied in this order. */
-export function keptPackages(arch: BundleArch): readonly KeptPackage[] {
+const systemNames: Readonly<Record<BundleSystem, string>> = { linux: "Linux", win32: "Windows" };
+
+/** Every dependency the bundle for `arch` and `system` keeps as a package, copied in this order. */
+export function keptPackages(
+  arch: BundleArch,
+  system: BundleSystem = "linux",
+): readonly KeptPackage[] {
+  const called = systemNames[system];
+  const voiceBuilds = `bin/napi-v6/${system}`;
   return [
     {
       name: "transcribe-cpp",
@@ -58,26 +65,35 @@ export function keptPackages(arch: BundleArch): readonly KeptPackage[] {
       reason:
         "The foreign function library that transcribe-cpp loads the engine with. It loads its Node add-on from its platform package, by a path relative to itself.",
     },
+    system === "linux"
+      ? {
+          name: `@koromix/koffi-linux-${arch}`,
+          dependent: "koffi",
+          reason: `koffi's Node add-on for Linux ${arch}. Its musl build is left out.`,
+          skip: [`musl_${arch}`],
+        }
+      : {
+          name: `@koromix/koffi-${system}-${arch}`,
+          dependent: "koffi",
+          reason: `koffi's Node add-on for ${called} ${arch}.`,
+        },
     {
-      name: `@koromix/koffi-linux-${arch}`,
-      dependent: "koffi",
-      reason: `koffi's Node add-on for Linux ${arch}. Its musl build is left out.`,
-      skip: [`musl_${arch}`],
-    },
-    {
-      name: `@transcribe-cpp/linux-${arch}-cpu-vulkan`,
+      name: `@transcribe-cpp/${system}-${arch}-cpu-vulkan`,
       dependent: "transcribe-cpp",
-      reason: `The speech engine's shared libraries for Linux ${arch}.`,
+      reason: `The speech engine's shared libraries for ${called} ${arch}.`,
     },
     {
       name: "onnxruntime-node",
       reason:
-        "The read-aloud voice's binding. It loads its prebuilt Node add-on from its bin folder, by a path relative to itself. The other platforms' builds are left out, and so is the runtime library, which the voice downloads.",
+        system === "linux"
+          ? "The read-aloud voice's binding. It loads its prebuilt Node add-on from its bin folder, by a path relative to itself. The other platforms' builds are left out, and so is the runtime library, which the voice downloads."
+          : "The read-aloud voice's binding. It loads its prebuilt Node add-on and the runtime libraries beside it from its bin folder, by a path relative to itself. The other platforms' builds are left out.",
       skip: [
-        `bin/napi-v6/linux/${arch}/libonnxruntime.so.1`,
-        "bin/napi-v6/darwin",
-        "bin/napi-v6/win32",
-        `bin/napi-v6/linux/${arch === "x64" ? "arm64" : "x64"}`,
+        ...(system === "linux" ? [`${voiceBuilds}/${arch}/libonnxruntime.so.1`] : []),
+        ...["darwin", "linux", "win32"]
+          .filter((name) => name !== system)
+          .map((name) => `bin/napi-v6/${name}`),
+        `${voiceBuilds}/${arch === "x64" ? "arm64" : "x64"}`,
         "script",
       ],
     },
@@ -92,7 +108,7 @@ export function keptPackages(arch: BundleArch): readonly KeptPackage[] {
         "The terminal host's pseudo-terminals. It loads its prebuilt Node add-on from its prebuilds folder, by a path relative to itself. The other platforms' prebuilds are left out.",
       skip: [
         ...nodePtyPrebuilds
-          .filter((name) => name !== `linux-${arch}`)
+          .filter((name) => name !== `${system}-${arch}`)
           .map((name) => `prebuilds/${name}`),
         "third_party",
         "src",

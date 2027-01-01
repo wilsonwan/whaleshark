@@ -29,14 +29,12 @@ import {
   launcherFileName,
   readManifest,
   verifyBundle,
+  windowsLauncherFileName,
   type BundleArch,
   type BundleManifest,
+  type BundleSystem,
 } from "../apps/server/src/bundle/manifest.ts";
-import {
-  maxReleaseFileBytes,
-  serverReleaseFileName,
-  type ServerPlatform,
-} from "../apps/server/src/bundle/release.ts";
+import { maxReleaseFileBytes, serverReleaseFileName } from "../apps/server/src/bundle/release.ts";
 import { parseChildMessage } from "../apps/server/src/dictation/engine-messages.ts";
 import { HostConnection, type HostEvents } from "../apps/server/src/terminals/host-connection.ts";
 import { terminalsSocketName } from "../apps/server/src/terminals/host-protocol.ts";
@@ -54,8 +52,16 @@ import {
 import { licenceText, tidy } from "./licences/entries.ts";
 import { ownLicence } from "./licences/server.ts";
 import { readNodeRuntime } from "./node-runtime.ts";
-import { bundleDir, bundlePlatforms, checkoutRoot, machinePlatform } from "./server-bundle.ts";
+import {
+  bundleDir,
+  bundlePlatforms,
+  bundleTargets,
+  checkoutRoot,
+  machinePlatform,
+  type BundleTarget,
+} from "./server-bundle.ts";
 import { processEnded } from "./server-tarball.ts";
+import { visualCppName, windowsLauncherText, windowsReleaseFileName } from "./windows-bundle.ts";
 
 const maxCaptured = 64 * 1024;
 const shownOutput = 1500;
@@ -104,7 +110,11 @@ export function builtEngineProgram(bundle: string): string {
 }
 
 /** The first reason the licences in the bundle's top folder do not cover what the bundle holds. */
-function noticesProblem(bundle: string, arch: BundleArch): string | undefined {
+function noticesProblem(
+  bundle: string,
+  arch: BundleArch,
+  system: BundleSystem = "linux",
+): string | undefined {
   const read = (name: string) => {
     const path = join(bundle, name);
     return existsSync(path) ? tidy(readFileSync(path, "utf8")) : "";
@@ -115,31 +125,40 @@ function noticesProblem(bundle: string, arch: BundleArch): string | undefined {
   if (!notices.includes(ownLicence(checkoutRoot)))
     return `${noticesFileName} does not hold Whaleshark's licence`;
   const named = new Set(notices.split(/[\s,]+/));
-  const missing = keptPackages(arch).find(({ name }) => !named.has(name));
+  const missing = keptPackages(arch, system).find(({ name }) => !named.has(name));
   if (missing) return `${noticesFileName} does not name ${missing.name}`;
-  if (!notices.includes(licenceText("libatomic.txt")))
+  if (system === "linux" && !notices.includes(licenceText("libatomic.txt")))
     return `${noticesFileName} does not hold the licence of ${libraryFileName}`;
+  if (system === "win32" && !notices.includes(visualCppName))
+    return `${noticesFileName} does not name the ${visualCppName}`;
   if (!notices.includes(licenceText("scrcpy.txt")))
     return `${noticesFileName} does not hold the licence of ${videoProgramFile}`;
   return undefined;
 }
 
 /**
- * Reads the command line, or returns a message for people when it is wrong. The bundle is the
- * folder of the machine's own platform unless `--bundle` names another.
+ * Reads the command line, or returns a message for people when it is wrong. The platform is the
+ * machine's own unless `--platform` names another, and the bundle is that platform's folder
+ * unless `--bundle` names another.
  */
 export function parseCheckArgs(
   args: readonly string[],
   arch: string = process.arch,
-): { bundle: string } | string {
+): { bundle: string; platform: BundleTarget } | string {
   try {
     const { values } = parseArgs({
       args: [...args],
-      options: { bundle: { type: "string" } },
+      options: { bundle: { type: "string" }, platform: { type: "string" } },
       strict: true,
       allowPositionals: false,
     });
-    return { bundle: values.bundle ?? bundleDir(machinePlatform(arch)) };
+    const machine = machinePlatform(arch);
+    const platform = bundleTargets.find((target) => target === (values.platform ?? machine));
+    if (platform === undefined)
+      return `The platform is ${bundleTargets.slice(0, -1).join(", ")} or ${bundleTargets.at(-1)}`;
+    if (platform !== machine && bundlePlatforms[platform].system === "linux")
+      return `This machine checks only ${machine} by running it`;
+    return { bundle: values.bundle ?? bundleDir(platform), platform };
   } catch (error) {
     return (error as Error).message;
   }
@@ -247,7 +266,10 @@ export async function checkReleaseFile(
   into: string,
   maxBytes = maxReleaseFileBytes,
 ): Promise<string> {
-  const name = serverReleaseFileName(manifest.version, manifest.arch);
+  const name =
+    manifest.platform === "win32"
+      ? windowsReleaseFileName(manifest.version)
+      : serverReleaseFileName(manifest.version, manifest.arch);
   const top = name.slice(0, -".tar.gz".length);
   const file = join(dirname(bundle), name);
   const missing = new Error(`There is no release file ${name} beside the bundle`);
@@ -280,7 +302,7 @@ export async function checkReleaseFile(
   if (names.length !== 1 || names[0] !== top) {
     throw new Error(`The release file ${name} does not hold exactly the one folder ${top}`);
   }
-  const unpacked = readManifest(join(into, top));
+  const unpacked = readManifest(join(into, top), manifest.platform);
   if (!isDeepStrictEqual(unpacked, manifest)) {
     throw new Error(`The manifest in the release file ${name} is not the bundle's`);
   }
@@ -289,6 +311,57 @@ export async function checkReleaseFile(
     throw new Error(`The release file ${name} does not match its manifest: ${mismatch}`);
   }
   return file;
+}
+
+/**
+ * Checks a bundle for Windows without running anything of it, so that it can be checked on the
+ * machine that built it. Throws at the first problem, after removing what it unpacked.
+ */
+export async function checkWindowsBundle(options: {
+  bundle: string;
+  log: (line: string) => void;
+  maxBytes?: number;
+  nodeVersion?: string;
+  /** The folder the release file is unpacked in. The system's temporary folder when missing. */
+  tmpRoot?: string;
+}): Promise<void> {
+  const { bundle, log } = options;
+  const platform = bundlePlatforms["win32-x64"];
+  const nodeVersion = options.nodeVersion ?? readNodeRuntime().version;
+  const root = mkdtempSync(join(options.tmpRoot ?? tmpdir(), "wsb-"));
+  try {
+    log(`Checking ${bundle} without running it`);
+    const manifest = readManifest(bundle, "win32");
+    const mismatch = verifyBundle(bundle, manifest);
+    if (mismatch !== undefined)
+      throw new Error(`The bundle does not match its manifest: ${mismatch}`);
+    log(`ok: the manifest matches ${manifest.files.length} files, and the folder holds no other`);
+
+    const problem = bundleProblem(bundle, platform, options.maxBytes ?? maxBundleBytes);
+    if (problem !== undefined) throw new Error(problem);
+    log(
+      "ok: every program and library is whole and for Windows x64, none is missing, and the bundle is under the size limit",
+    );
+
+    if (readFileSync(join(bundle, windowsLauncherFileName), "latin1") !== windowsLauncherText)
+      throw new Error(`${windowsLauncherFileName} is not the launcher the build writes`);
+    log(`ok: ${windowsLauncherFileName} starts the bundle's own Node from the folder it is in`);
+
+    const unnoticed = noticesProblem(bundle, manifest.arch, "win32");
+    if (unnoticed !== undefined) throw new Error(unnoticed);
+    log(
+      "ok: the bundle carries the licences of Node and of every package in it, and names the runtime Windows needs",
+    );
+
+    if (manifest.node !== nodeVersion)
+      throw new Error(`The manifest names Node ${manifest.node}, not the pinned ${nodeVersion}`);
+    log(`ok: the manifest names Node ${nodeVersion}`);
+
+    const releaseFile = await checkReleaseFile(bundle, manifest, join(root, "release"));
+    log(`ok: ${releaseFile} unpacks to one folder that matches the bundle's manifest`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 export function pathWithoutNode(
@@ -362,9 +435,10 @@ export async function checkServerBundle(options: {
   nodeVersion?: string;
   /** The folder the temporary copy is made in. The system's temporary folder when missing. */
   tmpRoot?: string;
-  /** The machine's own when missing. */
-  platform?: ServerPlatform;
+  /** The machine's own when missing. Windows is checked without running it. */
+  platform?: BundleTarget;
 }): Promise<void> {
+  if (options.platform === "win32-x64") return checkWindowsBundle(options);
   const { log } = options;
   const platform = bundlePlatforms[options.platform ?? machinePlatform()];
   const nodeVersion = options.nodeVersion ?? readNodeRuntime().version;
