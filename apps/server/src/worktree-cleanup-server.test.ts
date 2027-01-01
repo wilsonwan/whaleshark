@@ -19,6 +19,8 @@ import {
   root,
   start,
   stop,
+  turn,
+  known,
   timeline,
   useSessionServers,
 } from "./test-session-server.ts";
@@ -70,6 +72,32 @@ async function scene() {
   await advance(15 * 86_400_000);
   return { project, client, peer, server, merged, idle, dirty, advance, env, make };
 }
+
+test("moving leaves staged, unstaged and new files in a discoverable detached worktree", async () => {
+  const { client, peer, project, dirty, env } = await scene();
+  write(dirty.folder, "first", "staged");
+  git(env, dirty.folder, "add", "first");
+  write(dirty.folder, "first", "edited");
+  const path = join(root, "next");
+  mkdirSync(path);
+  const { project: destination } = await client.call("projects.add", { path });
+  await client.call("projects.setTrust", { project: destination.id, trust: "trusted" });
+  await client.call("sessions.moveToFolder", {
+    session: dirty.session,
+    project: project.id,
+    destination: destination.id,
+  });
+  expect(git(env, dirty.folder, "branch", "--show-current").trim()).toBe("dirty");
+  expect(git(env, dirty.folder, "status", "--porcelain")).toContain("MM first\n?? loose");
+  const plan = await client.call("worktrees.cleanupPlan", {});
+  expect(plan.skipped).toContainEqual(
+    expect.objectContaining({ branch: "dirty", reason: "changes" }),
+  );
+  expect(await turn(peer, dirty.session, "folder")).toBe("done");
+  expect(known(await timeline(peer, dirty.session))).toContainEqual(
+    expect.objectContaining({ kind: "agent", text: "Working in " + path }),
+  );
+});
 
 test("detached worktrees still undergo cleanup and project removal checks", async () => {
   const { client, project, merged, idle, dirty, advance, server } = await scene();

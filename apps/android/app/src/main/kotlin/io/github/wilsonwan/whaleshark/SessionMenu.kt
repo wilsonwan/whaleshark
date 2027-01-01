@@ -42,6 +42,7 @@ import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PRIVATE_FILES
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.RESTART_AGENT
+import io.github.wilsonwan.whaleshark.protocol.SESSION_FOLDER_MOVE
 import io.github.wilsonwan.whaleshark.protocol.START_ANEW
 import io.github.wilsonwan.whaleshark.protocol.TIMELINE_FIND
 import io.github.wilsonwan.whaleshark.protocol.fitsTitleInput
@@ -80,6 +81,7 @@ internal enum class MenuStep(val title: String?) {
     DELETE("Delete session?"),
     RENAME("Rename"),
     FOLDER("Make it a folder"),
+    MOVE_FOLDER("Move to folder"),
     SNOOZE("Snooze"),
     SNOOZE_UNTIL("Snooze until"),
     DETAILS("Details"),
@@ -153,8 +155,10 @@ internal fun SessionMenu(
     val phone = LocalPhoneSettings.current
     val original = target?.row ?: row
     val actions = target?.machine?.rowActions
+    val movingFolder = sessions?.folderMoves?.containsKey(row.id) == true
     val enabled =
         target != null &&
+            !movingFolder &&
             target.connection === target.machine.connection &&
             !target.machine.rowActions.busy(row.id) &&
             !row.session.move.blocksWriting &&
@@ -170,8 +174,10 @@ internal fun SessionMenu(
         if (target != null) actions?.choose(target, action, title, until, inside != null)
     }
     val leave = {
-        sessions?.projectMoves?.close(row.id)
-        dismiss()
+        if (!movingFolder) {
+            sessions?.projectMoves?.close(row.id)
+            dismiss()
+        }
     }
     val controls = inside?.controls
     val canStart =
@@ -186,6 +192,7 @@ internal fun SessionMenu(
     Sheet(title ?: original.title, leave, heading = false) {
         val back = {
             when {
+                movingFolder -> {}
                 step == MenuStep.MESSAGES -> dismiss()
                 step == MenuStep.SNOOZE_UNTIL -> go(MenuStep.SNOOZE)
                 step == MenuStep.PROJECT && sessions?.projectMoves?.back(row.id) == true -> {}
@@ -215,6 +222,7 @@ internal fun SessionMenu(
                     { go(MenuStep.MESSAGES) },
                     if (canStart) ({ go(MenuStep.ANEW) }) else null,
                     { go(MenuStep.FOLDER) },
+                    { go(MenuStep.MOVE_FOLDER) },
                     { go(MenuStep.PROJECT) },
                     { go(MenuStep.MOVE) },
                     { go(MenuStep.AUTO_ARCHIVE) },
@@ -284,6 +292,7 @@ internal fun SessionMenu(
             MenuStep.MOVE -> Rows { MoveSheet(row, target, dismiss) }
             MenuStep.PROJECT -> if (sessions != null) IntoProject(row, sessions, leave)
             MenuStep.FOLDER -> if (sessions != null) MakeFolder(sessions, row.id, dismiss)
+            MenuStep.MOVE_FOLDER -> MoveFolder(target, enabled, dismiss)
             MenuStep.DELETE ->
                 Rows {
                     val preview by
@@ -403,6 +412,7 @@ private fun ColumnScope.Main(
     messages: () -> Unit,
     anew: (() -> Unit)?,
     promote: () -> Unit,
+    moveFolder: () -> Unit,
     intoProject: () -> Unit,
     move: () -> Unit,
     automaticArchive: () -> Unit,
@@ -484,6 +494,20 @@ private fun ColumnScope.Main(
                     row.session.parent == null
             )
                 MenuRow("Make it a folder", LineIcons.folder, "make-folder", enabled) { promote() }
+            if (
+                target != null &&
+                    SESSION_FOLDER_MOVE in target.connection.features &&
+                    row.session.ownsFolderChoice
+            )
+                MenuRow(
+                    "Move to folder…",
+                    LineIcons.folder,
+                    "move-folder",
+                    enabled && row.session.folderWait == null,
+                    detail = row.session.folderWait,
+                ) {
+                    moveFolder()
+                }
             if (
                 !privateFolder &&
                     (sessions?.links?.supported == true || sessions != null && linked != null)

@@ -3194,6 +3194,10 @@ const forgeRepository = {
     },
   ],
 };
+const moveToFolder = {
+  params: [{ session: sessionId, project: apiId, destination: "no-folder" }],
+  result: [{ project: "new-private-project" }],
+};
 const continueWithoutFolder = {
   params: [{ session: sessionId, project: apiId }],
   result: [{ project: "bed16b9a-f7fc-4014-883d-0cb59b6f8aae" }],
@@ -8492,6 +8496,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("projects.places", 8301, projectsPlaces.params),
     ...requests("forge.repository", 8311, forgeRepository.params),
     ...requests("projects.toTrust", 8321, projectsToTrust.params),
+    ...requests("sessions.moveToFolder", 98222, moveToFolder.params),
     ...requests("sessions.continueWithoutFolder", 98221, continueWithoutFolder.params),
     ...requests("projects.missing", 98211, projectsMissing.params),
     ...requests("projects.relocate", 98201, projectsRelocate.params),
@@ -8754,6 +8759,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(8301, projectsPlaces.result),
     ...replies(8311, forgeRepository.result),
     ...replies(8321, projectsToTrust.result),
+    ...replies(98222, moveToFolder.result),
     ...replies(98221, continueWithoutFolder.result),
     ...replies(98211, projectsMissing.result),
     ...replies(98201, projectsRelocate.result),
@@ -9928,6 +9934,7 @@ export const methodExamples: Record<
   "projects.places": projectsPlaces,
   "forge.repository": forgeRepository,
   "projects.toTrust": projectsToTrust,
+  "sessions.moveToFolder": moveToFolder,
   "sessions.continueWithoutFolder": continueWithoutFolder,
   "projects.missing": projectsMissing,
   "projects.relocate": projectsRelocate,

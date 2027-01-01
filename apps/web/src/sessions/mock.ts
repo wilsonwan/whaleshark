@@ -2385,6 +2385,26 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         folders.places(Date.now(), state.settings?.projectsFolder ?? newProjectsFolder),
       ),
     projectMissing: async () => ok(false),
+    async moveToFolder(id, project, destination) {
+      const row = find(id);
+      if (
+        !row ||
+        row.project !== project ||
+        row.archivedAt !== null ||
+        row.state === "working" ||
+        row.state === "needs-you"
+      )
+        return failed("This session cannot move right now.");
+      const target = state.projects.find((item) => item.id === destination);
+      if (
+        destination !== "no-folder" &&
+        (!target || target.archived || target.withoutFolder || target.folderMissing)
+      )
+        return failed("This folder is unavailable.");
+      const next = destination === "no-folder" ? makePrivateFolder(newKey()) : destination;
+      publish({ sessions: [{ ...row, project: next, worktree: null }] });
+      return ok(next);
+    },
     continueWithoutFolder: async () => failed("This folder is still here."),
     relocateProject: async () => failed("This folder is still here."),
     async holdsSomethingToTrust(id) {

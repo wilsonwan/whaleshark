@@ -269,6 +269,7 @@ export interface SessionRowProps {
   preview?: boolean;
   dragging?: boolean;
   startPinDrag?: React.DragEventHandler<HTMLButtonElement>;
+  draggable?: boolean;
   /** The one row of the lists in the tab order. */
   tabbable: boolean;
   onOpen: () => void;
@@ -349,6 +350,7 @@ export function SessionRow({
   preview = false,
   dragging = false,
   startPinDrag,
+  draggable,
   tabbable,
   onOpen,
   onRequest,
@@ -436,7 +438,7 @@ export function SessionRow({
       <button
         type="button"
         data-row-id={session.id}
-        draggable={startPinDrag ? true : undefined}
+        draggable={draggable || startPinDrag ? true : undefined}
         onDragStart={startPinDrag}
         aria-label={
           rowName(session, project) +

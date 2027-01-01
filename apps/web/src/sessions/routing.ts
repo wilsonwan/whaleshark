@@ -1,3 +1,5 @@
+import { noFolderFeature, sessionFolderMoveFeature } from "@whaleshark/protocol";
+import { hasFeature } from "./ready";
 import { routeForge } from "../forge/source";
 import { moveReason } from "./worktree-actions";
 import type { ArchivePart } from "./merged-archive";
@@ -269,6 +271,23 @@ export function routed(
       flush();
       return result;
     },
+    moveToFolder: (id, project, destination) =>
+      entity(id, async (s, session, { translate }) => {
+        const folder = splitId(project);
+        const target = destination === noFolderFeature ? noFolderFeature : splitId(destination)?.id;
+        if (
+          !folder ||
+          translate.key(folder.id) !== project ||
+          !target ||
+          (destination !== noFolderFeature && translate.key(target) !== destination)
+        )
+          return failed<string>(missingMachine);
+        if (!hasFeature(s.getConnection(), sessionFolderMoveFeature))
+          return failed<string>("This server cannot move sessions to folders.");
+        const reply = await s.moveToFolder(session, folder.id, target);
+        flush();
+        return reply.ok ? ok(translate.key(reply.value)) : reply;
+      }),
     continueWithoutFolder: (id, project) =>
       entity(id, async (s, session, { translate }) => {
         const folder = splitId(project);

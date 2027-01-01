@@ -224,6 +224,7 @@ const bringing = [
   "sessions.restoreQueued",
   "sessions.unqueue",
   "sessions.moveToWorktree",
+  "sessions.moveToFolder",
   "sessions.continueWithoutFolder",
   "sessions.retryWorktreeSetup",
   "sessions.startMove",

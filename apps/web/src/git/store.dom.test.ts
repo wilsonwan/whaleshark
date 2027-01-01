@@ -17,6 +17,13 @@ afterEach(() => {
   restoreRealTimers();
 });
 
+test("moving between folders replaces Git state even without a change of session or branch", () => {
+  const source = createMockGitSource({ repositories: { s1: repository() } });
+  const first = gitStoreFor(source, "s1", "p1");
+  expect(gitStoreFor(source, "s1", "p1")).toBe(first);
+  expect(gitStoreFor(source, "s1", "p2")).not.toBe(first);
+});
+
 const head = "1".repeat(40);
 
 async function flush() {

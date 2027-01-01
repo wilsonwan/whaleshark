@@ -191,6 +191,10 @@ object SessionMethods {
     val cancelClone = SessionMethod("clones.cancel") { Unit }
     val projectRepositories = SessionMethod("projects.repositories", ::readProjectRepositories)
     val projectPlaces = SessionMethod("projects.places", ::readProjectPlaces)
+    val moveToFolder =
+        SessionMethod("sessions.moveToFolder") {
+            it.text("project", Limits.MAX_ENTITY_ID_LENGTH)
+        }
     val continueWithoutFolder =
         SessionMethod("sessions.continueWithoutFolder") {
             it.text("project", Limits.MAX_ENTITY_ID_LENGTH)
@@ -511,6 +515,7 @@ object SessionMethods {
                 projectRepositories,
                 projectPlaces,
                 projectToTrust,
+                moveToFolder,
                 continueWithoutFolder,
                 projectMissing,
                 relocateProject,

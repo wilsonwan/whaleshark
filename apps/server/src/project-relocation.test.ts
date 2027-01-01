@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
-import { missionNamesFeature } from "@whaleshark/protocol";
+import { missionNamesFeature, sessionFolderMoveFeature } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { testAdapter } from "./test-sessions.ts";
 import { git, initRepository } from "./git-test-support.ts";
@@ -34,6 +34,197 @@ async function savedTurn(scene: Scene, session: string) {
   await scene.turnDone(session);
   scene.agent.report({ type: "reference", reference: `saved-${session}` });
 }
+
+const move = (scene: Scene, session: string, project: string, destination: string) =>
+  scene.call("sessions.moveToFolder", { session, project, destination }, [
+    sessionFolderMoveFeature,
+  ]);
+
+test("moving a session changes its next turn, keeps history and publishes the private folder first", async () => {
+  const scene = await open();
+  const session = await inProject(scene);
+  const sibling = await inProject(scene);
+  const path = join(root, "other");
+  mkdirSync(path);
+  const other = await scene.add(path);
+  const neighbor = await inProject(scene, other);
+  await savedTurn(scene, session);
+  const before = await scene.call("timeline.fetch", { session });
+  const watchers = [[], []].map(() => {
+    const updates: string[] = [];
+    scene.directory.subscribe(undefined, ({ entities }) => {
+      for (const e of entities) {
+        if (e.kind === "project") updates.push(e.id);
+        if (e.kind === "session" && e.id === session) updates.push("in " + e.data.project);
+      }
+    });
+    return updates;
+  });
+  expect(await move(scene, session, scene.project, other)).toEqual({ project: other });
+  expect(await scene.call("timeline.fetch", { session })).toEqual(before);
+  await scene.turnDone(session, "next");
+  expect(scene.agent.last().options).toMatchObject({ folder: path, reference: "saved-" + session });
+  expect(scene.agent.last().options.movedFrom?.(repo)).toBe(true);
+  await scene.turnDone(neighbor);
+  expect(scene.agent.last().options.movedFrom?.(repo)).toBe(false);
+  const { project: fresh } = await move(scene, session, other, "no-folder");
+  const folder = join(dataDir, "without-folder", fresh);
+  expect(readdirSync(folder)).toEqual([]);
+  for (const changes of watchers) {
+    expect(changes).toContain("in " + other);
+    expect(changes.slice(-2)).toEqual([fresh, "in " + fresh]);
+  }
+  await expect(move(scene, sibling, scene.project, fresh)).rejects.toThrow(/available folder/);
+  await stopScenes();
+  const reopened = await open({ db: scene.db });
+  await reopened.call("projects.setTrust", { project: fresh, trust: "trusted" });
+  await reopened.turnDone(session, "private");
+  expect(reopened.agent.last().options).toMatchObject({ folder, reference: "saved-" + session });
+  expect(reopened.agent.last().options.movedFrom?.(path)).toBe(true);
+  writeFileSync(join(folder, "keep"), "left behind");
+  await move(reopened, session, fresh, scene.project);
+  expect(readFileSync(join(folder, "keep"), "utf8")).toBe("left behind");
+  await reopened.turnDone(session, "back");
+  expect(reopened.agent.last().options.folder).toBe(repo);
+  expect((await reopened.data(sibling)).project).toBe(scene.project);
+  expect((await reopened.data(neighbor)).project).toBe(other);
+});
+
+test("an unavailable destination, stale source, busy agent and failed write leave the binding usable", async () => {
+  const scene = await open();
+  const session = await inProject(scene);
+  const path = join(root, "target");
+  mkdirSync(path);
+  const other = await scene.add(path);
+  const run = () => move(scene, session, scene.project, other);
+  await expect(
+    scene.call("sessions.moveToFolder", { session, project: scene.project, destination: other }),
+  ).rejects.toMatchObject({ code: "unsupported" });
+  await expect(move(scene, session, other, scene.project)).rejects.toThrow(/own/);
+  await scene.call("projects.setArchived", { id: other, archived: true });
+  await expect(run()).rejects.toThrow(/available folder/);
+  await scene.call("projects.setArchived", { id: other, archived: false });
+  renameSync(path, path + "-away");
+  await expect(run()).rejects.toThrow(/available folder/);
+  renameSync(path + "-away", path);
+  await scene.call("sessions.send", { session, text: "work" });
+  await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["work"]));
+  await expect(run()).rejects.toThrow();
+  scene.agent.report({ type: "reference", reference: "saved" });
+  scene.agent.report({ type: "turn-ended", outcome: "done" });
+  scene.agent.report({ type: "background-files", running: true });
+  await expect(run()).rejects.toMatchObject({ code: "session_busy" });
+  expect(scene.agent.last().closes).toBe(0);
+  scene.agent.report({ type: "background-files", running: false });
+  scene.db.exec(
+    "CREATE TRIGGER refuse_change BEFORE UPDATE OF project_id ON sessions BEGIN SELECT RAISE(ABORT,'write failed'); END",
+  );
+  await expect(run()).rejects.toThrow(/write failed/);
+  expect((await scene.data(session)).project).toBe(scene.project);
+  await scene.turnDone(session, "still here");
+  expect(scene.agent.last().options).toMatchObject({ folder: repo, reference: "saved" });
+});
+
+test("a move refuses an agent that cannot resume before closing it", async () => {
+  const scene = await open();
+  const session = await inProject(scene);
+  scene.agent.manual.canResume = false;
+  await savedTurn(scene, session);
+  await expect(move(scene, session, scene.project, "no-folder")).rejects.toThrow(/cannot resume/);
+  expect(scene.agent.last().closes).toBe(0);
+  expect((await scene.data(session)).project).toBe(scene.project);
+});
+
+test("a shared worktree cannot be detached, even by its owner", async () => {
+  const scene = await open();
+  const session = await scene.start();
+  const copy = await inProject(scene);
+  const { folder } = await scene.details(session);
+  scene.db
+    .prepare(
+      "UPDATE sessions SET worktree_id=(SELECT worktree_id FROM sessions WHERE id=?) WHERE id=?",
+    )
+    .run(session, copy);
+  await expect(move(scene, session, scene.project, "no-folder")).rejects.toThrow(
+    /Another session uses/,
+  );
+  expect((await scene.details(session)).folder).toBe(folder);
+  expect(existsSync(join(dataDir, "without-folder"))).toBe(false);
+});
+
+test("a move holds the claim while closing and rechecks the destination before writing", async () => {
+  const scene = await open();
+  const session = await inProject(scene);
+  const path = join(root, "next");
+  mkdirSync(path);
+  const next = await scene.add(path);
+  await savedTurn(scene, session);
+  let finish!: () => void;
+  scene.agent.failures.holdClose = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const first = move(scene, session, scene.project, next);
+  try {
+    await vi.waitFor(() => expect(scene.agent.last().closes).toBe(1));
+    await expect(move(scene, session, scene.project, "no-folder")).rejects.toMatchObject({
+      code: "session_busy",
+    });
+    renameSync(path, path + "-gone");
+  } finally {
+    finish();
+  }
+  await expect(first).rejects.toThrow(/available folder/);
+  await scene.turnDone(session, "again");
+  expect(scene.agent.last().options.folder).toBe(repo);
+});
+
+test("a move to a private folder preserves queued messages and rolls back a failed write", async () => {
+  const scene = await open();
+  const session = await inProject(scene);
+  await scene.call("sessions.send", { session, text: "first" });
+  await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["first"]));
+  await scene.call("sessions.send", { session, text: "later", delivery: "queue" });
+  scene.agent.report({ type: "reference", reference: "saved" });
+  scene.agent.report({ type: "turn-ended", outcome: "failed", error: "stopped here" });
+  const queued = () => scene.call("sessions.queue", { session });
+  const before = await queued();
+  expect(before.entries).toMatchObject([{ text: "later" }]);
+  const run = () => move(scene, session, scene.project, "no-folder");
+  scene.db.exec(
+    "CREATE TRIGGER refuse_move BEFORE UPDATE OF project_id ON sessions BEGIN SELECT RAISE(ABORT,'write failed'); END",
+  );
+  await expect(run()).rejects.toThrow(/write failed/);
+  expect((await scene.data(session)).project).toBe(scene.project);
+  expect(readdirSync(join(dataDir, "without-folder"))).toEqual([]);
+  scene.db.exec("DROP TRIGGER refuse_move");
+  const { project } = await run();
+  expect((await scene.data(session)).project).toBe(project);
+  expect(await queued()).toEqual(before);
+  expect(scene.db.prepare("SELECT trust FROM projects WHERE id=?").get(project)).toEqual({
+    trust: "ask",
+  });
+});
+
+test("moving a worktree session retains the old branch, files and resume path", async () => {
+  const scene = await open();
+  const session = await scene.start({ branch: "preserved" });
+  const { folder } = await scene.details(session);
+  await savedTurn(scene, session);
+  writeFileSync(join(folder, "a.txt"), "index");
+  git(env, folder, "add", "a.txt");
+  writeFileSync(join(folder, "a.txt"), "edited");
+  writeFileSync(join(folder, "loose"), "new");
+  const { project } = await move(scene, session, scene.project, "no-folder");
+  expect(git(env, folder, "branch", "--show-current").trim()).toBe("preserved");
+  expect(git(env, folder, "status", "--porcelain")).toContain("MM a.txt\n?? loose");
+  expect(
+    scene.db.prepare("SELECT session_id,project_id FROM worktrees WHERE folder=?").get(folder),
+  ).toMatchObject({ session_id: null, project_id: scene.project });
+  await scene.call("projects.setTrust", { project, trust: "trusted" });
+  await scene.turnDone(session, "next");
+  expect(scene.agent.last().options.folder).toBe(join(dataDir, "without-folder", project));
+  expect(scene.agent.last().options.movedFrom?.(folder)).toBe(true);
+});
 
 test("two open sessions fail before sending in a missing folder and both use its new path", async () => {
   const scene = await open();

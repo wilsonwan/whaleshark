@@ -224,6 +224,25 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   reconnect, Whaleshark checks or retries the message. If the server refuses it, your words
   go back in the message box.
 
+## Move a session to another folder
+
+If you started in the wrong folder, wait for the agent to finish or stop it. Open the
+session menu on the row or in the conversation and choose **Move to folder…**. On a
+phone, press and hold a row for its menu. Search by name or path, then click or tap
+another folder on the same computer. **Current** marks where you are.
+
+On desktop, when sessions are grouped by folder, you can also drag one session onto
+a folder heading. Dropping it opens the same picker with that folder highlighted.
+Use the arrow keys to change the choice, Enter to move or Escape to cancel.
+
+The next message runs in the new folder. The conversation, its history and your draft
+stay together. All files stay behind, including the old worktree, its branch and any
+uncommitted changes. You can’t detach a worktree that another session shares.
+
+Choose **No folder** for a new, empty private folder. Moving from there to an existing
+folder leaves your private files behind. To take those files into a new named folder,
+choose **Make it a folder** instead.
+
 ## Choose how much work to see
 
 On your phone, open **Settings → Appearance → What to show**. On the desktop or web, open

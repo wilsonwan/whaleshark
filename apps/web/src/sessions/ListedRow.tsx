@@ -83,6 +83,7 @@ export interface ListedRowProps {
   pinTarget: boolean;
   pinLine?: { after: boolean };
   pinning: boolean;
+  folderDrag?: ((event: React.DragEvent<HTMLLIElement>, session: Session) => void) | undefined;
   handlers: RowHandlers;
 }
 
@@ -113,6 +114,7 @@ export const ListedRow = memo(function ListedRow({
   busy,
   canArchive,
   preview,
+  folderDrag,
   handlers,
   canDragPin,
   pinTarget,
@@ -140,6 +142,7 @@ export const ListedRow = memo(function ListedRow({
   return (
     <li
       style={{ paddingInlineStart: indentOf(depth) }}
+      onDragStart={(event) => folderDrag?.(event, session)}
       data-session={session.id}
       data-card={session.id}
       className={cx(
@@ -197,6 +200,15 @@ export const ListedRow = memo(function ListedRow({
           )}
         </span>
       )}
+      {folderDrag && (
+        <span
+          data-session-drag=""
+          aria-hidden
+          className="floating-layer pointer-events-none fixed -left-[10000px] max-w-64 truncate rounded-card px-3 py-2 text-ui"
+        >
+          {label}
+        </span>
+      )}
       {Array.from({ length: depth }, (_, level) => (
         <span
           key={level}
@@ -249,6 +261,7 @@ export const ListedRow = memo(function ListedRow({
                 startPinDrag: (event: React.DragEvent<HTMLButtonElement>) =>
                   handlers.startPinDrag(session.id, event),
               })}
+            draggable={!!folderDrag}
             tabbable={tabbable}
             onOpen={() => handlers.open(session)}
             onRequest={handlers.open}

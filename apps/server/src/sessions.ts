@@ -4571,7 +4571,7 @@ export class Sessions implements ToolSessions {
       refusal: this.#sideChatRefusal(live),
       working: live.turn !== undefined,
       folder: this.#folderOf(live),
-      movedFrom: this.#movedFrom(live.record.project),
+      movedFrom: this.#movedFrom(live.record.project, live.record.id),
       trusted: async () =>
         project?.trust === "trusted" || (project?.trust === "ask" && !(await this.#mustAsk(live))),
       scrub: {
@@ -5300,7 +5300,7 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  #movedFrom(project: string) {
+  #movedFrom(project: string, session: string) {
     return (folder: string, forkOf?: string) =>
       this.#options.projects.get(project)?.path === folder ||
       (forkOf !== undefined &&
@@ -5313,8 +5313,8 @@ export class Sessions implements ToolSessions {
             )`)
           .get(project, folder, forkOf)) ||
       !!this.#options.db
-        .prepare("SELECT 1 FROM settings WHERE name=?")
-        .get(previousFolderKey(project, folder));
+        .prepare("SELECT 1 FROM settings WHERE name IN (?, ?)")
+        .get(previousFolderKey(project, folder), previousFolderKey("session/" + session, folder));
   }
 
   async #checkResume(agent: string, canResume?: boolean) {
@@ -5408,14 +5408,29 @@ export class Sessions implements ToolSessions {
   }
 
   async recoverFolder(
-    { session, project }: ParsedParams<"sessions.continueWithoutFolder">,
+    params: ParsedParams<"sessions.continueWithoutFolder"> | ParsedParams<"sessions.moveToFolder">,
     checkFolder: () => void,
-    bind: () => string,
+    bind: (worktree: SessionWorktree | null) => string,
   ) {
-    const release = this.claimMove(session);
+    const { session, project } = params;
+    const moving = "destination" in params;
+    const release = this.claimMove(session, moving);
     try {
       const check = () => {
-        const live = this.#moveOwner(session);
+        const live = this.#moveOwner(session, moving);
+        if (moving) {
+          const { schedule, startedBy, worktree } = live.record;
+          if (schedule || startedBy || this.#options.mission?.(session, live.record.parent))
+            throw new MethodError(
+              errorCode.notAllowed,
+              "Only your own top-level sessions can change folders.",
+            );
+          if (worktree && (worktree.owner || this.#sharesWorktree(session)))
+            throw new MethodError(errorCode.notAllowed, "Another session uses this worktree.");
+          this.#refuseProjectRemoval(params.destination);
+          const path = this.#options.projects.get(params.destination)?.path;
+          if (path) this.#refuseSource(path);
+        }
         if (live.record.project !== project || live.record.parent || this.#owner(session) !== live)
           throw new MethodError(errorCode.notAllowed, "This session does not own that folder.");
         this.#refuseProjectRemoval(project);
@@ -5424,6 +5439,7 @@ export class Sessions implements ToolSessions {
         if (
           this.#closed ||
           live.replacing ||
+          (moving && live.unconfirmedCommands) ||
           live.background.running.length ||
           openRequests(live).length ||
           this.#options.sideChatWorking?.(session) ||
@@ -5438,8 +5454,9 @@ export class Sessions implements ToolSessions {
       check();
       await this.#closeForMove([session]);
       const live = check();
-      const next = bind();
-      live.record = { ...live.record, project: next };
+      const next = bind(live.record.worktree);
+      live.record = { ...live.record, project: next, worktree: null };
+      this.#syncLinks(live);
       live.needsNoTrust = false;
       this.#commands.clearWhere((id) => id === session);
       this.#put(live);
@@ -5463,11 +5480,11 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  #moveOwner(id: string) {
+  #moveOwner(id: string, allowWorktree = false) {
     const live = this.#get(id);
     if (live.record.archivedAt !== null)
       throw new MethodError(errorCode.sessionArchived, "The session is archived");
-    if (this.#owner(id).record.worktree)
+    if (!allowWorktree && this.#owner(id).record.worktree)
       throw new MethodError(errorCode.invalidParams, "This session already has a worktree");
     return live;
   }
@@ -5621,9 +5638,9 @@ export class Sessions implements ToolSessions {
     this.#queuedEverywhere = this.#store.queuedCount();
   }
 
-  claimMove(id: string) {
+  claimMove(id: string, allowWorktree = false) {
     this.#refusePendingChange(id);
-    const live = this.#moveOwner(id);
+    const live = this.#moveOwner(id, allowWorktree);
     if (live.turn || live.hold) throw changeInProgress();
     this.#checkSwitch(id, "move");
     return this.#claimTreeMove([id]);
@@ -6533,7 +6550,7 @@ export class Sessions implements ToolSessions {
               }),
               folder: path,
               offerFolder,
-              movedFrom: this.#movedFrom(live.record.project),
+              movedFrom: this.#movedFrom(live.record.project, live.record.id),
               mode: live.record.mode,
               ...(live.record.fast &&
                 (live.record.agent === "claudecode" ||

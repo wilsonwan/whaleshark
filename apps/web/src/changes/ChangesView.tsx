@@ -797,7 +797,7 @@ const readSection = (box: HTMLElement, earlier: unknown) =>
 
 function useFolderStatus(session: Session, branch: string | undefined) {
   const source = useGitSource();
-  const store = gitStoreFor(source, session.id, branch);
+  const store = gitStoreFor(source, session.id, session.project, branch);
   const readStatus = () => store.getSnapshot().status;
   const status = useSyncExternalStore(store.subscribe, readStatus, readStatus);
   const running = agentRunning(session);

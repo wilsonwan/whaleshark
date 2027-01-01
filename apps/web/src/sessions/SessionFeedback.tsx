@@ -1,5 +1,9 @@
-import { restartAgentFeature } from "@whaleshark/protocol";
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import {
+  restartAgentFeature,
+  runningBackground,
+  sessionFolderMoveFeature,
+} from "@whaleshark/protocol";
+import { type ReactNode, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { SubagentItem } from "../timeline";
 import { restartBlock } from "./agent-restart";
 import { useSource, type SessionSource } from "./data";
@@ -121,11 +125,58 @@ export async function restartAgent(target: Target | null) {
   }
 }
 
+export function canMoveFolder(row: Session, source: SessionSource) {
+  const connection = source.getConnection();
+  return (
+    row.archivedAt === null &&
+    !row.parent &&
+    !row.startedBy &&
+    !row.schedule &&
+    !row.automation &&
+    !row.mission &&
+    ready(connection) &&
+    hasFeature(connection, sessionFolderMoveFeature)
+  );
+}
+
+export function waitForAgent(row: Session) {
+  return (
+    row.state === "working" ||
+    row.state === "needs-you" ||
+    !!row.hold ||
+    !!row.unconfirmedCommands ||
+    !!row.hasRunningSubagents ||
+    runningBackground(row).length > 0
+  );
+}
+
+let pickFolder: ((picker: ReactNode) => void) | undefined;
+let pickerOpen = false;
+export const folderPickerOpen = () => pickerOpen;
+
+export function showFolderPicker(picker: ReactNode) {
+  if (!pickFolder || pickerOpen) return;
+  pickerOpen = true;
+  pickFolder(picker);
+}
+
+export function closeFolderPicker(name?: string) {
+  pickerOpen = false;
+  pickFolder?.(null);
+  if (name) show?.({ message: "Moved to " + name + "." });
+}
+
 export function SessionFeedback() {
+  const [folder, setFolder] = useState<ReactNode>();
   const [notice, setNotice] = useState<Notice>();
   useEffect(() => {
+    pickFolder = setFolder;
     show = setNotice;
     return () => {
+      if (pickFolder === setFolder) {
+        pickFolder = undefined;
+        pickerOpen = false;
+      }
       if (show === setNotice) show = undefined;
     };
   }, []);
@@ -135,25 +186,28 @@ export function SessionFeedback() {
     return () => clearTimeout(timer);
   }, [notice]);
   return (
-    <div className="pointer-events-none fixed bottom-4 left-1/2 z-50 w-max max-w-[90vw] -translate-x-1/2">
-      <div aria-live="polite">
-        {notice && !notice.failed && (
+    <>
+      {folder}
+      <div className="pointer-events-none fixed bottom-4 left-1/2 z-50 w-max max-w-[90vw] -translate-x-1/2">
+        <div aria-live="polite">
+          {notice && !notice.failed && (
+            <p
+              role="status"
+              className="floating-layer max-w-lg rounded-card p-3 text-small wrap-anywhere"
+            >
+              {notice.message}
+            </p>
+          )}
+        </div>
+        {notice?.failed && (
           <p
-            role="status"
-            className="floating-layer max-w-lg rounded-card p-3 text-small wrap-anywhere"
+            role="alert"
+            className="floating-layer max-w-lg rounded-card p-3 text-small wrap-anywhere text-error"
           >
             {notice.message}
           </p>
         )}
       </div>
-      {notice?.failed && (
-        <p
-          role="alert"
-          className="floating-layer max-w-lg rounded-card p-3 text-small wrap-anywhere text-error"
-        >
-          {notice.message}
-        </p>
-      )}
-    </div>
+    </>
   );
 }

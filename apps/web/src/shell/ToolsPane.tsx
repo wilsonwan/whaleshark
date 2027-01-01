@@ -92,7 +92,7 @@ const toolsTabs: readonly ToolsTabEntry[] = [
       gone ??
       (session ? (
         <GitView
-          key={JSON.stringify([session.id, branch])}
+          key={JSON.stringify([session.id, session.project, branch])}
           session={session}
           branch={branch}
           RelocateFolder={RelocateFolder}
@@ -108,7 +108,11 @@ const toolsTabs: readonly ToolsTabEntry[] = [
     panel: (session, branch, gone) =>
       gone ??
       (session ? (
-        <ChangesView key={JSON.stringify([session.id, branch])} session={session} branch={branch} />
+        <ChangesView
+          key={JSON.stringify([session.id, session.project, branch])}
+          session={session}
+          branch={branch}
+        />
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its changes</div>
       )),
@@ -119,7 +123,7 @@ const toolsTabs: readonly ToolsTabEntry[] = [
       gone ??
       (session ? (
         <PullRequestView
-          key={JSON.stringify([session.id, branch])}
+          key={JSON.stringify([session.id, session.project, branch])}
           session={session}
           branch={branch}
         />
@@ -133,7 +137,7 @@ const toolsTabs: readonly ToolsTabEntry[] = [
       gone ??
       (session ? (
         <FilesView
-          key={JSON.stringify([session.id, branch])}
+          key={JSON.stringify([session.id, session.project, branch])}
           session={session}
           branch={branch}
           Picture={FilePicture}
@@ -341,7 +345,8 @@ export function ToolsPane({
     ) : null;
   const withoutFolder = isWithoutFolder(directory, session?.project);
   useGitDirectory(source, withoutFolder ? null : session, branch);
-  const store = session && !withoutFolder ? gitStoreFor(source, session.id, branch) : null;
+  const store =
+    session && !withoutFolder ? gitStoreFor(source, session.id, session.project, branch) : null;
   const snapshot = useSyncExternalStore(
     store?.subscribe ?? skip,
     store?.getSnapshot ?? noSnapshot,

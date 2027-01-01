@@ -152,6 +152,23 @@ test("automatic archive calls and directory flags follow the connected server", 
   expect((await save).ok).toBe(true);
 });
 
+test("moving folders requires the connected server to offer it and returns the allocated folder", async () => {
+  const old = await connected();
+  expect((await old.source.moveToFolder("one", "p", "q")).ok).toBe(false);
+  expect(old.fake.requests.some((request) => request.method === "sessions.moveToFolder")).toBe(
+    false,
+  );
+  const { source, fake } = await connected(["session-folder-move"]);
+  const moved = source.moveToFolder("one", "p", "no-folder");
+  expect(fake.requests.at(-1)?.params).toEqual({
+    session: "one",
+    project: "p",
+    destination: "no-folder",
+  });
+  fake.replyTo("sessions.moveToFolder", resultOf({ project: "fresh" }));
+  expect(await moved).toEqual({ ok: true, value: "fresh" });
+});
+
 test("private file checks and deletion use the session id and only send an explicit choice", async () => {
   const { source, fake } = await connected(["delete-session", "delete-session-files"]);
   const folder = { path: "/data/without-folder/work", bytes: 4, shared: false };

@@ -939,6 +939,77 @@ describe("session cards", () => {
     return { ...rendered, source, button, over, drop, line };
   }
 
+  test("dropping on a shared heading chooses the session’s computer and ignores an unrelated heading", async () => {
+    writeSavedSetting("sidebar.grouping", "project");
+    const local = createMockSource({
+      projects: [
+        { ...project("left", "Shared"), sharedKey: "shared" },
+        project("only", "Local only"),
+      ],
+      sessions: [session("one", { project: "left" }), session("two", { project: "only" })],
+    });
+    const remote = createMockSource({
+      projects: [{ ...project("right", "Shared"), sharedKey: "shared" }, project("here", "Remote")],
+      sessions: [session("three", { project: "here", title: "Move me" })],
+    });
+    const localMove = vi.spyOn(local, "moveToFolder");
+    const remoteMove = vi.spyOn(remote, "moveToFolder");
+    const store = createMachinesStore(
+      fakeMachines([localSummary(), sshSummary(forgeId, "Garden")]).part,
+    );
+    const merged = mergedSource(store, (machine) => (machine.id === "local" ? local : remote));
+    const stop = store.start();
+    onTestFinished(() => {
+      stop();
+      merged.close();
+    });
+    const { user } = renderApp({ source: merged.root });
+    await machinesConnected(merged.root, 2);
+    const drag = (name: string) => {
+      const heading = within(list("Sessions")).getByRole("heading", { name });
+      fireEvent.dragStart(row("Move me"));
+      fireEvent.dragOver(heading);
+      fireEvent.drop(heading);
+    };
+    drag("Local only");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    drag("Shared");
+    const dialog = within(await screen.findByRole("dialog", { name: "Move to folder" }));
+    expect(dialog.getByRole("option", { selected: true }).textContent).toContain("Garden");
+    await waitFor(() => expect(document.activeElement).toBe(dialog.getByRole("combobox")));
+    await user.keyboard("{Enter}");
+    expect(remoteMove).toHaveBeenCalledExactlyOnceWith("three", "here", "right");
+    expect(localMove).not.toHaveBeenCalled();
+  });
+
+  test("dropping a session on a folder asks first, Escape cancels and Enter moves once", async () => {
+    const { source, user, button } = fourFolders();
+    const move = vi.spyOn(source, "moveToFolder");
+    const drop = async () => {
+      const origin = row("In a");
+      expect(origin.draggable).toBe(true);
+      const target = button("b").closest("li")!;
+      fireEvent.dragStart(origin);
+      fireEvent.dragOver(target);
+      expect(target.style.outline).toContain("accent");
+      fireEvent.drop(target);
+      const dialog = within(await screen.findByRole("dialog", { name: "Move to folder" }));
+      expect(dialog.getAllByRole("option")[0]!.textContent).toContain("Folder b");
+      expect(dialog.getByRole("option", { selected: true }).textContent).toContain("Folder b");
+      expect(dialog.getByText("Current")).toBeTruthy();
+      await waitFor(() => expect(document.activeElement).toBe(dialog.getByRole("combobox")));
+    };
+    await drop();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await drop();
+    expect(move).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(move).toHaveBeenCalledExactlyOnceWith("in-a", "a", "b");
+    expect(await screen.findByText("Moved to Folder b.")).toBeTruthy();
+    expect(source.getState()!.sessions.find((item) => item.id === "in-a")?.project).toBe("b");
+  });
+
   test("the first filtered move keeps hidden pins and the unfiltered session order", async () => {
     const { user, button, source } = fourFolders();
     act(() =>
@@ -1626,6 +1697,68 @@ describe("row actions", () => {
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   }
 
+  test("moving waits for the agent and stays hidden without server support", async () => {
+    const { source, user } = start([session("a", { title: "Active", state: "working" })]);
+    const move = vi.spyOn(source, "moveToFolder");
+    const menu = await openMenu("Active");
+    const blocked = within(menu).getByRole("menuitem", { name: /Move to folder/ });
+    expect(blocked.getAttribute("aria-disabled")).toBe("true");
+    expect(blocked.textContent).toContain("Wait for the agent");
+    await closeMenu(user);
+    vi.spyOn(source, "getConnection").mockReturnValue({
+      source: "server",
+      state: connectedState(1, "0.0.0", []),
+      machine: "studio",
+      live: true,
+      tooOld: false,
+    });
+    await openMenu("Active");
+    expect(menuItems().some((label) => label?.startsWith("Move to folder"))).toBe(false);
+    await closeMenu(user);
+    expect(move).not.toHaveBeenCalled();
+  });
+
+  test("a row can move without opening it and the open session can search, retry and keep its draft", async () => {
+    restoreRealTimers();
+    const { source, user } = start([
+      session("a", { title: "Alpha" }),
+      session("b", { title: "Beta", worktree: { branch: "topic", state: "ready" } }),
+    ]);
+    const move = vi.spyOn(source, "moveToFolder");
+    act(() => showView({ kind: "session", id: "a" }));
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    await user.type(box, "draft");
+    const pick = async () => {
+      await user.click(await screen.findByRole("menuitem", { name: "Move to folder…" }));
+      const field = await screen.findByRole("combobox", { name: "Search folders" });
+      await waitFor(() => expect(document.activeElement).toBe(field));
+      return field;
+    };
+    await openMenu("Beta");
+    await pick();
+    expect(screen.getByText(/uncommitted changes stay/)).toBeTruthy();
+    await user.keyboard("{Enter}");
+    expect(move).not.toHaveBeenCalled();
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(move).toHaveBeenCalledExactlyOnceWith("b", "p1", "no-folder");
+    await screen.findByText("Moved to No folder.");
+    expect(box.value).toBe("draft");
+    expect(box.isConnected).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Session menu" }));
+    const field = await pick();
+    await user.type(field, "gateway");
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    move.mockResolvedValueOnce({ ok: false, failure: { message: "Folder busy" } });
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("Folder busy")).toBeTruthy();
+    await user.click(screen.getByRole("option", { name: /api-gateway/ }));
+    await screen.findByText("Moved to api-gateway.");
+    expect(move).toHaveBeenLastCalledWith("a", "p1", "p2");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toBe(
+      "draft",
+    );
+  });
+
   test("undoing Archive restores a timed subagent snooze and skips an expired one", async () => {
     writeSavedSetting("ask.archive", false);
     const { user, source } = start([
@@ -1753,6 +1886,7 @@ describe("row actions", () => {
         "Suggest a new name",
         "Mark as unread",
         "Copy session ID",
+        "Move to folder…Wait for the agent to finish or stop it first.",
         "Move to worktree…",
         "Move into a project…",
         "Details",
@@ -1769,6 +1903,7 @@ describe("row actions", () => {
         "Snooze",
         "Archive",
         "Copy session ID",
+        "Move to folder…",
         "Move to worktree…",
         "Move into a project…",
         "Details",
@@ -1799,6 +1934,7 @@ describe("row actions", () => {
         "Wake now",
         "Archive",
         "Copy session ID",
+        "Move to folder…",
         "Move to worktree…",
         "Move into a project…",
         "Details",
