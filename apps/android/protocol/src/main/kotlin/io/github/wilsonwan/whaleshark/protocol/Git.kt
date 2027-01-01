@@ -16,6 +16,7 @@ const val GIT_PUSH_CHECKOUT = "git-push-checkout"
 const val GIT_PUSH_HOOKS = "git-push-hooks"
 const val GIT_PUSH_EXPECTED = "git-push-expected"
 const val GIT_BRANCH_REVIEW = "git-branch-review"
+const val GIT_TURN_CHANGES = "git-turn-changes"
 const val GIT_COMMITS = "git-commits"
 const val PULL_PUBLISH_EXPECTED = "pull-publish-expected"
 const val GIT_AUTO_STAGE = "git-auto-stage"
@@ -130,6 +131,37 @@ data class WrittenMessage(val message: String, val generated: Boolean, val body:
     val text
         get() = if (body == null) message else "$message\n\n$body"
 }
+
+data class ReviewTurn(val turn: Long, val number: Long, val at: Long)
+
+data class TurnFile(val path: String, val change: String, val uncertain: Boolean)
+
+data class TurnChanges(
+    val turns: List<ReviewTurn>,
+    val selected: Long?,
+    val state: String,
+    val files: List<TurnFile>,
+    val more: Boolean,
+    val incomplete: Boolean?,
+)
+
+internal fun readTurnChanges(f: Fields) =
+    TurnChanges(
+        f.list("turns") {
+            ReviewTurn(it.positive("turn"), it.positive("number"), it.count("at"))
+        },
+        f.orNull("selected") { _, _ -> f.positive("selected") },
+        f.word("state", "ready", "pending", "unavailable"),
+        f.list("files", max = 500) {
+            TurnFile(
+                it.gitPath("path"),
+                it.word("change", "added", "modified", "deleted"),
+                it.boolean("uncertain"),
+            )
+        },
+        f.boolean("more"),
+        f.optional("incomplete") { _, _ -> f.boolean("incomplete") },
+    )
 
 data class BranchFile(val path: String, val change: String, val oldPath: String? = null)
 
@@ -563,6 +595,25 @@ fun gitWriteMessage(session: String, paths: List<String>? = null, staged: Boolea
             put("session", entityId(session))
             put("staged", staged)
             if (paths != null) gitPaths(paths)
+        },
+    )
+
+fun gitTurnChanges(session: String, turn: Long? = null) =
+    SessionCall(
+        SessionMethods.gitTurnChanges,
+        buildJsonObject {
+            put("session", session)
+            if (turn != null) put("turn", turn)
+        },
+    )
+
+fun gitTurnDiff(session: String, turn: Long, path: String) =
+    SessionCall(
+        SessionMethods.gitTurnDiff,
+        buildJsonObject {
+            put("session", session)
+            put("turn", turn)
+            put("path", path)
         },
     )
 

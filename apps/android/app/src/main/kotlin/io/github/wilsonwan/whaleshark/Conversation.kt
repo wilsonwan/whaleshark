@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.GIT_TURN_CHANGES
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.LimitAction
 import io.github.wilsonwan.whaleshark.protocol.SessionState
@@ -162,6 +163,7 @@ internal fun Conversation(
     coordinator: String? = null,
     /** What the chat of a coordinator begins with. */
     beginning: ChatBeginning? = null,
+    openPage: ((String) -> Unit)? = null,
     reopen: () -> Unit,
 ) {
     val source = machine.link.state.collectAsState().value as? Connected
@@ -330,7 +332,9 @@ internal fun Conversation(
     }
     val unfinished =
         foldReports && session.state != SessionState.IDLE && session.state != SessionState.DONE
-    LaunchedEffect(store, list, chat, mode, foldReports, unfinished) {
+    val savedTurns =
+        openPage != null && machine.connection?.features?.contains(GIT_TURN_CHANGES) == true
+    LaunchedEffect(store, list, chat, mode, foldReports, unfinished, savedTurns) {
         store.snapshot
             .runningFold(page) { previous, snapshot ->
                 ConversationPage(
@@ -340,6 +344,7 @@ internal fun Conversation(
                     coordinator = chat == ChatKind.COORDINATOR,
                     foldReports = foldReports,
                     unfinished = unfinished,
+                    savedTurns = savedTurns,
                 )
             }
             .drop(1)
@@ -809,11 +814,18 @@ internal fun Conversation(
     val greets = beginning != null && (!beginning.known || beginning.shown != null)
     if (state.current && nothing && !works && !greets && !state.older)
         Quiet(LineIcons.messagesSquare, "No messages yet.")
+    val toPage by rememberUpdatedState(openPage)
     val open = remember {
         { key: String ->
             val row = shownRows.find { it.key == key }
             when {
                 row == null -> opened = key
+                row.reviewTurn != null -> {
+                    machine.changes(store.session).openTurn = row.reviewTurn
+                    machine.filesShowChanges = true
+                    toPage?.invoke(FILES)
+                    Unit
+                }
                 row.opensInPlace ->
                     openedRows = if (key in openedRows) openedRows - key else openedRows + key
                 row.part == RowPart.EARLIER -> {

@@ -29,6 +29,8 @@ import {
   errorCode,
   type GitComparison,
   gitBranchReviewFeature,
+  gitTurnChangesFeature,
+  type GitTurnChanges,
   gitCommitsFeature,
   gitInitFeature,
 } from "@whaleshark/protocol";
@@ -444,6 +446,7 @@ function Files({
 }
 
 function Recorded({
+  selection,
   session,
   range,
   look,
@@ -452,6 +455,7 @@ function Recorded({
   showUncommitted,
 }: {
   session: Session;
+  selection?: { start: number; end?: number };
   range: "session" | "turn";
   look: Look;
   list: boolean;
@@ -463,18 +467,30 @@ function Recorded({
   const { timeline, loadingOlder } = view;
   const { edits, retry: retryEdits } = useEarlierEdits(session.id, feed, view, range === "session");
   const wanted =
-    range === "session" ? edits.kind === "unsupported" : !holdsTurnStart(timeline.items);
-  const load = range === "session" ? loadAll : loadOlder;
+    range === "session"
+      ? edits.kind === "unsupported"
+      : selection
+        ? timeline.hasOlder
+        : !holdsTurnStart(timeline.items);
+  const load = range === "session" || selection ? loadAll : loadOlder;
   const { failed, retry } = useEarlier(timeline, loadingOlder, wanted, load);
   const earlier = edits.kind === "read" ? edits : undefined;
+  const start = selection?.start;
+  const end = selection?.end;
   const recorded = useMemo(
     () =>
       recordedChanges(
-        earlier?.items.length ? withEarlier(earlier.items, timeline.versions) : timeline.items,
-        range,
+        start !== undefined
+          ? timeline.items.filter(
+              (item) => item.seq >= start && (end === undefined || item.seq < end),
+            )
+          : earlier?.items.length
+            ? withEarlier(earlier.items, timeline.versions)
+            : timeline.items,
+        start !== undefined ? "session" : range,
         (path) => recordedCommentPath(path, folder) ?? path,
       ),
-    [earlier, timeline, range, folder],
+    [earlier, timeline, range, folder, start, end],
   );
   const { setKeys } = arranged;
   useEffect(() => setKeys(recorded.files.map((file) => file.path)), [recorded, setKeys]);
@@ -488,6 +504,7 @@ function Recorded({
   if (!timeline.loaded || edits.kind === "reading" || (wanted && timeline.hasOlder))
     return <Status>Reading changes…</Status>;
   const files = recorded.files.map((file) => shownFromChanges(file.path, file.changes, folder));
+  if (selection && !files.length) return null;
   const commands =
     recorded.commandsRan || earlier?.commandsRan ? (
       <p className="px-3 py-1.5 text-small text-muted">
@@ -1094,6 +1111,212 @@ interface ComparisonProps<L = GitLook> {
   arranged: Arranged;
 }
 
+function TurnFile({ file, look, result }: { file: Shown; look: Look; result?: GitDiff }) {
+  const { element, drawn } = useDrawn(look.filling, file.key);
+  const changes = useMemo(
+    () => (!result ? undefined : result.shown === "too-large" ? null : [result.diff]),
+    [result],
+  );
+  useFindFile(look.find.search, file.key, file.path, changes);
+  const shown = result
+    ? contentOf(result, file.path, { ...look, commentPath: file.commentPath ?? null })
+    : undefined;
+  return (
+    <FileSection
+      file={{
+        ...file,
+        ...shown,
+        body: drawn || look.find.match?.key === file.key ? shown?.body : null,
+      }}
+      look={look}
+      element={element}
+    />
+  );
+}
+
+function TurnFiles({
+  session,
+  look,
+  list,
+  arranged,
+  review,
+  turn,
+  retry,
+}: ComparisonProps<Look> & { review: GitTurnChanges; turn: number; retry: () => void }) {
+  const source = useGitSource();
+  const [reads, setReads] = useState(() => new Map<string, Outcome<GitDiff>>());
+  const [listed] = useState(review.files);
+  const [status, setStatus] = useState<GitStatus | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const queue = createQueue(diffReadsAtOnce);
+    void source.status(session.id).then((outcome) => {
+      if (!controller.signal.aborted && outcome.ok) setStatus(outcome.value);
+    });
+    for (const { path } of listed) {
+      void queue
+        .run(() => source.turnDiff!(session.id, turn, path), controller.signal)
+        .then((outcome) => {
+          if (!controller.signal.aborted) setReads((old) => new Map(old).set(path, outcome));
+        });
+    }
+    return () => controller.abort();
+  }, [source, session.id, listed, turn]);
+  const commentPath = gitCommentPath(status);
+  const files: Shown[] = listed.map(({ path, change, uncertain }) => {
+    const read = reads.get(path);
+    return {
+      key: turn + "/" + path,
+      path,
+      note: change + (uncertain ? " · Uncertain origin" : ""),
+      commentPath: commentPath?.(path) ?? null,
+      added: read?.ok ? read.value.added : null,
+      removed: read?.ok ? read.value.removed : null,
+      body: null,
+      failure: read && !read.ok ? <Failure text={read.failure.message} retry={retry} /> : undefined,
+    };
+  });
+  useKeys(files, (file) => file.key, arranged.setKeys);
+  const added = files.reduce((n, f) => n + (f.added ?? 0), 0);
+  const removed = files.reduce((n, f) => n + (f.removed ?? 0), 0);
+  return (
+    <>
+      <div className="px-3 py-1.5 text-small text-muted">
+        {files.length > 0 && (
+          <p>
+            {files.length} {files.length === 1 ? "file" : "files"} · +{count(added)} −
+            {count(removed)}
+            {reads.size < files.length
+              ? " · Reading changes…"
+              : files.some((file) => file.added === null || file.removed === null)
+                ? " · Known lines only"
+                : ""}
+          </p>
+        )}
+        {review.files.some((f) => f.uncertain) && (
+          <p>Someone else may have changed files marked uncertain during this turn.</p>
+        )}
+        {review.incomplete && (
+          <p>
+            Incomplete comparison. Some incoming changes could not be separated from local work.
+          </p>
+        )}
+        {review.more && <p>More files changed than are shown.</p>}
+        {!files.length && !review.incomplete && <p>No files changed during this turn.</p>}
+      </div>
+      <div className="flex min-h-0 flex-1">
+        {list && files.length > 0 && <FileList files={files} look={look} />}
+        <Scroller>
+          {files.map((file) => {
+            const read = reads.get(file.path);
+            return (
+              <TurnFile
+                key={file.key}
+                file={file}
+                look={look}
+                result={read?.ok ? read.value : undefined}
+              />
+            );
+          })}
+        </Scroller>
+      </div>
+    </>
+  );
+}
+
+function TurnChanges({
+  choose,
+  showUncommitted,
+  ...props
+}: ComparisonProps<Look> & { choose: boolean; showUncommitted: () => void }) {
+  const { session } = props;
+  const source = useGitSource();
+  const [requested, select] = useState<number>();
+  const [attempt, setAttempt] = useState(0);
+  const [answer, setAnswer] = useState<Outcome<GitTurnChanges>>();
+  const [choices, setChoices] = useState<GitTurnChanges["turns"]>([]);
+  const retry = () => {
+    setAnswer(undefined);
+    setAttempt((n) => n + 1);
+  };
+  useEffect(() => {
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async () => {
+      const outcome = await source.turnChanges!(session.id, requested);
+      if (!live) return;
+      setAnswer(outcome);
+      if (!outcome.ok) return;
+      setChoices(outcome.value.turns);
+      if (choose && requested === undefined && outcome.value.selected !== null)
+        select(outcome.value.selected);
+      if (outcome.value.state === "pending") timer = setTimeout(() => void load(), 1000);
+    };
+    void load();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [session.id, session.lastActivity, session.state, source, attempt, requested, choose]);
+  const review = answer?.ok ? answer.value : undefined;
+  const selected = review?.selected ?? null;
+  const end = choices.findIndex((t) => t.turn === selected) - 1;
+  return (
+    <>
+      {choose && choices.length > 0 && (
+        <div className="px-3 py-1">
+          <Select
+            aria-label="Turn"
+            items={choices.map((t) => ({
+              value: String(t.turn),
+              label: "Turn " + t.number + " · " + dateTimeText(t.at),
+            }))}
+            value={String(requested ?? selected ?? "")}
+            onValueChange={(next) => {
+              if (Number(next) === requested) return;
+              select(Number(next));
+              setAnswer(undefined);
+            }}
+          />
+        </div>
+      )}
+      {answer && !answer.ok ? (
+        <Failure text={answer.failure.message} retry={retry} />
+      ) : !review ? (
+        <Status>Reading changes…</Status>
+      ) : review.state === "pending" ? (
+        <Status>Recording the files for this turn…</Status>
+      ) : review.state === "unavailable" || selected === null ? (
+        <>
+          <p className="px-3 py-2 text-muted">
+            This comparison was not saved or is no longer available.
+          </p>
+          {selected !== null && (
+            <>
+              <p className="px-3 text-muted">Reported edits only (incomplete)</p>
+              <Recorded
+                {...props}
+                range="turn"
+                selection={{ start: selected, end: choices[end]?.turn }}
+                showUncommitted={showUncommitted}
+              />
+            </>
+          )}
+        </>
+      ) : (
+        <TurnFiles
+          key={selected}
+          {...props}
+          look={{ ...props.look, range: "turn" }}
+          review={review}
+          turn={selected}
+          retry={retry}
+        />
+      )}
+    </>
+  );
+}
+
 function ComparedFiles({
   session,
   look,
@@ -1534,7 +1757,14 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
     () => sessionBases.get(gitStoreFor(source, session.id, branch)) ?? "auto",
   );
   const [resolved, resolveBase] = useState<string>();
-  const range = choice === "commits" && !offersCommits ? "session" : choice;
+  const offersTurns =
+    !!source.turnChanges && !!source.turnDiff && hasFeature(connection, gitTurnChangesFeature);
+  const range =
+    choice === "choose" && !offersTurns
+      ? "turn"
+      : choice === "commits" && !offersCommits
+        ? "session"
+        : choice;
   const [diffs, setDiffs] = useState(() => ({
     source,
     batcher: createDiffBatcher(source, createQueue(diffReadsAtOnce), diffFilesPerRequest),
@@ -1573,9 +1803,11 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
         <div className="w-48 min-w-0">
           <Select
             aria-label="Changes to show"
-            items={
-              offersCommits ? rangeItems : rangeItems.filter((item) => item.value !== "commits")
-            }
+            items={rangeItems.filter(
+              (item) =>
+                (offersCommits || item.value !== "commits") &&
+                (offersTurns || item.value !== "choose"),
+            )}
             value={range}
             onValueChange={(next) => {
               select(undefined);
@@ -1645,7 +1877,17 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
         ) : null}
       </div>
       {find.field}
-      {range === "session" || range === "turn" ? (
+      {offersTurns && (range === "turn" || range === "choose") ? (
+        <TurnChanges
+          key={session.id + range}
+          choose={range === "choose"}
+          session={session}
+          look={look}
+          list={list}
+          arranged={arranged}
+          showUncommitted={() => setRange("uncommitted")}
+        />
+      ) : range === "session" || range === "turn" ? (
         <Recorded
           key={range}
           session={session}

@@ -615,6 +615,7 @@ private fun ConversationBody(
                     }
                 },
             device?.watch,
+            openPage,
         )
     }
 }
@@ -828,6 +829,7 @@ private fun ColumnScope.ConversationHistory(
     background: BackgroundShown?,
     subagents: SubagentLinks,
     watch: (() -> Unit)?,
+    openPage: ((String) -> Unit)?,
 ) {
     val settings = LocalSettingsPlace.current
     val store = sessions?.timeline?.collectAsState()?.value?.takeIf { it.session == id }
@@ -888,6 +890,7 @@ private fun ColumnScope.ConversationHistory(
                             watch,
                             directory.coordinatorOf(row.session),
                             beginning,
+                            openPage,
                         ) {
                             sessions.reopen(store)
                         }

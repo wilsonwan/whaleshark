@@ -165,7 +165,14 @@ private fun FileHeading(
     val name = remember(entry) { fileLabel(entry.path.substringAfterLast('/')) }
     val folder = entry.path.substringBeforeLast('/', "")
     val fresh = !changes.history && entry.path in changes.work.fresh
-    val what = if (fresh) "New since you chose" else entry.what()
+    val saved = changes.review?.files?.find { it.path == entry.path }
+    val what =
+        when {
+            saved?.uncertain == true -> "${entry.what() ?: "Modified"} · Uncertain origin"
+            saved != null -> entry.what() ?: "Modified"
+            fresh -> "New since you chose"
+            else -> entry.what()
+        }
     val opens = entry.sides.isNotEmpty()
     val canMark =
         !choosing && entry.path !in changes.failures && changes.files[entry.path]?.stamp != null
@@ -265,7 +272,8 @@ private fun WithoutLines(changes: SessionChanges, file: ReviewedFile, item: NoLi
     val room = Modifier.fillMaxWidth().padding(horizontal = reviewSide, vertical = 8.dp)
     val pictures = changes.pictures
     if (
-        item.hidden == "binary" &&
+        !changes.reviewingTurn &&
+            item.hidden == "binary" &&
             isPictureName(file.change.entry.path) &&
             pictures.offers(pictures.connection)
     )

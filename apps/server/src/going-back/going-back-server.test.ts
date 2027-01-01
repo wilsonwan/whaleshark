@@ -38,6 +38,7 @@ import {
   socketPath,
   start,
   startSession,
+  states,
   stop,
   timeline,
   turn,
@@ -177,6 +178,73 @@ describe("going back on a fresh server", () => {
     const server = await start("sessions", { GIT_CONFIG_NOSYSTEM: "1" });
     return { server, ...(await begin(...messages)) };
   }
+
+  test("a turn keeps committed command work separate from a pull and current status across restart", async () => {
+    const { server, client, session } = await fresh();
+    write("saved.ts", "original\n");
+    write("open.ts", "original\n");
+    git(env, folder, "add", "saved.ts", "open.ts");
+    git(env, folder, "commit", "-qm", "Original files");
+    const other = join(root, "upstream");
+    git(env, folder, "clone", "-q", folder, other);
+    writeFileSync(join(other, "first"), "upstream\n");
+    writeFileSync(join(other, "second"), "also upstream\n");
+    git(env, other, "add", ".");
+    git(env, other, "commit", "-qm", "Incoming");
+    write("prior", "mine\n");
+    write(".git/hold", "");
+    const ended = turn(client, session, "write app.ts one");
+    await vi.waitFor(() => expect(kept()).toHaveLength(1), 20000);
+    expect((await client.client.call("git.turnChanges", { session })).state).toBe("pending");
+    git(env, folder, "pull", "--ff-only", other, "HEAD");
+    write("command.ts", "line\n".repeat(60));
+    write("saved.ts", "original\nsaved\n");
+    git(env, folder, "add", "command.ts", "saved.ts");
+    git(env, folder, "commit", "-qm", "Local");
+    write("open.ts", "original\nopen\n");
+    rmSync(file(".git/hold"));
+    expect(await ended).toBe("done");
+    await vi.waitFor(() => expect(kept()).toHaveLength(2), 20000);
+    const review = await client.client.call("git.turnChanges", { session });
+    const seq = review.selected!;
+    expect(review.state).toBe("ready");
+    expect(review.files.map((f) => f.path)).toEqual(["command.ts", "open.ts", "saved.ts"]);
+    async function totals(reader: ProtocolClient) {
+      let added = 0,
+        removed = 0;
+      for (const { path } of review.files) {
+        const diff = await reader.client.call("git.turnDiff", { session, turn: seq, path });
+        added += diff.added!;
+        removed += diff.removed!;
+      }
+      expect([added, removed]).toEqual([62, 0]);
+    }
+    await totals(client);
+    await expect(
+      client.client.call("git.turnDiff", { session, turn: seq, path: "prior" }),
+    ).rejects.toThrow();
+    const status = await client.client.call("git.status", { target: { session } });
+    expect(status.repository?.entries.map((f) => f.path).sort()).toEqual(["open.ts", "prior"]);
+    await turnWithFiles(client, session, "write app.ts two");
+    await turnWithFiles(client, session, "write app.ts three");
+    client.close();
+    await stop(server);
+    await start("sessions", { GIT_CONFIG_NOSYSTEM: "1" });
+    const again = await connect();
+    const reopened = await again.client.call("git.turnChanges", { session, turn: seq });
+    expect(reopened.files).toEqual(review.files);
+    expect(reopened.turns.map((t) => t.number)).toEqual([3, 2, 1]);
+    await totals(again);
+    await goBack(again, session, "write app.ts three", { keepFiles: true });
+    const last = reopened.turns[0]!.turn;
+    expect(
+      (await again.client.call("git.turnChanges", { session, turn: last })).selected,
+    ).toBeNull();
+    await again.client.call("sessions.undoGoBack", { session });
+    expect((await again.client.call("git.turnChanges", { session, turn: last })).state).toBe(
+      "ready",
+    );
+  });
 
   test("a failed timeline commit restores files before the server exits", async () => {
     const text = "write app.ts two";
@@ -902,7 +970,14 @@ describe("editing and copying messages", () => {
     const send = { session, text: "remember two", attachments: [attachment.id] };
     const from = client.events.length;
     await client.client.call("sessions.send", send);
-    await waitForState(client, session, "done", from);
+    await client.waitForChange(
+      () => {
+        const seen = states(client, session, from);
+        return seen.includes("working") && seen.at(-1) === "done" ? true : undefined;
+      },
+      30_000,
+      () => `The turn with the upload did not finish: ${states(client, session, from).join(", ")}`,
+    );
     const item = await message(client, session, send.text);
     const { session: copy } = await client.client.call("sessions.copy", { session, item });
     await client.client.call("sessions.send", { session: copy, text: "slow" });

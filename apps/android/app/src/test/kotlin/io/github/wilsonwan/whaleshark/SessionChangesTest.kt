@@ -567,6 +567,62 @@ class SessionChangesTest : ShellFixture() {
     }
 
     @Test
+    fun savedTurnsIncludeCommandsAndStaySeparateFromTheWorkingTree() = runTest {
+        val fake = machineWithCommits()
+        fake.features = fake.features + "git-turn-changes"
+        val paths = listOf("src/command.ts", "src/open.ts", "src/saved.ts")
+        fake.files.turns = { params ->
+            val selected = params["turn"]?.jsonPrimitive?.int ?: 5
+            buildJsonObject {
+                putJsonArray("turns") {
+                    for (number in 3 downTo 1) addJsonObject {
+                        put("turn", number * 2 - 1)
+                        put("number", number)
+                        put("at", 1700000000000L + number)
+                    }
+                }
+                put("selected", selected)
+                put("state", if (selected == 1) "unavailable" else "ready")
+                put("more", false)
+                putJsonArray("files") {
+                    if (selected == 3)
+                        for (path in paths) addJsonObject {
+                            put("path", path)
+                            put("change", "added")
+                            put("uncertain", true)
+                        }
+                }
+            }
+        }
+        fake.files.turnDiff = { params ->
+            val path = params.getValue("path").jsonPrimitive.content
+            val lines = if (path == paths.first()) 60 else 1
+            fake.files.diff(path, List(lines) { "command $it" })
+        }
+        openList(fake)
+        openFiles()
+        menu("changes-last")
+        awaitNode(hasText("No files changed during this turn."))
+        menu("changes-turns")
+        awaitNode(hasTestTag("turn-3")).performClick()
+        awaitNode(hasText("Someone else may have changed files marked uncertain during this turn."))
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            fake.params("git.turnDiff").size == 3
+        }
+        val calls = fake.params("git.turnDiff")
+        assertEquals(paths, calls.map { it.getValue("path").jsonPrimitive.content }.sorted())
+        assertTrue(calls.all { it.getValue("turn").jsonPrimitive.int == 3 })
+        awaitNode(hasText("+62"))
+        tag("git-message").assertDoesNotExist()
+        finishTurn(fake)
+        assertEquals(3, fake.params("git.turnDiff").size)
+        systemBack()
+        awaitNode(hasTestTag("turn-1")).performClick()
+        awaitNode(hasText("This comparison was not saved or is no longer available."))
+    }
+
+    @Test
     fun commitsAreReadOnlyAndPageOnTheSessionComputer() = runTest {
         val fake = withCommits()
         val id = "a".repeat(40)
@@ -592,6 +648,8 @@ class SessionChangesTest : ShellFixture() {
         tag("git-next").assertDoesNotExist()
         tag("git-message").assertDoesNotExist()
         openMenu()
+        tag("changes-last").assertDoesNotExist()
+        tag("changes-turns").assertDoesNotExist()
         tag("git-push").assertDoesNotExist()
         tag("git-fetch").assertDoesNotExist()
         tap("changes-working")

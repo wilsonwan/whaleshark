@@ -123,6 +123,8 @@ export interface GitSource {
     comparison?: GitComparison,
     details?: true,
   ) => Promise<Outcome<BaseFiles>>;
+  turnChanges?: (session: string, turn?: number) => Promise<Outcome<Result<"git.turnChanges">>>;
+  turnDiff?: (session: string, turn: number, path: string) => Promise<Outcome<GitDiff>>;
   whitespaceOnly: (session: string, of: WhitespaceSide) => Promise<Outcome<WhitespaceOnly>>;
   stage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;
   unstage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;

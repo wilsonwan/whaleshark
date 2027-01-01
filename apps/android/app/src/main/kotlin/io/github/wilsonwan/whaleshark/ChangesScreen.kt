@@ -75,14 +75,17 @@ internal fun ChangesPage(
     val back = {
         when {
             comments.selection != null -> comments.clearSelection()
+            changes.fromAnswer -> close(null)
+            changes.requestedTurn != null -> changes.reviewTurn(choose = true)
             selected != null -> changes.browse()
             history -> changes.leaveHistory()
             else -> close(null)
         }
     }
     BackHandler(history || comments.selection != null, onBack = back)
-    LaunchedEffect(selected, changes.againstBase, changes.comparison) {
-        if (selected != null || changes.againstBase) list.scrollToItem(0)
+    val turn = changes.review?.selected
+    LaunchedEffect(selected, changes.againstBase, changes.comparison, turn) {
+        if (selected != null || changes.againstBase || turn != null) list.scrollToItem(0)
     }
     LaunchedEffect(changes.comparison) { commits.scrollToItem(0) }
     if (jumping) JumpToFile(changes, list) { jumping = false }
@@ -108,7 +111,8 @@ internal fun ChangesPage(
     val done = { if (page.isActive) close(null) }
     ForgetsRemoved(comments)
     Page(
-        selected?.id?.take(8)
+        turnTitle(changes)
+            ?: selected?.id?.take(8)
             ?: when {
                 changes.againstBase -> "Against base branch"
                 history -> "Commits"
@@ -151,7 +155,14 @@ internal fun ChangesPage(
                 )
         },
         bottom =
-            if (history && selected == null && !comments.unsaved && comments.open == null) null
+            if (
+                history &&
+                    selected == null &&
+                    (!changes.reviewingTurn || changes.commitFiles == null) &&
+                    !comments.unsaved &&
+                    comments.open == null
+            )
+                null
             else
                 ({ room ->
                     Column {
@@ -167,19 +178,104 @@ internal fun ChangesPage(
                 }),
     ) {
         if (history && selected == null && changes.offersReview) ReviewBase(machine, changes)
-        if (history) CommitList(changes, commits, list) else ChangesList(machine, changes, list)
+        when {
+            changes.reviewingTurn -> TurnList(changes, list)
+            history -> CommitList(changes, commits, list)
+            else -> ChangesList(machine, changes, list)
+        }
+    }
+}
+
+private fun turnTitle(changes: SessionChanges): String? {
+    if (!changes.reviewingTurn) return null
+    if (changes.choosingTurn) return "Choose turn"
+    if (changes.requestedTurn == null) return "Last turn"
+    val turn = changes.review?.selected ?: changes.requestedTurn
+    val selected = changes.review?.turns?.find { it.turn == turn }
+    return if (selected == null) "Changes" else "Turn ${selected.number}"
+}
+
+@Composable
+private fun ColumnScope.TurnList(changes: SessionChanges, list: LazyListState) {
+    val saved = changes.review
+    val time = rememberTimeWords()
+    LazyColumn(
+        Modifier.weight(1f).fillMaxWidth(),
+        if (changes.choosingTurn) rememberLazyListState() else list,
+        contentPadding = PaddingValues(top = cornerRoom()),
+    ) {
+        if (changes.readingHistory) item { Caption("Loading…") }
+        changes.historyFailure?.let { why ->
+            item { FailureLine(why, "turn-retry") { changes.retryHistory() } }
+        }
+        if (saved == null) return@LazyColumn
+        if (changes.choosingTurn && saved.turns.isNotEmpty()) {
+            items(saved.turns, key = { it.turn }) { turn ->
+                Text(
+                    "Turn ${turn.number} · ${time.dated(turn.at)}",
+                    Modifier.fillMaxWidth()
+                        .heightIn(min = touchTarget)
+                        .testTag("turn-${turn.turn}")
+                        .clickable { changes.reviewTurn(turn.turn) }
+                        .padding(horizontal = reviewSide, vertical = 12.dp),
+                )
+            }
+        } else if (saved.state == "pending") {
+            item { Caption("Recording the files for this turn…") }
+        } else if (saved.state == "unavailable") {
+            item { Caption("This comparison was not saved or is no longer available.") }
+            val edits = changes.reported
+            if (edits.isNotEmpty()) {
+                item { Caption("Reported edits only (incomplete)") }
+                items(edits) { item -> item.edit?.let { ConversationDiff(it) } }
+            }
+        } else {
+            if (saved.incomplete == true)
+                item {
+                    Caption(
+                        "Incomplete comparison. Some incoming changes could not be separated from local work."
+                    )
+                }
+            else if (saved.files.isEmpty()) item { Caption("No files changed during this turn.") }
+            if (saved.files.any { it.uncertain })
+                item {
+                    Caption(
+                        "Someone else may have changed files marked uncertain during this turn."
+                    )
+                }
+            if (saved.more) item { Caption("More files changed than are shown.") }
+            review(changes, changes.entries, false, list)
+        }
     }
 }
 
 private fun comparisonMenu(changes: SessionChanges): List<MenuEntry> {
-    if (!changes.offersCommits || changes.status?.repository == null) return emptyList()
+    if (!changes.offersCommits && !changes.offersTurns) return emptyList()
+    if (!changes.offersTurns && changes.status?.repository == null) return emptyList()
     return listOfNotNull(
         if (!changes.offersReview || changes.againstBase) null
         else
             MenuEntry("Against base branch", LineIcons.gitBranch, tag = "changes-base") {
                 changes.browse(base = true)
             },
-        if (changes.selected == null && changes.history && !changes.againstBase) null
+        if (changes.offersTurns)
+            MenuEntry("Last turn", LineIcons.history, tag = "changes-last") {
+                changes.reviewTurn()
+            }
+        else null,
+        if (changes.offersTurns)
+            MenuEntry("Choose turn", LineIcons.history, tag = "changes-turns") {
+                changes.reviewTurn(choose = true)
+            }
+        else null,
+        if (
+            !changes.offersCommits ||
+                changes.selected == null &&
+                    changes.history &&
+                    !changes.againstBase &&
+                    !changes.reviewingTurn
+        )
+            null
         else MenuEntry("Commits", LineIcons.history, tag = "changes-commits") { changes.browse() },
         if (!changes.history) null
         else

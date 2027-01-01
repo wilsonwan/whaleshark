@@ -1006,9 +1006,8 @@ test("a parent switch respects child reservations, active descendants and ceilin
   });
   await switchTo(sessions, first);
   await h.result("subagent_send", { session: first, text: "again" });
-  await tick();
+  await vi.waitFor(() => expect(h.limited.last().turns[0]).toMatch(/<\/record>\n\nagain$/));
   expect(h.limited.last().options.mode).toBe("ask");
-  expect(h.limited.last().turns[0]).toMatch(/<\/record>\n\nagain$/);
   expect(sessions.fetch({ session: first }).items.at(-1)).toMatchObject({
     kind: "user",
     from: { session: caller },

@@ -2,6 +2,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode, restartAgentFeature } from "@whaleshark/protocol";
 import { expect, onTestFinished, test } from "vite-plus/test";
+import { CutOffStore } from "./cut-off.ts";
+import { PointStore } from "./going-back/store.ts";
 import { begin, setup as projectSetup } from "./missions/test-missions.ts";
 import { SessionStore } from "./session-store.ts";
 import { commandApproval, projectId, setup, tick } from "./sessions-test-support.ts";
@@ -285,6 +287,22 @@ test("an unconfirmed command keeps restart disabled until it ends", async () => 
   expect(data().unconfirmedCommands).toBe(true);
   h.report({ type: "background-files", running: false });
   await expect(h.sessions.restartIdleAgent({ session })).resolves.toEqual({});
+});
+
+test("after a restart the review starts at the message after the notice", async () => {
+  const first = setup({ copies: true });
+  const session = await first.running();
+  first.report(done);
+  new CutOffStore(first.db).save(session, [{ kind: "command", text: "build" }]);
+  const next = setup({ db: first.db, copies: true });
+  next.sessions.send({ session, text: "Continue" });
+  await tick();
+  expect(next.items(session).slice(-2)).toMatchObject([
+    { kind: "notice" },
+    { kind: "user", text: "Continue" },
+  ]);
+  const turns = new PointStore(first.db).reviewTurns(session);
+  expect(turns[0]?.turn).toBe(next.items(session).at(-1)?.seq);
 });
 
 test("missing, archived and unnegotiated requests fail on the server", async () => {

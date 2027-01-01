@@ -69,6 +69,7 @@ describe("compatibility", () => {
       "git-switch",
       "git-create-branch",
       "git-folders",
+      "git-turn-changes",
       "git-commits",
       "git-branch-review",
       "git-commit-lookup",

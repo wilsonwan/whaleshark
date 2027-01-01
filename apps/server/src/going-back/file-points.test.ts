@@ -19,6 +19,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { GitReader } from "../git.ts";
+import { GitTargets } from "../git-target.ts";
 import { gitRunner } from "../git-run.ts";
 import {
   commitAll,
@@ -145,6 +147,231 @@ describe("why files stay", () => {
     begin(turn, at);
     await files.settled("s");
   }
+
+  test("reviews keep further dirty and personal edits, excluding a merge and private files", async () => {
+    write(work, "dirty", "start\n");
+    write(work, ".gitignore", "ignored\n");
+    commitAll(env, work);
+    const branch = git(env, work, "branch", "--show-current").trim();
+    git(env, work, "checkout", "-qb", "incoming");
+    write(work, "incoming", "from branch\n");
+    write(work, "untouched", "other\n");
+    commitAll(env, work);
+    git(env, work, "checkout", "-q", branch);
+    write(work, "dirty", "dirty\n");
+    write(work, "personal", "outside\n");
+    await keep(1);
+    git(env, work, "merge", "--no-ff", "-m", "Merge", "incoming");
+    write(work, "dirty", "dirty\nmore\n");
+    write(work, "personal", "outside\nmine\n");
+    write(work, "incoming", "from branch\nlocal\n");
+    write(work, "ignored");
+    write(work, ".env", "KEY=example");
+    write(work, "huge");
+    truncateSync(at("huge"), 51 * 1024 * 1024);
+    const state = () =>
+      ["status --porcelain", "log --oneline", "branch -v", "diff --cached"].map((args) =>
+        git(env, work, ...args.split(" ")),
+      );
+    const before = state();
+    files.turnEnded("s");
+    await files.settled("s");
+    expect(state()).toEqual(before);
+    const review = await files.comparison("s", 1);
+    expect(review.result).toMatchObject({
+      state: "ready",
+      files: ["dirty", "incoming", "personal"].map((path) => ({
+        path,
+        change: "modified",
+        uncertain: true,
+      })),
+    });
+    expect(git(env, work, "show", review.trees!.from + ":incoming")).toBe("from branch\n");
+    expect(git(env, work, "show", review.trees!.from + ":dirty")).toBe("dirty\n");
+    current = folder(false);
+    expect((await files.comparison("s")).result.state).toBe("unavailable");
+    const remote = join(root, "bare");
+    git(env, work, "init", "--bare", remote);
+    git(env, work, "push", remote, "--all");
+    expect(git(env, remote, "for-each-ref", "refs/whaleshark")).toBe("");
+  });
+
+  test.each(["fast-forward", "merge commit", "worktree"])(
+    "a %s keeps commits made on a branch during the turn",
+    async (how) => {
+      write(work, "base");
+      commitAll(env, work);
+      await keep(1);
+      const other = how === "worktree" ? join(root, "other") : work;
+      if (other === work) git(env, work, "checkout", "-qb", "feature");
+      else git(env, work, "worktree", "add", "-qb", "feature", other);
+      write(other, "first", "one\n");
+      commitAll(env, other);
+      write(other, "second", "two\n");
+      commitAll(env, other);
+      if (other === work) git(env, work, "checkout", "-q", "main");
+      const mode = how === "merge commit" ? "--no-ff" : "--ff-only";
+      git(env, work, "merge", mode, "-m", "Join", "feature");
+      files.turnEnded("s");
+      await files.settled("s");
+      const { result } = await files.comparison("s");
+      expect(result.files).toEqual([
+        { path: "first", change: "added", uncertain: true },
+        { path: "second", change: "added", uncertain: true },
+      ]);
+      expect(result.incomplete).toBeFalsy();
+    },
+  );
+
+  test.each(["checkout", "reset", "stash", "recommit"])(
+    "a local commit stays visible after a %s",
+    async (action) => {
+      write(work, "base");
+      commitAll(env, work);
+      await keep(1);
+      if (action === "recommit") {
+        write(work, "local", "first draft\n");
+        commitAll(env, work);
+      }
+      write(work, "local", "mine\n");
+      commitAll(env, work);
+      if (action === "checkout") git(env, work, "checkout", "-qb", "feature");
+      if (action === "reset") git(env, work, "reset");
+      if (action === "stash") {
+        write(work, "local", "mine\nmore\n");
+        git(env, work, "stash");
+        git(env, work, "stash", "pop");
+      }
+      if (action === "recommit") {
+        git(env, work, "reset", "--soft", "HEAD~1");
+        commitAll(env, work, "again");
+      }
+      files.turnEnded("s");
+      await files.settled("s");
+      const { result } = await files.comparison("s");
+      expect(result.files).toEqual([{ path: "local", change: "added", uncertain: true }]);
+      expect(result.incomplete).toBeFalsy();
+    },
+  );
+
+  test.each(["stay", "merge back"])("a checkout keeps later edits (%s)", async (action) => {
+    write(work, "base");
+    commitAll(env, work);
+    git(env, work, "checkout", "-qb", "feature");
+    write(work, "other");
+    write(work, "both", "their line\n");
+    commitAll(env, work);
+    git(env, work, "checkout", "-q", "main");
+    await keep(1);
+    git(env, work, "checkout", "-q", "feature");
+    write(work, "both", "their line\nmy line\n");
+    if (action === "merge back") {
+      commitAll(env, work);
+      git(env, work, "checkout", "-q", "main");
+      git(env, work, "merge", "--ff-only", "feature");
+    }
+    files.turnEnded("s");
+    await files.settled("s");
+    const { result, trees } = await files.comparison("s");
+    expect(result.files).toEqual([{ path: "both", change: "modified", uncertain: true }]);
+    expect(git(env, work, "show", trees!.from + ":both")).toBe("their line\n");
+  });
+
+  test.each(["pull", "rebase"])(
+    "a %s does not count towards the 62 local lines",
+    async (action) => {
+      write(work, "one", "original\n");
+      write(work, "two", "original\n");
+      commitAll(env, work);
+      const other = join(root, "incoming");
+      git(env, work, "clone", "-q", work, other);
+      write(other, "one", "upstream\n");
+      write(other, "third", "incoming\n");
+      commitAll(env, other);
+      if (action === "rebase") {
+        write(work, "already", "local\n");
+        commitAll(env, work);
+      }
+      write(work, "before", "private work\n");
+      await keep(1);
+      expect((await files.comparison("s")).result.state).toBe("pending");
+      git(env, work, "pull", action === "pull" ? "--ff-only" : "--rebase", other, "HEAD");
+      write(work, "command", "one\n".repeat(60));
+      write(work, "one", "upstream\nmine\n");
+      git(env, work, "add", "one", "command");
+      git(env, work, "commit", "-qm", "Changes");
+      write(work, "two", "original\nmore\n");
+      files.turnEnded("s");
+      await files.settled("s");
+      const review = await files.comparison("s");
+      expect(review.result.files.map((file) => file.path)).toEqual(["command", "one", "two"]);
+      expect(review.result.incomplete).toBeUndefined();
+      const reader = new GitReader({
+        runGit: gitRunner({ environment: () => Promise.resolve(env), clock: systemSessionClock }),
+        clock: systemSessionClock,
+        targets: new GitTargets({ db: store.db, projects: { get: () => ({ path: work }) } }),
+        log: () => {},
+      });
+      const diffs = await Promise.all(
+        review.result.files.map(({ path }) => reader.turnDiff("s", path, review.trees!)),
+      );
+      expect(diffs.map((diff) => [diff.added, diff.removed])).toEqual([
+        [60, 0],
+        [1, 0],
+        [1, 0],
+      ]);
+      expect(diffs[1]?.diff.hunks?.[0]?.lines.at(-1)?.text).toBe("mine");
+      git(env, work, "checkout", "-qb", "later");
+      commitAll(env, work);
+      expect(await files.comparison("s", 1)).toEqual(review);
+      expect((await files.comparison("s", 2)).result.selected).toBeNull();
+    },
+  );
+
+  test("a local conflict resolution is visible but an overlapping merge is incomplete", async () => {
+    write(work, "both", "base\n");
+    commitAll(env, work);
+    const branch = git(env, work, "branch", "--show-current").trim();
+    git(env, work, "checkout", "-qb", "incoming");
+    write(work, "both", "theirs\n");
+    write(work, "other", "from them\n");
+    commitAll(env, work);
+    git(env, work, "checkout", "-q", branch);
+    write(work, "both", "ours\n");
+    commitAll(env, work);
+    await keep(1);
+    expect(() => git(env, work, "merge", "incoming")).toThrow();
+    write(work, "both", "resolved\n");
+    git(env, work, "add", "both");
+    files.turnEnded("s");
+    await files.settled("s");
+    const review = await files.comparison("s");
+    expect(review.result).toMatchObject({
+      state: "ready",
+      incomplete: true,
+      files: [{ path: "both", change: "modified", uncertain: true }],
+    });
+    expect(git(env, work, "show", review.trees!.from + ":both")).toBe("theirs\n");
+    expect(git(env, work, "show", review.trees!.to + ":both")).toBe("resolved\n");
+  });
+
+  test("only net changes count and no more than 500 paths are listed", async () => {
+    write(work, "gone", "delete\n");
+    write(work, "same", "start\n");
+    commitAll(env, work);
+    await keep(1);
+    rmSync(at("gone"));
+    write(work, "same", "replace\n");
+    write(work, "same", "start\n");
+    for (let i = 0; i < 500; i++) write(work, "x" + i);
+    files.turnEnded("s");
+    await files.settled("s");
+    const { result } = await files.comparison("s");
+    expect(result.files).toHaveLength(500);
+    expect(result.more).toBe(true);
+    expect(result.files[0]).toEqual({ path: "gone", change: "deleted", uncertain: true });
+    expect(result.files.some((file) => file.path === "same")).toBe(false);
+  });
 
   async function reasons() {
     const before = files.before("s");

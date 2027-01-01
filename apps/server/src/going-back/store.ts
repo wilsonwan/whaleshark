@@ -1,5 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
-import { timelineItemSchema, type SessionState, type TimelineItem } from "@whaleshark/protocol";
+import {
+  type GitTurnChanges,
+  timelineItemSchema,
+  type SessionState,
+  type TimelineItem,
+} from "@whaleshark/protocol";
 import type { ConversationPoint } from "../adapter.ts";
 import type { Builds } from "../builds/builds.ts";
 import type { Proofs } from "../proofs/proofs.ts";
@@ -82,12 +87,62 @@ const keepMessageKeys = `INSERT OR IGNORE INTO settings (name, value)
 
 const itemColumns = "session_id, seq, id, rev, open, body, child_id";
 
+type Review = Pick<GitTurnChanges, "files" | "more" | "incomplete"> & { base: string };
+
 /** Everything here runs inside the caller's transaction. */
 export class PointStore {
   readonly db: DatabaseSync;
 
   constructor(db: DatabaseSync) {
     this.db = db;
+    db.exec(`CREATE TABLE IF NOT EXISTS turn_reviews (
+      session_id TEXT NOT NULL, turn INTEGER NOT NULL, review TEXT NOT NULL,
+      PRIMARY KEY (session_id, turn),
+      FOREIGN KEY (session_id, turn) REFERENCES turn_points(session_id, turn) ON DELETE CASCADE
+    ) STRICT, WITHOUT ROWID`);
+  }
+
+  reviewTurns(session: string) {
+    return this.db
+      .prepare(
+        "SELECT turn,at FROM turn_points WHERE session_id=? AND left_at IS NULL ORDER BY turn",
+      )
+      .all(session)
+      .map((row, i) => ({ turn: Number(row.turn), at: Number(row.at), number: i + 1 }))
+      .reverse();
+  }
+
+  activeTurn(session: string, turn: number) {
+    const row = this.db
+      .prepare("SELECT * FROM turn_points WHERE session_id=? AND turn=? AND left_at IS NULL")
+      .get(session, turn);
+    return row && turnPoint(row);
+  }
+
+  saveReview(session: string, turn: number, review: Review) {
+    this.db
+      .prepare("INSERT OR REPLACE INTO turn_reviews VALUES (?, ?, ?)")
+      .run(session, turn, JSON.stringify(review));
+  }
+
+  review(session: string, turn: number): Review | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT review FROM turn_reviews JOIN turn_points USING(session_id,turn) WHERE session_id=? AND turn=? AND left_at IS NULL",
+      )
+      .get(session, turn);
+    return row ? (JSON.parse(String(row.review)) as Review) : undefined;
+  }
+
+  reviewBases(session: string) {
+    return new Map(
+      this.db
+        .prepare(
+          "SELECT turn, json_extract(review,'$.base') AS base FROM turn_reviews WHERE session_id=?",
+        )
+        .all(session)
+        .map((row) => [Number(row.turn), String(row.base)]),
+    );
   }
 
   /** The turns after a `seq` that are still in the conversation, oldest first. */
@@ -137,9 +192,13 @@ export class PointStore {
     return Number(row?.seq ?? 0);
   }
 
+  /** A turn that adds no message, such as compacting, begins where the next one will. */
   begin(session: string, turn: number, at: number): void {
     this.db
-      .prepare("INSERT INTO turn_points (session_id, turn, at) VALUES (?, ?, ?)")
+      .prepare(
+        `INSERT INTO turn_points (session_id, turn, at) VALUES (?, ?, ?)
+          ON CONFLICT (session_id, turn) DO NOTHING`,
+      )
       .run(session, turn, at);
   }
 
@@ -193,6 +252,10 @@ export class PointStore {
         WHERE session_id = ?1 AND (files_before IS NOT NULL OR files_after IS NOT NULL)
           AND (at < ?2 OR turn < ?3)`)
       .run(session, before, this.oldestKept(session, kept));
+    this.db
+      .prepare(`DELETE FROM turn_reviews WHERE session_id=?1 AND turn IN
+      (SELECT turn FROM turn_points WHERE session_id=?1 AND files_before IS NULL)`)
+      .run(session);
     return this.db
       .prepare(`SELECT * FROM turn_points WHERE session_id = ?
         AND (files_before IS NOT NULL OR files_after IS NOT NULL) ORDER BY turn`)
@@ -500,6 +563,10 @@ export class PointStore {
         SELECT ?, turn, at, agent_reference, point, untaken, shared, folder, files_before, files_after
         FROM turn_points WHERE session_id = ? AND turn < ? AND left_at IS NULL`)
       .run(to, from, before);
+    this.db
+      .prepare(`INSERT INTO turn_reviews SELECT ?1, turn, review FROM turn_reviews
+        WHERE session_id=?2 AND turn IN (SELECT turn FROM turn_points WHERE session_id=?1)`)
+      .run(to, from);
     this.db
       .prepare(`UPDATE sessions SET (worktree_id, usage_so_far, earlier_agents) =
           (SELECT worktree_id, usage_so_far, earlier_agents FROM sessions WHERE id = ?1),

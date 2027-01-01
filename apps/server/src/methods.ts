@@ -33,6 +33,7 @@ import {
   sessionFolderMoveFeature,
   agentBrowserAccessFeature,
   cloneDetailsFeature,
+  gitTurnChangesFeature,
   restartAgentFeature,
   modelComparisonFeature,
   usageChoiceFeature,
@@ -2875,6 +2876,21 @@ function serverHandlers(
     "git.init": (params) => gitWriter.init(params),
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
+    "git.turnChanges": async ({ session, turn }, call) => {
+      if (!call.features?.includes(gitTurnChangesFeature) || !folderFiles)
+        throw new MethodError(errorCode.unsupported, "This connection cannot review turns.");
+      await gitTargets.folder({ session });
+      return (await folderFiles.comparison(session, turn)).result;
+    },
+    "git.turnDiff": async ({ session, turn, path }, call) => {
+      if (!call.features?.includes(gitTurnChangesFeature) || !folderFiles)
+        throw new MethodError(errorCode.unsupported, "This connection cannot review turns.");
+      await gitTargets.folder({ session });
+      const { result, trees } = await folderFiles.comparison(session, turn, false);
+      if (!trees || !result.files.some((file) => file.path === path))
+        throw new MethodError(errorCode.notFound, "This file is not in the saved comparison.");
+      return git.turnDiff(session, path, trees);
+    },
     "git.commits": (params) => git.commits(params),
     "git.whitespaceOnly": (params) => git.whitespaceOnly(params),
     "git.baseFiles": (params) => git.baseFiles(params),

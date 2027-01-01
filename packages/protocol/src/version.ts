@@ -182,6 +182,7 @@ export const gitCommitCheckoutFeature = "git-commit-checkout";
 export const gitPushHooksFeature = "git-push-hooks";
 export const gitPushCheckoutFeature = "git-push-checkout";
 export const gitPushExpectedFeature = "git-push-expected";
+export const gitTurnChangesFeature = "git-turn-changes";
 export const gitCommitsFeature = "git-commits";
 export const gitBranchReviewFeature = "git-branch-review";
 export const gitCommitLookupFeature = "git-commit-lookup";
@@ -278,6 +279,7 @@ export const supportedFeatures: readonly string[] = [
   gitSwitchFeature,
   gitCreateBranchFeature,
   gitFoldersFeature,
+  gitTurnChangesFeature,
   gitCommitsFeature,
   gitBranchReviewFeature,
   gitCommitLookupFeature,
@@ -781,6 +783,7 @@ export const serverFeatures: readonly string[] = [
   gitSwitchFeature,
   gitCreateBranchFeature,
   gitFoldersFeature,
+  gitTurnChangesFeature,
   gitCommitsFeature,
   gitBranchReviewFeature,
   gitCommitLookupFeature,

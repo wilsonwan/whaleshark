@@ -123,6 +123,8 @@ internal fun FilesRoute(
     }
     val worked = remember(changes) { mutableStateOf(running) }
     LaunchedEffect(changes, running) {
+        if (!worked.value && running && changes.reviewingTurn && changes.requestedTurn == null)
+            changes.retryHistory()
         if (worked.value && !running) {
             changes.load()
             if (!changes.showing) files.refresh()
