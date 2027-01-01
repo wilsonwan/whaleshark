@@ -1,6 +1,7 @@
 import { gitFolderMode } from "./private-files.ts";
 import { branchNaming, type BranchNamingSettings } from "./branch-naming.ts";
 import type { CleanupWindow } from "./cleanup-window.ts";
+import { fileIdentity, statAt } from "./git-move-files.ts";
 import { baseRemote, remoteHead, remoteNames } from "./git-remote.ts";
 import { createHash, type Hash } from "node:crypto";
 import { constants } from "node:fs";
@@ -52,6 +53,7 @@ import {
   hiddenFolders,
   maxSmallOutputBytes,
   outputLines,
+  refCommit,
   type GitTargets,
   type Run,
 } from "./git-target.ts";
@@ -154,7 +156,7 @@ export interface WorktreeCreation {
    * Called in the repository's turn just before `worktree add`, in the same tick as the last look
    * at `held`. When it throws, the creation fails with its error and nothing was made.
    */
-  planned?: (plan: PlannedWorktree) => void | Promise<void>;
+  planned?: (plan: PlannedWorktree, repositoryId: string) => void | Promise<void>;
   copied?: (path: Buffer, identity: string) => void;
   madeBranch?: (plan: PlannedWorktree) => Promise<void>;
   /** Called in the same turn when the creation failed and nothing that `planned` announced is left. */
@@ -222,6 +224,7 @@ export interface RemovalOptions {
   fingerprint: string;
   deleteUnpushed: boolean;
   close?: () => Promise<void>;
+  remember?: (tip: string) => void;
   cleanup?: {
     window: CleanupWindow;
     started(): void;
@@ -240,7 +243,7 @@ export type RemovalResult =
   | { removed: false; check: WorktreeCheck };
 
 export interface HeldWorktreeNames {
-  folder(folder: string): boolean;
+  folder(folder: string, except?: string): boolean;
   /** Whether a record other than the one with the id `except` holds the branch. */
   branch(repository: string, branch: string, except: string): boolean;
 }
@@ -476,6 +479,166 @@ export class Worktrees {
     });
   }
 
+  async remember(worktree: WorktreeRecord, save: (tip: string) => void) {
+    this.#local(worktree);
+    const { repository, branch } = worktree;
+    const budget = this.#budget(readTimeLimitMs, readLimitMessage, (command) =>
+      this.#options.runGit({ ...command, localOnly: true }),
+    );
+    await this.#turns.take(repository, budget.end, budget.timedOut, async () => {
+      const output = await budget.git({
+        cwd: repository,
+        args: ["--git-dir=.", "show-ref", "--verify", "--hash", `refs/heads/${branch}`],
+        maxStdout: maxSmallOutputBytes,
+        overflow: "fail",
+      });
+      const tip = commitIn(output);
+      if (
+        tip &&
+        (await directBranch(budget.run, repository, branch)) &&
+        (await commitAt(budget, repository, tip)) === tip
+      )
+        save(tip);
+    });
+  }
+
+  restore(
+    project: string,
+    tree: WorktreeRecord & { sessionFolder: string },
+    recovery: () => { tip: string | undefined; repositoryId: string | undefined },
+    measured: (step: WorktreeSetupStep) => void,
+  ) {
+    return this.#logged("restore", project, async () => {
+      this.#local(tree);
+      const budget = this.#budget(
+        createTimeLimitMs,
+        "The worktree was not restored within 7 minutes.",
+        (command) => this.#options.runGit({ ...command, localOnly: true }),
+      );
+      const { folder, sessionFolder, repository, id } = tree;
+      return this.#turns.take(repository, budget.end, budget.timedOut, async () => {
+        const located = await this.#locate(budget, project);
+        const { tip, repositoryId } = recovery();
+        if (
+          hostPathKey(located.common) !== hostPathKey(repository) ||
+          (repositoryId && !(await sameRepositoryInode(repository, repositoryId))) ||
+          hostPathKey(join(folder, located.sessionPath)) !== hostPathKey(sessionFolder)
+        )
+          throw new MethodError(
+            errorCode.worktreeMissing,
+            "The project is in a different Git repository or subfolder.",
+          );
+        const parent = hostParent(folder);
+        if (
+          parent === null ||
+          this.#options.held.folder(folder, id) ||
+          hostPathKey(await futureRealPath(parent, this.#system)) !== hostPathKey(parent)
+        )
+          throw new MethodError(
+            errorCode.conflict,
+            "The original worktree path is held by another session or goes through a link.",
+          );
+        if (await exists(folder)) {
+          if (
+            (await linkedRecord(tree)) &&
+            (await isFolder(sessionFolder)) &&
+            hostPathKey(await realpath(sessionFolder)) === hostPathKey(sessionFolder)
+          )
+            return null;
+          throw new MethodError(
+            errorCode.conflict,
+            "The original worktree path is occupied. Move its contents aside before trying again.",
+          );
+        }
+        this.#checkPlace(located, folder);
+        const { commit, recreated } = await this.#restoreCommit(budget, located, tree, tip);
+        const before = this.#options.clock.now();
+        const plan = { ...tree, commit };
+        if (recreated)
+          checkExit(await this.#makeBranch(budget, located, plan), { folders: located.folders });
+        if (
+          (await exists(folder)) ||
+          hostPathKey(await futureRealPath(parent, this.#system)) !== hostPathKey(parent)
+        )
+          throw new MethodError(
+            errorCode.conflict,
+            "The original worktree path is no longer free.",
+          );
+        await this.#addWorktree(budget, located, plan, { restoring: true });
+        measured({
+          kind: "checkout",
+          state: "succeeded",
+          elapsedMs: Math.max(0, this.#options.clock.now() - before),
+        });
+        if (!(await linkedRecord(tree)))
+          throw new MethodError(
+            errorCode.gitFailed,
+            "Git did not keep the restored worktree's ownership record.",
+          );
+        await this.#copy(located, sessionFolder, project, { measured });
+        if (
+          !(await linkedRecord(tree)) ||
+          !(await isFolder(sessionFolder)) ||
+          hostPathKey(await realpath(sessionFolder)) !== hostPathKey(sessionFolder)
+        )
+          throw new MethodError(
+            errorCode.conflict,
+            "The checkout changed during restoration. Check its folder and try again.",
+          );
+        return { commit, recreated };
+      });
+    });
+  }
+
+  async #restoreCommit(
+    budget: Budget,
+    located: Located,
+    tree: WorktreeRecord,
+    last: string | undefined,
+  ) {
+    const { branch } = tree;
+    await this.#checkBranchName(budget, located, branch);
+    const used = await this.#branchUse(budget, located, tree, false, true);
+    if (used)
+      throw new MethodError(errorCode.conflict, `Cannot restore ${branch} because ${used}.`);
+    if (!(await directBranch(budget.run, located.root, branch)))
+      throw new MethodError(errorCode.conflict, "The original branch points to another branch.");
+    const tip = await refCommit(
+      { run: budget.run, repository: located },
+      `refs/heads/${branch}`,
+      "exact",
+    );
+    const commit = tip ?? last;
+    if (
+      !commit ||
+      !commitId.test(commit) ||
+      (await commitAt(budget, located.root, commit)) !== commit
+    )
+      throw new MethodError(
+        errorCode.worktreeMissing,
+        tip === null
+          ? `The branch ${branch} is gone and its last known commit cannot be recovered locally.`
+          : `The tip of ${branch} is not a commit available locally.`,
+      );
+    if (located.sessionPath) {
+      const subfolder = this.#system.windows
+        ? located.sessionPath.replaceAll("\\", "/")
+        : located.sessionPath;
+      const path = await budget.git({
+        cwd: located.root,
+        args: ["cat-file", "-t", `${commit}:${subfolder}`],
+        maxStdout: maxSmallOutputBytes,
+        overflow: "fail",
+      });
+      if (path.code !== 0 || outputLines(path.stdout, 1)[0] !== "tree")
+        throw new MethodError(
+          errorCode.worktreeMissing,
+          "The branch no longer contains the project's subfolder.",
+        );
+    }
+    return { commit, recreated: tip === null };
+  }
+
   async #createInTurn(
     budget: Budget,
     located: Located,
@@ -513,7 +676,7 @@ export class Worktrees {
       result = await this.#makeBranch(budget, located, plan);
       if (result.code === 0) {
         await params.madeBranch?.(plan);
-        await this.#addWorktree(budget, located, plan, params.check);
+        await this.#addWorktree(budget, located, plan, { check: params.check });
         measured?.({
           kind: "checkout",
           state: "succeeded",
@@ -1095,12 +1258,18 @@ export class Worktrees {
   }
 
   async #place(located: Located): Promise<{ base: string; folder: string }> {
-    const { settings, dataDir, projects } = this.#options;
+    const { settings, dataDir } = this.#options;
     const base = worktreeFolder(settings().worktreeFolder, dataDir, this.#system);
     const folder = join(
       await futureRealPath(base, this.#system),
       repositoryFolderName(located.root),
     );
+    this.#checkPlace(located, folder);
+    return { base, folder };
+  }
+
+  #checkPlace(located: Located, folder: string) {
+    const { projects } = this.#options;
     if (isInsideHostFolder(folder, located.root)) {
       throw new MethodError(
         errorCode.notAllowed,
@@ -1115,7 +1284,6 @@ export class Worktrees {
         );
       }
     }
-    return { base, folder };
   }
 
   async #plan(
@@ -1132,6 +1300,8 @@ export class Worktrees {
         "Something other than a folder is at this repository's place in the worktree folder.",
       );
     }
+    const repositoryId = await fileIdentity(located.common);
+    if (!repositoryId) throw new MethodError(errorCode.notARepository, notARepositoryMessage);
     const name = branchFolderName(branch);
     for (const candidate of suffixed(name)) {
       const folder = join(place.folder, candidate);
@@ -1144,7 +1314,7 @@ export class Worktrees {
         sessionFolder: join(folder, located.sessionPath),
         commit,
       };
-      await params.planned?.(plan);
+      await params.planned?.(plan, repositoryId);
       return plan;
     }
     throw new MethodError(
@@ -1166,7 +1336,7 @@ export class Worktrees {
     budget: Budget,
     located: Located,
     plan: PlannedWorktree,
-    check?: () => void,
+    { check, restoring }: { check?: () => void; restoring?: boolean },
   ): Promise<void> {
     const { folder } = plan;
     const folders = [...located.folders, ...hiddenFolders(folder)];
@@ -1181,6 +1351,7 @@ export class Worktrees {
           "--lock",
           "--reason",
           lockReason(plan.id),
+          ...(restoring ? ["--no-guess-remote"] : []),
           "--end-of-options",
           folder,
           plan.branch,
@@ -1198,10 +1369,33 @@ export class Worktrees {
       throw new MethodError(errorCode.gitFailed, "Git kept no record of the new worktree.");
     }
     check?.();
+    if (restoring) {
+      const { branch, commit } = plan;
+      if (hostPathKey(await realpath(folder)) !== hostPathKey(folder))
+        throw new MethodError(
+          errorCode.conflict,
+          "The original worktree path now goes through a link.",
+        );
+      const head = await budget.git({
+        cwd: folder,
+        args: ["symbolic-ref", "-q", "--no-recurse", "HEAD"],
+        maxStdout: maxSmallOutputBytes,
+        overflow: "fail",
+      });
+      if (
+        head.code !== 0 ||
+        outputLines(head.stdout, 1)[0] !== `refs/heads/${branch}` ||
+        (await commitAt(budget, folder, "HEAD")) !== commit
+      )
+        throw new MethodError(
+          errorCode.gitFailed,
+          "The restored worktree or its branch could not be verified.",
+        );
+    }
     await writeFile(
       join(record, markFile),
       plan.id,
-      this.#system.windows ? { flag: "wx" } : undefined,
+      this.#system.windows || restoring ? { flag: "wx" } : undefined,
     );
     const unlocked = await budget.git({
       cwd: located.root,
@@ -1385,6 +1579,7 @@ export class Worktrees {
     located: Located,
     worktree: WorktreeRecord,
     own: boolean,
+    restoring = false,
   ): Promise<string | null> {
     const { id, folder, branch, repository } = worktree;
     if (this.#options.held.branch(repository, branch, id)) return "another session holds it";
@@ -1397,7 +1592,14 @@ export class Worktrees {
     checkExit(output, { folders: located.folders });
     let at = "";
     for (const line of output.stdout.toString("utf8").split("\n")) {
-      if (line.startsWith("worktree ")) at = line.slice("worktree ".length);
+      if (line.startsWith("worktree ")) {
+        at = line.slice("worktree ".length);
+        if (restoring && hostPathKey(at) === hostPathKey(folder))
+          throw new MethodError(
+            errorCode.conflict,
+            "Git already has a worktree registered at the original path.",
+          );
+      }
       if (
         line === `branch refs/heads/${branch}` &&
         !(own && hostPathKey(at) === hostPathKey(folder))
@@ -1906,6 +2108,7 @@ export class Worktrees {
     }
     const recheck = () => this.#check(outer, located, project, worktree);
     const owned = this.#system.windows ? await this.#ownership(outer, worktree) : undefined;
+    if (cleanup && check.branch.tip) options.remember?.(check.branch.tip);
     const refused = await this.#removeWorktree(
       outer,
       located,
@@ -2334,6 +2537,12 @@ function fitsName(name: string): boolean {
 
 function shown(name: string): string {
   return Array.from(name.replace(controlCharacters, "")).slice(0, 200).join("");
+}
+
+async function sameRepositoryInode(repository: string, saved: string) {
+  const stat = await statAt(repository);
+  // The device number in a saved device/inode pair can change when the filesystem is remounted.
+  return stat !== null && stat.isDirectory() && saved.endsWith(`/${stat.ino}`);
 }
 
 export async function isFolder(path: string): Promise<boolean> {

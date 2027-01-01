@@ -6,6 +6,7 @@ import {
   machineIconOf,
   modelIdSchema,
   sessionContextSchema,
+  sessionWorktreeSchema,
   thinkingLevelIdSchema,
   directoryChangedSchema,
   directorySubscribeParamsSchema,
@@ -15,6 +16,16 @@ import {
 } from "./directory.ts";
 
 const epoch = "q8Jm3vX2bN5tR7wY9zA1cQ";
+
+test("a removed worktree may carry evidence of cleanup", () => {
+  const removed = { branch: "topic", state: "removed" };
+  expect(sessionWorktreeSchema.parse(removed)).toEqual(removed);
+  expect(sessionWorktreeSchema.parse({ ...removed, cleaned: true })).toEqual({
+    ...removed,
+    cleaned: true,
+  });
+  expect(sessionWorktreeSchema.safeParse({ ...removed, cleaned: false }).success).toBe(false);
+});
 
 describe("directory.subscribe params", () => {
   test("unknown fields in the params and the cursor are dropped", () => {

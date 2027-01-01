@@ -717,7 +717,7 @@ export class SessionMoves {
             id,
             branch,
             hint: owner.scrub(hint ?? owner.title),
-            planned: async (plan) => {
+            planned: async (plan, repositoryId) => {
               if (plan.commit !== head.commit || owner.scrub(plan.branch) !== plan.branch)
                 throw changed();
               const ref = "refs/whaleshark/moves/" + id;
@@ -733,17 +733,20 @@ export class SessionMoves {
               };
               inTransaction(db, () => {
                 requireDurableWrite(db);
-                this.#store.insertWorktree({
-                  ...plan,
-                  project: owner.project,
-                  session: null,
-                  base: { kind: "current" },
-                  baseCommit: plan.commit,
-                  state: "creating",
-                  created: clock.now(),
-                  removed: null,
-                  lastTurnEnd: null,
-                });
+                this.#store.insertWorktree(
+                  {
+                    ...plan,
+                    project: owner.project,
+                    session: null,
+                    base: { kind: "current" },
+                    baseCommit: plan.commit,
+                    state: "creating",
+                    created: clock.now(),
+                    removed: null,
+                    lastTurnEnd: null,
+                  },
+                  repositoryId,
+                );
                 db.prepare(
                   "INSERT INTO worktree_moves (id, session_id, phase, saved) VALUES (?,?,'saving',?)",
                 ).run(id, session, JSON.stringify(saved));

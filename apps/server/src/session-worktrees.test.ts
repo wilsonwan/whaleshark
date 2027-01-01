@@ -1,5 +1,6 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -885,6 +886,245 @@ describe("worktrees at start-up", () => {
   });
 });
 
+describe("restore on send", () => {
+  const features = ["worktree-restore"];
+  const text = "continue here";
+  const key = "f5577da2-d30d-42a2-9abe-4589854a5679";
+  test("reopens the same session and subfolder at the local branch tip once for duplicate sends", async () => {
+    write(repo, "app/task", "first");
+    commitAll(env, repo, "app");
+    const scene = await open();
+    const project = await scene.add(join(repo, "app"));
+    const session = await scene.start({ branch: "feature/search" }, project);
+    const id = worktreeId(scene, session);
+    const details = await scene.details(session);
+    await scene.turnDone(session);
+    git(env, repo, "worktree", "remove", details.folder);
+    const other = join(root, "later");
+    git(env, repo, "worktree", "add", other, details.branch);
+    write(other, "app/task", "later");
+    commitAll(env, other, "later");
+    git(env, repo, "worktree", "remove", other);
+    expect((await scene.data(session)).worktree?.state).toBe("ready");
+    const send = () => scene.call("sessions.send", { session, text, key }, features);
+    await Promise.all([send(), send()]);
+    expect(worktreeId(scene, session)).toBe(id);
+    expect(await scene.details(session)).toEqual(details);
+    expect(readFileSync(join(details.sessionFolder, "task"), "utf8")).toBe("later");
+    expect(git(env, details.folder, "branch", "--show-current").trim()).toBe(details.branch);
+    await vi.waitFor(() => expect(scene.agent.opened[1]?.turns).toHaveLength(1));
+    expect(scene.agent.opened).toHaveLength(2);
+    expect(scene.agent.last().options.folder).toBe(details.sessionFolder);
+    expect(
+      scene.db
+        .prepare(
+          "SELECT body FROM timeline_items WHERE session_id=? AND json_extract(body,'$.kind')='notice' AND body LIKE '%Restored the worktree%'",
+        )
+        .all(session),
+    ).toHaveLength(1);
+  });
+
+  test("remembers the branch after a turn across restart and unarchives on send", async () => {
+    const scene = await open();
+    const session = await scene.start({ branch: "feature/search" });
+    const details = await scene.details(session);
+    write(details.folder, "new.txt", "later");
+    commitAll(env, details.folder, "work");
+    const tip = head(details.folder);
+    await scene.turnDone(session);
+    await scene.call("sessions.archive", { session, archived: true });
+    await stopScenes();
+    git(env, repo, "worktree", "remove", details.folder);
+    git(env, repo, "branch", "-D", details.branch);
+    const again = await open({ db: scene.db });
+    await again.recovered;
+    expect(existsSync(details.folder)).toBe(false);
+    expect((await again.data(session)).worktree?.state).toBe("missing");
+    await again.call("sessions.send", { session, text, delivery: "start" }, features);
+    expect(await again.details(session)).toEqual(details);
+    expect(head(details.folder)).toBe(tip);
+    expect(head(repo, "refs/heads/" + details.branch)).toBe(tip);
+    expect((await again.data(session)).archivedAt).toBeNull();
+    expect(
+      JSON.stringify(
+        scene.db.prepare("SELECT body FROM timeline_items WHERE session_id=?").all(session),
+      ),
+    ).toContain("recreated");
+  });
+
+  test("refuses an occupied path, another checkout and an unavailable commit without consuming the key", async () => {
+    const scene = await open();
+    const session = await scene.start({ branch: "feature/search" });
+    const { folder, branch } = await scene.details(session);
+    const send = () => scene.call("sessions.send", { session, text, key }, features);
+    git(env, repo, "worktree", "remove", folder);
+    mkdirSync(folder);
+    await expect(send()).rejects.toThrow(/occupied/);
+    renameSync(folder, folder + "-aside");
+    symlinkSync(repo, folder);
+    await expect(send()).rejects.toThrow(/occupied/);
+    renameSync(folder, folder + "-link");
+    const other = join(root, "other");
+    git(env, repo, "worktree", "add", other, branch);
+    await expect(send()).rejects.toThrow(/another worktree/);
+    git(env, repo, "worktree", "remove", other);
+    git(env, repo, "branch", "-D", branch);
+    new SessionStore(scene.db).rememberTip(worktreeId(scene, session), "f".repeat(40));
+    await expect(send()).rejects.toThrow(/last known commit cannot be recovered/);
+    expect(existsSync(folder)).toBe(false);
+    expect(scene.agent.opened).toHaveLength(0);
+    expect((await scene.data(session)).worktree?.state).toBe("missing");
+    git(env, repo, "branch", branch);
+    await send();
+    await vi.waitFor(() => expect(scene.agent.last().turns).toHaveLength(1));
+  });
+
+  test("records the last commit at cleanup and restores after restart only for an ordinary send", async () => {
+    const clock = new TestClock();
+    const scene = await open({ clock });
+    const session = await scene.start();
+    const tree = await scene.details(session);
+    write(tree.folder, "later", "work");
+    commitAll(env, tree.folder, "latest");
+    const tip = head(tree.folder);
+    clock.advance(15 * 86_400_000);
+    const { plan, proposed } = await scene.call("worktrees.cleanupPlan", {});
+    expect(proposed.map((item) => item.session)).toContain(session);
+    const { results } = await scene.call("worktrees.cleanUp", {
+      plan,
+      remove: [session],
+      deleteBranches: [session],
+    });
+    expect(results).toMatchObject([{ outcome: "removed", branchDeleted: true }]);
+    await stopScenes();
+    const again = await open({ db: scene.db });
+    await again.recovered;
+    expect((await again.data(session)).worktree).toEqual({
+      branch: tree.branch,
+      state: "removed",
+      cleaned: true,
+    });
+    expect(await failure(again.call("sessions.send", { session, text }))).toEqual(removedError);
+    expect(
+      await failure(again.call("sessions.send", { session, text, delivery: "queue" }, features)),
+    ).toEqual(removedError);
+    expect(existsSync(tree.folder)).toBe(false);
+    await again.call("sessions.send", { session, text }, features);
+    expect(head(tree.folder)).toBe(tip);
+    expect((await again.data(session)).worktree).toEqual({ branch: tree.branch, state: "ready" });
+  });
+
+  test("a conflicting registration blocks a send and a returned marked checkout needs no restoration", async () => {
+    const scene = await open();
+    const session = await scene.start();
+    const { folder } = await scene.details(session);
+    renameSync(folder, folder + "-away");
+    const send = () => scene.call("sessions.send", { session, text, key }, features);
+    await expect(send()).rejects.toThrow(/registered/);
+    expect(existsSync(folder)).toBe(false);
+    renameSync(folder + "-away", folder);
+    await send();
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual([text]));
+    expect((await scene.data(session)).worktree?.state).toBe("ready");
+    expect(
+      scene.db
+        .prepare("SELECT 1 FROM timeline_items WHERE body LIKE '%Restored the worktree%'")
+        .get(),
+    ).toBeUndefined();
+  });
+
+  test("Stop during the presence check prevents restoration", async () => {
+    const presence = heldPresence();
+    const scene = await open({ presenceFiles: presence.files, clock: presence.clock });
+    const session = await scene.start();
+    const { folder } = await scene.details(session);
+    git(env, repo, "worktree", "remove", folder);
+    presence.hold(true);
+    const sending = scene.call("sessions.send", { session, text }, features);
+    await vi.waitFor(() => expect(presence.waiting()).toBe(1));
+    await scene.call("sessions.stop", { session });
+    presence.hold(false);
+    presence.release();
+    await expect(sending).rejects.toMatchObject({ code: errorCode.conflict });
+    expect(existsSync(folder)).toBe(false);
+    expect(scene.agent.opened).toHaveLength(0);
+  });
+
+  test("sending from a copy restores the creation commit and publishes ready to both sessions", async () => {
+    const scene = await open();
+    const owner = await scene.start();
+    const copy = await inProject(scene);
+    const { folder, branch, base } = await scene.details(owner);
+    const id = worktreeId(scene, owner);
+    await stopScenes();
+    scene.db.prepare("UPDATE sessions SET worktree_id=? WHERE id=?").run(id, copy);
+    git(env, repo, "worktree", "remove", folder);
+    git(env, repo, "branch", "-D", branch);
+    write(repo, "unrelated", "later");
+    commitAll(env, repo, "a different tip");
+    const next = await open({ db: scene.db });
+    await next.recovered;
+    expect((await next.data(owner)).worktree?.state).toBe("missing");
+    expect((await next.data(copy)).worktree?.state).toBe("missing");
+    await next.call("sessions.send", { session: copy, text }, features);
+    expect(head(folder)).toBe(base.commit);
+    expect((await next.data(owner)).worktree?.state).toBe("ready");
+    expect((await next.data(copy)).worktree?.state).toBe("ready");
+    await vi.waitFor(() => expect(next.agent.last().turns).toEqual([text]));
+    expect(next.agent.last().options.folder).toBe(folder);
+  });
+
+  test("restores after a restart when only the repository device number changed", async () => {
+    const scene = await open();
+    const session = await scene.start();
+    const id = worktreeId(scene, session);
+    const details = await scene.details(session);
+    const { dev, ino } = lstatSync(join(repo, ".git"));
+    await stopScenes();
+    git(env, repo, "worktree", "remove", details.folder);
+    const changed = scene.db
+      .prepare(
+        "UPDATE worktree_restore SET repository_id=? WHERE worktree_id=? AND repository_id=?",
+      )
+      .run(`${dev + 1}/${ino}`, id, `${dev}/${ino}`);
+    expect(changed.changes).toBe(1);
+
+    const again = await open({ db: scene.db });
+    await again.recovered;
+    await again.call("sessions.send", { session, text }, features);
+    expect(await again.details(session)).toEqual(details);
+    await vi.waitFor(() => expect(again.agent.last().turns).toEqual([text]));
+  });
+
+  test("refuses a replacement repository even at the same path with a matching branch", async () => {
+    const scene = await open();
+    const session = await scene.start({ branch: "feature/search" });
+    const { folder, branch } = await scene.details(session);
+    git(env, repo, "worktree", "remove", folder);
+    renameSync(repo, repo + "-original");
+    initRepository(env, repo);
+    write(repo, "different", "other project");
+    commitAll(env, repo, "different project");
+    git(env, repo, "branch", branch);
+    await expect(scene.call("sessions.send", { session, text }, features)).rejects.toThrow(
+      /different Git repository/,
+    );
+    expect(existsSync(folder)).toBe(false);
+    expect(scene.agent.opened).toHaveLength(0);
+  });
+
+  test("leaves explicitly removed worktrees alone", async () => {
+    const scene = await open();
+    const session = await scene.start();
+    const { folder } = await scene.details(session);
+    await scene.checkThenRemove(session);
+    expect(await failure(scene.call("sessions.send", { session, text }, features))).toEqual(
+      removedError,
+    );
+    expect(existsSync(folder)).toBe(false);
+  });
+});
+
 describe("sending to a session whose worktree is missing", () => {
   test("a session folder that became a link to another session's is missing, and no agent opens there", async () => {
     write(repo, "app/main.ts", "export {};\n");
@@ -1548,6 +1788,8 @@ describe("the fingerprints a removal takes", () => {
           ),
       },
       worktrees: {
+        restore: () => Promise.reject(new Error("No restoration in these tests")),
+        remember: () => Promise.resolve(),
         create: () => Promise.reject(new Error("No creation in these tests")),
         rename: () => Promise.reject(new Error("No rename in these tests")),
         rollBack: () => Promise.resolve(),

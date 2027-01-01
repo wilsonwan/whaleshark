@@ -511,6 +511,7 @@ export const sessionWorktreeSchema = z.object({
   /** Not changed when another branch is checked out in the worktree. */
   branch: worktreeBranchSchema,
   state: worktreeStateSchema,
+  cleaned: z.literal(true).optional(),
 });
 
 /** One of `missionNoticeLevels`: an open word. An app that does not know it shows none as chosen. */

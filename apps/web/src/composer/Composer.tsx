@@ -76,7 +76,7 @@ import {
 } from "./drafts";
 import { blockedBy } from "./attachments";
 import { isBusyReason } from "./busy";
-import { worktreeBlock } from "./worktree-block";
+import { canRestoreWorktree, worktreeBlock } from "./worktree-block";
 import { DictationControls } from "./DictationControls";
 import { useEarlierMessages } from "./earlier-messages";
 import { EditingSent } from "./EditingSent";
@@ -220,7 +220,7 @@ export function Composer({
   const commented = hasComment(excerpts);
   const { recovery, state: recovering } = useFolderRecovery(session);
   const blocked =
-    worktreeBlock(session) ??
+    (!replaces && canRestoreWorktree(session, connection) ? undefined : worktreeBlock(session)) ??
     (folderBlocked(recovering)
       ? recovering?.phase === "sending"
         ? "Resuming the message…"
@@ -235,14 +235,16 @@ export function Composer({
       ? !!recovering.attempt.retry
       : recovering.attempt.original());
   const retryTurn = resume && recovering.attempt.kind === "turn";
-  const canSend = () => {
+  const canSend = (ordinary = false) => {
     const current = source.getState()?.sessions.find((item) => item.id === id);
     return (
       !folderBlocked(recovery.read()) &&
       current?.agent === session.agent &&
       isCurrentDraft(machine, id, draft) &&
       machineOf(source.getConnection()) === machine &&
-      (!current.worktree || current.worktree.state === "ready")
+      (!current.worktree ||
+        current.worktree.state === "ready" ||
+        (ordinary && canRestoreWorktree(current, source.getConnection())))
     );
   };
   const reason =
@@ -442,7 +444,11 @@ export function Composer({
     if (current) draft.update({ text: "" });
     const now = source.getState()?.sessions.find((item) => item.id === id);
     if (!now) return keepSpoken(text, "The session is gone.");
-    if (now.worktree && now.worktree.state !== "ready")
+    if (
+      now.worktree &&
+      now.worktree.state !== "ready" &&
+      !canRestoreWorktree(now, source.getConnection())
+    )
       return keepSpoken(text, worktreeBlock(now) ?? "The worktree is not ready yet.");
     const delivery = agentRunning(now) ? followUp : "start";
     return new Promise<string | null>((resolve) => {
@@ -454,7 +460,8 @@ export function Composer({
     const { text, command, chips, spans, excerpts, replaces } = draft.read();
     const current = messageText(text);
     const isEmpty = !current && !hasComment(excerpts) && !usableChips(chips).length;
-    if (!canSend() || isEmpty || blockedBy(chips, capabilities)) return;
+    if (!canSend(delivery === "start" && !replaces) || isEmpty || blockedBy(chips, capabilities))
+      return;
     const files = readyFiles(chips);
     const failure = tooLong(current, withNotes(excerpts, files), command);
     if (failure) {
@@ -733,7 +740,7 @@ export function Composer({
         queue={queue}
         draft={draft}
         capabilities={capabilities}
-        sendBlocked={blocked}
+        sendBlocked={worktreeBlock(session) ?? blocked}
         taking={{ pending, take }}
         editNewest={editNewest}
         onSent={onSent}
@@ -744,7 +751,7 @@ export function Composer({
         onBusy={setHeldBusy}
         key={JSON.stringify(["held", machine, id])}
         unsent={unsent}
-        sendBlocked={blocked}
+        sendBlocked={worktreeBlock(session) ?? blocked}
         messages={held}
         capabilities={capabilities}
         entries={entries}

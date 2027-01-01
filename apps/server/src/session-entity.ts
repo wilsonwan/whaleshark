@@ -59,7 +59,11 @@ export function session(
       worktree:
         record.worktree === null
           ? null
-          : { branch: record.worktree.branch, state: record.worktree.state },
+          : {
+              branch: record.worktree.branch,
+              state: record.worktree.state,
+              ...(record.worktree.cleaned && { cleaned: true as const }),
+            },
     },
   };
 }

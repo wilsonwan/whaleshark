@@ -139,6 +139,7 @@ sealed interface EntityData {
         val wokeAt: Long? = null,
         val hasRunningSubagents: Boolean = false,
         val unconfirmedCommands: Boolean = false,
+        val worktreeCleaned: Boolean = false,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -626,6 +627,11 @@ internal fun readSession(data: Fields): EntityData.Session {
     }
     val state = data.string("state")
     val archived = data.nullable("archivedAt", ::readCount)
+    val tree = data.nullable("worktree") { value, path -> Fields(readObject(value, path), path) }
+    val worktree =
+        tree?.string("state")?.let { wire ->
+            WorktreeState.entries.find { it.wire == wire } ?: WorktreeState.MISSING
+        }
     return EntityData.Session(
         parent =
             data.nullable("parent") { value, path ->
@@ -634,11 +640,9 @@ internal fun readSession(data: Fields): EntityData.Session {
         unread = "unread" in data.json && data.boolean("unread"),
         fast = "fast" in data.json && data.boolean("fast"),
         ultracode = "ultracode" in data.json && data.boolean("ultracode"),
-        worktree =
-            data.nullable("worktree") { value, path ->
-                val state = Fields(readObject(value, path), path).string("state")
-                WorktreeState.entries.find { it.wire == state } ?: WorktreeState.MISSING
-            },
+        worktree = worktree,
+        worktreeCleaned =
+            worktree == WorktreeState.REMOVED && tree.optional("cleaned", ::readBoolean) == true,
         archivedAt = archived,
         pullRequest =
             data.nullable("pullRequest") { _, _ -> readSessionPull(data.fields("pullRequest")) },

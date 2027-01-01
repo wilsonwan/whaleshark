@@ -249,7 +249,7 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
       active = false;
       clearTimeout(timer);
     };
-  }, [source, session, busy, row?.workingSince, showAttempt]);
+  }, [source, session, busy, tree, row?.workingSince, showAttempt]);
 
   if (!setup) return null;
   const { attempt, state, command, steps, terminal, started, ended, reason, exitCode } = setup;

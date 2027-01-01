@@ -124,7 +124,11 @@ internal fun Composer(
     val recovery = controls.folderRecovery
     val repeat = !editing && recovery.repeat != null
     val resume = repeat || !editing && recovery.resumeDraft
-    val blocked = !editing && (recovery.blocked || session.worktreeBlocked)
+    val restore =
+        session.restoreHint(connection).takeIf {
+            !editing && controls.replacing == null && action == SendAction.SEND
+        }
+    val blocked = !editing && (recovery.blocked || session.worktreeBlocked && restore == null)
     fun send(chosen: SendAction, accepted: (() -> Unit)? = null) {
         if (blocked || !editing && recovery.blocked) return
         if (repeat) {
@@ -297,6 +301,8 @@ internal fun Composer(
         if (!asking || rests) HeldMessages(controls, queue, room, rests)
         if (connection == null && !rests) WaitingForConnection()
         if (!asking) line?.invoke()
+        if (!asking && !rests && restore != null)
+            MessageLine(restore, color = MaterialTheme.colorScheme.onSurfaceVariant)
         controls.conversation?.let { ConversationBar(it) }
         if (!asking)
             controls.machine.cards.chat?.takeIf { it.chat == controls.id }?.let { FolderAsks(it) }

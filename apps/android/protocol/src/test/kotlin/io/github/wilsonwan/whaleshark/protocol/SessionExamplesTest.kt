@@ -531,6 +531,9 @@ class SessionExamplesTest {
                                 }
                                 (value is SessionMove || value is ItemContent.SessionMove) &&
                                     it.name == "computer" -> fields
+                                value is EntityData.Session && it.name == "worktreeCleaned" ->
+                                    (fields["worktree"] as? JsonObject)?.get("cleaned")
+                                        ?: JsonPrimitive(false)
                                 value is EntityData.Session && it.name == "worktree" ->
                                     fields["worktree"]?.jsonObject?.get("state")
                                 else -> fields[it.name]

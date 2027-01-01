@@ -155,7 +155,7 @@ interface SessionFields {
   line?: SessionLine;
   /** The agents that ran it before, the latest first. Absent while there are none. */
   earlierAgents?: readonly { id: string; name: string }[];
-  worktree: { branch: string; state: WorktreeState } | null;
+  worktree: { branch: string; state: WorktreeState; cleaned?: true } | null;
   pullRequest: PullRequestSummary | null;
   /** Absent when its server keeps only one pull request for a session. */
   links?: LinksSummary;

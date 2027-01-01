@@ -817,7 +817,7 @@ test.each(["mode", "base"])(
           sessionFolder: "/tree",
           commit: "head",
         };
-        await planned!(plan);
+        await planned!(plan, "1/2");
         entered.resolve();
         await wait.promise;
         return { ...plan, copy: { files: 0, bytes: 0, skipped: [], skippedCount: 0, limit: null } };

@@ -110,6 +110,7 @@ import { speechRecommendationFeature } from "./speech-recommendation.ts";
  * change that cannot be made by growth alone.
  */
 export const protocolMajor = 1;
+export const worktreeRestoreFeature = "worktree-restore";
 export const worktreeSetupFeature = "worktree-setup";
 export const worktreeSetupWaitFeature = "worktree-setup-wait";
 export const agentUpdatesFeature = "agent-updates";
@@ -314,6 +315,7 @@ export const supportedFeatures: readonly string[] = [
   projectRemovalCountFeature,
   folderCommandsFeature,
   commandPagesFeature,
+  worktreeRestoreFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
   folderPinsFeature,
@@ -525,6 +527,7 @@ export const androidAppName = "whaleshark-android";
  * `skill-text`: it offers local skill instructions as editable text with `skills.read`.
  * `folder-commands`: saves commands with `projects.setChoices` and runs one with `terminals.create`.
  * `command-pages`: a saved command has the address of its page in `page`.
+ * `worktree-restore`: a person can send to restore a missing or cleaned worktree.
  * `worktree-setup-wait`: the first agent turn can wait for approved setup to succeed.
  * `worktree-setup`: a folder can run one approved command in a new worktree and track its attempts.
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
@@ -751,6 +754,7 @@ export const serverFeatures: readonly string[] = [
   projectRemovalCountFeature,
   folderCommandsFeature,
   commandPagesFeature,
+  worktreeRestoreFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
   folderPinsFeature,

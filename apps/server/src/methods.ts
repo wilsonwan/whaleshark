@@ -15,6 +15,7 @@ import {
   answerAttachmentsFeature,
   grownItemsFeature,
   quickRepliesFeature,
+  worktreeRestoreFeature,
   restartAgentFeature,
   usageChoiceFeature,
   quickReplyDefault,
@@ -894,6 +895,8 @@ function serverHandlers(
     turnEnded: (session) => {
       pullRequests.after(session, "turn");
       recordings.turnEnded(session);
+      const tree = sessions.worktreeUse(session)?.worktree;
+      if (tree) sessionWorktrees.remember(tree);
     },
     signInSeen: (agent, seen) => checks.saw(agent, seen),
     tools: sessionTools,
@@ -1426,6 +1429,25 @@ function serverHandlers(
             : params,
         ).pending ?? {},
     );
+    if (
+      call?.features?.includes(worktreeRestoreFeature) &&
+      (params.delivery === undefined || params.delivery === "start") &&
+      params.replaces === undefined &&
+      !scheduled(params) &&
+      !activeSender(params)
+    ) {
+      return sessions.inWorktree(
+        params.session,
+        sessions.beforeStop(params.session, () =>
+          sessions.restoreForSend(
+            params,
+            (project, tree) => sessionWorktrees.restore(params.session, project, tree),
+            deliver,
+          ),
+        ),
+        params,
+      );
+    }
     const validate = scheduled(params)?.validateFolder;
     return sessions.inWorktree(
       params.session,
@@ -1674,6 +1696,7 @@ function serverHandlers(
     worktreeSetups.stop();
     terminals.stop();
     await Promise.all([readers, sessions.close(), missions.close(), chats.close(), logs.close()]);
+    await sessionWorktrees.finish();
     rawLog.close();
   });
   const setups = new AgentSetups({

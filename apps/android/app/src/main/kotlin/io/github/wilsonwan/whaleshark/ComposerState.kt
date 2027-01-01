@@ -314,7 +314,10 @@ internal class ComposerState(
         fun ready(row: EntityData.Session) =
             !row.move.blocksWriting &&
                 (entry != null ||
-                    !row.worktreeBlocked &&
+                    (!row.worktreeBlocked ||
+                        action == SendAction.SEND &&
+                            replacing == null &&
+                            row.restoreHint(connection) != null) &&
                         !folderRecovery.blocked &&
                         folderRecovery.repeat == null) &&
                 !dictating &&

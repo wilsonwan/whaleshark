@@ -11,6 +11,13 @@ import kotlinx.coroutines.launch
 internal val EntityData.Session.worktreeBlocked
     get() = worktree == WorktreeState.MISSING || worktree == WorktreeState.REMOVED
 
+internal fun EntityData.Session.restoreHint(connection: Connected?): String? {
+    if (connection == null || WORKTREE_RESTORE !in connection.features || running) return null
+    if (worktree == WorktreeState.MISSING || worktree == WorktreeState.REMOVED && worktreeCleaned)
+        return "Sending a message will try to restore this worktree."
+    return null
+}
+
 internal fun EntityData.Session.canCheckFolder(connection: Connected) =
     SESSION_FOLDER_RECOVERY in connection.features &&
         parent == null &&
