@@ -381,6 +381,11 @@ function ThemeEditor({
                 Colours adjusted for readability. Save keeps {adjustments.join(", ")}.
               </p>
             )}
+            {result.syntaxAdjusted && (
+              <p role="status" className="w-full text-small text-muted">
+                Code colours adjusted for readable text.
+              </p>
+            )}
             <Button onClick={() => close()}>Cancel</Button>
             <Button variant="primary" disabled={bad} onClick={save}>
               Save theme

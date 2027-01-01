@@ -216,7 +216,7 @@ internal fun derive(
                     chart.matchesAt(token.cssName, 0) -> 3.0
                     else -> continue
                 }
-            colors[token] = token.rgb().readable(ink, limit, minimum)
+            colors[token] = (theme.syntax[token] ?: token.rgb()).readable(ink, limit, minimum)
         }
         val named = entries.associateBy { it.cssName }
         for ((name, token) in named) {

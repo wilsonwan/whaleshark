@@ -1,13 +1,22 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontStyle
 import io.github.wilsonwan.whaleshark.theme.ColorToken
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.WhalesharkColors
 
 internal enum class Ink(val token: ColorToken) {
     KEYWORD(ColorTokens.synKw),
     STRING(ColorTokens.synStr),
     NUMBER(ColorTokens.synNum),
-    COMMENT(ColorTokens.textMuted),
+    COMMENT(ColorTokens.synComment);
+
+    fun style(colors: WhalesharkColors) =
+        SpanStyle(
+            color = colors[token],
+            fontStyle = if (this == COMMENT && colors.italicComments) FontStyle.Italic else null,
+        )
 }
 
 internal data class Inked(val start: Int, val end: Int, val ink: Ink)

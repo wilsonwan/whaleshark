@@ -13,6 +13,7 @@ import {
   useInStep,
   writeSavedSetting,
 } from ".";
+import { customThemes, presets } from "../theme";
 import { quietMs } from "./sync";
 
 const kiln = "kiln";
@@ -472,4 +473,22 @@ test("offline choices of a light and a dark theme both survive reconnecting", as
   for (const name of ["Paper", "Midnight"])
     expect(screen.getByRole("button", { name }).getAttribute("aria-pressed")).toBe("true");
   expect(sent(other)).toEqual([[["theme.light", "Paper"]]]);
+});
+
+test("a theme and its code colours travel independently through saved settings", async () => {
+  const key = "colourTheme/ocean";
+  const syntax = { comment: "#aadfef", italicComments: true, number: "#f2ff57" };
+  const theme = { ...presets.dark[0]!, name: "Ocean" };
+  await connect([setting(key + "/syntax", syntax)]);
+  expect(customThemes().size).toBe(0);
+  await connect([setting(key, theme)], "studio");
+  expect(customThemes().get("ocean")).toEqual({ ...theme, syntax });
+  const other = await connect([], "reader");
+  await quiet();
+  expect(sent(other).flat()).toEqual(
+    expect.arrayContaining([
+      [key, theme],
+      [key + "/syntax", syntax],
+    ]),
+  );
 });

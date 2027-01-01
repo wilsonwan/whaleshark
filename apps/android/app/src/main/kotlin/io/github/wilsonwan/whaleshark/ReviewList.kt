@@ -330,7 +330,7 @@ private fun CodeLine(
             val code = buildAnnotatedString {
                 append(line.shown)
                 for ((start, end, ink) in line.inked) addStyle(
-                    SpanStyle(colors[ink.token]),
+                    ink.style(colors),
                     start,
                     end,
                 )

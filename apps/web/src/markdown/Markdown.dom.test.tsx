@@ -213,7 +213,7 @@ describe("code blocks", () => {
     expect(pre.textContent).toBe('const greeting = "hi"; // say it');
     expect(pre.querySelector(".text-syn-kw")?.textContent).toBe("const");
     expect(pre.querySelector(".text-syn-str")?.textContent).toContain("hi");
-    expect(pre.querySelector(".text-muted")?.textContent).toContain("say it");
+    expect(pre.querySelector(".text-syn-comment")?.textContent).toContain("say it");
     expect(container.querySelector("[style]")).toBeNull();
   });
 

@@ -60,7 +60,14 @@ internal class PhoneSettings(
             shared.colourThemes.let { saved ->
                 saved
                     .mapNotNull { (id, value) ->
-                        readTheme(value, saved["$id/terminal"], saved["$id/selection"])?.let {
+                        if ('/' in id) return@mapNotNull null
+                        readTheme(
+                                value,
+                                saved["$id/terminal"],
+                                saved["$id/selection"],
+                                saved["$id/syntax"],
+                            )
+                            ?.let {
                             id to it
                         }
                     }
