@@ -12,6 +12,7 @@ const val QUEUE_REVISIONS = "queue-revisions"
 /** Feature of servers that move a queued message, send it during a turn and put it back. */
 const val QUEUE_ACTIONS = "queue-actions"
 
+const val MESSAGE_SECRETS = "message-secrets"
 /** Feature of servers that take a message with a key only once, however often it is sent. */
 const val MESSAGE_KEYS = "message-keys"
 

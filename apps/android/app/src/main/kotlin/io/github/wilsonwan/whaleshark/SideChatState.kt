@@ -253,7 +253,14 @@ internal class SideChatState(
     fun send(): Boolean {
         val connection = machine.connection ?: return false
         val written = draft
-        if (sending || reserved || working || (exact != null && taking) || !written.sendable)
+        if (
+            sending ||
+                reserved ||
+                working ||
+                (exact != null && taking) ||
+                !written.sendable ||
+                input.secretProblem() != null
+        )
             return false
         submitting = true
         failure = null

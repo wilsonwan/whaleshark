@@ -218,6 +218,7 @@ describe("client connection", () => {
           "cancel-upload",
           "model-comparison",
           "message-keys",
+          "message-secrets",
           "changed-variables",
           "changed-settings",
           "changed-quick-replies",

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, utimesSync } from "node:fs";
 import { join, relative } from "node:path";
 import { maxAgentVariables, type AgentVariable } from "@whaleshark/protocol";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
@@ -73,6 +73,41 @@ describe("on one server", () => {
 
   beforeAll(async () => {
     server = await start();
+  });
+
+  test("folder keys survive a day and both replaced and withdrawn values can be restored", async () => {
+    const client = await connect();
+    const project = await newProject(client);
+    const name = "WS_TEST_KEY";
+    const set = (value: string | null) =>
+      client.client.call("projects.setSecret", { project, name, value });
+    await set("first test value");
+    expect(
+      (
+        await refusal(
+          client.client.call("projects.setSecret", {
+            project,
+            name,
+            value: "a racing save",
+            onlyIfAbsent: true,
+          }),
+        )
+      ).code,
+    ).toBe("already_exists");
+    const file = join(secretsRoot(), project, "env-" + name);
+    utimesSync(file, 1, 1);
+    const session = await startSession(client, "fake", project);
+    expect(await reported(client, session)).toBe("WS_TEST_KEY=[secret] (16)");
+    await set("second test value");
+    const first = (await client.client.call("projects.retiredSecrets", { project })).entries[0]!;
+    expect(first.name).toBe(name);
+    await set(null);
+    expect(existsSync(file)).toBe(false);
+    const removed = await client.client.call("projects.retiredSecrets", { project });
+    expect(removed.entries).toHaveLength(2);
+    expect(JSON.stringify(removed)).not.toContain("test value");
+    await client.client.call("projects.restoreSecret", { project, id: first.id });
+    expect(await reported(client, session)).toBe("WS_TEST_KEY=[secret] (16)");
   });
 
   test("project variables go over agent variables, which go over inherited ones", async () => {

@@ -777,6 +777,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         if (
             pending != null ||
                 dictating ||
+                input.secretProblem() != null ||
                 sent.draft !== machine.drafts[key] ||
                 !sent.draft.sendable ||
                 !eligible()
@@ -871,6 +872,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                         ultracode = sent.choice.ultracode && agent.id == ULTRACODE_AGENT,
                         from = proposedFrom.takeIf { proposal != null },
                         key = message,
+                        secrets = input.temporary,
                         onCreated = start::created,
                         projectCurrent = {
                             if (target != null) it == local && target.current()
@@ -935,7 +937,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         }
         if (origin == visit) destination = result.id
         val error = result.sendFailure
-        if (error?.replyLost == true) {
+        if (error?.replyLost == true && input.temporary.isEmpty()) {
             val row = snapshot.entities.getValue(session).data as EntityData.Session
             machine.drafts[this.key] = Draft()
             there.unsent.add(
@@ -960,8 +962,10 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             }
             machine.drafts[this.key] = Draft()
             composer.draft = draft
+            composer.input.takeSecrets(input.temporary, draft, key)
             composer.failure = message
         } else machine.drafts[this.key] = Draft()
+        input.clearSecrets()
         proposal = null
         noteOrigin()
     }

@@ -252,6 +252,23 @@ class StartComposerTest : ComputersFixture() {
     }
 
     @Test
+    fun aLockWithoutItsValueBlocksStartingByButtonAndReturn() = runTest {
+        val fake = openList()
+        tap("new-session")
+        flush()
+        val field = tag("message").performClick()
+        field.performTextReplacement("use 🔒TOKEN")
+        tag("start")
+            .assertIsNotEnabled()
+            .assert(state("Add the secret value again or remove its lock before sending."))
+        field.performKeyInput { pressKey(Key.Enter) }
+        flush()
+        assertTrue(fake.params("sessions.start").isEmpty())
+        field.performTextReplacement("Continue")
+        tag("start").assertIsEnabled()
+    }
+
+    @Test
     @Config(qualifiers = "w800dp-h400dp")
     fun addStaysOpenWhenTheUnfocusedBoxBecomesCompact() = runTest {
         openList()

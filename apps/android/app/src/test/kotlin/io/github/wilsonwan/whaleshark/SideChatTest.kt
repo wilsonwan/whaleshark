@@ -307,6 +307,23 @@ class SideChatTest : ConversationFixture() {
     }
 
     @Test
+    fun sideQuestionsRequireReviewAndOnlyOfferFolderSecrets() = runTest {
+        val fake = show { features += "message-secrets" }
+        openFromMenu()
+        box().performClick().performTextInput("Which port? ")
+        box().performTextInput(pastedKey)
+        tag("temporary-key").assertIsNotEnabled()
+        tag("send-side-chat").assertIsNotEnabled()
+        compose.runOnIdle { assertFalse(sessions.sideChat("s").send()) }
+        tag("cancel-key").performClick()
+        box().performTextReplacement("use 🔒TOKEN")
+        tag("send-side-chat").assertIsNotEnabled()
+        box().performClick().performKeyInput { pressKey(Key.Enter) }
+        settle()
+        assertTrue(fake.params("sideChats.send").isEmpty())
+    }
+
+    @Test
     fun physicalReturnSendsTheSideQuestionAndNeverStopsTheReply() = runTest {
         val fake = show()
         openFromMenu()

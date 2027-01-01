@@ -43,6 +43,7 @@ export type GivenInput =
       begins?: NewsDelivery["begins"];
       watch?: WatchDelivery;
       automaticId?: string;
+      access?: { instructions: string };
       accepted?: () => void;
       origin?: QueuedEntry["origin"];
       /** Left out when the session only goes on with what it had begun, or took this before. */

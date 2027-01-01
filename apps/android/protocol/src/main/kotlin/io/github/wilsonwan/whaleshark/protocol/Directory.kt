@@ -72,6 +72,7 @@ sealed interface EntityData {
         val titleInstructions: String? = null,
         val archived: Boolean = false,
         val folderMissing: Boolean? = null,
+        val secretVariables: List<String> = emptyList(),
     ) : EntityData {
         override val kind: String
             get() = "project"
@@ -604,6 +605,16 @@ internal fun readProject(data: Fields) =
         name = data.text("name", ProtocolLimits.MAX_PROJECT_NAME_LENGTH),
         path = data.text("path", ProtocolLimits.MAX_PATH_LENGTH),
         trust = data.optional("trust", ::readProjectTrust),
+        secretVariables =
+            data.optional("env") { _, _ ->
+                data
+                    .list("env", max = MAX_PROJECT_VARIABLES) { variable ->
+                        if ("secret" in variable.json && variable.boolean("secret"))
+                            variable.string("name")
+                        else null
+                    }
+                    .filterNotNull()
+            } ?: emptyList(),
         variables =
             data.optional("env") { _, _ ->
                 data.list("env", max = MAX_PROJECT_VARIABLES) { variable ->

@@ -53,7 +53,7 @@ export function SentParts({
     typeof part === "string"
       ? cutQuotes(part).map(({ text, isQuote }) => ({
           isQuote,
-          content: <Markdown text={text} breaks {...named} />,
+          content: <Markdown text={text} breaks secretMarks {...named} />,
         }))
       : { isQuote: true, content: part },
   );

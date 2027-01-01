@@ -85,6 +85,27 @@ class SessionExamplesTest {
     }
 
     @Test
+    fun protectedValuesNeverAppearInTheRequestDescriptionOrReplyErrors() {
+        val secret = MessageSecret("TOKEN", "a made up value")
+        for (call in
+            listOf(
+                sendWithSecrets(
+                    "s",
+                    "use 🔒TOKEN",
+                    "80bc97bd-fa23-4e55-a004-42237331e603",
+                    null,
+                    emptyList(),
+                    listOf(secret),
+                ),
+                setProjectSecret("p", secret.name, secret.value, true),
+            )) {
+            val request = Request(1L, call.method.name, call.params)
+            assertTrue(request.secret)
+            assertTrue(secret.value !in request.toString())
+        }
+    }
+
+    @Test
     fun findJoinsSoftWrapsOnlyInsideMarkdownParagraphs() {
         val text =
             "A line\nwrapped here\r\n  again\n\n## Title\nNext  \nline\n- one\n- two\n~~~\na\nb\n~~~"
@@ -573,6 +594,16 @@ class SessionExamplesTest {
                                 (value is MovePreview || value is MoveTicket) &&
                                     it.name == "children" ->
                                     fields["children"] ?: JsonArray(emptyList())
+                                value is EntityData.Project && it.name == "secretVariables" ->
+                                    JsonArray(
+                                        fields["env"]
+                                            ?.jsonArray
+                                            .orEmpty()
+                                            .filter { row ->
+                                                row.jsonObject["secret"] == JsonPrimitive(true)
+                                            }
+                                            .map { row -> row.jsonObject.getValue("name") }
+                                    )
                                 value is EntityData.Project && it.name == "variables" ->
                                     JsonArray(
                                         fields["env"]?.jsonArray?.map { row ->
@@ -1398,6 +1429,17 @@ class SessionExamplesTest {
                     )
                 )
             "favorites.remove" -> removeFavorite(p.str("agent"), p.str("model"))
+            "sessions.sendWithSecrets" ->
+                sendWithSecrets(
+                    session(),
+                    p.str("text"),
+                    p.str("key"),
+                    null,
+                    emptyList(),
+                    p.objects("secrets").map { MessageSecret(it.str("name"), it.str("value")) },
+                )
+            "projects.retiredSecrets" -> retiredSecrets(p.str("project"))
+            "projects.restoreSecret" -> restoreSecret(p.str("project"), p.str("id"))
             "sessions.send" ->
                 sendMessage(
                     session(),
@@ -1662,6 +1704,9 @@ class SessionExamplesTest {
                 "sessions.continueCli",
                 "sessions.startComparison",
                 "sessions.start",
+                "sessions.sendWithSecrets",
+                "projects.retiredSecrets",
+                "projects.restoreSecret",
                 "sessions.send",
                 "sessions.queue",
                 "sessions.unqueue",
@@ -2233,6 +2278,10 @@ class SessionExamplesTest {
                                 row.with("name", row["name"] ?: row["id"]!!)
                             }
                             compareFields(JsonArray(named), result)
+                            continue
+                        }
+                        if (method == SessionMethods.retiredSecrets) {
+                            compareFields(raw["entries"], result)
                             continue
                         }
                         if (method == SessionMethods.queue) {

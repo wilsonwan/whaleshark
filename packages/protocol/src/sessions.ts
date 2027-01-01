@@ -1,3 +1,4 @@
+import { envNameSchema } from "./mcp.ts";
 import { realPathSchema } from "./paths.ts";
 import { z } from "zod";
 import {
@@ -434,6 +435,37 @@ export const secretValueSchema = z
       context.addIssue({ code: "custom", message: "expected no NUL character" });
     }
   });
+
+export const sessionsSendWithSecretsParamsSchema = z
+  .strictObject({
+    session: entityIdSchema,
+    key: messageKeySchema,
+    text: attachedMessageTextSchema,
+    attachments: sessionsSendParamsSchema.shape.attachments,
+    quotes: quoteLinksSchema.optional(),
+    secrets: z
+      .array(
+        z.object({
+          name: envNameSchema,
+          value: secretValueSchema.refine(
+            (value) => !/[\r\n]/.test(value),
+            "Expected a single line.",
+          ),
+        }),
+      )
+      .min(1)
+      .max(8),
+  })
+  .refine(textOrAttachments, noText)
+  .refine(
+    ({ secrets }) => new Set(secrets.map((s) => s.name)).size === secrets.length,
+    "Choose distinct secret names.",
+  )
+  .refine(
+    ({ text, secrets }) =>
+      secrets.every((s) => !text.includes(s.value) && !s.name.includes(s.value)),
+    "Remove the secret value from the message and name.",
+  );
 
 /**
  * A person's answer to a request. `answers` is null to dismiss the questions, and a secret's

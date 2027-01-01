@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setText
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
@@ -168,6 +169,8 @@ internal fun MessageBox(
                 above?.invoke()
                 FollowThreads(input)
                 SuggestionList(input, minOf(SUGGESTIONS_HEIGHT, room * PANE_SHARE))
+                input.secretTextProblem()?.let { MessageLine(it) }
+                SecretChips(input)
                 DraftAttachments(input, input.draft, busy || recording)
                 QuoteSheets(owner, !busy && !recording, enabled && !busy, focus)
                 if (recording) RecordingLevel(owner, Modifier.align(Alignment.CenterHorizontally))
@@ -283,6 +286,12 @@ private fun Plus(
         keyboard?.show()
     }
     val rows: @Composable ColumnScope.() -> Unit = {
+        if (input.secretsAllowed)
+            PlusRow("Add secret", "add-secret", LineIcons.lockKeyhole) {
+                open = false
+                expand()
+                input.addSecret()
+            }
         if (input.listsFiles)
             PlusRow(
                 if (input.threads == null) "A file from the folder" else "A thread or a file",
@@ -467,6 +476,10 @@ internal fun DraftField(
     val prompts by LocalSharers.current.settings.prompts.all.collectAsState()
     val showSkillsInSlash = LocalPhoneSettings.current.showSkillsInSlash
     val returnKey = LocalPhoneSettings.current.returnKey
+    val clipboard =
+        androidx.compose.ui.platform.LocalContext.current.getSystemService(
+            android.content.ClipboardManager::class.java
+        )
     SideEffect {
         input.prompts = prompts
         input.showSkillsInSlash = showSkillsInSlash
@@ -480,7 +493,7 @@ internal fun DraftField(
     }
     CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
         TextField(
-            value = input.value,
+            value = input.value.let { it.copy(annotatedString = it.annotatedString.secretMarks()) },
             onValueChange = input::type,
             readOnly = readOnly,
             enabled = enabled,
@@ -489,7 +502,11 @@ internal fun DraftField(
                     .onGloballyPositioned { placed = it }
                     .predictionSwipes(window.containerSize.width, { placed }) { shown }
                     .testTag(if (launcher) "new-session" else "message")
-                    .semantics { if (launcher) contentDescription = placeholder }
+                    .semantics {
+                        if (launcher) contentDescription = placeholder
+                        if (enabled && !readOnly && "🔒" in input.draft.text)
+                            setText { input.replaceText(it.text) }
+                    }
                     .focusRequester(requester)
                     .onFocusChanged {
                         input.focus(it.isFocused)
@@ -498,8 +515,24 @@ internal fun DraftField(
                             typing.value = it.isFocused
                     }
                     .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         val key = event.nativeKeyEvent
+                        val plainPaste =
+                            event.type == KeyEventType.KeyDown &&
+                                event.key == Key.V &&
+                                key.isShiftPressed &&
+                                (key.isCtrlPressed || key.isMetaPressed)
+                        if (plainPaste) {
+                            val clip =
+                                clipboard.primaryClip
+                                    ?.takeIf { it.itemCount > 0 }
+                                    ?.getItemAt(0)
+                                    ?.text
+                                    ?.toString()
+                            if (clip != null && enabled && !readOnly && input.review == null)
+                                input.literalPaste(clip)
+                            return@onPreviewKeyEvent true
+                        }
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         if (
                             event.key == Key.Z &&
                                 (key.isCtrlPressed || key.isMetaPressed) &&

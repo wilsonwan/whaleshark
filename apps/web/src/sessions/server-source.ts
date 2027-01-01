@@ -103,6 +103,7 @@ import {
   settingsEntityId,
   type AppWork,
   messageKeysFeature,
+  messageSecretsFeature,
   quotePlacesFeature,
   answerAttachmentsFeature,
 } from "@whaleshark/protocol";
@@ -1918,7 +1919,27 @@ export function createServerSource(
     replaces,
     quotes,
     replaceThrough,
+    secrets,
   ) => {
+    if (secrets?.length) {
+      if (
+        !key ||
+        delivery !== "start" ||
+        again ||
+        replaces ||
+        !live ||
+        !hasFeature(status, messageSecretsFeature)
+      )
+        return failed("Temporary secrets need an idle connected session on an updated server.");
+      const result = await call(
+        "sessions.sendWithSecrets",
+        { session, key, text, attachments, quotes, secrets },
+        () => undefined,
+      );
+      return result.ok
+        ? result
+        : failed("Could not send the protected message. Check the connection and retry.");
+    }
     const sending = measuring.start("app_send", session);
     const reply = await ask(
       "sessions.send",
@@ -1966,6 +1987,7 @@ export function createServerSource(
     copilotAgent,
     worktree,
     from,
+    secrets,
   }: StartRequest): Promise<StartOutcome> {
     if (projects.get(project)?.archived)
       return { outcome: "not-started", failure: { message: archivedFolderText } };
@@ -2019,7 +2041,20 @@ export function createServerSource(
       };
     }
     const taken = key && hasFeature(status, messageKeysFeature) ? key : undefined;
-    const sent = await send(session, text, "start", attachments, undefined, taken);
+    const sent = secrets?.length
+      ? await send(
+          session,
+          text,
+          "start",
+          attachments,
+          undefined,
+          key,
+          undefined,
+          undefined,
+          undefined,
+          secrets,
+        )
+      : await send(session, text, "start", attachments, undefined, taken);
     return sent.ok
       ? { outcome: "started", ...created }
       : {
@@ -2663,8 +2698,14 @@ export function createServerSource(
         { project, env, ...(announces(changedVariablesFeature) && { changed }) },
         done,
       ),
-    setProjectSecret: (project, name, value, replace) => {
-      const params = { project, name, value, ...secretReplacement(replace) };
+    setProjectSecret: (project, name, value, replace, onlyIfAbsent) => {
+      const params = {
+        project,
+        name,
+        value,
+        ...secretReplacement(replace),
+        ...(onlyIfAbsent && { onlyIfAbsent: true as const }),
+      };
       return call("projects.setSecret", params, () =>
         params.replace ? ("replaced" as const) : undefined,
       );

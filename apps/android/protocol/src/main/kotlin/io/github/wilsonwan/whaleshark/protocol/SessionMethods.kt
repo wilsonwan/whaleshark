@@ -305,6 +305,12 @@ object SessionMethods {
     val worktreeFolder =
         SessionMethod("sessions.worktree") { it.text("sessionFolder", Limits.MAX_PATH_LENGTH) }
     val upload = SessionMethod("attachments.upload") { readAttachment(it.fields("attachment")) }
+    val sendWithSecrets = SessionMethod("sessions.sendWithSecrets") { Unit }
+    val retiredSecrets =
+        SessionMethod("projects.retiredSecrets") {
+            it.list("entries") { row -> RetiredSecret(row.string("id"), row.string("name")) }
+        }
+    val restoreSecret = SessionMethod("projects.restoreSecret") { Unit }
     val send = SessionMethod("sessions.send") { Unit }
     val queue = SessionMethod("sessions.queue") { it.list("entries", read = ::readQueueEntry) }
     val unqueue = SessionMethod("sessions.unqueue") { Unit }
@@ -526,6 +532,8 @@ object SessionMethods {
                 setProjectArchived,
                 setTrust,
                 setProjectSecret,
+                retiredSecrets,
+                restoreSecret,
                 updateSettings,
                 titleApiState,
                 setTitleKey,
@@ -564,6 +572,7 @@ object SessionMethods {
                 start,
                 upload,
                 send,
+                sendWithSecrets,
                 queue,
                 unqueue,
                 editQueued,
@@ -891,6 +900,39 @@ fun editQueuedMessage(
             }
         },
     )
+
+class MessageSecret(val name: String, val value: String) {
+    init {
+        require(validEnvName(name) && validSecret(value) && '\r' !in value && '\n' !in value)
+    }
+}
+
+fun sendWithSecrets(
+    session: String,
+    text: String,
+    key: String,
+    attachments: List<String>?,
+    quotes: List<QuoteLink>,
+    secrets: List<MessageSecret>,
+): SessionCall<Unit> {
+    require(secrets.size in 1..8 && secrets.distinctBy { it.name }.size == secrets.size)
+    val plain = sendMessage(session, text, attachments = attachments, key = key, quotes = quotes)
+    return SessionCall(
+        SessionMethods.sendWithSecrets,
+        JsonObject(
+            plain.params +
+                ("secrets" to
+                    JsonArray(
+                        secrets.map { secret ->
+                            buildJsonObject {
+                                put("name", secret.name)
+                                put("value", secret.value)
+                            }
+                        }
+                    ))
+        ),
+    )
+}
 
 /**
  * It takes the place of the message [replaces] and of all after it, which leave the conversation.

@@ -58,6 +58,8 @@ internal class MessageInput(
     val offersLater
         get() =
             local == null &&
+                temporary.isEmpty() &&
+                review == null &&
                 editable() &&
                 !machine.dictation.owns(this) &&
                 machine.drafts.offersLater(key)
@@ -414,10 +416,18 @@ internal class MessageInput(
     private fun live(connection: Connected, word: Word): SuggestionTarget? {
         if (!focused && (!browsing || word.listsNames)) return null
         if (!editable() || !machine.scope.isActive || machine.connection !== connection) return null
-        val current = target(connection) ?: return null
+        val current =
+            target(connection)
+                ?: if (canOfferSecret(word)) {
+                    val epoch = machine.link.directory.snapshot.value.cursor?.epoch ?: return null
+                    SuggestionTarget(FileTarget.Project(NO_FOLDER), null, epoch)
+                } else return null
         return when (word.sign) {
             ':' -> current.takeIf { it.agent != null && SKILL_TEXT in connection.features }
-            '/' -> current.takeIf { prompts.isNotEmpty() || hasSkills(connection, it) }
+            '/' ->
+                current.takeIf {
+                    prompts.isNotEmpty() || hasSkills(connection, it) || canOfferSecret(word)
+                }
             else -> current
         }
     }
@@ -444,6 +454,10 @@ internal class MessageInput(
         spoken: Boolean = false,
     ) {
         val before = draft
+        if (next.text != before.text && temporary.isNotEmpty()) {
+            val names = next.text.temporaryNames()
+            temporary = temporary.filter { it.name in names }
+        }
         insertion = null
         if (local != null) local.draft = next else machine.drafts.replace(key, next, replaced)
         if (!spoken) machine.dictation.edited(this, before, cursor)
@@ -489,19 +503,128 @@ internal class MessageInput(
         replaceDraft(next, replaced?.takeIf { next.text == text }, cursor)
     }
 
-    var pastedKey by mutableStateOf<PastedKey?>(null)
+    val secretsAllowed
+        get() = local == null && key.request == null
+
+    val sideChat
+        get() = key.session?.startsWith(SIDE_CHAT_PREFIX) == true
+
+    val supportsSecrets
+        get() = !sideChat && machine.connection?.features?.contains(MESSAGE_SECRETS) == true
+
+    fun literalPaste(text: String) {
+        val now = value
+        insert(Paste(now.selection.min, now.selection.max, text, now.text), text)
+    }
+
+    var temporary by mutableStateOf(emptyList<MessageSecret>())
         private set
 
-    /** Takes an edit from the text field, where a pasted key opens [pastedKey] instead. */
-    fun type(next: TextFieldValue) {
-        val paste = pasteBetween(value, next)
-        if (paste != null && next.composition == null && attachPaste(paste.text)) return
-        val match = paste?.let { matchKey(it.text) }
-        val project = project()
-        if (paste == null || match == null || project == null || !editable() || pastedKey != null)
-            return change(next)
+    private var attempted: Pair<Draft, String>? = null
+
+    fun messageKey(sent: Draft): String {
+        attempted
+            ?.takeIf { it.first === sent }
+            ?.let {
+                return it.second
+            }
+        val id = java.util.UUID.randomUUID().toString()
+        attempted = sent to id
+        return id
+    }
+
+    fun takeSecrets(values: List<MessageSecret>, sent: Draft, id: String) {
+        temporary = values
+        attempted = sent to id
+    }
+
+    fun clearSecrets() {
+        temporary = emptyList()
+        attempted = null
+    }
+
+    var review by mutableStateOf<KeyReview?>(null)
+        private set
+
+    val pastedKey
+        get() = review?.chosen
+
+    fun secretTextProblem(): String? {
+        if (!secretsAllowed || temporary.isEmpty() && "🔒" !in draft.text) return null
+        val names = draft.text.temporaryNames()
+        if (temporary.size != names.size || temporary.any { it.name !in names })
+            return "Add the secret value again or remove its lock before sending."
+        val message = draft.message
+        if (temporary.any { it.value in message || it.value in it.name })
+            return "Remove the secret value from the message or change the secret before sending."
+        return null
+    }
+
+    fun secretProblem(unavailable: Boolean = false): String? =
+        when {
+            review != null -> "Review the secrets before sending."
+            temporary.isNotEmpty() && (!supportsSecrets || unavailable) ->
+                "Temporary secrets need an idle connected session on an updated server."
+            else -> secretTextProblem()
+        }
+
+    private fun folderForSecret() =
+        project()?.takeIf {
+            machine.link.directory.snapshot.value.project(it)?.withoutFolder == false
+        }
+
+    fun addSecret(editing: MessageSecret? = null) {
+        if (!secretsAllowed || review != null || !editable()) return
+        val now = value
+        val start =
+            if (editing == null) now.selection.min else now.text.lockStart(editing.name) ?: return
+        val end = editing?.let { start + secretReference(it.name).length } ?: now.selection.max
+        val item =
+            PastedKey(
+                folderForSecret(),
+                0,
+                editing?.name.orEmpty(),
+                editing?.value.orEmpty(),
+                !supportsSecrets,
+            )
         dismiss()
-        pastedKey = PastedKey(match, project, paste)
+        review = KeyReview(Paste(start, end, "", now.text), listOf(item), editing)
+    }
+
+    fun type(next: TextFieldValue) = applyInput(value, next)
+
+    fun replaceText(text: String): Boolean {
+        if (review != null || !editable()) return false
+        val before = value.copy(selection = TextRange(0, draft.text.length))
+        applyInput(before, TextFieldValue(text, TextRange(text.length)))
+        return true
+    }
+
+    private fun applyInput(before: TextFieldValue, next: TextFieldValue) {
+        if (review != null) return
+        val paste = pasteBetween(before, next)
+        if (paste != null && next.composition == null && editable()) {
+            if (secretsAllowed) {
+                val found = reviewKeys(paste, folderForSecret(), !supportsSecrets)
+                if (found != null) {
+                    dismiss()
+                    review = found
+                    return
+                }
+            }
+            if (attachPaste(paste.text)) return
+        }
+        if (paste != null && paste.into.needsLockSpace(paste.start, paste.text.first())) {
+            val at = paste.start
+            return change(
+                TextFieldValue(
+                    next.text.replaceRange(at, at, " "),
+                    TextRange(next.selection.end + 1),
+                    next.composition?.let { TextRange(it.start + 1, it.end + 1) },
+                )
+            )
+        }
+        change(next)
     }
 
     private fun attachPaste(text: String): Boolean {
@@ -541,45 +664,92 @@ internal class MessageInput(
     fun projectVariables(id: String) =
         machine.link.directory.snapshot.value.project(id)?.variables.orEmpty()
 
-    fun dismissKey(shown: PastedKey) {
-        if (pastedKey === shown && !shown.saving) pastedKey = null
+    fun dismissReview() {
+        if (review?.saving != true) review = null
     }
 
-    fun pasteAsIs(shown: PastedKey) {
-        if (pastedKey !== shown || shown.saving) return
-        pastedKey = null
-        insert(shown.paste, shown.paste.text)
+    fun removeKey(shown: PastedKey, literal: Boolean = false) {
+        val batch = review ?: return
+        if (batch.saving) return
+        shown.removed = true
+        shown.literal = literal
+        batch.chosen = null
+        if (batch.active.isEmpty()) {
+            if (
+                batch.editing == null &&
+                    !literal &&
+                    batch.items.size == 1 &&
+                    batch.paste.text.lines().count { it.isNotBlank() } <= 1
+            )
+                dismissReview()
+            else finishReview(batch)
+        }
     }
+
+    fun conflict(item: PastedKey): Boolean {
+        val batch = review ?: return false
+        if (batch.earlier(item) != null) return true
+        if (item.replace || item.saved) return false
+        return temporary.any { it !== batch.editing && it.name == item.name } ||
+            item.project?.let { item.name in projectVariables(it) } == true
+    }
+
+    fun canStore(batch: KeyReview) =
+        !batch.saving &&
+            batch.active.all {
+                it.valid &&
+                    !conflict(it) &&
+                    (if (it.folder) it.project != null && it.project == folderForSecret()
+                    else supportsSecrets)
+            } &&
+            batch.count(temporary) <= 8
 
     fun storeKey(shown: PastedKey) {
-        if (pastedKey !== shown || shown.saving || !shown.validName) return
+        val batch = review ?: return
+        if (shown !in batch.active || !canStore(batch)) return
         val connection = machine.connection
         if (connection == null) {
-            shown.error = "Connect to the machine to store the key."
+            shown.error = "Connect to the machine and retry."
             return
         }
-        val name = shown.name
-        shown.saving = true
-        shown.error = null
+        batch.saving = true
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val result =
-                try {
-                    machine.actions.write(connection) {
-                        saveSecret(shown.project, name, shown.match.key)
+            try {
+                for (item in batch.active) {
+                    if (!item.folder || item.saved) continue
+                    val project = item.project ?: return@launch
+                    val guarded = !item.replace && MESSAGE_SECRETS in connection.features
+                    val result =
+                        machine.actions.write(connection) {
+                            saveSecret(project, item.name, item.value, guarded)
+                        }
+                    if (result !is SessionResult.Success) {
+                        batch.chosen = item
+                        item.error =
+                            "Could not save the secret. Check the folder and name, then retry."
+                        return@launch
                     }
-                } finally {
-                    shown.saving = false
+                    item.saved = true
                 }
-            when (result) {
-                is SessionResult.Success ->
-                    if (pastedKey === shown) {
-                        pastedKey = null
-                        insert(shown.paste, "\$$name")
-                    }
-                is SessionResult.Failure -> shown.error = result.projectMessage()
-                null -> shown.error = "The connection changed. Try again."
+                finishReview(batch)
+            } finally {
+                batch.saving = false
             }
         }
+    }
+
+    private fun finishReview(batch: KeyReview) {
+        if (review !== batch) return
+        val refs = batch.render()
+        val next =
+            temporary.filter { old ->
+                old !== batch.editing && batch.active.none { it.name == old.name }
+            } + batch.active.filterNot { it.folder }.map { MessageSecret(it.name, it.value) }
+        review = null
+        insert(batch.paste, refs)
+        val names = draft.text.temporaryNames()
+        temporary = next.filter { it.name in names }
+        attempted = null
     }
 
     private fun insert(paste: Paste, text: String) {
@@ -587,10 +757,13 @@ internal class MessageInput(
         val unchanged = current.text == paste.into
         val start = if (unchanged) paste.start else current.selection.min
         val end = if (unchanged) paste.end else current.selection.max
+        val leading = if (current.text.needsLockSpace(start, text.firstOrNull())) " " else ""
+        val trailing =
+            if (text.needsLockSpace(text.length, current.text.getOrNull(end))) " " else ""
         change(
             TextFieldValue(
-                current.text.replaceRange(start, end, text),
-                TextRange(start + text.length),
+                current.text.replaceRange(start, end, leading + text + trailing),
+                TextRange(start + leading.length + text.length),
             )
         )
     }
@@ -710,6 +883,12 @@ internal class MessageInput(
             }
     }
 
+    private fun canOfferSecret(word: Word) =
+        secretsAllowed &&
+            word.sign == '/' &&
+            (word.query.isNotEmpty() || supportsSecrets) &&
+            "secret".startsWith(word.query)
+
     private fun showCommands(read: Opening) {
         val known = read.known
         suggestions =
@@ -722,6 +901,14 @@ internal class MessageInput(
                     Suggestions(SKILLS_TITLE, loading = true)
                 else -> null
             }
+        if (canOfferSecret(read.word)) {
+            val add = Suggestion(SuggestionKind.COMMAND, "/secret", "", "Add secret")
+            suggestions =
+                Suggestions(
+                    SKILLS_TITLE,
+                    suggestions?.rows.orEmpty().filterNot { it.label == add.label } + add,
+                )
+        }
     }
 
     private suspend fun known(connection: Connected, target: SuggestionTarget) = coroutineScope {
@@ -794,6 +981,13 @@ internal class MessageInput(
         }
         val word = read.word
         dismiss()
+        if (row.kind == SuggestionKind.COMMAND && row.label == "/secret") {
+            change(
+                TextFieldValue(draft.text.removeRange(word.start, word.end), TextRange(word.start))
+            )
+            addSecret()
+            return
+        }
         change(
             draft.text.with(word, row),
             command = if (row.kind == SuggestionKind.COMMAND) row.label else draft.command,

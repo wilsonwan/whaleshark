@@ -2,6 +2,7 @@ import {
   maxFindPaths,
   maxFindQueryLength,
   skillsFeature,
+  messageSecretsFeature,
   type AgentCommand,
   type FilesFindResult,
   type GitTarget,
@@ -211,8 +212,10 @@ export function useSuggestions(
   skilled: boolean,
   /** The threads that a message can name, in the chat of a project. */
   toName?: ThreadsToName,
+  secret?: (start: number, end: number) => void,
 ) {
   const id = useId();
+  const connection = useConnection();
   const prompts = useSavedPrompts();
   const [showSkills] = useSavedSetting("composer.showSkillsInSlash");
   const [attempt, setAttempt] = useState(0);
@@ -230,12 +233,18 @@ export function useSuggestions(
   };
   const afterPick = useRef<number | null>(null);
   useLayoutEffect(() => {
-    if (!target) setCaret(null);
-  }, [target]);
+    if (!target && !secret) setCaret(null);
+  }, [target, secret]);
   const found =
-    caret !== null && target ? (wordAt(value, caret) ?? titleAt(value, caret, threads)) : null;
+    caret !== null && (target || secret)
+      ? (wordAt(value, caret) ?? titleAt(value, caret, threads))
+      : null;
   const word =
-    (found?.sign === "/" && !skilled && !prompts.length) ||
+    (!target && found?.sign !== "/") ||
+    (found?.sign === "/" &&
+      !skilled &&
+      !prompts.length &&
+      !(secret && "secret".startsWith(found.query))) ||
     (found?.sign === ":" && !skillText.supported)
       ? null
       : found;
@@ -249,7 +258,11 @@ export function useSuggestions(
   const noFiles = tooLong || isTitle;
   const known = useCommands(names, attempt, { agent, target, reports });
   const files = useFiles(target, noFiles ? undefined : query);
-  const loading = choice ? !choice.failure : names ? !known : !noFiles && !files && !toName;
+  const loading = choice
+    ? !choice.failure
+    : names
+      ? !!target && !known
+      : !noFiles && !files && !toName;
   const warning =
     names || !files
       ? null
@@ -271,6 +284,14 @@ export function useSuggestions(
         ? "all"
         : "withoutSkills";
     if (known) rows.push(...offersOf(known.skills, prompts, known.commands, word.query, mode));
+    if (
+      slash &&
+      secret &&
+      !rows.some((row) => row.kind === "command" && row.name === "secret") &&
+      (word.query || ((known || !target) && hasFeature(connection, messageSecretsFeature))) &&
+      "secret".startsWith(word.query)
+    )
+      rows.push({ kind: "command", name: "secret", about: "Add secret" });
     const failure = known?.failure ?? (text ? known?.localFailure : undefined);
     // Most words with a slash in them are paths, so only a bare / says that there is nothing.
     if (loading) message = "Loading…";
@@ -321,6 +342,11 @@ export function useSuggestions(
   const pick = (offer: Offer) => {
     if (!word) return;
     if (text && offer.kind === "skill") return void skillText.read(offer.name, word);
+    if (secret && offer.kind === "command" && offer.name === "secret") {
+      close();
+      secret(word.start, word.end);
+      return;
+    }
     const next = put(value, word, offer);
     close();
     if (field.current && next.text.length > field.current.maxLength) return;
@@ -342,7 +368,7 @@ export function useSuggestions(
     change(before + written + (/^\S/u.test(after) ? " " : "") + after);
   };
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (shown && event.key === "Enter" && (loading || retry)) {
+    if (shown && event.key === "Enter" && (loading || retry) && !rows.length) {
       event.preventDefault();
       if (retry && !event.repeat) retry();
       return true;

@@ -825,7 +825,7 @@ class NewSessionTest {
         machine.tap(old.copy(mode = null))
         val stale = machine.choices()
         val maximum = "🦈".repeat(100000)
-        for (text in listOf("", "\t\n\ufeff\u00a0", "valid", maximum + "!")) {
+        for (text in listOf("", "\t\n\ufeff\u00a0", "use 🔒TOKEN", "valid", maximum + "!")) {
             form.edit(text)
             if (text != "valid") machine.tap()
             assertNull(form.pending)

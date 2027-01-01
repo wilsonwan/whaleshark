@@ -313,6 +313,8 @@ internal class ComposerState(
         accepted: (() -> Unit)? = null,
     ): Boolean {
         val entry = editing
+        if (input.secretProblem(action != SendAction.SEND || replacing != null) != null)
+            return false
         if (sending || (entry != null) != (action == SendAction.SAVE)) return false
         if (machine.missions.pauses.holding(id)?.holds == true) {
             failure = PAUSED_REFUSAL
@@ -378,6 +380,33 @@ internal class ComposerState(
         }
         input.invalidatePicker()
         machine.dictation.closeFirstTalk(this)
+        val secrets = input.temporary
+        if (secrets.isNotEmpty()) {
+            if (connection == null || row.running) return false
+            val messageKey = input.messageKey(sent)
+            return write(
+                connection,
+                Operation.SEND,
+                { ready(it) && !it.running },
+                away = away,
+                onSuccess = {
+                    input.clearSecrets()
+                    if (draft === sent) stopEditing()
+                    machine.unseen.sent(id)
+                    accepted?.invoke()
+                },
+                explain = { "Could not send the protected message. Check the session and retry." },
+            ) {
+                send(
+                    id,
+                    sent.message,
+                    attachments = sent.attachments,
+                    key = messageKey,
+                    quotes = sent.excerpts.quoteLinks(sent.command),
+                    secrets = secrets,
+                )
+            }
+        }
         val content = sent.saved()
         if (entry != null) {
             val found =

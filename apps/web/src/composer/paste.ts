@@ -8,6 +8,7 @@ import {
 import { newKey, ready, useConnection, useSource, type AgentCapabilities } from "../sessions";
 import { tooLong } from "./length";
 import { addFiles } from "./attachments";
+import { needsLockSpace } from "./message-secrets";
 import type { Chip, Draft } from "./drafts";
 
 export interface PastedText {
@@ -26,15 +27,19 @@ interface SelectionEdit {
   end: number;
 }
 
-function followEdit(paste: PastedText, value: string, edit: SelectionEdit | undefined) {
-  const before = paste.into;
-  if (before === value) return;
-  if (
-    edit?.before === before &&
+function replacesSelection(edit: SelectionEdit, value: string) {
+  const { before } = edit;
+  return (
     edit.end + value.length - before.length >= edit.start &&
     value.startsWith(before.slice(0, edit.start)) &&
     value.endsWith(before.slice(edit.end))
-  )
+  );
+}
+
+function followEdit(paste: PastedText, value: string, edit: SelectionEdit | undefined) {
+  const before = paste.into;
+  if (before === value) return;
+  if (edit?.before === before && replacesSelection(edit, value))
     return followReplacement(paste, value, edit.start, edit.end);
   let first = 0;
   while (first < before.length && before[first] === value[first]) first++;
@@ -76,7 +81,10 @@ export function usePaste(
     if (!element) return;
     function remember(this: HTMLTextAreaElement) {
       const { selectionStart: start, selectionEnd: end } = this;
-      selection.current = start === end ? undefined : { before: this.value, start, end };
+      selection.current =
+        start === end && !this.value.includes("🔒")
+          ? undefined
+          : { before: this.value, start, end };
     }
     element.addEventListener("beforeinput", remember);
     return () => element.removeEventListener("beforeinput", remember);
@@ -128,10 +136,25 @@ export function usePaste(
       (event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "v";
   }
 
-  function paste(event: ClipboardEvent<HTMLTextAreaElement>) {
+  function paste(
+    event: ClipboardEvent<HTMLTextAreaElement>,
+    review?: (start: number, end: number, text: string) => boolean,
+  ) {
     const plain = inline.current;
     inline.current = false;
     if (plain) return false;
+    if (
+      !disabled &&
+      !event.clipboardData.files.length &&
+      review?.(
+        event.currentTarget.selectionStart,
+        event.currentTarget.selectionEnd,
+        event.clipboardData.getData("text/plain"),
+      )
+    ) {
+      event.preventDefault();
+      return true;
+    }
     if (disabled || !connected || !capabilities.files || event.clipboardData.files.length)
       return false;
     const text = event.clipboardData.getData("text/plain");
@@ -162,8 +185,17 @@ export function usePaste(
     return true;
   }
   return {
-    input: (next: string, command?: string) =>
-      change(next, undefined, selection.current?.start, command),
+    input: (next: string, command?: string) => {
+      const edit = selection.current;
+      if (edit?.before === value && needsLockSpace(value, edit.start, next.charAt(edit.start))) {
+        const end = edit.end + next.length - value.length;
+        if (end > edit.start && replacesSelection(edit, next)) {
+          caret.current = end + 1;
+          next = next.slice(0, edit.start) + " " + next.slice(edit.start);
+        }
+      }
+      change(next, undefined, edit?.start, command);
+    },
     keyDown,
     keyUp: () => {
       inline.current = false;

@@ -264,12 +264,30 @@ fun validSecretValue(value: String): Boolean {
     return value.encodeToByteArray().size <= MAX_SECRET_VALUE_BYTES
 }
 
-/** Saves [value] as the secret variable [name] of [project]. A null value deletes it. */
-fun setProjectSecret(project: String, name: String, value: String?) =
+data class RetiredSecret(val id: String, val name: String)
+
+fun retiredSecrets(project: String) =
+    SessionCall(
+        SessionMethods.retiredSecrets,
+        buildJsonObject { put("project", entityId(project)) },
+    )
+
+fun restoreSecret(project: String, id: String) =
+    SessionCall(
+        SessionMethods.restoreSecret,
+        buildJsonObject {
+            put("project", entityId(project))
+            put("id", id)
+        },
+    )
+
+/** Saves [value] as the secret variable [name] of [project]. A null value withdraws it. */
+fun setProjectSecret(project: String, name: String, value: String?, onlyIfAbsent: Boolean = false) =
     SessionCall(
         SessionMethods.setProjectSecret,
         buildJsonObject {
             require(validEnvName(name) && (value == null || validSecretValue(value)))
+            if (onlyIfAbsent) put("onlyIfAbsent", true)
             put("project", entityId(project))
             put("name", name)
             put("value", value)

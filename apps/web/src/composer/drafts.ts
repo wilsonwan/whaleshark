@@ -1,3 +1,4 @@
+import { MessageSecrets } from "./message-secrets";
 import { answerPlaces, clearAnswers, savedAnswers } from "./answer-store";
 import type { PastedText } from "./paste";
 import { forgetCorrections } from "./learning";
@@ -424,6 +425,7 @@ const omittedPaste = "There is not enough space to keep all pasted text after yo
 
 /** What a person writes in one place, saved at each change. Without a place it is never saved. */
 export class Draft {
+  readonly secrets = new MessageSecrets();
   #state: DraftState = {
     kept: [],
     spans: [],
@@ -773,6 +775,7 @@ export class Draft {
   };
 
   update(change: Partial<DraftState>, start = Infinity, movedTo?: string) {
+    if (change.text !== undefined) this.secrets.follow(change.text);
     const { restored, replaces } = this.#state;
     const follow = <T extends Replaced>(message: T) => {
       if (change.text === undefined || !message.text || message.changed) return message;

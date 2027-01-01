@@ -15,6 +15,7 @@ import {
 import { MenuItem } from "../ui/Menu";
 import { useActionMenu } from "../ui/use-action-menu";
 import { Revealed } from "../ui/Revealed";
+import { SecretLock } from "../ui/SecretLock";
 import { cx } from "../ui/classes";
 import { ArrivingContext, ArrivingText } from "./ArrivingText";
 import { CitationIcon } from "./CitationIcon";
@@ -139,6 +140,7 @@ interface Options {
   previews?: Map<string, FileName>;
   FileLink: ComponentType<FileLinkProps> | undefined;
   Picture: ComponentType<PictureProps> | undefined;
+  secretMarks?: boolean;
   breaks: boolean;
   reveal: boolean;
   streaming: boolean;
@@ -149,6 +151,24 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
   const words = (value: string, key?: number) =>
     options.reveal ? <Revealed key={key} text={value} /> : value;
   const text = (value: string, key?: number, code = false) => {
+    if (options.secretMarks && value.includes("🔒"))
+      return (
+        <Fragment key={key}>
+          {value.split(/(🔒\$?[A-Za-z_][A-Za-z0-9_]{0,127})/gu).map((part, i) =>
+            i % 2 ? (
+              <span
+                key={i}
+                className="rounded-mark bg-green-500/20 text-green-700 dark:text-green-300"
+              >
+                <SecretLock />
+                {part}
+              </span>
+            ) : (
+              words(part, i)
+            ),
+          )}
+        </Fragment>
+      );
     if (!FileLink || linked) return words(value, key);
     const pieces = namedPieces(value, code);
     for (const { file } of pieces)
@@ -452,6 +472,7 @@ export const Markdown = memo(function Markdown({
   streaming = false,
   formulas = false,
   breaks = false,
+  secretMarks = false,
   reveal = false,
   names,
   Picture,
@@ -463,6 +484,7 @@ export const Markdown = memo(function Markdown({
   formulas?: boolean;
   /** Whether a line ending inside a paragraph breaks the line, as people expect when they type. */
   breaks?: boolean;
+  secretMarks?: boolean;
   reveal?: boolean;
   /** The threads that the text names with "@". */
   names?: NamedThreads | undefined;
@@ -489,6 +511,7 @@ export const Markdown = memo(function Markdown({
       <div className="flex min-w-0 flex-col gap-2.5 text-prose wrap-anywhere">
         {blocks(tree, {
           breaks,
+          secretMarks,
           reveal,
           streaming: streaming && !reveal,
           Picture,

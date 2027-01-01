@@ -180,7 +180,7 @@ export const projectsSetTrustResultSchema = z.object({});
 export const projectVariableMethods = {
   /**
     Replaces the list of a project's environment variables. A secret one is listed by name only;
-    its value is set with `projects.setSecret`. A saved value no longer listed as secret is deleted.
+    its value is set with `projects.setSecret`. A saved value no longer listed as secret is retired.
     With `changed`, only the variables of those names are taken from `env`, one that `env` leaves
     out is removed, and every other variable stays as the server has it. A server that takes it
     announces `changed-variables`.
@@ -196,9 +196,17 @@ export const projectVariableMethods = {
     }),
     result: z.object({}),
   },
+  "projects.retiredSecrets": {
+    params: z.object({ project: entityIdSchema }),
+    result: z.object({ entries: z.array(z.object({ id: z.uuid(), name: envNameSchema })) }),
+  },
+  "projects.restoreSecret": {
+    params: z.object({ project: entityIdSchema, id: z.uuid() }),
+    result: z.object({}),
+  },
   /**
     Saves the value of one secret environment variable of a project and lists it as secret, in
-    place of a plain one of that name. A null value deletes the saved value and unlists it. The
+    place of a plain one of that name. A null value retires the saved value and unlists it. The
     value is never sent back.
   */
   "projects.setSecret": {
@@ -206,6 +214,7 @@ export const projectVariableMethods = {
       project: entityIdSchema,
       name: envNameSchema,
       value: mcpSecretSchema.nullable(),
+      onlyIfAbsent: z.literal(true).optional(),
       /** With replace-variable, replace this plain variable instead of adding a new one. */
       replace: envNameSchema.optional(),
     }),

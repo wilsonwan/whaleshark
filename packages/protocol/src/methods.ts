@@ -215,6 +215,7 @@ import {
   sessionsRenameParamsSchema,
   sessionsRenameResultSchema,
   sessionsSendParamsSchema,
+  sessionsSendWithSecretsParamsSchema,
   sessionsSendResultSchema,
   moveToWorktreeResultSchema,
   sessionsSwitchAgentParamsSchema,
@@ -429,6 +430,10 @@ export const methods = {
   /** Starts a session in a project, with an agent. It starts no process. */
   "sessions.start": { params: sessionsStartParamsSchema, result: sessionsStartResultSchema },
   /** Sends a message to a session, which starts a turn. */
+  "sessions.sendWithSecrets": {
+    params: sessionsSendWithSecretsParamsSchema,
+    result: sessionsSendResultSchema,
+  },
   "sessions.send": { params: sessionsSendParamsSchema, result: sessionsSendResultSchema },
   "sessions.switchAgent": {
     params: sessionsSwitchAgentParamsSchema,
