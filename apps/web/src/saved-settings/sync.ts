@@ -11,6 +11,7 @@ import {
   newestSetting,
   savedSettingRefusals,
   savedSettingsFeature,
+  sessionPinOrderFeature,
   splitServerSettingName,
   type SavedSetting,
   type SettingStamp,
@@ -80,6 +81,7 @@ export function createSync(kept: Kept, storage: () => Storage) {
     #connection: number | undefined;
     #shares = false;
     #hasDevices = false;
+    #ordersSessions = false;
     #ordersFolders = false;
     #hubChange: string | undefined;
     /** Counts the exchanges begun, so that an answer to an earlier one is dropped. */
@@ -135,6 +137,7 @@ export function createSync(kept: Kept, storage: () => Storage) {
         this.#leave();
         this.#connection = state.connection;
         this.#hasDevices = state.features.includes(hubDevicesFeature);
+        this.#ordersSessions = state.features.includes(sessionPinOrderFeature);
         this.#ordersFolders = state.features.includes(folderOrderFeature);
         this.#shares = state.features.includes(savedSettingsFeature);
         this.#retryMs = firstRetryMs;
@@ -196,6 +199,7 @@ export function createSync(kept: Kept, storage: () => Storage) {
     }
 
     #supports(name: string) {
+      if (name === "sidebar.sessionPinOrder") return this.#ordersSessions;
       return (
         this.#ordersFolders ||
         (name !== "sidebar.folderOrder" && name !== "sidebar.folderOrderMode")

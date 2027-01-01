@@ -181,7 +181,8 @@ internal fun ProjectPage(
     val now = sessionClock(sources)
     val doors = LocalProjectDoors.current
     val sessionsMenu = rowMenu(sources, now) { id, row, to -> doors?.place?.invoke(id, row, to) }
-    val rows = remember(project, sources, now) { project.sessions(sources, now) }
+    val saved = LocalReading.current.sessionPinOrder
+    val rows = remember(project, sources, now, saved) { project.sessions(sources, now, saved) }
     val place = if (several) project.address else data.path
     Page(
         data.name.marked(),

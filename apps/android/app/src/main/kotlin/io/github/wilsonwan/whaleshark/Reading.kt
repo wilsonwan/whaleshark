@@ -106,6 +106,15 @@ internal class ReadingSettings(
     var folderOrderMode by mutableStateOf(shared[Settings.folderOrderMode])
         private set
 
+    var sessionPinOrder by mutableStateOf(shared[Settings.sessionPinOrder])
+        private set
+
+    fun arrangeSessions(keys: List<String>): Boolean {
+        if (!Settings.canOrderSessions(keys)) return false
+        shared[Settings.sessionPinOrder] = keys
+        return shared[Settings.sessionPinOrder] == keys
+    }
+
     var folderOrder by mutableStateOf(shared[Settings.folderOrder])
         private set
 
@@ -144,6 +153,8 @@ internal class ReadingSettings(
     init {
         shared.onChange { name ->
             if (name == Settings.pinnedFolders.name) pinnedFolders = shared[Settings.pinnedFolders]
+            if (name == Settings.sessionPinOrder.name)
+                sessionPinOrder = shared[Settings.sessionPinOrder]
             if (name == Settings.folderOrder.name) folderOrder = shared[Settings.folderOrder]
             if (name == Settings.folderOrderMode.name)
                 folderOrderMode = shared[Settings.folderOrderMode]

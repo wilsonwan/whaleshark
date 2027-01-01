@@ -60,6 +60,7 @@ export function RowMenuItems({
   places,
   invoker,
   renameKey,
+  pinMoves,
   children,
 }: {
   session: Session;
@@ -77,6 +78,7 @@ export function RowMenuItems({
   places?: ReactNode;
   invoker: () => HTMLElement | null;
   renameKey?: string;
+  pinMoves?: ReactNode;
   /** The items of the page of the session. */
   children?: ReactNode;
 }) {
@@ -147,6 +149,7 @@ export function RowMenuItems({
           </MenuItem>
         )
       ) : null}
+      {pinMoves}
       <MenuItem icon={<Pencil />} hint={renameKey} disabled={busy} onClick={onRename}>
         Rename
       </MenuItem>

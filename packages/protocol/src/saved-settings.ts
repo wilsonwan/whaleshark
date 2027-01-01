@@ -93,7 +93,12 @@ function textOf<const Kind extends string, const Initial extends string | null>(
 }
 
 /** Reads as every name stored, also one this version does not know, and then the names missing. */
-function orderOf(names: readonly string[], count = maxNames, length = maxNameLength) {
+function orderOf(
+  names: readonly string[],
+  count = maxNames,
+  length = maxNameLength,
+  accepts?: (name: string) => boolean,
+) {
   return {
     kind: "order" as const,
     names,
@@ -101,10 +106,25 @@ function orderOf(names: readonly string[], count = maxNames, length = maxNameLen
     read: (value: unknown): readonly string[] | undefined =>
       Array.isArray(value) &&
       value.length <= count &&
-      value.every((name) => typeof name === "string" && name.length <= length)
+      value.every(
+        (name) => typeof name === "string" && name.length <= length && (!accepts || accepts(name)),
+      )
         ? [...new Set([...(value as string[]), ...names])]
         : undefined,
   };
+}
+
+function sessionPinKey(key: string) {
+  const first = key.indexOf("/");
+  const second = key.indexOf("/", first + 1);
+  const time = key.slice(first + 1, second);
+  return (
+    serverIdSchema.safeParse(key.slice(0, first)).success &&
+    second > first + 1 &&
+    second < key.length - 1 &&
+    /^(0|[1-9][0-9]*)$/.test(time) &&
+    Number.isSafeInteger(Number(time))
+  );
 }
 
 function shortcuts() {
@@ -349,6 +369,7 @@ export const savedSettings = {
   "panels.duration": onDevice(numberFrom({ min: 0, max: 400, whole: true }, 190)),
 
   "sidebar.folderOrderMode": everywhere(oneOf(["automatic", "manual"], "automatic")),
+  "sidebar.sessionPinOrder": everywhere(orderOf([], 1024, 512, sessionPinKey)),
   "sidebar.folderOrder": everywhere(orderOf([], 1024, 512)),
   "sidebar.pinnedFolders": everywhere(orderOf([], 1024, 512)),
   /** The ids of missions. It orders only those that are pinned, which their sessions say. */

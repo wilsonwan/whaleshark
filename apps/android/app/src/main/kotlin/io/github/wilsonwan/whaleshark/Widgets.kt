@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.text.format.DateFormat
 import android.widget.RemoteViews
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.toArgb
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
@@ -306,7 +307,7 @@ internal class WidgetFeed(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun follow(machines: StateFlow<List<Machine>?>) {
+    fun follow(machines: StateFlow<List<Machine>?>, reading: ReadingSettings? = null) {
         scope.launch {
             change {
                 it.copy(
@@ -318,7 +319,23 @@ internal class WidgetFeed(
             val snapshots =
                 machines.filterNotNull().flatMapLatest { all ->
                     val ids = all.map { it.entry.id }.toSet()
-                    all.fresh().map { ids to it }
+                    all.fresh().combine(snapshotFlow { reading?.sessionPinOrder.orEmpty() }) {
+                        fresh,
+                        saved ->
+                        val servers =
+                            all.mapNotNull { machine ->
+                                    val id = machine.entry.id
+                                    val server = machine.serverId
+                                    if (
+                                        server != null &&
+                                            machine.sessions?.connection?.ordersSessions == true
+                                    )
+                                        id to server
+                                    else null
+                                }
+                                .toMap()
+                        Triple(ids, fresh, SessionPinOrder(servers, saved))
+                    }
                 }
             asked.collectLatest {
                 coroutineScope {
@@ -326,11 +343,11 @@ internal class WidgetFeed(
                     for (first in updates) {
                         val apart = if (widgets.sessionsShown) APART else UNSEEN_APART
                         delay(maxOf(SETTLE, last?.let { apart - it.elapsedNow() } ?: SETTLE))
-                        val (ids, fresh) = updates.tryReceive().getOrNull() ?: first
+                        val (ids, fresh, pins) = updates.tryReceive().getOrNull() ?: first
                         change { state ->
                             val now = wall()
                             val read = fresh.mapValues { (id, directory) ->
-                                directory.widgetSessions(id, now)
+                                directory.widgetSessions(id, now, pins)
                             }
                             state.copy(sessions = mergeSessions(state.sessions, read, ids, now))
                         }

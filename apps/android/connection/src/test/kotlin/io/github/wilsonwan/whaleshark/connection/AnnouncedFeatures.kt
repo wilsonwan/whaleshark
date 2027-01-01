@@ -149,6 +149,7 @@ internal val announcedFeatures =
         "folder-order",
         "folder-archive",
         "saved-settings",
+        "session-pin-order",
         "kept-filters",
         "hub",
         "hub-mcp",

@@ -25,6 +25,8 @@ internal data class WidgetSession(
     val at: Long = 0,
     /** Whether its computer was away while others were read, so that this is only last known. */
     val away: Boolean = false,
+    val pinPosition: Int? = null,
+    val pinKey: String? = null,
 ) {
     val needsYou
         get() = state == SessionState.NEEDS_YOU && !away
@@ -130,7 +132,11 @@ private fun List<WidgetSession>.candidates(now: Long): List<WidgetSession> {
 }
 
 /** The sessions a widget may show with one choice or another. */
-internal fun DirectorySnapshot.widgetSessions(machine: String, now: Long): List<WidgetSession> =
+internal fun DirectorySnapshot.widgetSessions(
+    machine: String,
+    now: Long,
+    pins: SessionPinOrder = SessionPinOrder(),
+): List<WidgetSession> =
     sessions().mapNotNull { row ->
         val session = row.session
         if (session.archivedAt != null || (session.snoozedUntil ?: 0) > now) return@mapNotNull null
@@ -141,6 +147,7 @@ internal fun DirectorySnapshot.widgetSessions(machine: String, now: Long): List<
                 session.state == SessionState.WORKING ||
                 session.state.recentlyFinished(row.at, now)
         if (!asks && !(own && lively)) return@mapNotNull null
+        val key = pins.key(HomeRow(machine, row))
         WidgetSession(
             NoticeDestination(machine, row.id),
             hideKeys(row.title),
@@ -151,6 +158,8 @@ internal fun DirectorySnapshot.widgetSessions(machine: String, now: Long): List<
             session.pinnedAt,
             session.unread,
             row.at,
+            pinPosition = pins.position(key),
+            pinKey = key,
         )
     }
 
@@ -184,6 +193,8 @@ private fun WidgetSession.json() =
         .put("status", status)
         .put("line", line)
         .put("pinnedAt", pinnedAt)
+        .put("pinPosition", pinPosition)
+        .put("pinKey", pinKey)
         .put("unread", unread)
         .put("at", at)
         .put("away", away)
@@ -250,6 +261,8 @@ private fun JSONObject.session(mask: (String) -> String) =
         getBoolean("unread"),
         getLong("at"),
         optBoolean("away"),
+        if (has("pinPosition")) getInt("pinPosition") else null,
+        if (has("pinKey")) getString("pinKey") else null,
     )
 
 private fun JSONObject.limit() =

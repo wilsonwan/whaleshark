@@ -8,6 +8,7 @@ function arranged(
   sessions: readonly Session[],
   {
     grouping = "none",
+    orderedPins = false,
     folderRanks = new Map<string, number>(),
     openId = null,
     unfolded = [],
@@ -17,6 +18,7 @@ function arranged(
     foldDays = 1,
   }: {
     grouping?: Grouping;
+    orderedPins?: boolean;
     folderRanks?: Map<string, number>;
     openId?: string | null;
     unfolded?: string[];
@@ -30,6 +32,7 @@ function arranged(
   const lines = treeLines([...sessions].sort(sessionOrder(sort)), tree, new Set(expanded), openId);
   const { entries, earlier } = arrangeList(lines, tree, {
     grouping,
+    orderedPins,
     folderRanks,
     needsYouFirst,
     foldAfter: foldTime(foldDays),
@@ -56,6 +59,21 @@ test("what waits for the person comes first in time order, pinned ones before, w
   const first = ["[needs-you]", "pinned", "early", "late"];
   expect(arranged(sessions)).toEqual([...first, "[recent]", "calm"]);
   expect(arranged(sessions, { grouping: "project" })).toEqual([...first, "[p1]", "calm"]);
+});
+
+test("ordered pins stay together above other requests without changing older lists", () => {
+  const rows = [
+    needing("first", "trust", T0, { pinnedAt: T0 }),
+    needing("second", "approval", T0 - hour, { pinnedAt: T0 - minute }),
+    needing("older", "approval", T0 - day),
+  ];
+  expect(arranged(rows)).toEqual(["[needs-you]", "second", "first", "older"]);
+  expect(arranged(rows, { orderedPins: true })).toEqual([
+    "[needs-you]",
+    "first",
+    "second",
+    "older",
+  ]);
 });
 
 test("a session goes to the top with a subagent that waits, even while that is folded", () => {

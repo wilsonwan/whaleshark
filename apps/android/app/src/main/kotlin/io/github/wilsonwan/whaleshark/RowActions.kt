@@ -272,11 +272,12 @@ internal class RowActions(
         expected: String? = null,
         deleteFiles: Boolean = false,
         removeWorktree: String? = null,
+        stillValid: () -> Boolean = { true },
         finished: (succeeded: Boolean) -> Unit = {},
     ) {
         val id = target.row.id
         fun eligible(): Boolean {
-            if (target.machine !== machine) return false
+            if (target.machine !== machine || !stillValid()) return false
             val directory = target.directory() ?: return false
             val row = directory.session(id)?.let(directory::sessionRow) ?: return false
             if (undoing != null && !target.row.sameSession(row)) return false

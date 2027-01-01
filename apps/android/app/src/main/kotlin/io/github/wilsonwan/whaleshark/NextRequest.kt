@@ -51,6 +51,7 @@ internal val LocalAfterSend = compositionLocalOf<(() -> Unit)?> { null }
 internal fun Shell.openAfterSend(
     current: Machine,
     session: String,
+    pins: SessionPinOrder,
     open: (Machine, String) -> Unit,
 ) {
     val all = machines.value ?: return
@@ -70,7 +71,7 @@ internal fun Shell.openAfterSend(
         directory.sessions().map { HomeRow(id, it) }
     }
     val now = System.currentTimeMillis()
-    val list = homeList(rows, now, across = SessionsAcross(directories, computers))
+    val list = homeList(rows, now, across = SessionsAcross(directories, computers), pins = pins)
     var unread: HomeRow? = null
     for (row in list.waiting + list.recent) {
         if (row.connection == current.entry.id && row.row.id == session) continue

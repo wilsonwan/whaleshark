@@ -69,16 +69,10 @@ import { rowTime } from "./StateMark";
 import { SessionCard } from "./SessionCard";
 import { useSessionFacts } from "./session-facts";
 import { ownerOf, ownSessions } from "./owner";
-import {
-  arrange,
-  folderOwner,
-  moving,
-  sectionOf,
-  sessionOrder,
-  type Section,
-  type Session,
-} from "./model";
+import { arrange, folderOwner, moving, sectionOf, type Section, type Session } from "./model";
 import { useFolderArrangement } from "../folder-pins";
+import { pinSetting, sessionPins } from "./session-pins";
+import { usePinMoves } from "./PinMoves";
 import { useFolderMoves } from "./FolderMoves";
 import { joinProjects } from "./joined";
 import { openSession } from "./open";
@@ -509,6 +503,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const { expanded, byPerson, expand } = useExpanded(tree, openId);
   const [grouping] = useSavedSetting("sidebar.grouping");
   const order = useFolderArrangement();
+  const [savedPins] = useSavedSetting(pinSetting);
+  const pins = useMemo(() => sessionPins(state, savedPins), [state, savedPins]);
   const [sort] = useSavedSetting("sidebar.sort");
   const [foldAfter] = useSavedSetting("sidebar.foldAfter");
   const [needsYouFirst] = useSavedSetting("sidebar.needsYouFirst");
@@ -551,8 +547,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     const rows = workingOnly
       ? arranged.sessions.filter((row) => row.id === rename?.id || isWorking(row))
       : arranged.sessions;
-    return [...rows].sort(sessionOrder(sort));
-  }, [arranged, sort, workingOnly, rename]);
+    return [...rows].sort(pins.compare(sort));
+  }, [arranged, sort, workingOnly, rename, pins]);
   const shownExpanded = useMemo(
     () =>
       workingExpansion
@@ -588,13 +584,14 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         openId,
         unfolded,
         folderRanks: order.ranks,
+        orderedPins: pins.ordered,
         projectOf: (id) => entries.ofProject.get(id) ?? id,
       });
     const { entries: main, earlier: quiet } = mainList(listed, shownExpanded);
     return {
       unfiltered: () => {
         const all = arrange(ownSessions(state?.sessions), now);
-        const rows = [...all.sessions, ...all["needs-you"]].sort(sessionOrder(sort));
+        const rows = [...all.sessions, ...all["needs-you"]].sort(pins.compare(sort));
         return mainList(rows, expanded).entries;
       },
       lists: {
@@ -610,6 +607,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     shownExpanded,
     state?.sessions,
     sort,
+    pins,
     grouping,
     needsYouFirst,
     foldAfter,
@@ -990,6 +988,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           left,
           noticeKey: failed ? batch.key : undefined,
         });
+      return count > 0;
     } finally {
       submitting.current = false;
       setActing(false);
@@ -1010,6 +1009,15 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       else void actOnAll(action, planned);
     } else void actOnAll(action, request, until);
   };
+  const pinMoves = usePinMoves(
+    source,
+    pins,
+    shownDrawer === "earlier" ? [...lists.sessions, ...lists.earlier] : lists.sessions,
+    (target) =>
+      actOnAll("pin", { targets: [target], selected: new Set([target.id]), single: true }),
+    rowElement,
+    undo?.action === "unpin" || undo?.action === "archive" ? undo.targets : [],
+  );
   const perform = (target: ListTarget, action: UndoableAction, until?: SnoozeUntil) =>
     submit(action, { targets: [target], selected: new Set([target.id]), single: true }, until);
   const snoozeChosen = (request: Snoozing, until: number) => {
@@ -1108,6 +1116,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   };
 
   rowHandlers.current = {
+    startPinDrag: (id, event) => pinMoves.start(id, event),
+    pinDestination: pinMoves.destination,
     focus: (session, element) => {
       focused.current = {
         id: session.id,
@@ -1340,6 +1350,10 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
               : section === "sessions" && eligible("archive", [session]).length > 0
           }
           preview={preview?.ids.has(session.id) ? preview.action : undefined}
+          canDragPin={pinMoves.canDrag(session.id)}
+          pinTarget={!!pinMoves.destination(session.id)}
+          pinLine={pinMoves.line?.id === session.id ? pinMoves.line : undefined}
+          pinning={pinMoves.pinning}
           handlers={handlers}
         />
       );
@@ -1392,6 +1406,21 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         )
           return;
         if (
+          event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey &&
+          (event.key === "ArrowUp" || event.key === "ArrowDown")
+        ) {
+          const id = event.target.closest<HTMLElement>("button[data-row-id]")?.dataset.rowId;
+          const move = id && pinMoves.directions(id);
+          if (id && move) {
+            event.preventDefault();
+            if (!acting && !busy.has(id)) move(event.key === "ArrowUp" ? -1 : 1)?.();
+          }
+          return;
+        }
+        if (
           !undo ||
           event.altKey ||
           event.shiftKey ||
@@ -1430,6 +1459,22 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         <p role="alert" className="px-(--sidebar-pad) text-small text-error">
           {order.failure}
         </p>
+      )}
+      {pinMoves.failure && (
+        <p role="alert" className="px-(--sidebar-pad) text-small text-error">
+          {pinMoves.failure}
+        </p>
+      )}
+      {pinMoves.first && (
+        <div
+          {...pinMoves.destination("")}
+          className={cx(
+            "mx-(--sidebar-inset) rounded-row border border-dashed border-accent py-3 text-center text-small text-accent",
+            pinMoves.line && "bg-accent-soft",
+          )}
+        >
+          Drop here to pin
+        </div>
       )}
       <div className="session-lists flex min-h-0 flex-1 flex-col">
         <ScrollArea className="min-h-0 flex-1">
@@ -1635,6 +1680,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
               session={menuSession}
               section={menu.section}
               renameKey="F2"
+              pinMoves={pinMoves.menu(menu.id, acting || busy.has(menu.id))}
               source={menu.source}
               busy={acting || busy.has(menuSession.id)}
               invoker={() => focusTarget(menu.id, menu.index)}

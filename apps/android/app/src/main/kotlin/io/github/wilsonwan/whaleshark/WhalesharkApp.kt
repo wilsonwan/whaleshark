@@ -409,7 +409,7 @@ open class WhalesharkApp : Application() {
             false
         }
         Shortcuts(this).follow(scope, shell.machines, lock.settings)
-        widgets.follow(shell.machines)
+        widgets.follow(shell.machines, reading)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

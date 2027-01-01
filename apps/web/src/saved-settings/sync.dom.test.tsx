@@ -65,6 +65,31 @@ test("a folder order from one computer follows the person to another", async () 
   expect(sent(other)).toEqual([[["sidebar.pinnedFolders", pins]]]);
 });
 
+test("only computers offering session pin order can send or receive it", async () => {
+  const name = "sidebar.sessionPinOrder";
+  const offered = [...features, "session-pin-order"];
+  const server = "a0000000-0000-0000-0000-000000000000";
+  const pins = [server + "/1/a", server + "/2/b"];
+  const phone = await connect([setting(name, pins)], kiln, offered);
+  const old = await connect([setting(name, [], now)], "old");
+  expect(readSavedSetting(name)).toEqual(pins);
+  for (const [from, update] of [
+    [phone, setting(name, pins.toReversed(), now)],
+    [old, setting(name, [], now + 1)],
+  ] as const)
+    from.emit({
+      kind: "event",
+      connection: 1,
+      name: "savedSettings.changed",
+      data: { settings: [update] },
+    });
+  expect(readSavedSetting(name)).toEqual(pins.toReversed());
+  const other = await connect([], "other", offered);
+  await quiet();
+  expect(sent(other)).toEqual([[[name, pins.toReversed()]]]);
+  expect(sent(old)).toEqual([]);
+});
+
 test("a manual order follows changes from another device while a pins-only server keeps sharing pins", async () => {
   const offered = [...features, "folder-order", "folder-pins"];
   const order = "sidebar.folderOrder";

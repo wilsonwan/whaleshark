@@ -15,7 +15,7 @@ import {
   joinProjects,
   arrange,
   sectionOf,
-  sessionOrder,
+  sessionPins,
   listFamilies,
   treeLines,
   ready,
@@ -267,8 +267,9 @@ export function openAfterSend({ id, mission, machine }: Session) {
   const now = Date.now();
   const connection = source.getConnection();
   const all = arrange(connectedSessions(state, connection), now);
+  const pins = sessionPins(state, readSavedSetting("sidebar.sessionPinOrder"));
   const rows = [...all.sessions, ...all["needs-you"]].sort(
-    sessionOrder(readSavedSetting("sidebar.sort")),
+    pins.compare(readSavedSetting("sidebar.sort")),
   );
   const tree = listFamilies(state.sessions);
   const projects = new Map(
@@ -279,6 +280,7 @@ export function openAfterSend({ id, mission, machine }: Session) {
   const { entries } = arrangeList(treeLines(rows, tree, new Set(tree.directory.keys()), id), tree, {
     grouping: readSavedSetting("sidebar.grouping"),
     needsYouFirst: readSavedSetting("sidebar.needsYouFirst"),
+    orderedPins: pins.ordered,
     folderRanks: arrangedFolders(
       state,
       connection,

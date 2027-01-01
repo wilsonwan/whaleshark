@@ -7,6 +7,7 @@ import type { Section, Session } from "./model";
 import { usePlaceCap } from "./place-caps";
 import type { SessionFacts } from "./session-facts";
 import type { QuickAction, SelectKey } from "./selection";
+import type { usePinMoves } from "./PinMoves";
 import { SessionActions } from "./SessionActions";
 import type { SnoozeUntil } from "./snooze-times";
 import { RenamingRow, SessionRow } from "./SessionRow";
@@ -21,6 +22,8 @@ export const indentOf = (depth: number) =>
 export type RowList = "sessions" | "earlier" | "snoozed" | "archived";
 
 export interface RowHandlers {
+  startPinDrag: ReturnType<typeof usePinMoves>["start"];
+  pinDestination: ReturnType<typeof usePinMoves>["destination"];
   focus: (session: Session, element: HTMLElement) => void;
   blur: (element: HTMLElement, next: EventTarget | null) => void;
   toggle: (session: Session, open: boolean, next: boolean) => void;
@@ -76,6 +79,10 @@ export interface ListedRowProps {
   busy: boolean;
   canArchive: boolean;
   preview?: QuickAction;
+  canDragPin: boolean;
+  pinTarget: boolean;
+  pinLine?: { after: boolean };
+  pinning: boolean;
   handlers: RowHandlers;
 }
 
@@ -107,6 +114,10 @@ export const ListedRow = memo(function ListedRow({
   canArchive,
   preview,
   handlers,
+  canDragPin,
+  pinTarget,
+  pinLine: line,
+  pinning,
 }: ListedRowProps) {
   const [dragging, setDragging] = useState(false);
   const checking = useRef<Promise<boolean> | null>(null);
@@ -131,10 +142,14 @@ export const ListedRow = memo(function ListedRow({
       style={{ paddingInlineStart: indentOf(depth) }}
       data-session={session.id}
       data-card={session.id}
-      className="session-item relative flex min-w-0 items-center"
+      className={cx(
+        "session-item relative flex min-w-0 items-center",
+        pinTarget && "bg-accent-soft",
+      )}
       data-row-item=""
       onDragOver={(event) => {
-        if (!event.dataTransfer.types?.includes("Files")) return;
+        if (!event.dataTransfer?.types?.includes("Files"))
+          return handlers.pinDestination(session.id)?.onDragOver(event);
         if (checking.current) return;
         const allowed = handlers.canDrop(session, event.dataTransfer.items);
         if (typeof allowed === "boolean") return setDragging(allowed);
@@ -146,6 +161,7 @@ export const ListedRow = memo(function ListedRow({
         });
       }}
       onDragLeave={(event) => {
+        handlers.pinDestination(session.id)?.onDragLeave(event);
         if (
           event.relatedTarget instanceof Node &&
           event.currentTarget.contains(event.relatedTarget)
@@ -157,13 +173,30 @@ export const ListedRow = memo(function ListedRow({
       onDrop={(event) => {
         checking.current = null;
         setDragging(false);
-        if (event.defaultPrevented || !event.dataTransfer.files?.length) return;
+        if (event.defaultPrevented) return;
+        if (!event.dataTransfer?.files?.length)
+          return handlers.pinDestination(session.id)?.onDrop(event);
         event.preventDefault();
         handlers.drop(session, Array.from(event.dataTransfer.files));
       }}
       onFocus={(event) => handlers.focus(session, event.target)}
       onBlur={(event) => handlers.blur(event.target, event.relatedTarget)}
     >
+      {line && (
+        <span
+          data-pin-insertion={line.after ? "after" : "before"}
+          className={cx(
+            "pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-accent",
+            line.after ? "bottom-0" : "top-0",
+          )}
+        >
+          {pinning && (
+            <span className="absolute right-0 -translate-y-1/2 rounded-row bg-accent-soft px-2 text-small text-accent">
+              Drop to pin
+            </span>
+          )}
+        </span>
+      )}
       {Array.from({ length: depth }, (_, level) => (
         <span
           key={level}
@@ -211,6 +244,11 @@ export const ListedRow = memo(function ListedRow({
             selected={selected}
             preview={preview !== undefined}
             dragging={dragging}
+            {...(!busy &&
+              canDragPin && {
+                startPinDrag: (event: React.DragEvent<HTMLButtonElement>) =>
+                  handlers.startPinDrag(session.id, event),
+              })}
             tabbable={tabbable}
             onOpen={() => handlers.open(session)}
             onRequest={handlers.open}

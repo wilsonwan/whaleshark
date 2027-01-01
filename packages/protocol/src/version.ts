@@ -111,7 +111,7 @@ import {
 } from "./sessions.ts";
 import { quickRepliesFeature, sideChatListFeature, sideChatsFeature } from "./side-chats.ts";
 import { terminalOpenPageFeature, terminalReadFeature } from "./terminals.ts";
-import { savedSettingsFeature } from "./settings-sync.ts";
+import { savedSettingsFeature, sessionPinOrderFeature } from "./settings-sync.ts";
 import { speechRecommendationFeature } from "./speech-recommendation.ts";
 
 /**
@@ -229,6 +229,7 @@ export const supportedFeatures: readonly string[] = [
   forgeCheckRunFeature,
   forgeSinceLookFeature,
   savedSettingsFeature,
+  sessionPinOrderFeature,
   keptFiltersFeature,
   newFolderFeature,
   firstCommitFeature,
@@ -557,6 +558,7 @@ export const androidAppName = "whaleshark-android";
  * `folder-custom-icons`: a folder can have a coloured symbol, an emoji or initials in `folderMark`.
  * `project-removal-count`: `projects.remove` checks the confirmed session count.
  * `folder-archive`: `projects.setArchived` changes the live folder’s `archived` flag.
+ * `session-pin-order`: shares the order of pinned sessions through saved settings.
  * `folder-order`: shared manual folder positions and the choice of ordering.
  * `folder-pins`: the order of pinned folders follows the person in `sidebar.pinnedFolders`.
  * `going-back`: it answers `sessions.points`, `sessions.goBack`, `sessions.undoGoBack` and
@@ -680,6 +682,7 @@ export const serverFeatures: readonly string[] = [
   forgeCheckRunFeature,
   forgeSinceLookFeature,
   savedSettingsFeature,
+  sessionPinOrderFeature,
   keptFiltersFeature,
   newFolderFeature,
   firstCommitFeature,

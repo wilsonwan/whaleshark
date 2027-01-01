@@ -125,6 +125,7 @@ describe("client connection", () => {
           "forge-check-run",
           "forge-since-look",
           "saved-settings",
+          "session-pin-order",
           "kept-filters",
           "new-folder",
           "first-commit",

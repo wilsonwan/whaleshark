@@ -144,6 +144,7 @@ internal fun SessionMenu(
     inside: OpenSessionMenu? = null,
     start: MenuStep = MenuStep.MAIN,
     select: (() -> Unit)? = null,
+    arrange: (() -> Unit)? = null,
     dismiss: () -> Unit,
 ) {
     val phone = LocalPhoneSettings.current
@@ -214,6 +215,7 @@ internal fun SessionMenu(
                     { go(MenuStep.PROJECT) },
                     { go(MenuStep.MOVE) },
                     select,
+                    arrange,
                 ) {
                     when (it) {
                         RowAction.ARCHIVE ->
@@ -395,6 +397,7 @@ private fun ColumnScope.Main(
     intoProject: () -> Unit,
     move: () -> Unit,
     select: (() -> Unit)?,
+    arrange: (() -> Unit)?,
     choose: (RowAction?) -> Unit,
 ) {
     val original = target?.row ?: row
@@ -443,6 +446,11 @@ private fun ColumnScope.Main(
                 MenuRow("Select", LineIcons.circleCheck, "menu-Select") {
                     dismiss()
                     select()
+                }
+            if (arrange != null)
+                MenuRow("Arrange sessions", LineIcons.gripVertical, "arrange-sessions") {
+                    dismiss()
+                    arrange()
                 }
             if (thread != null) ThreadRows(thread, act)
             inside?.nextRequest?.let { next ->

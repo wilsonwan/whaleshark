@@ -2,6 +2,7 @@ import { z } from "zod";
 import { safeCount } from "./messages.ts";
 import { savedSettings, type SavedSettingName } from "./saved-settings.ts";
 
+export const sessionPinOrderFeature = "session-pin-order";
 export const savedSettingsFeature = "saved-settings";
 
 /**

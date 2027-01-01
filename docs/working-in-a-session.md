@@ -1421,7 +1421,23 @@ says **Let go to quit**, or press it twice quickly. To quit only with two presse
 **Settings**, then **General**, and change **Quit with Ctrl+Q**.
 
 The menu of a session has **Pin**, **Snooze** and **Archive**. If you unpin a session, choose
-**Undo** to put it back in its old place. Archive keeps the session.
+**Undo** to put it back in its old place. On the desktop you can also press **Ctrl+Z** or
+**Command+Z** in the list while Undo is showing. Archive keeps the session.
+
+A new pin goes to the top. To choose a place on the desktop, drag a session onto the upper
+or lower half of a pinned row. The line shows where it will go. Dragging an ordinary session
+there pins it too. For the first pin, drag onto **Drop here to pin**. Press **Escape** to cancel.
+You can also focus a pinned row and press **Alt+Up** or **Alt+Down**, or choose **Move up**
+or **Move down** in its menu.
+
+On Android, open a session’s menu and choose **Arrange sessions**. Drag the handle to a
+place in **Pinned**, or tap the row and choose **Pin**, **Unpin**, **Move up** or **Move down**.
+TalkBack offers the same actions. Swipe away from the handle to scroll. Dropping saves the
+order, and **Close** or Back returns to Home.
+
+The order follows you when you share settings. A new message leaves pins in place. A pin
+hidden by a filter or a snooze keeps its position. Older servers keep the usual pin controls
+and show the newest pins first.
 
 **Snooze** hides a session until a time. Each choice shows the clock time it means. For any other
 time, choose **Choose a time…** and enter a date and time, or a length such as 40 minutes. It can be
