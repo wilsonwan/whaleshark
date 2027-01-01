@@ -1,5 +1,11 @@
 import type { DatabaseSync, SQLOutputValue, StatementSync } from "node:sqlite";
-import { sideChatTitle, type SideChatSummary, type QuoteLink } from "@whaleshark/protocol";
+import {
+  maxFindPaths,
+  sideChatTitle,
+  type SideChatSummary,
+  type QuoteLink,
+  type Result,
+} from "@whaleshark/protocol";
 import type { UsageSoFar } from "../adapter.ts";
 import {
   catchUp,
@@ -87,6 +93,28 @@ export class SideChatStore implements TimelineStore {
     this.#page = db.prepare(`${items} AND seq < ? ORDER BY seq DESC`);
     this.#changed = db.prepare(`${items} AND rev > ? ORDER BY rev`);
     this.#setSeq = db.prepare("UPDATE side_chats SET seq = ? WHERE id = ?");
+  }
+
+  find(query: string) {
+    const needle = query.toLowerCase();
+    const first: Result<"sideChats.find">["chats"] = [];
+    const other: typeof first = [];
+    const rows = this.db.prepare(`SELECT id, session_id,
+      (SELECT json_extract(body, '$.text') FROM side_chat_items
+       WHERE chat_id = side_chats.id AND json_extract(body, '$.kind') = 'user'
+       ORDER BY seq LIMIT 1) AS question
+      FROM side_chats WHERE deleted_at IS NULL AND asked = 1 ORDER BY created DESC`);
+    for (const row of rows.iterate()) {
+      if (typeof row.question !== "string") continue;
+      const title = Array.from(row.question.trim().replace(/\s+/gu, " ")).slice(0, 120).join("");
+      const name = title.toLowerCase();
+      if (!title || !name.includes(needle)) continue;
+      const group = name.startsWith(needle) ? first : other;
+      if (group.length < maxFindPaths)
+        group.push({ id: String(row.id), session: String(row.session_id), title });
+      if (first.length === maxFindPaths) break;
+    }
+    return first.concat(other).slice(0, maxFindPaths);
   }
 
   chat(id: string): SideChatRecord | undefined {

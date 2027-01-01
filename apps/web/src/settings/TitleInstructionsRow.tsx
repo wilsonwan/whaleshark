@@ -1,7 +1,7 @@
 import { sessionTitleInstructionsFeature } from "@whaleshark/protocol";
 import { useState } from "react";
-import { type changeable, useComputers } from "../projects";
-import { connectionId, hasFeature } from "../sessions";
+import type { changeable } from "../projects";
+import { connectionId, hasFeature, useMachineRows, useSource } from "../sessions";
 import { useSelectAction } from "../ui/useSelectAction";
 import { SettingsGroup, SettingsRow } from "./SettingsGroup";
 import { parseTitleInstructions, TitleInstructionsField } from "./TitleInstructions";
@@ -26,8 +26,12 @@ export function TitleInstructionsRow({ targets }: { targets: Targets }) {
 }
 
 function Editor({ targets }: { targets: Targets }) {
-  const computers = useComputers();
-  const name = (machine: string) => computers.find(({ id }) => id === machine)?.name;
+  const { forMachine } = useSource();
+  const computers = useMachineRows();
+  const name = (machine: string) =>
+    forMachine && computers.length > 1
+      ? computers.find(({ id }) => id === machine)?.name
+      : undefined;
   const { run, busy } = useSelectAction();
   const values = targets.map(({ project }) => project.titleInstructions ?? "");
   const mixed = values.some((value) => value !== values[0]);

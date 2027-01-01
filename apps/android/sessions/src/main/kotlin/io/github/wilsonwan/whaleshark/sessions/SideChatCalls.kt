@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.COMPOSER_REFERENCES
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.QuoteLink
 import io.github.wilsonwan.whaleshark.protocol.REPLACE_SIDE_CHAT
@@ -24,6 +25,13 @@ internal constructor(private val client: SessionClient, private val worker: Coro
         if (SIDE_CHAT_LIST !in source.features)
             SessionResult.Failure("Update the server to list side chats.")
         else on(source) { SideChats.list(session, archived) }
+
+    suspend fun find(source: Connected, query: String) =
+        withContext(worker) {
+            if (client.online !== source || COMPOSER_REFERENCES !in source.features)
+                client.disconnected()
+            else client.call(SideChats.find(query), writeOn = source)
+        }
 
     suspend fun open(
         source: Connected,

@@ -74,7 +74,20 @@ export function routed(
     };
   }
   return {
-    forge: (project) => routeForge(project, part),
+    forge: (project, session) => routeForge(project, part, session),
+    findChats: (machine, query) =>
+      call(machine, async (s, { translate }) => {
+        const result = await s.findChats(query);
+        return result.ok
+          ? ok({
+              chats: result.value.chats.map((chat) => ({
+                ...chat,
+                id: translate.key(chat.id),
+                session: translate.key(chat.session),
+              })),
+            })
+          : result;
+      }),
     ...directory,
     watch: (params) =>
       entity(params.session, (source, session) => source.watch({ ...params, session })),
@@ -182,12 +195,12 @@ export function routed(
         ? entity(target.session, (s, session) => s.readSkill(agent, { session }, name))
         : entity(target.project!, (s, project) => s.readSkill(agent, { project }, name));
     },
-    findFiles: (target, query) => {
+    findFiles: (target, ...args) => {
       if ((target.session !== undefined) === (target.project !== undefined))
         return Promise.resolve(failed(missingMachine));
       return target.session !== undefined
-        ? entity(target.session, (s, session) => s.findFiles({ session }, query))
-        : entity(target.project!, (s, project) => s.findFiles({ project }, query));
+        ? entity(target.session, (s, session) => s.findFiles({ session }, ...args))
+        : entity(target.project!, (s, project) => s.findFiles({ project }, ...args));
     },
     send: (id, ...args) => entity(id, (s, key) => s.send(key, ...args)),
     sessionPoints: (id) => entity(id, (s, key) => s.sessionPoints(key)),
@@ -711,6 +724,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     spendReset: (params) => source.spendReset(machine, params),
     acpOffers: (params) => source.acpOffers(machine, params),
     changeAcp: (change) => source.changeAcp(machine, change),
+    findChats: (query) => source.findChats(machine, query),
     listAgents: (...args) => source.listAgents(machine, ...args),
     listModels: (...args) => source.listModels(machine, ...args),
     upload: (...args) => source.upload(machine, ...args),

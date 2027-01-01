@@ -247,6 +247,7 @@ export const maxFindPaths = 50;
 
 export const filesFindParamsSchema = z.object({
   refresh: z.boolean().optional(),
+  folders: z.literal(true).optional(),
   target: gitTargetSchema,
   /** Matched against each file's path with case ignored. Every file matches an empty query. */
   query: z
@@ -259,6 +260,7 @@ export const filesFindParamsSchema = z.object({
 });
 
 export const filesFindResultSchema = z.object({
+  folders: z.array(gitPathSchema).max(maxFindPaths).optional(),
   /** Best match first. */
   paths: z.array(gitPathSchema).max(maxFindPaths),
   /** False when the listing stopped at a limit, so that a file of the folder was not considered. */

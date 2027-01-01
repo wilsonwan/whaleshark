@@ -206,11 +206,11 @@ describe("files.find", () => {
     const largest = Array.from({ length: maxFindPaths }, (_, index) =>
       `${index}/`.padEnd(maxPathLength, "\u0001"),
     );
-    expect(found({ paths: largest, complete: false })).toBe(true);
+    expect(found({ paths: largest, folders: largest, complete: false })).toBe(true);
     const reply = encodeMessage({
       type: "reply",
       id: 1,
-      result: { paths: largest, complete: false },
+      result: { paths: largest, folders: largest, complete: false },
     });
     expect(reply.length).toBeLessThanOrEqual(maxFrameLength + 4);
   });

@@ -119,7 +119,12 @@ import {
   manualWakeFeature,
   suggestNameFeature,
 } from "./sessions.ts";
-import { quickRepliesFeature, sideChatListFeature, sideChatsFeature } from "./side-chats.ts";
+import {
+  composerReferencesFeature,
+  quickRepliesFeature,
+  sideChatListFeature,
+  sideChatsFeature,
+} from "./side-chats.ts";
 import { terminalOpenPageFeature, terminalReadFeature } from "./terminals.ts";
 import { savedSettingsFeature, sessionPinOrderFeature } from "./settings-sync.ts";
 import { speechRecommendationFeature } from "./speech-recommendation.ts";
@@ -319,6 +324,7 @@ export const supportedFeatures: readonly string[] = [
   subagentStepsFeature,
   backgroundRequestsFeature,
   sharedProjectsFeature,
+  composerReferencesFeature,
   sideChatsFeature,
   sideChatListFeature,
   quickRepliesFeature,
@@ -838,6 +844,7 @@ export const serverFeatures: readonly string[] = [
   subagentStepsFeature,
   backgroundRequestsFeature,
   sharedProjectsFeature,
+  composerReferencesFeature,
   sideChatsFeature,
   sideChatListFeature,
   quickRepliesFeature,

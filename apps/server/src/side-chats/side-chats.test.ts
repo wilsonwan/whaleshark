@@ -1412,3 +1412,19 @@ test("two subscribers create chats concurrently while the single-chat app sees o
       ?.state,
   ).toBe("stopped");
 });
+
+test("finds the first question without opening a chat or including empty or deleted chats", async () => {
+  const { session, ask, open, send, agent, grants } = setup();
+  const parent = await session();
+  const find = () => ask("sideChats.find", { query: "WHY" });
+  expect(await find()).toEqual({ chats: [] });
+  const { id } = await open(parent);
+  expect(await find()).toEqual({ chats: [] });
+  await send(id, "Why\n  now?");
+  agent.report(done);
+  const count = grants.length;
+  expect(await find()).toEqual({ chats: [{ id, session: parent, title: "Why now?" }] });
+  expect(grants).toHaveLength(count);
+  await ask("sideChats.delete", { chat: id });
+  expect(await find()).toEqual({ chats: [] });
+});

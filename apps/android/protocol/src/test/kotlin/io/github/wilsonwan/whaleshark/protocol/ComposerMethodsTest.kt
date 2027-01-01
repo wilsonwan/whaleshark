@@ -5,6 +5,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ComposerMethodsTest {
+    @Test
+    fun foldersAndShortSideChatTitlesDecodeWithTheOldFileResultStillValid() {
+        val target = FileTarget.Project("shop")
+        assertFalse("folders" in findFiles(target, "").params)
+        assertEquals(JsonPrimitive(true), findFiles(target, "", folders = true).params["folders"])
+        val plain = files("shop/list")
+        assertTrue(SessionMethods.findFiles.result(plain).folders.isEmpty())
+        val result = plain.with("folders", JsonArray(listOf(JsonPrimitive("shop"))))
+        assertEquals(listOf("shop"), SessionMethods.findFiles.result(result).folders)
+        val chats = buildJsonObject {
+            putJsonArray("chats") {
+                addJsonObject {
+                    put("id", "chat")
+                    put("session", "parent")
+                    put("title", "Shop plans")
+                }
+            }
+        }
+        val find = SideChats.find("shop")
+        assertEquals("shop", find.params.str("query"))
+        assertEquals(listOf(FoundChat("chat", "parent", "Shop plans")), find.method.result(chats))
+        assertThrows(IllegalArgumentException::class.java) { SideChats.find("x".repeat(201)) }
+    }
+
     private val row = buildJsonObject {
         put("name", "🐋")
         put("hint", JsonNull)

@@ -70,10 +70,17 @@ export type RoutedForge = ForgeSource & {
 export function routeForge(
   project: string,
   lookup: (machine: string) => ArchivePart | undefined,
+  session?: string,
 ): RoutedForge {
   const parsed = splitId(project);
   const part = parsed && lookup(parsed.machine);
-  const routed = parsed ? part?.source.forge(parsed.id) : undefined;
+  const conversation = session ? splitId(session) : undefined;
+  const routed =
+    parsed && (!session || conversation?.machine === parsed.machine)
+      ? conversation
+        ? part?.source.forge(parsed.id, conversation.id)
+        : part?.source.forge(parsed.id)
+      : undefined;
   const source: ForgeSource | undefined = routed;
   const member = () =>
     !!(parsed && part?.source.getState()?.projects.some((p) => p.id === parsed.id));

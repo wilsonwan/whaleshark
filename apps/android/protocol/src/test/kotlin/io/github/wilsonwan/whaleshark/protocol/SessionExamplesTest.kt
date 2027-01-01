@@ -562,6 +562,8 @@ class SessionExamplesTest {
                                     fields[it.name] ?: JsonPrimitive(0)
                                 value is QuestionAnswer && it.name == "attachments" ->
                                     fields[it.name] ?: JsonArray(emptyList())
+                                value is FoundFiles && it.name == "folders" ->
+                                    fields[it.name] ?: JsonArray(emptyList())
                                 value is PullDetail &&
                                     it.name in listOf("requestedTeams", "chain") ->
                                     fields[it.name] ?: JsonArray(emptyList())
@@ -1229,7 +1231,7 @@ class SessionExamplesTest {
                             target,
                             p.getValue("names").jsonArray.map { it.jsonPrimitive.content },
                         )
-                    else -> findFiles(target, p.str("query"))
+                    else -> findFiles(target, p.str("query"), folders = "folders" in p)
                 }
             }
             "ports.list" -> listPorts(session())
@@ -1378,6 +1380,7 @@ class SessionExamplesTest {
             "sessions.goOn" -> goOnAfterLimit(session(), p.flag("on"))
             "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)
             "sessions.markUnread" -> markUnread(session())
+            "sideChats.find" -> SideChats.find(p.str("query"))
             "sideChats.list" -> SideChats.list(session(), "archived" in p)
             "sideChats.open" ->
                 SideChats.open(
@@ -1841,6 +1844,7 @@ class SessionExamplesTest {
                 "sessions.stopSubagent",
                 "sessions.stopBackground",
                 "sideChats.list",
+                "sideChats.find",
                 "sideChats.open",
                 "sideChats.received",
                 "sideChats.send",
@@ -2433,6 +2437,10 @@ class SessionExamplesTest {
                             )
                             continue
                         }
+                        if (name == "sideChats.find") {
+                            compareFields(raw["chats"], result)
+                            continue
+                        }
                         if ("points" in raw) {
                             compareFields(raw["points"], result)
                             continue
@@ -2611,6 +2619,7 @@ class SessionExamplesTest {
                 "files.readLinked",
                 "files.search",
                 "files.find",
+                "sideChats.find",
                 "files.locate",
                 "copilot.agents",
                 "agents.models",

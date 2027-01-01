@@ -116,6 +116,10 @@ export class SideChats {
     for (const chat of options.store.interrupted()) this.#recovered(chat);
   }
 
+  find(query: string): Result<"sideChats.find"> {
+    return { chats: this.#options.store.find(query) };
+  }
+
   working(session: string) {
     for (const live of this.#live.values())
       if (live.record.session === session && live.turn) return true;

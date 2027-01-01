@@ -922,6 +922,11 @@ internal fun Conversation(
             },
             switched?.id,
         )
+    val copyPoint = actions?.points?.values?.lastOrNull { it.copy }?.item
+    DisposableEffect(controls, copyPoint) {
+        controls?.copyPoint = copyPoint
+        onDispose { controls?.copyPoint = null }
+    }
     if (!archived) goingBack.question?.let { LostFilesDialog(it, goingBack::dismissQuestion) }
     val side = LocalSideChat.current?.sheet
     val follow =

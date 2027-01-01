@@ -4225,6 +4225,13 @@ const sideChatExamples = {
       { chats: [] },
     ],
   },
+  "sideChats.find": {
+    params: [{ query: "build" }],
+    result: [
+      { chats: [{ id: sideChat.id, session: sessionId, title: "Build the app?" }] },
+      { chats: [] },
+    ],
+  },
   "sideChats.open": {
     params: [
       { session: sessionId },
@@ -8623,6 +8630,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.archived", 1060, sessionsArchived.params),
     ...requests("sessions.get", 1070, sessionsGet.params),
     ...requests("sessions.search", 8300, sessionsSearch.params),
+    ...requests("sideChats.find", 8399, sideChatExamples["sideChats.find"].params),
     ...requests("sideChats.list", 8445, sideChatExamples["sideChats.list"].params),
     ...requests("sideChats.open", 8400, sideChatExamples["sideChats.open"].params),
     ...requests("sideChats.received", 8405, sideChatExamples["sideChats.received"].params),
@@ -9977,11 +9985,13 @@ const filesSearch = {
 
 const filesFind = {
   params: [
+    { target: { project: apiId }, query: "src", folders: true },
     { target: { project: apiId }, query: "rdme" },
     { target: { session: sessionId }, query: "src/cli" },
     { target: { project: apiId }, query: "" },
   ],
   result: [
+    { paths: ["src/index.ts"], folders: ["src"], complete: true },
     { paths: ["README.md", "docs/readme-old/notes.txt"], complete: true },
     { paths: ["src/client.ts", "src/server/cli.ts", "src/server/client test.ts"], complete: true },
     { paths: [], complete: true },

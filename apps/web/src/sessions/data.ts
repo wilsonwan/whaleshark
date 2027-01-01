@@ -570,7 +570,7 @@ export interface IconChoice {
 }
 
 export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
-  forge: (project: string) => import("../forge/source").RoutedForge;
+  forge: (project: string, session?: string) => import("../forge/source").RoutedForge;
   /** Null while the server cannot sign in to GitHub, as when it is older or not connected. */
   forgeSignIn: (...args: T) => ForgeSignInSource | null;
   webhooks?: import("../webhooks").Webhooks;
@@ -727,7 +727,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   listCopilotAgents: (target: GitTarget) => Promise<Outcome<CopilotAgents>>;
   listSkills: (agent: string, target: GitTarget) => Promise<Outcome<SkillsListResult>>;
   readSkill: (agent: string, target: GitTarget, name: string) => Promise<Outcome<SkillsReadResult>>;
-  findFiles: (target: GitTarget, query: string) => Promise<Outcome<FilesFindResult>>;
+  findChats: (...args: [...T, query: string]) => Promise<Outcome<Result<"sideChats.find">>>;
+  findFiles: (
+    target: GitTarget,
+    query: string,
+    folders?: true,
+  ) => Promise<Outcome<FilesFindResult>>;
   upload: (
     ...args: [
       ...T,

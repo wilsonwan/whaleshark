@@ -98,6 +98,7 @@ import {
   skillTextFeature,
   customLimitMethods,
   customLimitsFeature,
+  composerReferencesFeature,
   usageChoiceFeature,
   usagePricingFeature,
   deleteSessionWorktreeFeature,
@@ -2175,8 +2176,8 @@ export function createServerSource(
     }));
 
   return {
-    forge: (project) => ({
-      ...createForgeServerSource(server, project, announces),
+    forge: (project, session) => ({
+      ...createForgeServerSource(server, project, announces, session),
       checksComparison: announces(forgeComparisonFeature),
     }),
     get cursor() {
@@ -2350,7 +2351,16 @@ export function createServerSource(
       announces(skillTextFeature)
         ? call("skills.read", { agent, target, name }, (result) => result)
         : Promise.resolve(failed("This server cannot insert skill text.", errorCode.unsupported)),
-    findFiles: (target, query) => call("files.find", { target, query }, (result) => result),
+    findChats: (query) =>
+      announces(composerReferencesFeature)
+        ? call("sideChats.find", { query }, (result) => result)
+        : Promise.resolve(ok({ chats: [] })),
+    findFiles: (target, query, folders) =>
+      call(
+        "files.find",
+        { target, query, ...(folders && announces(composerReferencesFeature) && { folders }) },
+        (result) => result,
+      ),
     upload: async (name, bytes, signal, asFile) => {
       const size = "size" in bytes ? bytes.size : bytes.byteLength;
       const outcome = await onMachine<"attachments.upload">(() =>

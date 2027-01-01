@@ -423,14 +423,25 @@ private fun MessageInput.returnPressed(
         key.hasModifiers(KeyEvent.META_CTRL_ON) || key.hasModifiers(KeyEvent.META_META_ON)
     if (!plain && !shift && !shortcut) return false
     val list = suggestions
-    if (!shift && list?.loading == true) return true
+    if (!shift && list?.loading == true && (!plain || list.rows.isEmpty())) return true
+    if (plain && list != null && list.title != SKILLS_TITLE) {
+        val row = list.rows.getOrNull(list.active)
+        if (row != null || preparingConversation) {
+            if (key.repeatCount == 0) {
+                if (row != null) pick(list, row) else retry(list)
+            }
+            return true
+        }
+    }
     if (plain && list?.title == SKILLS_TITLE) {
         val row = list.rows.getOrNull(list.active)
-        if (list.failure != null) {
+        if (list.failure != null && row == null) {
             if (key.repeatCount == 0) retry(list)
             return true
         }
-        if (row?.kind == SuggestionKind.SKILL) {
+        if (
+            row != null && (row.kind == SuggestionKind.SKILL || row.kind == SuggestionKind.ACTION)
+        ) {
             if (key.repeatCount == 0) pick(list, row)
             return true
         }
@@ -550,7 +561,8 @@ internal fun DraftField(
                             return@onPreviewKeyEvent enabled &&
                                 !readOnly &&
                                 input.returnPressed(key, returnKey, onReturn)
-                        if (list == null) return@onPreviewKeyEvent false
+                        if (list == null || input.value.composition != null)
+                            return@onPreviewKeyEvent false
                         when (event.key) {
                             Key.DirectionUp -> list.move(-1)
                             Key.DirectionDown -> list.move(1)

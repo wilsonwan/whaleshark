@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { safeCount } from "./messages.ts";
 import { entityIdSchema } from "./directory.ts";
+import { filesFindParamsSchema, maxFindPaths } from "./files.ts";
 import { quoteLinksSchema } from "./timeline.ts";
 import { messageKeySchema, messageTextSchema } from "./sessions.ts";
 
@@ -27,6 +28,7 @@ export const sideChatSummarySchema = z.object({
 });
 export type SideChatSummary = z.output<typeof sideChatSummarySchema>;
 
+export const composerReferencesFeature = "composer-references";
 export const sideChatsFeature = "side-chats";
 
 /**
@@ -57,6 +59,18 @@ export const sideChatMethods = {
   "sideChats.list": {
     params: z.object({ session: entityIdSchema, archived: z.literal(true).optional() }),
     result: z.object({ chats: z.array(sideChatSummarySchema) }),
+  },
+  "sideChats.find": {
+    params: filesFindParamsSchema.pick({ query: true }),
+    result: z.object({
+      chats: z
+        .array(
+          sideChatSchema.pick({ id: true, session: true }).extend({
+            title: z.string().min(1).max(240),
+          }),
+        )
+        .max(maxFindPaths),
+    }),
   },
   /**
    * Opens the named chat, creates an independent chat, or opens the legacy chat by default.

@@ -26,6 +26,7 @@ import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_LIST_WRITES
 import io.github.wilsonwan.whaleshark.protocol.CLI_CONVERSATIONS
 import io.github.wilsonwan.whaleshark.protocol.CLONE_DETAILS
 import io.github.wilsonwan.whaleshark.protocol.COMMAND_PAGES
+import io.github.wilsonwan.whaleshark.protocol.COMPOSER_REFERENCES
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_PROCESSES
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_USE
 import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
@@ -346,6 +347,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         SAY_INSTEAD,
         "subagent-steps",
         BACKGROUND_REQUESTS,
+        COMPOSER_REFERENCES,
         SIDE_CHATS,
         SIDE_CHAT_LIST,
         QUICK_REPLIES,

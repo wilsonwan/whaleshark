@@ -25,6 +25,7 @@ import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.machines.costly
 import io.github.wilsonwan.whaleshark.protocol.FollowedSetting
 import io.github.wilsonwan.whaleshark.protocol.Hub
+import io.github.wilsonwan.whaleshark.protocol.LinkedTo
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.Phones
@@ -256,6 +257,16 @@ open class WhalesharkApp : Application() {
                 awake = SleepingClock,
             )
             .also { sessions ->
+                sessions.computers = { shell.machines.value.orEmpty().mapNotNull { it.sessions } }
+                sessions.linkedServer = lookup@{ other ->
+                    val all = shell.machines.value.orEmpty()
+                    val here = all.find { it.sessions === sessions }?.serverId ?: return@lookup null
+                    val there = all.find { it.sessions === other }?.serverId ?: return@lookup null
+                    val states = hub.linked.picture.value.states
+                    val to = states[here]?.to?.find { it.computer == there }
+                    val from = states[there]?.from?.find { it.computer == here }
+                    there.takeIf { to != null && to.state != LinkedTo.NEW && to.key == from?.key }
+                }
                 sessions.browsers = browsers
                 sessions.library.kept = adding
                 sessions.costly = getSystemService(ConnectivityManager::class.java).costly()

@@ -164,7 +164,7 @@ class NamedThreadsTest : ProjectChatFixture() {
         delay(200)
         settle()
         assertEquals(
-            listOf("Thread, Cups page, Working", "Thread, Tea poem, Resolved", "tea.ts, src"),
+            listOf("Thread, Cups page, Working", "Thread, Tea poem, Resolved", "File, tea.ts, src"),
             labels(),
         )
         tag("suggestions")

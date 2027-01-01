@@ -1,4 +1,4 @@
-import { maxDataBytes, skillTextFeature } from "@whaleshark/protocol";
+import { composerReferencesFeature, maxDataBytes, skillTextFeature } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { connectedState, fakeServer, liveSource, result, sessionEntity } from "../test/server";
 import { appFailures } from "./project-actions";
@@ -100,6 +100,34 @@ describe("the composer through the desktop interface", () => {
       failure: { code: "timed_out", message: "Listing took too long" },
     });
   });
+
+  test.each([true, false])(
+    "asks for folders and side chats only when negotiated (%s)",
+    async (enabled) => {
+      const { fake, source } = await liveSource({
+        state: connectedState(1, undefined, enabled ? [composerReferencesFeature] : []),
+      });
+      const target = { project: "p1" };
+      const found = source.findFiles(target, "tea", true);
+      expect(fake.requests.at(-1)?.params).toEqual({
+        target,
+        query: "tea",
+        ...(enabled && { folders: true }),
+      });
+      const paths = { paths: [], complete: true, ...(enabled && { folders: ["tea"] }) };
+      fake.reply(result(paths));
+      expect(await found).toEqual({ ok: true, value: paths });
+      const chats = source.findChats("tea");
+      if (enabled) {
+        expect(fake.requests.at(-1)).toMatchObject({
+          method: "sideChats.find",
+          params: { query: "tea" },
+        });
+        fake.reply(result({ chats: [] }));
+      } else expect(fake.requests.some((row) => row.method === "sideChats.find")).toBe(false);
+      expect(await chats).toEqual({ ok: true, value: { chats: [] } });
+    },
+  );
 
   test("uploads the bytes with their name, size and signal, keeping the stored kind and name", async () => {
     const { fake, source } = setUp();
