@@ -1129,6 +1129,7 @@ class SessionExamplesTest {
             "sessions.worktree" -> worktreeFolder(session())
             "sessions.worktreeSetup" -> worktreeSetup(session())
             "sessions.cancelWorktreeSetup" -> cancelWorktreeSetup(session(), p.str("attempt"))
+            "sessions.setupAfterCleanup" -> setupAfterCleanup(session(), p.str("cacheCleanup"))
             "sessions.retryWorktreeSetup" -> retryWorktreeSetup(session(), p.str("attempt"))
             "sessions.cli" -> listCli()
             "sessions.continueCli" -> continueCli(p.str("id"))
@@ -1597,6 +1598,7 @@ class SessionExamplesTest {
                 "sessions.worktree",
                 "sessions.worktreeSetup",
                 "sessions.cancelWorktreeSetup",
+                "sessions.setupAfterCleanup",
                 "sessions.retryWorktreeSetup",
                 "images.read",
                 "media.read",
@@ -2403,6 +2405,7 @@ class SessionExamplesTest {
                 "sessions.commands",
                 "sessions.worktreeSetup",
                 "sessions.cancelWorktreeSetup",
+                "sessions.setupAfterCleanup",
                 "sessions.retryWorktreeSetup",
                 "skills.list",
                 "skills.read",

@@ -16,6 +16,7 @@ import {
   entityData,
   folder,
   home,
+  refusal,
   root,
   start,
   stop,
@@ -404,4 +405,97 @@ test("a failed archive command leaves one notice, a private change notification 
   expect(
     (await client.call("worktrees.cleanupPlan", {})).proposed.map((entry) => entry.session),
   ).toContain(session);
+});
+
+function packages(tree: string) {
+  write(tree, ".gitignore", "node_modules/\n");
+  write(tree, "node_modules/package", Buffer.alloc(51000000, 42));
+}
+
+test.each(["agent", "terminal", "command"])(
+  "a late %s protects packages during review and cleanup",
+  async (activity) => {
+    const { client, dirty, project, advance } = await scene();
+    const { session } = dirty;
+    const command = { name: "Wait", line: "read answer" };
+    await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
+    await client.call("projects.setChoices", { project: project.id, commands: [command] });
+    packages(dirty.folder);
+    const plan = () => client.call("worktrees.cleanupPlan", {});
+    const review = await plan();
+    expect(review.skipped.find((item) => item.session === session)?.caches).toBeDefined();
+    if (activity === "agent") await client.call("sessions.send", { session, text: "slow" });
+    else {
+      let opened = false;
+      const creating = client
+        .call("terminals.create", {
+          target: { session },
+          cols: 80,
+          rows: 24,
+          ...(activity === "command" && { command }),
+        })
+        .then(({ terminal }) => {
+          opened = true;
+          expect(terminal.state).toBe("running");
+        });
+      await Promise.all([
+        creating,
+        vi.waitFor(async () => {
+          await advance(50);
+          expect(opened).toBe(true);
+        }, wait),
+      ]);
+    }
+    const cleaned = await client.call("worktrees.cleanCaches", {
+      plan: review.plan,
+      sessions: [session],
+    });
+    expect(cleaned.results[0]?.outcome).not.toBe("cleaned");
+    expect((await plan()).skipped.find((item) => item.session === session)?.caches).toBeUndefined();
+    expect(existsSync(join(dirty.folder, "node_modules/package"))).toBe(true);
+  },
+);
+
+test("an archived cleanup keeps its notice and only a new approved setup can consume it", async () => {
+  const { client, project, make, advance, peer } = await scene();
+  const command = { name: "Install", line: "pwd", setup: true };
+  await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
+  const approve = (enabled: boolean) =>
+    client.call("projects.setChoices", { project: project.id, commands: enabled ? [command] : [] });
+  await approve(true);
+  const { session, folder: tree } = await make("packages");
+  const read = () => client.call("sessions.worktreeSetup", { session });
+  await vi.waitFor(async () => {
+    await advance(50);
+    expect((await read()).setup?.state).toBe("succeeded");
+  }, wait);
+  packages(tree);
+  await client.call("sessions.archive", { session, archived: true });
+  await advance(15 * 86400000);
+  const { plan } = await client.call("worktrees.cleanupPlan", {});
+  const clean = () => client.call("worktrees.cleanCaches", { plan, sessions: [session] });
+  expect((await clean()).results[0]?.outcome).toBe("cleaned");
+  await refusal(clean());
+  const { pendingCleanup } = await read();
+  expect(pendingCleanup).toBeTruthy();
+  expect(await timeline(peer, session)).toMatchObject([
+    { kind: "notice", cacheCleanup: pendingCleanup, text: expect.stringContaining("node_modules") },
+  ]);
+  await client.call("sessions.archive", { session, archived: false });
+  const run = () =>
+    client.call("sessions.setupAfterCleanup", { session, cacheCleanup: pendingCleanup! });
+  await approve(false);
+  expect(await refusal(run())).toMatchObject({ code: "not_allowed" });
+  await approve(true);
+  const first = await run();
+  expect(first.setup?.cacheCleanup).toBe(pendingCleanup);
+  expect(first.setup?.steps.find((step) => step.kind === "agent")?.state).toBe("skipped");
+  await refusal(run());
+  await vi.waitFor(async () => {
+    await advance(50);
+    expect((await read()).setup?.state).toBe("succeeded");
+  }, wait);
+  expect((await read()).pendingCleanup).toBeUndefined();
+  await refusal(run());
+  expect(await timeline(peer, session)).toHaveLength(1);
 });

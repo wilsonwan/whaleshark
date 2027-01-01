@@ -36,7 +36,7 @@ const card = () => screen.queryByRole("region", { name: "Worktree setup" });
 const button = (name: string) => within(card()!).getByRole("button", { name });
 const tick = () => act(() => vi.advanceTimersByTimeAsync(1000));
 
-async function show(initial: WorktreeSetup | null, older = false) {
+async function show(initial: WorktreeSetup | null, older = false, cleanup = false) {
   const source = createMockSource({
     projects: [{ ...project("p1"), commands: [{ ...command, setup: true }] }],
     sessions: [session("a", { worktree: { branch: "topic", state: "ready" } })],
@@ -53,15 +53,36 @@ async function show(initial: WorktreeSetup | null, older = false) {
           time: T0 + 10,
         },
         { kind: "user", id: "next", text: "Next task", time: T0 + 20 },
+        ...(cleanup
+          ? [
+              {
+                kind: "notice" as const,
+                id: "notice",
+                cacheCleanup: "clean",
+                time: T0 + 30,
+                text: "Cleaned caches\nRecovery copy: example.tar.gz",
+              },
+            ]
+          : []),
       ],
     },
   });
   const state = { setup: initial, output: ["old", "one", "two", "three", "four", "", ""] };
   const read = vi.spyOn(source, "worktreeSetup").mockImplementation(async () => ok(state.setup));
+  const run = vi.spyOn(source, "setupAfterCleanup").mockImplementation(async () => {
+    state.setup = { ...attempt("failed", "again"), cacheCleanup: "clean" };
+    return ok(state.setup);
+  });
+  vi.spyOn(source, "cleanupSetup").mockImplementation(async () =>
+    ok({ setup: state.setup, ...(!state.setup?.cacheCleanup && { pendingCleanup: "clean" }) }),
+  );
   const output = vi.spyOn(source, "readTerminal").mockImplementation(async () => ok(state.output));
   const save = vi.spyOn(source, "setProjectChoices");
-  const retry = vi.spyOn(source, "retryWorktreeSetup").mockImplementation(async () => {
-    state.setup = attempt("running", "two");
+  const retry = vi.spyOn(source, "retryWorktreeSetup").mockImplementation(async (_, id) => {
+    state.setup = {
+      ...attempt("running", "two"),
+      ...(cleanup && { cacheCleanup: "clean", ...(id === "one" && { fromStart: true }) }),
+    };
     return ok(state.setup);
   });
   const cancel = vi.spyOn(source, "cancelWorktreeSetup").mockImplementation(async (_, id) => {
@@ -76,7 +97,9 @@ async function show(initial: WorktreeSetup | null, older = false) {
     state: connectedState(
       id,
       "1",
-      supported ? ["worktree-setup", "folder-commands", "terminal-read"] : [],
+      supported
+        ? ["worktree-setup", "folder-commands", "terminal-read", "worktree-cache-cleanup"]
+        : [],
     ),
   });
   const subscriptions = new Set<() => void>();
@@ -93,7 +116,7 @@ async function show(initial: WorktreeSetup | null, older = false) {
   const { user } = renderApp({ source });
   await openSession();
   await screen.findByText("Next task");
-  return { user, state, read, output, save, cancel, retry, reconnect };
+  return { user, state, read, output, save, cancel, retry, reconnect, run };
 }
 
 test("the first message is followed by live setup, before the reply, with the right terminal and details", async () => {
@@ -341,4 +364,48 @@ test("a failed agent start does not keep successful setup spinning", async () =>
   const count = read.mock.calls.length;
   await tick();
   expect(read).toHaveBeenCalledTimes(count);
+});
+
+test("retrying the original setup after cleanup keeps progress and failure above the collapsed notice", async () => {
+  const { user, state, retry, run, output, reconnect } = await show(attempt("failed"), false, true);
+  state.output = ["installing packages"];
+  await user.click(button("Retry"));
+  expect(retry).toHaveBeenCalledExactlyOnceWith("a", "one");
+  expect(card()).not.toBeNull();
+  expect(card()?.textContent).toContain("Preparing worktree");
+  expect(card()?.textContent).not.toContain("The agent has already started.");
+  expect(button("Cancel")).toBeTruthy();
+  expect(await within(card()!).findByText("installing packages")).toBe(
+    screen.getByLabelText("Setup output"),
+  );
+  expect(output).toHaveBeenCalledWith("a", "term-two");
+  await reconnect();
+  expect(card()?.textContent).toContain("Preparing worktree");
+  state.setup = { ...attempt("failed", "two"), cacheCleanup: "clean", fromStart: true };
+  await tick();
+  expect(card()?.textContent).toContain("Worktree setup failed");
+  await reconnect();
+  expect(card()?.textContent).toContain("Worktree setup failed");
+  expect(button("Retry")).toBeTruthy();
+  expect(screen.queryByText(/Recovery copy/)).toBeNull();
+  expect(run).not.toHaveBeenCalled();
+});
+
+test("expanding a cleanup offers setup once and a successful retry stays done after reconnect", async () => {
+  const { user, run, retry, state, reconnect } = await show(attempt("succeeded"), false, true);
+  expect(screen.queryByText(/Recovery copy/)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Cleaned caches" }));
+  screen.getByText(/Recovery copy/);
+  expect(run).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole("button", { name: "Run setup again" }));
+  expect(run).toHaveBeenCalledExactlyOnceWith("a", "clean");
+  await screen.findByText("Worktree setup failed");
+  await user.click(button("Retry"));
+  expect(retry).toHaveBeenCalledWith("a", "again");
+  state.setup = { ...attempt("succeeded", "two"), cacheCleanup: "clean" };
+  await tick();
+  await reconnect();
+  expect(screen.queryByRole("button", { name: "Run setup again" })).toBeNull();
+  expect(card()).toBeNull();
+  expect(run).toHaveBeenCalledTimes(1);
 });

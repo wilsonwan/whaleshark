@@ -41,6 +41,7 @@ function scene(prefix = "term-", system?: Programs) {
   const conditions = {
     command: { name: "Build", line: "make" } as FolderCommand | undefined,
     available: true,
+    busy: false,
     allowed: true,
     bash: false,
     launch: Promise.resolve(),
@@ -87,6 +88,10 @@ function scene(prefix = "term-", system?: Programs) {
   const errors: string[] = [];
   const connect = () =>
     new WorktreeSetups({
+      cleanup: {
+        busy: () => conditions.busy,
+        addNoticeWith: (_session, _id, _line, save) => save(),
+      },
       db,
       clock,
       log: (line) => errors.push(line),
@@ -148,12 +153,72 @@ function scene(prefix = "term-", system?: Programs) {
       terminal.exit = { code, signal: null };
       send("terminals.changed", { terminal });
     },
+    cleaned: (id: string) => manager.cleaned(session, worktree.id, id, "Cleaned packages"),
+    install: (cacheCleanup: string) => manager.afterCleanup({ session, cacheCleanup }),
+    pending: async () => (await manager.read({ session })).pendingCleanup,
     read: async () => (await manager.read({ session })).setup!,
     retry: (attempt: string) => manager.retry({ session, attempt }),
     cancel: (attempt: string) => manager.cancel({ session, attempt }),
     history: () => db.prepare("SELECT snapshot FROM worktree_setup_attempts ORDER BY rowid").all(),
   };
 }
+
+test.each(["failed", "cancelled"])(
+  "retrying a %s creation setup also handles a pending cleanup",
+  async (state) => {
+    const s = scene();
+    s.start();
+    const initial = await s.read();
+    if (state === "failed") s.exit("term-1", 1);
+    else await s.cancel(initial.attempt);
+    expect((await s.read()).state).toBe(state);
+    s.cleaned("latest");
+    const { setup } = await s.retry(initial.attempt);
+    expect(setup).toMatchObject({ cacheCleanup: "latest", fromStart: true, state: "running" });
+    // The first setup is run again, so the agent still waits for the first message.
+    expect(setup?.steps.at(-1)).toMatchObject({ kind: "agent", state: "pending" });
+    await expect(s.install("latest")).rejects.toMatchObject({ code: errorCode.conflict });
+    s.exit("term-2", 0);
+    expect((await s.read()).state).toBe("succeeded");
+    s.restart();
+    expect(await s.pending()).toBeUndefined();
+    expect(s.create).toHaveBeenCalledTimes(2);
+  },
+);
+
+test("only the newest cleanup can start approved setup once, with no agent on retry or restart", async () => {
+  const s = scene();
+  s.start();
+  await s.read();
+  s.exit("term-1", 0);
+  expect((await s.read()).state).toBe("succeeded");
+  s.cleaned("old");
+  s.cleaned("latest");
+  s.restart();
+  expect(await s.pending()).toBe("latest");
+  await expect(s.install("old")).rejects.toMatchObject({ code: errorCode.conflict });
+  s.conditions.busy = true;
+  await expect(s.install("latest")).rejects.toMatchObject({ code: errorCode.sessionBusy });
+  s.conditions.busy = false;
+  const pause = holdLaunch();
+  s.conditions.launch = pause.promise;
+  const { setup } = await s.install("latest");
+  await expect(s.install("latest")).rejects.toMatchObject({ code: errorCode.conflict });
+  expect(s.create).toHaveBeenCalledTimes(2);
+  s.conditions.command = undefined;
+  pause.release();
+  await vi.waitFor(async () => expect((await s.read()).state).toBe("failed"));
+  expect(s.all.size).toBe(1);
+  s.conditions.command = { name: "Install", line: "make install" };
+  await s.retry(setup!.attempt);
+  expect((await s.read()).steps.at(-1)).toMatchObject({ kind: "agent", state: "skipped" });
+  s.exit("term-2", 0);
+  expect((await s.read()).state).toBe("succeeded");
+  s.restart();
+  expect(await s.pending()).toBeUndefined();
+  await expect(s.install("latest")).rejects.toMatchObject({ code: errorCode.conflict });
+  expect(s.create).toHaveBeenCalledTimes(3);
+});
 
 test("a terminal outlives the client, its exit outlives the host and the agent starts independently", async () => {
   const s = scene();

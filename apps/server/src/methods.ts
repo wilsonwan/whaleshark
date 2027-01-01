@@ -1305,6 +1305,25 @@ function serverHandlers(
       }),
   });
   const worktreeSetups = new WorktreeSetups({
+    cleanup: {
+      addNoticeWith: sessions.addNoticeWith.bind(sessions),
+      busy: (session) => {
+        const store = new SessionStore(parts.db);
+        const tree = store.session(session)?.worktree;
+        if (!tree || sessionWorktrees.starting(tree.id)) return true;
+        for (const id of store.worktreeUsers(session)) {
+          const state = sessions.read({ sessions: [id] }).sessions[0]?.data.state;
+          if (
+            state === "working" ||
+            state === "needs-you" ||
+            terminals.opening(id) ||
+            terminals.list({ session: id }).some((t) => t.state === "running")
+          )
+            return true;
+        }
+        return false;
+      },
+    },
     db: parts.db,
     clock: sessionClock,
     log: parts.log,
@@ -1420,6 +1439,13 @@ function serverHandlers(
   parts.onStop(() => worktreeDeletion.close());
   const cleanup = new WorktreeCleanup({
     archiveCommands,
+    cache: {
+      dataDir: parts.dataDir,
+      sessions,
+      setups: worktreeSetups,
+      check: (record, window, copies) => cleanupChecks.caches(record, window, copies),
+      copies: (project) => projects.worktreeSettings(project).copyIgnored,
+    },
     setups: worktreeSetups,
     cleanPrivateFolders: () =>
       cleanPrivateFolders(
@@ -2692,6 +2718,8 @@ function serverHandlers(
     "sessions.moveToWorktree": (params) => sessionWorktrees.move(params),
     "sessions.worktree": (params) => sessionWorktrees.details(params),
     "sessions.worktreeSetup": (params) => worktreeSetups.read(params),
+    "sessions.setupAfterCleanup": (params) => worktreeSetups.afterCleanup(params),
+    "worktrees.cleanCaches": (params) => cleanup.cleanCaches(params),
     "sessions.retryWorktreeSetup": (params) => worktreeSetups.retry(params),
     "sessions.cancelWorktreeSetup": (params) => worktreeSetups.cancel(params),
     "worktrees.check": (params) => sessionWorktrees.check(params),

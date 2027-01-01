@@ -72,6 +72,7 @@ sealed interface ItemContent {
         val startsTurn: Boolean = false,
         /** What the coordinator changed in the rules of its mission, which the text only names. */
         val rules: RulesChange? = null,
+        val cacheCleanup: String? = null,
     ) : ItemContent
 
     data class Page(
@@ -564,6 +565,9 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                 f.text("text", ProtocolLimits.MAX_NOTICE_LENGTH),
                 f.optional("startsTurn") { _, _ -> f.boolean("startsTurn") } ?: false,
                 f.optional("rules") { _, _ -> readRulesChange(f.fields("rules")) },
+                f.optional("cacheCleanup") { _, _ ->
+                    f.text("cacheCleanup", ProtocolLimits.MAX_ENTITY_ID_LENGTH)
+                },
             )
         "page" -> readPageItem(f, "page")
         "build" -> readBuildItem(f)

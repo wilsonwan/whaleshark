@@ -6659,6 +6659,20 @@ const cleanupRow = {
   present: true,
   branchKept: false,
 };
+const setupAfterCleanup = {
+  params: [{ session: sessionId, cacheCleanup: "cleanup-1" }],
+  result: [{ setup: { ...runningSetup, cacheCleanup: "cleanup-1" } }],
+};
+const cleanCaches = {
+  params: [{ plan: "review", sessions: [sessionId] }],
+  result: [
+    {
+      results: [
+        { session: sessionId, outcome: "cleaned", paths: ["node_modules"], bytes: 53000000 },
+      ],
+    },
+  ],
+};
 const cleanupPlan = {
   params: [{}],
   result: [
@@ -8667,6 +8681,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.cancelWorktreeSetup", 7880, sessionsCancelWorktreeSetup.params),
     ...requests("worktrees.check", 1110, worktreesCheck.params),
     ...requests("worktrees.remove", 1120, worktreesRemove.params),
+    ...requests("sessions.setupAfterCleanup", 7890, setupAfterCleanup.params),
+    ...requests("worktrees.cleanCaches", 7895, cleanCaches.params),
     ...requests("worktrees.cleanupPlan", 1125, cleanupPlan.params),
     ...requests("worktrees.cleanUp", 1126, cleanUp.params),
     ...Object.entries(forgeWriteExamples).flatMap(([name, examples], index) =>
@@ -8931,6 +8947,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(7880, sessionsCancelWorktreeSetup.result),
     ...replies(1110, worktreesCheck.result),
     ...replies(1120, worktreesRemove.result),
+    ...replies(7890, setupAfterCleanup.result),
+    ...replies(7895, cleanCaches.result),
     ...replies(1125, cleanupPlan.result),
     ...replies(1126, cleanUp.result),
     refusal(6940, "setup_busy", "Too many setups are running."),
@@ -10206,6 +10224,8 @@ export const methodExamples: Record<
   "sessions.cancelWorktreeSetup": sessionsCancelWorktreeSetup,
   "worktrees.check": worktreesCheck,
   "worktrees.remove": worktreesRemove,
+  "sessions.setupAfterCleanup": setupAfterCleanup,
+  "worktrees.cleanCaches": cleanCaches,
   "worktrees.cleanupPlan": cleanupPlan,
   "worktrees.cleanUp": cleanUp,
   "terminals.list": terminalsList,

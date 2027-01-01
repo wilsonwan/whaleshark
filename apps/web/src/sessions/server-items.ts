@@ -110,6 +110,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         ...fields,
         kind: "notice",
         text: item.text,
+        ...(item.cacheCleanup && { cacheCleanup: item.cacheCleanup }),
         ...(item.browserPage && { browserPage: item.browserPage }),
         ...(item.startsTurn && { startsTurn: true }),
         ...(item.rules && { rules: item.rules }),

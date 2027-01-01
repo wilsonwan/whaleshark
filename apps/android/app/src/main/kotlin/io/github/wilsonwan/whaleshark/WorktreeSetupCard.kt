@@ -11,19 +11,23 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Base
+import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
+import io.github.wilsonwan.whaleshark.protocol.WORKTREE_CACHE_CLEANUP
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP
 import io.github.wilsonwan.whaleshark.protocol.WorktreeDetails
 import io.github.wilsonwan.whaleshark.protocol.WorktreeSetup
@@ -66,6 +70,50 @@ private val WorktreeSetup.heading
         }
 
 @Composable
+internal fun CacheCleanupNotice(text: String, cleanup: String) {
+    var expanded by rememberSaveable(cleanup) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        TextButton(
+            onClick = { expanded = !expanded },
+            modifier = Modifier.testTag("cache-cleanup"),
+        ) {
+            Icon(
+                if (expanded) LineIcons.chevronDown else LineIcons.chevronRight,
+                if (expanded) "Collapse" else "Details",
+            )
+            Text(
+                text.substringBefore('\n').marked(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (!expanded) return@Column
+        SelectionContainer { Text(text.substringAfter('\n', "").marked()) }
+        val desk = LocalCardDesk.current ?: return@Column
+        val connection = desk.machine.link.state.collectAsState().value as? Connected
+        val directory by desk.machine.link.directory.snapshot.collectAsState()
+        val session = directory.session(desk.session)?.data as? EntityData.Session
+        val tree = session?.worktree
+        if (
+            connection == null ||
+                WORKTREE_CACHE_CLEANUP !in connection.features ||
+                WORKTREE_SETUP !in connection.features ||
+                session == null ||
+                tree != WorktreeState.READY ||
+                session.archivedAt != null
+        ) {
+            Caption(
+                "Open the active worktree to run setup, or reinstall packages and rebuild manually."
+            )
+            return@Column
+        }
+        key(desk, connection, cleanup) {
+            SetupAttempt(desk, connection, session.project, tree, session.workingSince, cleanup)
+        }
+    }
+}
+
+@Composable
 internal fun WorktreeSetupCard(worktree: WorktreeState, workingSince: Long?, project: String) {
     val desk = LocalCardDesk.current ?: return
     val connection = desk.machine.link.state.collectAsState().value as? Connected ?: return
@@ -82,10 +130,12 @@ private fun SetupAttempt(
     project: String,
     worktree: WorktreeState,
     workingSince: Long?,
+    cleanup: String? = null,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
     var latest by remember { mutableStateOf<WorktreeSetup?>(null) }
+    var pending by remember { mutableStateOf(false) }
     var now by remember { mutableLongStateOf(0L) }
     var busy by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
@@ -93,6 +143,8 @@ private fun SetupAttempt(
     var readError by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf(false) }
     val actions = desk.machine.actions
+    fun follows(setup: WorktreeSetup) =
+        setup.cacheCleanup == cleanup || cleanup == null && setup.fromStart
     fun show(next: WorktreeSetup?) {
         if (next?.attempt != latest?.attempt) error = null
         readError = null
@@ -111,9 +163,15 @@ private fun SetupAttempt(
                     delay(RETRY_REFRESH_MS)
                     continue
                 }
-                val setup = (read as Success).value.setup
+                val snapshot = (read as Success).value
+                val setup = snapshot.setup
+                pending = cleanup != null && snapshot.pendingCleanup == cleanup
                 show(setup)
-                if (setup == null) break
+                if (pending) {
+                    delay(RETRY_REFRESH_MS)
+                    continue
+                }
+                if (setup == null || !follows(setup)) break
                 when {
                     setup.state == WorktreeSetupState.RUNNING || setup.waiting -> delay(REFRESH_MS)
                     setup.state == WorktreeSetupState.FAILED ||
@@ -123,7 +181,44 @@ private fun SetupAttempt(
             }
         }
     }
+    val directory by desk.machine.link.directory.snapshot.collectAsState()
+    val folder = directory.project(project)
+    if (cleanup != null && pending) {
+        if (folder?.commands.orEmpty().any { it.setup }) {
+            Button(
+                enabled = !busy,
+                modifier = Modifier.testTag("setup-after-cleanup"),
+                onClick = {
+                    if (!busy) {
+                        busy = true
+                        revision++
+                        error = null
+                        scope.launch {
+                            val result =
+                                actions.setupAfterCleanup(connection, desk.session, cleanup)
+                            if (desk.machine.connection !== connection) return@launch
+                            when (result) {
+                                is Success -> {
+                                    pending = false
+                                    show(result.value.setup)
+                                }
+                                is Failure -> error = result.displayMessage()
+                            }
+                            busy = false
+                            revision++
+                        }
+                    }
+                },
+            ) {
+                Text("Run setup again")
+            }
+        } else Caption("Choose a setup command in the folder’s commands or rebuild manually.")
+        (error ?: readError)?.let { Caption(it) }
+        return
+    }
+    if (cleanup != null && latest == null) readError?.let { Caption(it) }
     val setup = latest ?: return
+    if (!follows(setup)) return
     val heading = setup.heading ?: if (editing) "Worktree setup complete" else return
     var details by remember(setup.attempt) { mutableStateOf(false) }
     val running = setup.state == WorktreeSetupState.RUNNING
@@ -131,8 +226,6 @@ private fun SetupAttempt(
     val retryable = failed || setup.state == WorktreeSetupState.CANCELLED
     val held =
         setup.waitForSetup && setup.agent == WorktreeStepState.PENDING && (running || retryable)
-    val directory by desk.machine.link.directory.snapshot.collectAsState()
-    val folder = directory.project(project)
     val enabled = !busy && !desk.machine.projects.busy(project)
     fun change() {
         if (busy || latest?.attempt != setup.attempt) return
@@ -196,7 +289,8 @@ private fun SetupAttempt(
                     else "The agent has not started. Retry setup to send your first message."
                 )
             else if (
-                (running || retryable) &&
+                setup.cacheCleanup == null &&
+                    (running || retryable) &&
                     (setup.agent == WorktreeStepState.SUCCEEDED ||
                         setup.agent == WorktreeStepState.SKIPPED)
             )

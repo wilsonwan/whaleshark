@@ -272,6 +272,9 @@ import {
   sessionsWorktreeParamsSchema,
   sessionsWorktreeResultSchema,
   sessionsWorktreeSetupResultSchema,
+  setupAfterCleanupSchema,
+  worktreesCleanCachesParamsSchema,
+  worktreesCleanCachesResultSchema,
   worktreeSetupActionSchema,
   worktreesBasesParamsSchema,
   worktreesBasesResultSchema,
@@ -714,6 +717,14 @@ export const methods = {
   "sessions.worktree": {
     params: sessionsWorktreeParamsSchema,
     result: sessionsWorktreeResultSchema,
+  },
+  "sessions.setupAfterCleanup": {
+    params: setupAfterCleanupSchema,
+    result: sessionsWorktreeSetupResultSchema,
+  },
+  "worktrees.cleanCaches": {
+    params: worktreesCleanCachesParamsSchema,
+    result: worktreesCleanCachesResultSchema,
   },
   "sessions.worktreeSetup": {
     params: sessionsWorktreeParamsSchema,

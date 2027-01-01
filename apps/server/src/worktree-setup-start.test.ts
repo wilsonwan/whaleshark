@@ -13,6 +13,7 @@ import {
   repo,
   stopScenes,
   useWorktreeScene,
+  worktreeId,
 } from "./session-worktrees-test-support.ts";
 import { sender } from "./sessions.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -148,6 +149,32 @@ test.each(["failed", "cancelled"])(
     expect(scene.failed).toEqual([]);
   },
 );
+
+test("Retry after a cache cleanup still runs setup for a held message and sends it", async () => {
+  const scene = await open();
+  const { call, project, agent } = scene;
+  const terminals = heldSetup();
+  await call("projects.setChoices", { project, commands: [{ ...command, waitForSetup: true }] });
+  const session = await scene.start({ branch: "cleaned" });
+  const snapshot = async () => (await call("sessions.worktreeSetup", { session })).setup!;
+  const first = { session, attempt: (await snapshot()).attempt };
+  terminals.exit(3);
+  await vi.waitFor(async () => expect((await snapshot()).state).toBe("failed"));
+  scene.db
+    .prepare("INSERT INTO worktree_cache_cleanups(session,worktree,cleanup) VALUES (?,?,?)")
+    .run(session, worktreeId(scene, session), "cleanup-1");
+  await call("sessions.send", { session, text: "first" });
+  expect(agent.opened).toEqual([]);
+  const next = (await call("sessions.retryWorktreeSetup", first)).setup!;
+  expect(next).toMatchObject({ cacheCleanup: "cleanup-1", fromStart: true, waitForSetup: true });
+  expect(next.steps.at(-1)).toEqual({ kind: "agent", state: "pending" });
+  expect((await call("sessions.worktreeSetup", { session })).pendingCleanup).toBeUndefined();
+  terminals.exit(0);
+  await vi.waitFor(() => expect(agent.opened[0]?.turns).toEqual(["first"]));
+  expect((await snapshot()).steps.at(-1)?.state).toBe("succeeded");
+  agent.report({ type: "turn-ended", outcome: "done" });
+  expect(scene.failed).toEqual([]);
+});
 
 test("a restart keeps the waiting message and its attachment without repeating an uncertain setup", async () => {
   const scene = await open();

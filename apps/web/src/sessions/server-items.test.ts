@@ -17,6 +17,15 @@ const examples = itemExamples
   .filter((item) => item.kind !== "compaction" && !secretRequest(item));
 
 describe("the UI's items for the server's", () => {
+  test("a cleanup notice keeps the setup action ID", () => {
+    const item = read({
+      ...examples.find((row) => row.kind === "notice"),
+      text: "Cleaned packages",
+      cacheCleanup: "cleanup-1",
+    });
+    expect(timelineItem(item)).toStrictEqual(item);
+  });
+
   test("a notice can lead to an agent page on this app", () => {
     const item = read({
       ...examples.find((row) => row.kind === "notice"),

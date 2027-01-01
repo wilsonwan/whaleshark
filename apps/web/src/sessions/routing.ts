@@ -141,6 +141,8 @@ export function routed(
         : outcome;
     },
     worktreeDetails: (id) => entity(id, (s, key) => s.worktreeDetails(key)),
+    cleanupSetup: (id) => entity(id, (s, key) => s.cleanupSetup(key)),
+    setupAfterCleanup: (id, cleanup) => entity(id, (s, key) => s.setupAfterCleanup(key, cleanup)),
     worktreeSetup: (id) => entity(id, (s, key) => s.worktreeSetup(key)),
     retryWorktreeSetup: (id, attempt) => entity(id, (s, key) => s.retryWorktreeSetup(key, attempt)),
     cancelWorktreeSetup: (id, attempt) =>
@@ -416,6 +418,24 @@ export function routed(
             ),
         });
       }),
+    cleanCaches: (machine, selection) =>
+      call(machine, async (s, { translate }) => {
+        const sessions: string[] = [];
+        for (const item of selection.sessions) {
+          const key = splitId(item);
+          if (key?.machine !== machine) return failed(missingMachine);
+          sessions.push(key.id);
+        }
+        const reply = await s.cleanCaches({ plan: selection.plan, sessions });
+        return reply.ok
+          ? ok({
+              results: reply.value.results.map((item) => ({
+                ...item,
+                session: translate.key(item.session),
+              })),
+            })
+          : reply;
+      }),
     cleanUp: (machine, selection) =>
       call(machine, async (s, { translate }) => {
         const ids = (items: string[]) =>
@@ -642,6 +662,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     listFolderApprovals: () => source.listFolderApprovals(machine),
     revokeFolderApprovals: (ids) => source.revokeFolderApprovals(machine, ids),
     cleanupPlan: (signal) => source.cleanupPlan(machine, signal),
+    cleanCaches: (selection) => source.cleanCaches(machine, selection),
     cleanUp: (selection) => source.cleanUp(machine, selection),
     computerProcesses: () => source.computerProcesses(machine),
     stopProcess: (params) => source.stopProcess(machine, params),

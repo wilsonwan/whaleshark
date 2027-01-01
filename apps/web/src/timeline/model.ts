@@ -204,6 +204,7 @@ export type TimelineItem =
   | (ItemFields & {
       kind: "notice";
       text: string;
+      cacheCleanup?: string;
       browserPage?: string;
       startsTurn?: true;
       rules?: MissionRulesChange;

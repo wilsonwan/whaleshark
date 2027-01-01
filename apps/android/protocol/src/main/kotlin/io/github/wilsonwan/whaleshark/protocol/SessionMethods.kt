@@ -300,6 +300,7 @@ object SessionMethods {
     val bases = SessionMethod("worktrees.bases", ::readBases)
     val worktreeSetup = SessionMethod("sessions.worktreeSetup", ::readWorktreeSetup)
     val cancelWorktreeSetup = SessionMethod("sessions.cancelWorktreeSetup", ::readWorktreeSetup)
+    val setupAfterCleanup = SessionMethod("sessions.setupAfterCleanup", ::readWorktreeSetup)
     val retryWorktreeSetup = SessionMethod("sessions.retryWorktreeSetup", ::readWorktreeSetup)
     val worktreeFolder =
         SessionMethod("sessions.worktree") { it.text("sessionFolder", Limits.MAX_PATH_LENGTH) }
@@ -616,6 +617,7 @@ object SessionMethods {
                 worktreeFolder,
                 worktreeSetup,
                 cancelWorktreeSetup,
+                setupAfterCleanup,
                 retryWorktreeSetup,
                 readImage,
                 readMedia,

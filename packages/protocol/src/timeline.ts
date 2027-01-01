@@ -729,6 +729,7 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("thinking"), text: z.string(), streaming: z.boolean() }),
   z.object({
     kind: z.literal("notice"),
+    cacheCleanup: entityIdSchema.optional(),
     text: boundedText(maxNoticeLength),
     browserPage: z
       .string()

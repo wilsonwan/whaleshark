@@ -210,6 +210,8 @@ test("all session and project calls strip only the owning prefix", async () => {
     listBases: [],
     setWorktreeSettings: [{}],
     worktreeDetails: [],
+    cleanupSetup: [],
+    setupAfterCleanup: ["cleanup"],
     worktreeSetup: [],
     retryWorktreeSetup: ["attempt"],
     cancelWorktreeSetup: ["attempt"],
