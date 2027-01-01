@@ -146,6 +146,7 @@ const values = z
     titleApi: true,
     gitTextWriter: true,
     dictationWriter: true,
+    modelAliases: true,
     titleInstructions: true,
     projectsFolder: true,
     updateByItself: true,

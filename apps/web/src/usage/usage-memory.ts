@@ -28,6 +28,7 @@ function settingsKey(settings: MachineSettings | null) {
       settings.usageSources &&
         Object.entries(settings.usageSources).sort(([a], [b]) => a.localeCompare(b)),
       settings.priceOverrides ?? [],
+      settings.modelAliases ?? [],
     ]);
     settingsKeys.set(settings, key);
   }

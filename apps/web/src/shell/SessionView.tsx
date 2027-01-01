@@ -28,8 +28,7 @@ import {
   useSource,
 } from "../sessions";
 import { showTask } from "../subagents";
-import { SubagentOpenContext } from "../timeline/SubagentLine";
-import { Timeline, type TimelineHandle } from "../timeline/Timeline";
+import { SubagentOpenContext, Timeline, type TimelineHandle } from "../timeline/Timeline";
 import { SummaryPage } from "../session-summary";
 import { useAnswerLock } from "../ui/AnswerLock";
 import { ConversationDrop, DropRefusal } from "./ConversationDrop";

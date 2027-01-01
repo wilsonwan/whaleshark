@@ -442,3 +442,42 @@ test("two connected clients see changed prices and consent on the same report", 
     for (const stop of stops) await stop();
   }
 });
+
+test("cached local and stored answers keep speed and original models when rules change", async () => {
+  const model = "claude-opus-5-5";
+  const rows = [watch({ ...example(12), fast: true, input: 840000 })];
+  native.snapshot = async () => ({ rows, scanning: false });
+  history.record(session, { seq: 1, at: 14 }, { ...answer, model, input: 840000 });
+  expect((await usageReport(history, range)).rows).toHaveLength(2);
+  watched.clear();
+  const aliases = [{ agent: null, model: "test", countAs: model }];
+  for (const input of [2, 3]) {
+    const rates = [{ agent: null, model, input, output: 1, cacheRead: 1, cacheWrite: 1 }];
+    const cached = await usageReport(history, range, rates, 1, undefined, aliases);
+    expect(watched.size).toBe(0);
+    expect(cached.rows).toMatchObject([
+      {
+        input: 1680000,
+        estimatedCostMicros: 2520000 * input,
+        speed: { fastCostMicros: 1680000 * input, extraCostMicros: 840000 * input },
+      },
+    ]);
+    const direct = await usageReport(
+      history,
+      { ...range, since: 11, until: 15, buckets: [11, 13] },
+      rates,
+      1,
+      undefined,
+      aliases,
+    );
+    expect(direct.rows).toEqual(cached.rows);
+    expect(direct.totals).toEqual(cached.totals);
+    cached.totals.speed!.partial = true;
+    cached.rows[0]!.speed!.extraCostMicros = null;
+    const next = await usageReport(history, range, rates, 1, undefined, aliases);
+    expect(next.totals).toEqual(direct.totals);
+    expect(next.rows).toEqual(direct.rows);
+    watched.clear();
+  }
+  expect((await usageReport(history, range)).rows).toHaveLength(2);
+});

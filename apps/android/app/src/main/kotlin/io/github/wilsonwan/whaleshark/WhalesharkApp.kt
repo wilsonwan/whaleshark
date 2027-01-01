@@ -354,7 +354,10 @@ open class WhalesharkApp : Application() {
                         PackageManager.PERMISSION_GRANTED
             }
         shared.onChange { name ->
-            if (ServerSettingName.of(name)?.followed == FollowedSetting.PRICE_OVERRIDES)
+            if (
+                ServerSettingName.of(name)?.followed in
+                    setOf(FollowedSetting.PRICE_OVERRIDES, FollowedSetting.MODEL_ALIASES)
+            )
                 scope.launch { shell.usage.pricesChanged() }
         }
         others =

@@ -51,10 +51,19 @@ internal class ReadUsage(
     /** Reads on opening, then once for turns that end within ten seconds of a reading. */
     suspend fun follow(): Unit = coroutineScope {
         val directory = machine.link.directory.snapshot
+        var prices = directory.value.settings()
         var before = directory.value.workingIn(mission)
         var scheduledAfter = -1
         launch(start = CoroutineStart.UNDISPATCHED) { read() }
         directory.collect { snapshot ->
+            val settings = snapshot.settings()
+            if (
+                prices?.priceOverrides != settings?.priceOverrides ||
+                    prices?.modelAliases != settings?.modelAliases
+            ) {
+                prices = settings
+                launch { read() }
+            }
             val working = snapshot.workingIn(mission)
             val ended = !working.containsAll(before)
             before = working

@@ -144,7 +144,7 @@ test("only a complete valid table converts to prices", () => {
   expect(validate([{ ...valid, agent: "a".repeat(65) }]).rows).toBeNull();
   for (const field of counts) {
     for (const text of [
-      "",
+      ...(field === "input" || field === "output" ? [""] : []),
       " ",
       "-1",
       "1e2",
@@ -203,4 +203,27 @@ test("a session keeps each agent’s usage separate", () => {
     { ...row, agent: "claudecode", input: 100 },
   ];
   expect(breakdown([{ ...report, sessions: 1, rows }], [])).toEqual(rows);
+});
+
+test("an older connection makes speed partial without losing known premiums or personal prices", () => {
+  const speed = { standardCostMicros: 1, fastCostMicros: 4, extraCostMicros: 2, partial: false };
+  const custom = { ...figures, speed, customPrice: true as const, model: "reef", agent: "pi" };
+  const old = { ...figures, model: "reef", agent: "pi" };
+  const rows = breakdown(
+    [
+      { ...report, rows: [old] },
+      { ...report, rows: [custom] },
+    ],
+    [],
+  );
+  expect(rows).toMatchObject([
+    {
+      customPrice: true,
+      speed: { standardCostMicros: "2", fastCostMicros: "4", extraCostMicros: "2", partial: true },
+    },
+  ]);
+  expect(
+    combine([old, { ...custom, speed: { ...speed, extraCostMicros: null, partial: true } }]).speed
+      ?.extraCostMicros,
+  ).toBeNull();
 });

@@ -180,3 +180,59 @@ test("the agents that can be read are at most 64 and say what they have", () => 
   for (const agents of [[incomplete], [{ ...agent, name: "" }], Array(65).fill(agent)])
     expect(result.safeParse({ agents }).success).toBe(false);
 });
+
+test("speed and custom prices are optional and retain exact amounts", () => {
+  const totals = {
+    input: 1,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    turns: 1,
+    cacheHitRate: 0,
+    priced: "estimated",
+    unpricedTokens: 0,
+    reportedCostMicros: 0,
+    estimatedCostMicros: 1,
+  };
+  const old = {
+    totals,
+    rows: [{ ...totals, agent: "pi", model: "a" }],
+    pricesAsOf: null,
+    overridden: 0,
+    next: null,
+  };
+  expect(usageReportResultSchema.parse(old)).toEqual(old);
+  const speed = {
+    standardCostMicros: 0,
+    fastCostMicros: "9007199254740993",
+    extraCostMicros: null,
+    partial: true,
+  };
+  const report = {
+    ...old,
+    totals: { ...totals, speed },
+    rows: [{ ...old.rows[0], speed, customPrice: true }],
+  };
+  expect(usageReportResultSchema.parse(report)).toEqual(report);
+});
+
+test("model mappings have distinct sources and terminate in every agent context", () => {
+  const first = { model: "First", agent: null, countAs: "Second" };
+  const next = { model: "second", agent: "pi", countAs: "Last" };
+  const valid = (modelAliases: unknown) =>
+    settingsUpdateParamsSchema.safeParse({ modelAliases }).success;
+  expect(valid([])).toBe(true);
+  expect(valid([first, next])).toBe(true);
+  for (const row of [
+    { ...first, model: "FIRST" },
+    { ...next, countAs: "FIRST" },
+    { ...next, countAs: "SECOND" },
+    { ...next, countAs: "bad name" },
+    { ...next, model: "" },
+    { ...next, agent: "Bad" },
+  ])
+    expect(valid([first, row])).toBe(false);
+  expect(valid(Array.from({ length: 201 }, (_, i) => ({ ...first, model: String(i) })))).toBe(
+    false,
+  );
+});

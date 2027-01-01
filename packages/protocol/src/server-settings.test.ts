@@ -30,6 +30,7 @@ const values: Pick<SettingsValues, FollowedSetting> = {
   worktreeIdleDays: 30,
   updateByItself: true,
   priceOverrides: [price, { ...price, agent: "fake", model: "a/b" }],
+  modelAliases: [{ agent: null, model: "small", countAs: "Large" }],
   onlyModels: { fake: ["b", "a"], other: [] },
   agentPreferences: {
     fake: { hidden: ["x"], order: ["b"], added: [{ id: "a/b" }, { id: "c", name: "C" }] },

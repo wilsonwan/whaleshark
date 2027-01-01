@@ -140,6 +140,7 @@ export const forgeSinceLookFeature = "forge-since-look";
 export const cliConversationsFeature = "cli-conversations";
 export const customLimitsFeature = "custom-limits";
 export const checkedSessionListWritesFeature = "checked-session-list-writes";
+export const usagePricingFeature = "usage-pricing";
 export const usageChoiceFeature = "usage-choice";
 export const resetIdFeature = "reset-id";
 export const archiveAfterMergeFeature = "archive-after-merge";
@@ -418,6 +419,7 @@ export const supportedFeatures: readonly string[] = [
   cliConversationsFeature,
   usageChoiceFeature,
   customLimitsFeature,
+  usagePricingFeature,
   scheduleDeliveryFeature,
   gitTextRulesFeature,
   gitAutoPullFeature,
@@ -655,6 +657,7 @@ export const androidAppName = "whaleshark-android";
  * `missions.restartCoordinator`, and the field `silentSince` of the entity `mission` says when a
  * coordinator that works has given no sign for a while.
  * `custom-limits`: it checks and reads one private HTTP limit source on this computer.
+ * `usage-pricing` supports modelAliases, changed.modelAliases, speed costs and personal price labels.
  * `usage-choice`: it reads usage outside Whaleshark only of the agents that `usageSources` allows,
  * takes `changed.usageSources`, and lists what can be read with `usage.sources`.
  * `schedule-delivery`: the `self` target of a schedule takes `delivery`, to join the running turn or to
@@ -891,6 +894,7 @@ export const serverFeatures: readonly string[] = [
   cliConversationsFeature,
   usageChoiceFeature,
   customLimitsFeature,
+  usagePricingFeature,
   scheduleDeliveryFeature,
   gitTextRulesFeature,
   gitAutoPullFeature,

@@ -170,6 +170,8 @@ data class SettingsChange(
     val quickReplies: Map<String, Boolean>? = null,
     /** Only for a server that announces [USAGE_CHOICE]. */
     val usageSources: Map<String, Boolean>? = null,
+    val priceOverrides: List<PriceRow>? = null,
+    val modelAliases: List<ModelAlias>? = null,
     /** Replaces the details of every agent. Only for a server that gives them. */
     val agentDetails: Map<String, AgentDetail>? = null,
     val scope: SettingsScope? = null,
@@ -247,6 +249,8 @@ data class SettingsChange(
         agentPreferences?.let { put("agentPreferences", agentPreferencesJson(it)) }
         quickReplies?.let { put("quickReplies", switchesJson(it)) }
         usageSources?.let { put("usageSources", switchesJson(it)) }
+        priceOverrides?.let { put("priceOverrides", JsonArray(it.map(PriceRow::json))) }
+        modelAliases?.let { put("modelAliases", JsonArray(it.map(ModelAlias::json))) }
         onlyModels?.let { put("onlyModels", onlyModelsJson(it)) }
         agentDetails?.let { put("agentDetails", agentDetailsJson(it)) }
     }
@@ -272,6 +276,8 @@ fun changeSettings(change: SettingsChange): SessionCall<Unit> {
     change.agentPreferences?.let(::checkAgentPreferences)
     change.onlyModels?.let(::checkOnlyModels)
     change.agentDetails?.let(::checkAgentDetails)
+    change.priceOverrides?.let { require(validPrices(it)) }
+    change.modelAliases?.let { require(validAliases(it)) }
     change.usageSources?.let { sources ->
         require(sources.size <= Limits.MAX_AGENTS && sources.keys.all(agentId::matches))
     }

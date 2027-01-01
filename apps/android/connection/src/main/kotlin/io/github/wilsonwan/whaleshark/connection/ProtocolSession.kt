@@ -178,6 +178,7 @@ import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
 import io.github.wilsonwan.whaleshark.protocol.TIMELINE_FIND
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.USAGE_CHOICE
+import io.github.wilsonwan.whaleshark.protocol.USAGE_PRICING
 import io.github.wilsonwan.whaleshark.protocol.VisualCheck
 import io.github.wilsonwan.whaleshark.protocol.VisualChecks
 import io.github.wilsonwan.whaleshark.protocol.WINDOWS_SHELL
@@ -356,6 +357,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         CHANGED_QUICK_REPLIES,
         USAGE_CHOICE,
         CUSTOM_LIMITS,
+        USAGE_PRICING,
         SCHEDULE_DELIVERY,
         GIT_TEXT_RULES,
         GIT_AUTO_PULL,

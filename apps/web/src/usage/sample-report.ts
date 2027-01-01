@@ -1,4 +1,4 @@
-import type { PriceRow } from "@whaleshark/protocol";
+import { resolveModels, type ModelAlias, type PriceRow } from "@whaleshark/protocol";
 import { type SessionSource, type SourceState, ok } from "../sessions";
 import { counts, tokens, type Figures, type Row } from "./report";
 
@@ -21,6 +21,7 @@ function empty(): Figures {
 export function sampleReport(
   sample: Pick<SourceState, "projects" | "sessions">,
   prices: () => PriceRow[],
+  aliases: () => ModelAlias[] = () => [],
 ): SessionSource["usageReport"] {
   const now = new Date();
   const turns = sample.sessions.slice(0, 21).map((session, index, sessions) => {
@@ -37,13 +38,15 @@ export function sampleReport(
   });
   return async ({ since, until, project, agent: filterAgent, buckets, by, offset = 0 }) => {
     const overrides = prices();
+    const resolve = resolveModels(aliases());
     const totals = empty();
     const groups = new Map<string, Row>();
     const sessions = new Set<string>();
     const trend = new Map<string, [number, number][]>();
     const estimates = new Map<Figures, Map<string, bigint>>();
     for (const turn of turns) {
-      const { session, at, agent, model, kind } = turn;
+      const { session, at, agent, kind } = turn;
+      const model = resolve(agent, turn.model)!;
       if (
         (filterAgent && agent !== filterAgent) ||
         at < since ||
@@ -52,20 +55,22 @@ export function sampleReport(
       )
         continue;
       sessions.add(session.id);
-      const key = by === "model" ? model : by === "project" ? session.project : session.id;
+      const key =
+        by === "model" ? agent + ":" + model : by === "project" ? session.project : session.id;
       const identity =
         by === "model"
           ? { agent, model }
           : by === "project"
             ? { project: key, name: sample.projects.find((p) => p.id === key)?.name ?? key }
             : { session: key, title: session.title, agent };
-      const row = groups.get(key) ?? { ...empty(), ...identity };
+      const row: Row = groups.get(key) ?? { ...empty(), ...identity };
       groups.set(key, row);
       const matches = overrides.filter((p) => p.model.toLowerCase() === model.toLowerCase());
       const price =
         matches.find((p) => p.agent === agent) ??
         matches.find((p) => p.agent === null) ??
         (kind === 1 ? { input: 3, output: 12, cacheRead: 0.3, cacheWrite: 4 } : null);
+      if (kind !== 0 && price && "agent" in price && "model" in row) row.customPrice = true;
       const usage = { input: 80000, output: 12000, cacheRead: 40000, cacheWrite: 2000 };
       const priced = kind === 0 ? "reported" : price ? "estimated" : "unpriced";
       if (buckets?.length) {

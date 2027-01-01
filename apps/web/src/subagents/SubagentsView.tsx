@@ -9,14 +9,12 @@ import {
   sessionOn,
 } from "../sessions";
 import { StopSubagent } from "../timeline/StopSubagent";
-import { SubagentLine, SubagentStopContext } from "../timeline/SubagentLine";
+import { Elapsed, SubagentLine, SubagentStopContext } from "../timeline/SubagentLine";
+import { formatDuration, type SubagentItem } from "./activity";
 import { useFeed, useSubagentStop } from "../timeline/use-feed";
 import { Ellipsis } from "lucide-react";
 import { Dialog } from "../ui/Dialog";
 import { Menu, MenuItem, unlessInDialog } from "../ui/Menu";
-import { Elapsed } from "../timeline/Jobs";
-import type { SubagentItem } from "../timeline/model";
-import { formatDuration } from "../timeline/tools";
 import { identity } from "./hidden";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
@@ -345,3 +343,5 @@ export function SubagentsView({ session }: { session: Session }) {
     </section>
   );
 }
+
+export { useSubagentStop };

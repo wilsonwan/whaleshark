@@ -37,6 +37,7 @@ class Figures extends Tokens {
   reported = 0n;
   unpriced = 0n;
   savedPerMillion = 0n;
+  customPrice = false;
   estimates?: Map<string, { tokens: Tokens; rates: Rates }>;
   priced?: Priced;
 
@@ -55,8 +56,10 @@ class Figures extends Tokens {
     const kind = cost !== null ? "reported" : rates ? "estimated" : "unpriced";
     this.priced = this.priced && this.priced !== kind ? "mixed" : kind;
     if (cost !== null) this.reported += cost;
-    else if (rates) this.#estimate(key, rates).add(input, output, read, write);
-    else this.unpriced += input + output + read + write;
+    else if (rates) {
+      this.customPrice ||= rates.custom;
+      this.#estimate(key, rates).add(input, output, read, write);
+    } else this.unpriced += input + output + read + write;
   }
 
   #estimate(key: string, rates: Rates): Tokens {
@@ -113,7 +116,12 @@ function page(db: DatabaseSync, by: Params["by"], groups: Group[]): Report["rows
     const values = figures.result();
     switch (by) {
       case "model":
-        return { ...values, agent, model };
+        return {
+          ...values,
+          agent,
+          model,
+          ...(figures.customPrice && { customPrice: true as const }),
+        };
       case "project": {
         const row = label === undefined ? project.get(key) : undefined;
         return {

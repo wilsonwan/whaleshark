@@ -3,6 +3,8 @@ import {
   errorCode,
   missionLimits,
   type ParsedParams,
+  resolveModels,
+  type ModelAlias,
   type PriceRow,
   type Result,
 } from "@whaleshark/protocol";
@@ -19,6 +21,7 @@ interface Question extends Omit<ParsedParams<"missions.usage">, "id"> {
   sessions: { session: string; part: string | null }[];
   /** The parts of the plan. */
   threads: Thread[];
+  aliases?: ModelAlias[];
 }
 
 const beforeAllTurns = -(2n ** 63n);
@@ -52,13 +55,14 @@ const largestFirst = (a: bigint, b: bigint) => (a === b ? 0 : a > b ? -1 : 1);
 /** Reads whole turns, so `step` is only about how many rows are read at once. */
 export async function missionUsageReport(
   { db }: UsageHistory,
-  { sessions, threads, since = 0, until = Number.MAX_SAFE_INTEGER, thread }: Question,
+  { sessions, threads, aliases = [], since = 0, until = Number.MAX_SAFE_INTEGER, thread }: Question,
   overrides: PriceRow[] = [],
   step = 10_000,
   now = () => performance.now(),
 ): Promise<Report> {
   const deadline = now() + 5000;
   const price = prices(overrides);
+  const resolve = resolveModels(aliases);
   const query = db.prepare(`SELECT ${usageFields} FROM usage
     WHERE session_id = ? AND turn_seq > ? AND at >= ? AND at < ? ORDER BY turn_seq`);
   query.setReturnArrays(true);
@@ -82,6 +86,7 @@ export async function missionUsageReport(
         times.add(at);
         share.turns++;
       }
+      row[6] = resolve(row[5], row[6]);
       share.recordUsage(row, price);
     }
     return undefined;

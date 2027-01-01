@@ -8,6 +8,13 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
+data class SpeedCost(
+    val standardCostMicros: BigInteger,
+    val fastCostMicros: BigInteger,
+    val extraCostMicros: BigInteger?,
+    val partial: Boolean,
+)
+
 enum class UsagePriced {
     REPORTED,
     ESTIMATED,
@@ -32,6 +39,7 @@ data class UsageFigures(
     val cacheSavingsMicros: BigInteger?,
     val cacheHitRate: Double?,
     val priced: UsagePriced,
+    val speed: SpeedCost? = null,
 ) {
     val tokens: BigInteger
         get() = input + output + cacheRead + cacheWrite
@@ -60,8 +68,12 @@ sealed interface UsageRow {
     val figures: UsageFigures
 
     /** [model] is null for the agent's default model. */
-    data class Model(override val figures: UsageFigures, val agent: String, val model: String?) :
-        UsageRow
+    data class Model(
+        override val figures: UsageFigures,
+        val agent: String,
+        val model: String?,
+        val customPrice: Boolean = false,
+    ) : UsageRow
 
     data class Project(
         override val figures: UsageFigures,
@@ -212,6 +224,15 @@ internal fun readFigures(f: Fields) =
         f.optional("cacheSavingsMicros", ::readAmount),
         f.orNull("cacheHitRate") { v, p -> readShare(v, p, 1.0) },
         f.enum("priced"),
+        f.optional("speed") { value, path ->
+            val speed = Fields(readObject(value, path), path)
+            SpeedCost(
+                speed.amount("standardCostMicros"),
+                speed.amount("fastCostMicros"),
+                speed.orNull("extraCostMicros", ::readAmount),
+                speed.boolean("partial"),
+            )
+        },
     )
 
 internal fun readUsedModel(f: Fields) =
@@ -233,7 +254,12 @@ private fun readRow(f: Fields): UsageRow {
     val figures = readFigures(f)
     return when {
         "model" in f.json ->
-            UsageRow.Model(figures, f.agent("agent"), f.orNull("model", ::readModelId))
+            UsageRow.Model(
+                figures,
+                f.agent("agent"),
+                f.orNull("model", ::readModelId),
+                f.optional("customPrice", ::readBoolean) ?: false,
+            )
         "project" in f.json ->
             UsageRow.Project(
                 figures,

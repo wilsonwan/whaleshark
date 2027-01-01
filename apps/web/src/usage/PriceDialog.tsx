@@ -1,5 +1,5 @@
 import { ConnectionIcon } from "../machines/ConnectionIcon";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { createContext, lazy, Suspense, useEffect, useState } from "react";
 import { useFromSource, type SessionSource } from "../sessions";
 import { SharedOrOnlyHere } from "../settings";
 import { Select } from "../ui/SearchSelect";
@@ -16,33 +16,56 @@ interface PriceMachine {
   connection: number;
 }
 
+export const EditPrice = createContext<((selected: SelectedModel) => void) | null>(null);
+export type SelectedModel = { agent: string; model: string };
+
 function usePriceTable(source: SessionSource) {
   const [read, setRead] = useState<{ source: SessionSource; page: Page }>();
   useEffect(() => {
-    const query = { ...range(1), by: "model" as const, scope: "all" as const };
+    const query = { ...range(90), by: "model" as const, scope: "all" as const };
     return request(source, query, (result) => setRead({ source, page: append({}, query, result) }));
   }, [source]);
   return read?.source === source ? read.page : undefined;
 }
 
-function MachinePrices({ machine }: { machine: PriceMachine }) {
+function MachinePrices({ machine, selected }: { machine: PriceMachine; selected?: SelectedModel }) {
+  const [message, setMessage] = useState("");
+  const [prefill, setPrefill] = useState(selected);
   const settings = useFromSource((state) => machineSettings(state, machine.id));
   const table = usePriceTable(machine.source);
   if (!settings) return <p>Price overrides need a connection whose server has settings.</p>;
   if (!table) return <p role="status">Reading the price table…</p>;
   if (!table.report) return <p role="alert">{table.error}</p>;
   const prices = settings.priceOverrides ?? [];
+  const aliases = settings.modelAliases;
+  const together =
+    aliases !== undefined && (aliases.length > 0 || settings.onlyHere?.includes("modelAliases"));
+  const local =
+    settings.onlyHere?.includes("priceOverrides") ||
+    settings.onlyHere?.includes("modelAliases") ||
+    !settings.onlyHere;
   return (
     <>
+      <p>
+        {machine.name} · {local ? "Prices apply only here" : "Prices apply everywhere"}
+      </p>
+      {!aliases && <p>Update this server to combine model names. You can still edit prices.</p>}
       <SharedOrOnlyHere
         source={machine.source}
         settings={settings}
-        names={["priceOverrides"]}
-        value={{ priceOverrides: prices }}
+        names={together ? ["priceOverrides", "modelAliases"] : ["priceOverrides"]}
+        value={{ priceOverrides: prices, ...(together && { modelAliases: aliases }) }}
         shared="These prices are the same on all your computers."
       />
       <PriceOverrides
-        key={JSON.stringify(prices)}
+        key={JSON.stringify([prices, aliases])}
+        aliases={aliases}
+        selected={prefill}
+        known={table.report.rows.flatMap((r) => ("model" in r && r.model ? [r.model] : []))}
+        message={message}
+        notify={setMessage}
+        clearSelection={() => setPrefill(undefined)}
+        local={!!local}
         machine={machine.id}
         connection={machine.connection}
         source={machine.source}
@@ -53,7 +76,13 @@ function MachinePrices({ machine }: { machine: PriceMachine }) {
   );
 }
 
-export function PriceEditor({ machines }: { machines: readonly PriceMachine[] }) {
+export function PriceEditor({
+  machines,
+  selected,
+}: {
+  machines: readonly PriceMachine[];
+  selected?: SelectedModel;
+}) {
   const [chosen, choose] = useState("");
   const machine = machines.find((row) => row.id === chosen) ?? machines[0];
   if (!machine) return <p>Price overrides need a connection that is on.</p>;
@@ -72,7 +101,11 @@ export function PriceEditor({ machines }: { machines: readonly PriceMachine[] })
         />
       )}
       <Suspense fallback={<p role="status">Reading the price table…</p>}>
-        <MachinePrices key={JSON.stringify([machine.id, machine.connection])} machine={machine} />
+        <MachinePrices
+          key={JSON.stringify([machine.id, machine.connection])}
+          machine={machine}
+          selected={selected}
+        />
       </Suspense>
     </>
   );

@@ -33,6 +33,7 @@ const labels: Record<FollowedSetting, string> = {
   updateByItself: "updating by itself",
   worktreeIdleDays: "days until a worktree is proposed",
   priceOverrides: "prices",
+  modelAliases: "model names",
   onlyModels: "models shown",
   agentPreferences: "models shown",
   agentDetails: "names and colours of agents",

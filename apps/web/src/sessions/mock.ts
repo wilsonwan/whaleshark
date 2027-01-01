@@ -356,6 +356,7 @@ export const sampleSettings: MachineSettings = {
   onlyModels: {},
   agentDetails: {},
   quickReplies: {},
+  modelAliases: [],
   usageSources: Object.fromEntries(sampleUsageSources.map(({ agent }) => [agent, true])),
   promptSuggestions: true,
   archiveAfterMerge: "off",
@@ -2694,7 +2695,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return done;
     },
     testRecordReceiver: () => done,
-    usageReport: sampleReport(sample, () => state.settings?.priceOverrides ?? []),
+    usageReport: sampleReport(
+      sample,
+      () => state.settings?.priceOverrides ?? [],
+      () => state.settings?.modelAliases ?? [],
+    ),
     ...mockSetup(agents),
     forgeSignIn: () => options.forgeSignIn ?? null,
     changeAcp: async () => failed("Connect to a computer to add an agent."),

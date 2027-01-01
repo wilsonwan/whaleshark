@@ -345,6 +345,59 @@ export function priceRowsSchema(limit: number) {
 export const maxPriceOverrides = 200;
 export const priceOverridesSchema = priceRowsSchema(maxPriceOverrides);
 
+export const modelAliasSchema = z.strictObject({
+  agent: agentIdSchema.nullable(),
+  model: modelIdSchema,
+  countAs: modelIdSchema,
+});
+export type ModelAlias = z.output<typeof modelAliasSchema>;
+
+export function resolveModels(rows: readonly ModelAlias[]) {
+  const targets = new Map<string, string>();
+  const names = new Map<string, string>();
+  for (const { agent, model, countAs } of rows) {
+    const key = (agent ?? "") + ":" + model.toLowerCase();
+    if (targets.has(key)) throw new Error("Duplicate model mapping");
+    targets.set(key, countAs);
+    names.set((agent ?? "") + ":" + countAs.toLowerCase(), countAs);
+  }
+  const resolved = new Map<string, string>();
+  function resolve(agent: string, model: string) {
+    const start = agent + ":" + model.toLowerCase();
+    const known = resolved.get(start);
+    if (known !== undefined) return known;
+    let id = model.toLowerCase();
+    for (let step = 0; step <= rows.length; step++) {
+      const key = agent + ":" + id;
+      const target = targets.get(key) ?? targets.get(":" + id);
+      if (!target) {
+        const name = names.get(key) ?? names.get(":" + id);
+        if (name) resolved.set(start, name);
+        return name ?? model;
+      }
+      id = target.toLowerCase();
+    }
+    throw new Error("Model mappings must not form a loop");
+  }
+  for (const { agent, model } of rows) resolve(agent ?? "", model);
+  return (agent: string, model: string | null) =>
+    model === null || !rows.length ? model : resolve(agent, model);
+}
+
+export const modelAliasesSchema = z
+  .array(modelAliasSchema)
+  .max(200)
+  .refine((rows) => {
+    if (rows.length > 200) return false;
+    try {
+      resolveModels(rows);
+      return true;
+    } catch (error) {
+      if (error instanceof Error) return false;
+      throw error;
+    }
+  }, "Use distinct model mappings without loops.");
+
 /**
  * `needs-you`: at least one request is open. A turn runs and waits on it, or no turn runs and
  * something in the background or the server itself asks.
@@ -882,6 +935,7 @@ export const entityKinds = {
       /** Absent or empty while the machine has its detected icon. */
       displayIcon: z.string().max(maxMachineIconLength).optional(),
       priceOverrides: priceOverridesSchema.optional(),
+      modelAliases: modelAliasesSchema.optional(),
       subagentDepth: subagentSettings.subagentDepth.optional(),
       subagentsRunning: subagentSettings.subagentsRunning.optional(),
       subagentFailures: subagentSettings.subagentFailures.optional(),

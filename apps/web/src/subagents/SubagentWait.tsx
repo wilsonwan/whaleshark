@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ready, sessionOn, sessionTitle, useSource, type Session, type Outcome } from "../sessions";
-import { useSubagentStop } from "../timeline/use-feed";
+import { useSubagentStop } from "./SubagentsView";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { useSubagents } from "./list";

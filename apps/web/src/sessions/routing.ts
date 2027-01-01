@@ -37,7 +37,9 @@ export function routed(
     return (
       shown?.connection === source.getConnection() &&
       JSON.stringify(shown.settings?.priceOverrides ?? []) ===
-        JSON.stringify(source.getState()?.settings?.priceOverrides ?? [])
+        JSON.stringify(source.getState()?.settings?.priceOverrides ?? []) &&
+      JSON.stringify(shown.settings?.modelAliases ?? []) ===
+        JSON.stringify(source.getState()?.settings?.modelAliases ?? [])
     );
   }
   function problem(machine: string) {
@@ -574,7 +576,7 @@ export function routed(
       call(machine, (source) => source.previewArchive(proposal)),
     updateSettings: (machine, change) =>
       call(machine, async (source) => {
-        if ("priceOverrides" in change) {
+        if ("priceOverrides" in change || "modelAliases" in change) {
           const shown = directory.getState()?.machines.find((row) => row.id === machine);
           if (!shown?.settings || !source.getState()?.settings || !currentPrices(shown, source))
             return failed(

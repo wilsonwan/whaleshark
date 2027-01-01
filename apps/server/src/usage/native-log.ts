@@ -12,6 +12,7 @@ export interface NativeUsage {
   read: number;
   write: number;
   cost: number | null;
+  fast?: boolean;
 }
 
 export interface LogState {
@@ -19,6 +20,7 @@ export interface LogState {
   cwd: string;
   model: string;
   total: number;
+  fast?: boolean;
 }
 
 export type UsageRows = Map<string, NativeUsage | null>;
@@ -37,12 +39,19 @@ export function count(value: unknown) {
 export function dollars(value: unknown) {
   return typeof value === "number" && value >= 0 && value <= 1e6 ? Math.round(value * 1e6) : null;
 }
+export function speedOf(row: Record<string, unknown>) {
+  const speed = row.speed ?? row.service_tier ?? row.serviceTier;
+  if (speed === "fast" || speed === "priority") return true;
+  if (speed === "standard" || speed === "normal" || speed === "default") return false;
+  return typeof row.fast === "boolean" ? row.fast : undefined;
+}
 export class UsageLog {
   agent: string;
   session: string;
   cwd: string;
   model: string;
   total: number;
+  fast?: boolean;
   rows: UsageRows = new Map();
   expired: ExpiredRequests;
   #since: number;
@@ -59,6 +68,7 @@ export class UsageLog {
     this.session = state?.session ?? session;
     this.cwd = state?.cwd ?? "";
     this.model = state?.model ?? "";
+    this.fast = state?.fast;
     this.total = state?.total ?? 0;
     this.#since = since;
     this.#known = known;
@@ -66,7 +76,7 @@ export class UsageLog {
   }
   get state(): LogState {
     const { session, cwd, model, total } = this;
-    return { session, cwd, model, total };
+    return { session, cwd, model, total, fast: this.fast };
   }
   add(
     id: unknown,
@@ -77,6 +87,7 @@ export class UsageLog {
     read = 0,
     write = 0,
     cost: number | null = null,
+    fast?: boolean,
   ) {
     const key = text(id);
     if (
@@ -107,6 +118,7 @@ export class UsageLog {
       read,
       write,
       cost,
+      ...(fast !== undefined && { fast }),
     });
   }
   parse(line: string) {
@@ -127,8 +139,12 @@ export class UsageLog {
           this.cwd = text(payload.cwd);
           this.model = text(payload.model);
           this.total = 0;
+          this.fast = undefined;
         }
-        if (row.type === "turn_context") this.model = text(payload.model) || this.model;
+        if (row.type === "turn_context") {
+          this.model = text(payload.model) || this.model;
+          this.fast = speedOf(payload);
+        }
         if (row.type !== "event_msg" || payload.type !== "token_count") return;
         const info = fields(payload.info),
           last = fields(info.last_token_usage);
@@ -144,6 +160,8 @@ export class UsageLog {
           count(last.output_tokens),
           read,
           count(last.cache_write_input_tokens),
+          null,
+          speedOf(last) ?? speedOf(info) ?? speedOf(payload) ?? this.fast,
         );
         return;
       }
@@ -159,6 +177,8 @@ export class UsageLog {
           count(usage.output_tokens),
           count(usage.cache_read_input_tokens),
           count(usage.cache_creation_input_tokens),
+          null,
+          speedOf(usage) ?? speedOf(message),
         );
         return;
       case "pi":
@@ -176,6 +196,7 @@ export class UsageLog {
             count(usage.cacheRead),
             count(usage.cacheWrite),
             dollars(fields(usage.cost).total),
+            speedOf(usage) ?? speedOf(message),
           );
         return;
       case "copilot": {
@@ -196,6 +217,8 @@ export class UsageLog {
             count(u.outputTokens),
             read,
             count(u.cacheWriteTokens),
+            null,
+            speedOf(u) ?? speedOf(fields(metric)),
           );
         }
         return;
@@ -211,6 +234,8 @@ export class UsageLog {
           count(u.outputTokens),
           count(u.cachedReadTokens),
           count(u.cacheCreationTokens),
+          null,
+          speedOf(u) ?? speedOf(row),
         );
       }
     }

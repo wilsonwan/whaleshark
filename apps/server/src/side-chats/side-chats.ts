@@ -232,7 +232,13 @@ export class SideChats {
       store.update({ ...record, seq: live.timeline.seq });
     });
     live.record = { ...record, seq: live.timeline.seq };
-    const turn: Turn = { usage: { seq: store.usageTurn(live.record.session), at: now } };
+    const turn: Turn = {
+      usage: {
+        seq: store.usageTurn(live.record.session),
+        at: now,
+        fast: source.session.agent === live.record.agent && !!source.session.fast,
+      },
+    };
     live.turn = turn;
     live.usageTurn = turn.usage;
     this.#changed(live);

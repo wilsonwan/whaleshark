@@ -27,6 +27,8 @@ import {
   type NewSessionAgent,
   subagentSettings,
   priceOverridesSchema,
+  modelAliasesSchema,
+  type ModelAlias,
   type PriceRow,
 } from "./directory.ts";
 import { gitTextRulesSchema, gitTextStyleSchema, type GitTextStyle } from "./git-text.ts";
@@ -105,6 +107,7 @@ export type SettingsValues = {
   worktreeIdleDays?: number;
   priceOverrides?: PriceRow[];
   windowsShell?: WindowsShell;
+  modelAliases?: ModelAlias[];
   allowPortForwardStreams?: boolean;
   discoverSessionPorts?: boolean;
   updateAgents?: boolean;
@@ -136,7 +139,7 @@ const entryNames = z.array(z.string().max(512)).max(500).optional();
  * The entries of its lists that a `settings.update` changes. With them, only those entries are
  * taken from the list, one that the list leaves out is removed, and every other entry stays as the
  * server has it. A list that is not named here is replaced whole. A server that takes it announces
- * `changed-settings`. Entries of `priceOverrides` are named as `priceEntryName` does, and those of
+ * `changed-settings`. Entries of `priceOverrides` and `modelAliases` use `priceEntryName`, and those of
  * `onlyModels`, `agentDetails`, `quickReplies` and `usageSources` by the agent. `quickReplies`
  * requires `changed-quick-replies`, `usageSources` requires `usage-choice`, and `agentDetails` a
  * server that gives that setting.
@@ -145,6 +148,7 @@ const entryNames = z.array(z.string().max(512)).max(500).optional();
  */
 export const changedEntriesSchema = z.strictObject({
   priceOverrides: entryNames,
+  modelAliases: entryNames,
   onlyModels: entryNames,
   agentDetails: entryNames,
   quickReplies: entryNames,
@@ -182,6 +186,7 @@ export const settingsUpdateParamsSchema = z
     /** Empty restores the detected icon. */
     displayIcon: displayIconSchema.optional(),
     priceOverrides: priceOverridesSchema.optional(),
+    modelAliases: modelAliasesSchema.optional(),
     subagentDepth: subagentSettings.subagentDepth.optional(),
     subagentsRunning: subagentSettings.subagentsRunning.optional(),
     subagentFailures: subagentSettings.subagentFailures.optional(),
@@ -241,6 +246,7 @@ export const settingsUpdateParamsSchema = z
       params.worktreeSweep !== undefined ||
       params.worktreeIdleDays !== undefined ||
       params.priceOverrides !== undefined ||
+      params.modelAliases !== undefined ||
       params.branchPrefix !== undefined ||
       params.branchNaming !== undefined ||
       params.branchInstructions !== undefined ||

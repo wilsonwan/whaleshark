@@ -8705,7 +8705,7 @@ export class Sessions implements ToolSessions {
     }
     live.turn = turn;
     live.suggestion = undefined;
-    live.usageTurn = { seq: firstSeq, at: null, record: turn.record };
+    live.usageTurn = { seq: firstSeq, at: null, fast: !!live.record.fast, record: turn.record };
     this.#runRestoredSetup(next.id);
     if (cancelled && input.kind === "message" && input.automatic !== "limit-reset")
       this.#continues.schedule();

@@ -166,7 +166,11 @@ export class QuickReplies {
       if (!adapter || original.refusal || !record.reference || !original.working)
         return live.finish();
       const secrets = new GivenSecrets();
-      const turn: UsageTurn = { seq: store.usageTurn(session), at: clock.now() };
+      const turn: UsageTurn = {
+        seq: store.usageTurn(session),
+        at: clock.now(),
+        fast: !!record.fast,
+      };
       const answers = new Map<string, string>();
       const report = (event: AdapterEvent) => {
         if (event.type === "usage") {

@@ -94,6 +94,7 @@ import {
   customLimitMethods,
   customLimitsFeature,
   usageChoiceFeature,
+  usagePricingFeature,
   deleteSessionWorktreeFeature,
   gitAutoPullFeature,
   gitTextRulesFeature,
@@ -802,6 +803,7 @@ export function createServerSource(
           updateByItself,
           updateAgents,
           priceOverrides,
+          modelAliases,
           continueAfterLimit,
           snoozeUntilLimit,
           agentPreferences,
@@ -862,6 +864,7 @@ export function createServerSource(
           ...(updateByItself !== undefined && { updateByItself }),
           ...(updateAgents !== undefined && { updateAgents }),
           ...(priceOverrides && { priceOverrides }),
+          ...(announces(usagePricingFeature) && { modelAliases: modelAliases ?? [] }),
           ...(continueAfterLimit !== undefined && { continueAfterLimit }),
           ...(agentPreferences !== undefined && { agentPreferences }),
           ...(onlyModels !== undefined && { onlyModels }),
@@ -2790,6 +2793,8 @@ export function createServerSource(
         return failed("The local server setting is unavailable.");
       const error = machineSettingsError(change);
       const { changed, ...values } = change;
+      if (("modelAliases" in change || changed?.modelAliases) && !announces(usagePricingFeature))
+        return failed("Update the server to combine model names.", errorCode.unsupported);
       if ("usageSources" in change && !announces(usageChoiceFeature))
         return failed("Update the server to choose what Usage reads.", errorCode.unsupported);
       if ("titleInstructions" in change && !announces(sessionTitleInstructionsFeature))

@@ -31,6 +31,7 @@ import type {
   AgentVariable,
   Notification,
   PriceRow,
+  ModelAlias,
   SettingsScope,
   EventData,
   Params,
@@ -109,6 +110,7 @@ export interface MachineSettings {
   updateByItself?: boolean;
   updateAgents?: boolean;
   priceOverrides?: PriceRow[];
+  modelAliases?: ModelAlias[];
   continueAfterLimit?: boolean;
   snoozeUntilLimit?: boolean;
   windowsShell?: WindowsShell;
@@ -157,7 +159,8 @@ export type SettingsChange = {
   /** The entries of its lists that it changes or removes, where it does not replace them whole. */
   changed?: ChangedEntries;
 } & (
-  | { priceOverrides: PriceRow[] }
+  | { priceOverrides: PriceRow[]; modelAliases?: ModelAlias[] }
+  | { modelAliases: ModelAlias[] }
   | { agentSettingsAccess: "default" | "widened" }
   | { agentAnswerScope: "started" | "any" }
   | { subagentFailures: number }

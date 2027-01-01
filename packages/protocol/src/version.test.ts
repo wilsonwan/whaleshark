@@ -224,6 +224,7 @@ describe("compatibility", () => {
       "cli-conversations",
       "usage-choice",
       "custom-limits",
+      "usage-pricing",
       "schedule-delivery",
       "git-text-rules",
       "git-auto-pull",

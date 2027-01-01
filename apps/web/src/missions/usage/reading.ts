@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { agentRunning, useSource, type Missions } from "../../sessions";
+import { agentRunning, useFromSource, useSource, type Missions } from "../../sessions";
 import { onePerProject } from "../library-store";
 import type { ProjectUsage } from "./figures";
 
@@ -75,6 +75,13 @@ export function useUsage(
   thread?: string,
 ): ShownUsage & { reading: UsageReading } {
   const reading = readingsOf(store, id)(thread);
+  const prices = useFromSource((state) =>
+    JSON.stringify(
+      (state?.filter === undefined ? [state?.settings] : state.machines.map((m) => m.settings)).map(
+        (settings) => [settings?.priceOverrides, settings?.modelAliases],
+      ),
+    ),
+  );
   const connection = useSyncExternalStore(
     store.subscribe,
     () => {
@@ -85,7 +92,7 @@ export function useUsage(
   );
   useEffect(() => {
     if (connection !== undefined) void reading.read();
-  }, [reading, connection]);
+  }, [reading, connection, prices]);
   return {
     ...useSyncExternalStore(reading.subscribe, reading.snapshot, reading.snapshot),
     reading,
