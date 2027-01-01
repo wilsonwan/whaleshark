@@ -63,6 +63,7 @@ internal val announcedFeatures =
         "computer-use",
         "computer-processes",
         "agent-updates",
+        "acp-offers",
         "custom-acp",
         "acp-downloads",
         "acp-details",

@@ -1,4 +1,6 @@
 import { checkedTier } from "./copilot-agents.ts";
+import { acpOffersFeature } from "@whaleshark/protocol";
+import { invalidChoice, mergedChoices, selectedOptions, type ChoiceCheck } from "./acp-offers.ts";
 import type { BuiltInSsh } from "./phones/built-in-ssh.ts";
 import type { DataDir } from "./data-dir.ts";
 import { comparisons } from "./model-comparisons.ts";
@@ -545,6 +547,7 @@ function serverHandlers(
         const added = agentsWithOtherModels(before.agentPreferences, params.agentPreferences);
         for (const agent of variables.changed()) {
           added.delete(agent);
+          custom.invalidate(agent);
           recheck(agent);
           reopenAgentSessions(agent);
         }
@@ -591,6 +594,7 @@ function serverHandlers(
     reason = "the environment variables of its project changed",
     folderOnly = false,
   ) {
+    custom.invalidate();
     const matches = (record: { project: string; id: string }) =>
       record.project === project && (!folderOnly || sessions.usesProjectFolder(record.id));
     sessions.reopenAgents(matches, reason);
@@ -1471,6 +1475,88 @@ function serverHandlers(
     fail: parts.fail,
   });
   parts.onStop(() => cleanup.close());
+  function requireOffers(call?: Call) {
+    if (!call?.features?.includes(acpOffersFeature))
+      throw new MethodError(errorCode.unsupported, "This connection cannot use ACP options.");
+  }
+  async function acpRun(agent: string, project?: string) {
+    return {
+      ...agentEnvironment(
+        await environments.get(),
+        agent,
+        readVariables,
+        project ? projectVariables.values(project) : undefined,
+      ),
+      signal: AbortSignal.timeout(120_000),
+    };
+  }
+  async function offers(
+    { agent, target, model }: ParsedParams<"agents.acpOffers">,
+    validate?: ChoiceCheck,
+  ) {
+    const session = target?.session;
+    const record = session ? sessions.scheduleTarget(session) : undefined;
+    if (record && record.agent !== agent)
+      throw new MethodError(errorCode.invalidParams, "Choose the session’s agent.");
+    const folder = target ? await gitTargets.workingFolder(target) : undefined;
+    if (folder && projects.get(folder.project)?.trust !== "trusted")
+      throw new MethodError(errorCode.notAllowed, "Trust this folder before inspecting its agent.");
+    const choice = model === undefined ? record?.model : model;
+    const saved =
+      session && !validate && choice === record?.model
+        ? sessions.acpState(session, agent)
+        : undefined;
+    const replay = saved?.options ? undefined : saved?.choices;
+    const result = await custom.offers(
+      agent,
+      await acpRun(agent, folder?.project),
+      JSON.stringify([target, folder?.path, choice, replay]),
+      folder?.path,
+      choice,
+      validate,
+      folder ? () => acpRun(agent) : undefined,
+      replay,
+    );
+    if (!session || validate) return result;
+    const state = sessions.acpState(session, agent);
+    const options = choice === record?.model && state.options ? state.options : result.options;
+    return {
+      ...result,
+      ...(state.commands.known && state.commands),
+      options: options === state.options ? options : selectedOptions(options, state.choices),
+    };
+  }
+  async function checkAcp(
+    params: ParsedParams<"sessions.start"> | ParsedParams<"sessions.setModel">,
+    call?: Call,
+  ) {
+    if (params.acpOptions) requireOffers(call);
+    const record = "session" in params ? sessions.scheduleTarget(params.session) : undefined;
+    const agent = "agent" in params ? params.agent : record!.agent;
+    if (!params.acpOptions && (!record || !custom.has(agent) || record.model === params.model))
+      return;
+    const state = record && sessions.acpState(record.id, agent);
+    const saved = state?.choices ?? [];
+    if (!params.acpOptions && !saved.length) return;
+    const requested = params.acpOptions ?? [];
+    const current = record?.model === params.model ? state?.options : undefined;
+    const stale = current && invalidChoice(current, requested);
+    if (stale) throw new MethodError(errorCode.invalidParams, stale);
+    const check = {
+      saved: current ? mergedChoices(current, { saved, requested: [] }) : saved,
+      requested,
+    };
+    const target =
+      "session" in params
+        ? { session: params.session }
+        : params.project === noFolderFeature
+          ? undefined
+          : { project: params.project };
+    const available = await offers({ agent, target, model: params.model }, check);
+    const error = invalidChoice(available.options, requested);
+    if (error) throw new MethodError(errorCode.invalidParams, error);
+    params.acpOptions = mergedChoices(available.options, check);
+  }
   async function checkStart(params: ParsedParams<"sessions.start">) {
     const { adapter } = sessions.checkStart(params, params.project === noFolderFeature);
     refuseTurnedOff(adapter.id);
@@ -1828,6 +1914,7 @@ function serverHandlers(
     rawLog.close();
   });
   const setups = new AgentSetups({
+    acp: async (agent, id) => custom.setup(agent, id, await acpRun(agent)),
     db: parts.db,
     adapters: options.adapters,
     enabled: () => !windows && settings.values.updateAgents === true,
@@ -2224,10 +2311,17 @@ function serverHandlers(
       };
     },
     "agents.setupProviders": (params) => setups.providers(params),
-    "agents.setupStart": (params, call) => setups.start(params, call),
+    "agents.setupStart": (params, call) => {
+      if (params.acpMethod) requireOffers(call);
+      return setups.start(params, call);
+    },
     "agents.setupInput": (params, call) => setups.input(params, call),
     "agents.setupStop": ({ run }, call) => setups.stop(run, call),
     "agents.setupRuns": () => setups.list(),
+    "agents.acpOffers": (params, call) => {
+      requireOffers(call);
+      return offers(params);
+    },
     "agents.acp": async (params, call) => {
       if (params.action === "remove" && sessions.hasRunningTurn(params.id))
         throw new MethodError(
@@ -2294,7 +2388,10 @@ function serverHandlers(
           ).session.id
         );
       }),
-    "sessions.start": start,
+    "sessions.start": async (params, call?: Call) => {
+      await checkAcp(params, call);
+      return start(params);
+    },
     "sessions.startComparison": (params, call) => {
       if (!call.features?.includes(modelComparisonFeature))
         throw new MethodError(errorCode.unsupported, "Update the app to compare models.");
@@ -2313,7 +2410,10 @@ function serverHandlers(
       missions.checkMode(params);
       return sessions.setMode(params);
     },
-    "sessions.setModel": (params) => sessions.setModel(params),
+    "sessions.setModel": async (params, call?: Call) => {
+      await checkAcp(params, call);
+      return sessions.setModel(params);
+    },
     "sessions.compact": (params) =>
       sessions.inWorktree(params.session, () => sessions.compact(params).pending ?? {}),
     "sessions.commands": (params) => sessions.commands(params),
@@ -2543,6 +2643,7 @@ function serverHandlers(
     },
     "agents.setSecret": ({ agent, name, value, replace }) => {
       variables.setSecret(agent, name, value, replace);
+      custom.invalidate(agent);
       recheck(agent);
       reopenAgentSessions(agent);
       return {};

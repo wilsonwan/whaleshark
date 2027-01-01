@@ -218,6 +218,7 @@ internal fun StartComposer(
                 choices.project?.id?.takeUnless { it == NO_FOLDER }?.let { FileTarget.Project(it) },
             customId = choices.copilotAgent,
             chooseCustom = { id -> choices.project?.id?.let { form.chooseCopilot(it, id) } },
+            acp = form.acpControls(agent, connection),
             modeMissing = choices.modeProblem != null,
             stars = sessions.stars.on(connection),
             chooseOther = { form.chooseModelOf(it.agent, it.model) },

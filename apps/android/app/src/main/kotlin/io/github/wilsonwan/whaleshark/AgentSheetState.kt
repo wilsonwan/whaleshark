@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 internal enum class SheetPage {
     MODEL,
     ALL,
+    OPTIONS,
     PERMISSIONS,
     SWITCH,
 }

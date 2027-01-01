@@ -23,6 +23,41 @@ class ComposerMethodsTest {
     }
 
     @Test
+    fun addedAgentChoicesUseTheSameWireFormWhenStartingAndChanging() {
+        val selected = mapOf("profile" to "writer", "mode" to "plan")
+        val started = startSession("p", "acpink", acpOptions = selected)
+        val changed = setModel("s", null, null, acpOptions = selected)
+        val expected =
+            Json.parseToJsonElement(
+                """[{"id":"profile","value":"writer"},{"id":"mode","value":"plan"}]"""
+            )
+        assertEquals(expected, started.params["acpOptions"])
+        assertEquals(expected, changed.params["acpOptions"])
+        assertFalse("acpOptions" in startSession("p", "acpink").params)
+        assertFalse("acpOptions" in setModel("s", null, null).params)
+        assertEquals(
+            JsonArray(emptyList()),
+            setModel("s", null, null, acpOptions = emptyMap()).params["acpOptions"],
+        )
+        val offers = acpOffers("acpink", FileTarget.Project("p"), "model")
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"agent":"acpink","target":{"project":"p"},"model":"model"}"""
+            ),
+            offers.params,
+        )
+        val parsed =
+            SessionMethods.acpOffers.result(
+                Json.parseToJsonElement(
+                        """{"options":[],"known":true,"commands":[],"auth":[{"kind":"environment","id":"key","name":"Account key","variables":["INK_TOKEN"]}]}"""
+                    )
+                    .jsonObject
+            )
+        assertTrue(parsed.commands.known)
+        assertEquals(listOf("INK_TOKEN"), parsed.auth.single().variables)
+    }
+
+    @Test
     fun requiredNullableCommandFieldsAndNameRules() {
         fun read(raw: JsonObject) = SessionMethods.commands.result(commands(raw)).commands.single()
         assertEquals(AgentCommand("🐋", null, null), read(row))

@@ -412,6 +412,41 @@ class NewSessionTest {
     }
 
     @Test
+    fun aNewModelKeepsOnlyTheDraftChoicesItOffers() = runTest {
+        val id = "acpink"
+        val agent =
+            capable(id, "models").changed {
+                putJsonObject("acp") { putJsonArray("auth") {} }
+            }
+        val fake = FakeMachine(backgroundScope, agents = catalogue(agent))
+        fake.features += listOf(CUSTOM_ACP, ACP_OFFERS)
+        fake.models[id] = fullList
+        fake.answers("agents.acpOffers") {
+            Json.parseToJsonElement(
+                    """{"auth":[],"known":true,"commands":[],"options":[{"id":"profile","name":"Profile","currentValue":"one","choices":[{"value":"one","name":"Reader"},{"value":"two","name":"Poet"}]}]}"""
+                )
+                .jsonObject
+        }
+        fake.connect()
+        val machine = owner(fake)
+        val form = machine.newSession
+        form.chooseModelOf(id, "a")
+        testScheduler.runCurrent()
+        val controls = checkNotNull(form.acpControls(machine.choices().agent, machine.connection))
+        controls.choose(mapOf("ink" to "green", "profile" to "two"))
+        form.chooseModelOf(id, "b")
+        testScheduler.runCurrent()
+        assertTrue(machine.tap())
+        testScheduler.runCurrent()
+        val start = fake.params("sessions.start").single()
+        assertEquals(JsonPrimitive("b"), start["model"])
+        assertEquals(
+            Json.parseToJsonElement("""[{"id":"profile","value":"two"}]"""),
+            start["acpOptions"],
+        )
+    }
+
+    @Test
     fun returningToTheSameModelRestoresEffortButAnotherModelStartsFresh() = runTest {
         val fake =
             FakeMachine(

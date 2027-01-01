@@ -1,3 +1,4 @@
+import { offersAgent } from "../test-acp-offers.ts";
 import { join } from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 import { entryPath } from "../paths.ts";
@@ -20,6 +21,40 @@ import {
 
 describe.skipIf(withoutSshd)("phones over a real SSH server", { timeout: 60_000 }, () => {
   registerPhoneHooks();
+  test("a phone answers an added agent terminal while the desktop cannot", async () => {
+    await start("phones");
+    installProgram(home, entryPath, dataDir);
+    const desktop = await connect();
+    const device = holder();
+    await letIn(desktop, device);
+    const phone = await device.attach();
+    const agent = (await desktop.client.call("agents.acp", offersAgent(home))).id!;
+    const { run } = await phone.client.call("agents.setupStart", {
+      agent,
+      action: "signIn",
+      acpMethod: "login",
+    });
+    await expect
+      .poll(
+        () =>
+          phone.events.some(
+            (e) => e.name === "agents.setupOutput" && e.data.text.includes("Account code"),
+          ),
+        { timeout: 10000 },
+      )
+      .toBe(true);
+    expect(desktop.events.some((e) => e.name === "agents.setupOutput")).toBe(false);
+    await expect(
+      desktop.client.call("agents.setupInput", { run: run.id, text: "1234" }),
+    ).rejects.toThrow();
+    await phone.client.call("agents.setupInput", { run: run.id, text: "1234" });
+    await desktop.waitForEvent(
+      (e) =>
+        e.name === "agents.setupChanged" &&
+        e.data.run.id === run.id &&
+        e.data.run.state === "succeeded",
+    );
+  });
 
   test("signing out two other devices leaves the caller connected and makes a code unusable", async () => {
     await start("phones");

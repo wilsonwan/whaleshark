@@ -23,7 +23,7 @@ import {
   type RefObject,
 } from "react";
 import { defaultModel, findModel, keptLevel } from "../agent-line/choices";
-import { ComposerPicker } from "./ComposerPicker";
+import { ComposerPicker, offeredChoices } from "./ComposerPicker";
 import { MachineChoice } from "../machines/MachineChoice";
 import { preferredContextTier, copilotOptionsFeature } from "@whaleshark/protocol";
 import { ConnectionNotice } from "../connection";
@@ -137,6 +137,7 @@ function useRetryInputs(
   copilotAgent: string | undefined,
   tree: ReturnType<typeof useWorktreeChoice>,
   chips: ReturnType<typeof useDraft>["chips"],
+  acpOptions: StartRequest["acpOptions"],
 ) {
   return useMemo(
     () =>
@@ -157,6 +158,7 @@ function useRetryInputs(
         tree.connection,
         tree.bases,
         chips,
+        acpOptions,
       ] as const,
     [
       draft,
@@ -175,6 +177,7 @@ function useRetryInputs(
       tree.connection,
       tree.bases,
       chips,
+      acpOptions,
     ],
   );
 }
@@ -314,8 +317,8 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const hears = !!chosenAgent?.capabilities.audio || !!running?.audio;
   const offline = live || !target ? undefined : `${target.name} is not connected`;
   const comparison = comparisonsFor(inputs);
-  const selection = useSyncExternalStore(comparison.subscribe, comparison.selected);
-  const selected = automation ? null : selection;
+  const compared = useSyncExternalStore(comparison.subscribe, comparison.selected);
+  const selected = automation ? null : compared;
   const supportsComparison = !automation && hasFeature(connection, modelComparisonFeature);
   const permission = mode ?? "ask";
   const comparisonProblem = !selected
@@ -346,6 +349,13 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     from && from.project === project ? (proposedBase ?? null) : undefined,
     !!selected,
   );
+  const optionKey = JSON.stringify([machine, project, agent]);
+  const [selection, selectOptions] = useState<{
+    key: string;
+    model: string | null;
+    items: import("@whaleshark/protocol").AcpSelection;
+  }>();
+  const acpOptions = selection?.key === optionKey ? selection.items : undefined;
   const fast = !!(choice?.fast && modelEntry?.fast);
   const ultracode = agent === "claudecode" && !!prepared.ultracode;
   const [custom, setCustom] = useState<{ scope: string; id?: string }>();
@@ -379,6 +389,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     copilotAgent,
     tree,
     chips,
+    acpOptions,
   );
   const automatic = useAutomatic(source, state, project, retryInputs);
   const isAutomatic = !!automatic && !named && !automation && !from && !inputs.read().issue;
@@ -466,10 +477,25 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     inputs.update({ failure: null });
     setRetry(null);
     const { revision } = inputs;
+    let choices = acpOptions;
+    if (!again && choices?.length && selection?.model !== model) {
+      if (!hasFeature(connection, "acp-offers")) return notReadyText;
+      const offered = await source.acpOffers({
+        agent,
+        model,
+        target: withoutFolder ? undefined : { project },
+      });
+      if (!offered.ok) {
+        inputs.update({ failure: offered.failure.message });
+        return offered.failure.message;
+      }
+      choices = offeredChoices(offered.value.options, choices);
+    }
     const written: StartRequest = again?.request ?? {
       ...(!withoutFolder && tree.worktree && { worktree: tree.worktree }),
       project,
       agent,
+      ...(choices?.length && { acpOptions: choices }),
       text: withExcerpts(excerpts, sentText),
       ...(usableChips(chips).length && { attachments: readyFiles(chips).map((file) => file.id) }),
       mode,
@@ -648,6 +674,9 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             fieldRef={field}
             key={machine}
             draft={inputs}
+            withoutFolder={withoutFolder}
+            offerModel={model}
+            offerName={chosenAgent?.name}
             agent={chosenAgent?.id}
             capabilities={chosenAgent?.capabilities ?? noCapabilities}
             target={project && !withoutFolder ? { project } : null}
@@ -696,6 +725,9 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                           }
                         : undefined
                     }
+                    project={project && !withoutFolder ? project : undefined}
+                    acpOptions={acpOptions}
+                    pickOptions={(items) => selectOptions({ key: optionKey, model, items })}
                     register={registerAgentPicker}
                     key={machine}
                     list={list}

@@ -108,6 +108,16 @@ export function handleShortcut(event: KeyboardEvent, isReleaseSeen = false) {
 }
 
 function keyDown(event: KeyboardEvent) {
+  if (
+    event.ctrlKey &&
+    !event.altKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    /^[1-9]$/.test(event.key) &&
+    event.target instanceof Element &&
+    event.target.closest("[data-model-picker]")
+  )
+    return;
   if (document.querySelector("[data-record-shortcut]")) return;
   if (visitKeyDown(event, eventKey(event))) return;
   placesKeyDown(event);

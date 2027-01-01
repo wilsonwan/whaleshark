@@ -520,7 +520,8 @@ internal fun AcpActions(
             details.registry?.let { info ->
                 ProgramChoice(agent.id, computer, info, changes, connection)
             }
-        if (agent.state == AgentState.SIGNED_OUT)
+        if (ACP_OFFERS in connection.features) AcpSignIn(agent, sessions, connection)
+        else if (agent.state == AgentState.SIGNED_OUT)
             details.auth.forEachIndexed { index, method ->
                 val label =
                     if (signInAction.containsMatchIn(method.name.trim())) method.name

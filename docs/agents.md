@@ -52,6 +52,36 @@ If the connection drops after you press **Add**, check the list before trying ag
 Open the entry to see the command and variable names or to sign in if needed.
 On a phone, you can also press **Check again** or update the program here. Once it is ready, you can choose it for a new session.
 
+### Use the agent’s choices and commands
+
+Open the model picker. For an added agent, choosing a model leaves the picker open.
+On the desktop, press **Ctrl+1** through **Ctrl+9** to pick from the visible models.
+You can search first to narrow the list. On the phone, open **Agent options** in the model sheet.
+
+An agent can offer a profile, a mode and other choices for the session. You can change
+the profile without changing the model. A mode such as planning describes how the agent
+works. Check **Permissions** separately to decide what it may do. Switching models
+keeps the choices the new model offers. If the agent stops offering a choice, select
+an available one and try sending your draft again. If the list is empty, choose
+**Forget unavailable choices**.
+
+Type **/** even before the first message to see commands and skills the agent reports
+for this folder. With **No folder**, you see the agent’s default commands.
+The list can change as the agent runs. Checking the list sends no message.
+
+### Sign in to an added agent
+
+In **Agents**, open the agent on the computer that runs it. If Whaleshark cannot tell
+whether you are signed in, you can still choose a sign-in method. Changing the shared
+sign-in stops sessions of this agent on that computer. Their history stays.
+
+Use the link the agent gives you, answer its terminal prompts here, or fill in the
+named variables and save them as secrets. Only the device that started an interactive
+sign-in gets its output and can answer or stop it. Wait while Whaleshark starts a fresh
+copy of the program to check the result. If sign-in times out, try again from **Agents**.
+
+### Permissions and reopening
+
 If the program has no recognised permission modes, **Auto** means it decides when to ask.
 When a program asks to edit files and sends the changes, you can review them on your
 computer or phone. If Whaleshark cannot show a question, it declines it when the program

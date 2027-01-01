@@ -514,7 +514,7 @@ function Computer({ copy: c }: { copy: Copy }) {
         )}
       </div>
       <InstallNote agent={agent} setups={setups} computer={name} />
-      <CustomActions agent={agent} />
+      <CustomActions agent={agent} setups={setups} select={select} />
       {removed && <RemovedNotice copies={[c]} on={on} />}
       <RemoveAgent copy={c} on={on} />
       {own && !removed && (

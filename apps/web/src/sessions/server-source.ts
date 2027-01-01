@@ -1972,7 +1972,10 @@ export function createServerSource(
     };
   };
 
+  const unavailableOptions =
+    "This connection cannot use the selected agent options. Reconnect and check your choices.";
   async function startSession({
+    acpOptions,
     project,
     agent,
     text,
@@ -1989,6 +1992,8 @@ export function createServerSource(
     from,
     secrets,
   }: StartRequest): Promise<StartOutcome> {
+    if (acpOptions && !hasFeature(status, "acp-offers"))
+      return { outcome: "not-started", failure: { message: unavailableOptions } };
     if (projects.get(project)?.archived)
       return { outcome: "not-started", failure: { message: archivedFolderText } };
     const startedOn = state.machine;
@@ -2009,6 +2014,7 @@ export function createServerSource(
       {
         project,
         agent,
+        ...(acpOptions && { acpOptions }),
         ...(request && { worktree: request }),
         ...(mode !== null && { mode }),
         ...(model !== null && { model }),
@@ -2486,21 +2492,24 @@ export function createServerSource(
           ),
         modelCallTimeoutMs,
       ),
-    setModel: (session, model, thinkingLevel, ultracode, fast, contextTier) =>
-      call(
-        "sessions.setModel",
-        {
-          session,
-          model,
-          thinkingLevel,
-          ...(fast !== undefined && { fast }),
-          ...(contextTier !== undefined &&
-            hasFeature(status, copilotOptionsFeature) && { contextTier }),
-          ...(ultracode !== undefined && { ultracode }),
-        },
-        () => undefined,
-        modelCallTimeoutMs,
-      ),
+    setModel: (session, model, thinkingLevel, ultracode, fast, contextTier, acpOptions) =>
+      acpOptions && !hasFeature(status, "acp-offers")
+        ? Promise.resolve(failed(unavailableOptions, errorCode.unsupported))
+        : call(
+            "sessions.setModel",
+            {
+              session,
+              model,
+              thinkingLevel,
+              ...(acpOptions && { acpOptions }),
+              ...(fast !== undefined && { fast }),
+              ...(contextTier !== undefined &&
+                hasFeature(status, copilotOptionsFeature) && { contextTier }),
+              ...(ultracode !== undefined && { ultracode }),
+            },
+            () => undefined,
+            modelCallTimeoutMs,
+          ),
     compact: (session) => call("sessions.compact", { session }, () => undefined),
     stop: (session) => call("sessions.stop", { session }, () => undefined),
     async stopSubagent(session, item) {
@@ -3002,6 +3011,7 @@ export function createServerSource(
     customLimits: (params) => call("usage.customLimits", params, (result) => result, 15_000),
     usageLimits: (params) => call("usage.limits", params, (result) => result),
     spendReset: (params) => call("usage.spendReset", params, (result) => result, 120_000),
+    acpOffers: (params) => call("agents.acpOffers", params, (result) => result, modelCallTimeoutMs),
     changeAcp: (change) =>
       call(
         "agents.acp",

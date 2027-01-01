@@ -165,6 +165,8 @@ object SessionMethods {
     val readAloudNext = SessionMethod("readAloud.next", ::readReadPiece)
     val readAloudStop = SessionMethod("readAloud.stop") { Unit }
     val notifications = SessionMethod("notifications.subscribe", ::readStanding)
+    val acpOffers = SessionMethod("agents.acpOffers", ::readAcpOffers)
+    val agentSecret = SessionMethod("agents.setSecret") { Unit }
     val acp = SessionMethod("agents.acp", ::readAcpResult)
     val setupStart = SessionMethod("agents.setupStart") { readSetupRun(it.fields("run")) }
     val setupProviders = SessionMethod("agents.setupProviders", ::readSetupProviders)
@@ -728,10 +730,15 @@ fun setModel(
     ultracode: Boolean? = null,
     contextTier: String? = null,
     resetContextTier: Boolean = false,
+    acpOptions: Map<String, String>? = null,
 ) =
     SessionCall(
         SessionMethods.setModel,
         buildJsonObject {
+            if (acpOptions != null) {
+                if (acpOptions.isEmpty()) put("acpOptions", JsonArray(emptyList()))
+                else putAcpOptions(acpOptions)
+            }
             require(validChoice(model, thinkingLevel))
             put("session", entityId(session))
             put("model", model)
@@ -763,11 +770,13 @@ fun startSession(
     from: StartedFrom? = null,
     contextTier: String? = null,
     copilotAgent: String? = null,
+    acpOptions: Map<String, String> = emptyMap(),
 ) =
     SessionCall(
         SessionMethods.start,
         buildJsonObject {
             require(agent.length <= Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
+            putAcpOptions(acpOptions)
             require(validChoice(model, thinkingLevel))
             if (model != null) put("model", model)
             if (thinkingLevel != null) put("thinkingLevel", thinkingLevel)

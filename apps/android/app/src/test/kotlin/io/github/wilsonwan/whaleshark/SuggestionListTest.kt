@@ -476,6 +476,77 @@ class SuggestionListTest : ConversationFixture() {
 
 class NewSessionSuggestionsTest : ShellFixture() {
     @Test
+    fun addedAgentSuggestsBeforeSendingAndCanWithdrawItsCommands() = runTest {
+        val fake = openList()
+        fake.features += listOf("custom-acp", "acp-offers", "no-folder", SKILLS)
+        fake.agents =
+            catalogue(
+                capable("acpink", "commands").changed {
+                    put("name", "Ink")
+                    putJsonObject("acp") { putJsonArray("auth") {} }
+                }
+            )
+        var commands = """[{"name":"draw","description":null,"hint":"color"}]"""
+        fake.answers("agents.acpOffers") {
+            Json.parseToJsonElement(
+                    """{"known":true,"commands":$commands,"options":[],"auth":[]}"""
+                )
+                .jsonObject
+        }
+        fake.drop()
+        fake.connect()
+        tap("new-session")
+        testScheduler.runCurrent()
+        val message = tag("message")
+        message.performClick().performTextInput("/")
+        testScheduler.runCurrent()
+        awaitTag("suggestion-0")
+        tag("suggestion-0").assertTextContains("Ink · color").performClick()
+        message.assertTextContains("/draw ")
+        commands = "[]"
+        message.performTextReplacement("/")
+        testScheduler.runCurrent()
+        tag("suggestion-0").assertDoesNotExist()
+        message.performTextClearance()
+        tap("new-project")
+        tap("new-project-none")
+        commands = """[{"name":"mix","description":null,"hint":"colors"}]"""
+        message.performClick().performTextInput("/")
+        testScheduler.runCurrent()
+        awaitTag("suggestion-0")
+        tag("suggestion-0").assertTextContains("Ink · colors")
+        assertNull(fake.params("agents.acpOffers").last()["target"])
+        message.performTextReplacement("@")
+        testScheduler.runCurrent()
+        assertTrue(fake.params("files.find").isEmpty())
+        tap("attach")
+        tag("add-project-file").assertDoesNotExist()
+        assertTrue(fake.params("sessions.start").isEmpty())
+    }
+
+    @Test
+    fun noFolderHasNoProjectFilesOrLocalSkills() = runTest {
+        val fake = openList()
+        fake.features += listOf("no-folder", "acp-offers", SKILLS)
+        fake.capabilities("commands")
+        fake.drop()
+        fake.connect()
+        tap("new-session")
+        testScheduler.runCurrent()
+        tap("new-project")
+        tap("new-project-none")
+        val message = tag("message")
+        message.performClick().performTextInput("/")
+        testScheduler.runCurrent()
+        assertTrue(fake.params("skills.list").isEmpty())
+        message.performTextReplacement("@")
+        testScheduler.runCurrent()
+        assertTrue(fake.params("files.find").isEmpty())
+        tap("attach")
+        tag("add-project-file").assertDoesNotExist()
+    }
+
+    @Test
     fun projectMentionsSurviveRotationAndStartOnlyWhenAsked() = runTest {
         val fake = openList()
         fake.capabilities("commands")

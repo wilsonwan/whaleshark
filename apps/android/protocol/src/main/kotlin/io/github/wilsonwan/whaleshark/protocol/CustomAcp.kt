@@ -231,3 +231,100 @@ fun signInAcp(id: String, method: String) =
     }
 
 fun removeAcp(id: String) = acp("remove") { put("id", id) }
+
+const val ACP_OFFERS = "acp-offers"
+
+data class AcpChoice(
+    val value: String,
+    val name: String,
+    val description: String?,
+    val group: String?,
+)
+
+data class AcpOption(
+    val id: String,
+    val name: String,
+    val description: String?,
+    val currentValue: String,
+    val choices: List<AcpChoice>,
+)
+
+data class AcpMethod(
+    val id: String,
+    val name: String,
+    val kind: String,
+    val variables: List<String>,
+)
+
+data class AcpOffers(
+    val options: List<AcpOption>,
+    val commands: SessionCommands,
+    val auth: List<AcpMethod>,
+)
+
+internal fun readAcpOffers(f: Fields): AcpOffers {
+    fun Fields.label(key: String) = field(required(key), at(key))
+    return AcpOffers(
+        f.list("options") { option ->
+            AcpOption(
+                option.label("id"),
+                option.label("name"),
+                option.optional("description", ::readString),
+                option.label("currentValue"),
+                option.list("choices") {
+                    AcpChoice(
+                        it.label("value"),
+                        it.label("name"),
+                        it.optional("description", ::readString),
+                        it.optional("group", ::readString),
+                    )
+                },
+            )
+        },
+        readCommands(f),
+        f.list("auth") { method ->
+            val names =
+                if ("variables" in method.json)
+                    method.array("variables").map {
+                        val name = readString(it, method.at("variables"))
+                        if (!validEnvName(name)) invalid(method.at("variables"), "invalid variable")
+                        name
+                    }
+                else emptyList()
+            AcpMethod(method.label("id"), method.label("name"), method.label("kind"), names)
+        },
+    )
+}
+
+fun acpOffers(agent: String, target: FileTarget? = null, model: String? = null) =
+    SessionCall(
+        SessionMethods.acpOffers,
+        buildJsonObject {
+            put("agent", agent)
+            if (target != null) fileTarget(target)
+            if (model != null) put("model", model)
+        },
+    )
+
+fun agentSecret(agent: String, name: String, value: String) =
+    SessionCall(
+        SessionMethods.agentSecret,
+        buildJsonObject {
+            require(validEnvName(name))
+            put("agent", agent)
+            put("name", name)
+            put("value", value)
+        },
+    )
+
+internal fun JsonObjectBuilder.putAcpOptions(choices: Map<String, String>) {
+    if (choices.isEmpty()) return
+    putJsonArray("acpOptions") {
+        choices.forEach { (id, value) ->
+            addJsonObject {
+                put("id", id)
+                put("value", value)
+            }
+        }
+    }
+}

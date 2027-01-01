@@ -876,6 +876,8 @@ export function Composer({
         draft={draft}
         target={{ session: id }}
         agent={session.agent}
+        offerName={session.agentName}
+        offerModel={session.model}
         capabilities={capabilities}
         focusKey={id}
         fieldRef={field}

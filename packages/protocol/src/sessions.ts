@@ -1,4 +1,5 @@
 import { envNameSchema } from "./mcp.ts";
+import { acpOptionsSchema } from "./custom-acp.ts";
 import { realPathSchema } from "./paths.ts";
 import { z } from "zod";
 import {
@@ -92,6 +93,7 @@ export const pullSourceSchema = listedRepositorySchema.pick({ owner: true, name:
 export type PullSource = z.output<typeof pullSourceSchema>;
 
 export const sessionsStartParamsSchema = z.object({
+  acpOptions: acpOptionsSchema.optional(),
   /** With no-folder, "no-folder" asks for a new empty folder just for this session. */
   project: entityIdSchema,
   agent: agentIdSchema,
@@ -207,6 +209,7 @@ export const modelChoiceSchema = z
 
 export const sessionsSetModelParamsSchema = modelChoiceSchema.safeExtend({
   contextTier: thinkingLevelIdSchema.nullable().optional(),
+  acpOptions: acpOptionsSchema.optional(),
   session: entityIdSchema,
 });
 

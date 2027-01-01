@@ -138,6 +138,7 @@ internal class MessageInput(
         val location =
             if (connection != null) target(connection) ?: return null
             else offlineTarget?.invoke() ?: return null
+        if (location.files == null) return null
         val id = location.agent ?: return null
         val agent =
             if (connection != null) machine.agents.agent(connection, id) ?: return null
@@ -374,7 +375,7 @@ internal class MessageInput(
             machine.connection?.let { connection -> target(connection)?.let { connection to it } }
 
     val listsFiles
-        get() = listed != null
+        get() = listed?.second?.files != null
 
     val listsSkills
         get() = listed?.let { (connection, target) -> hasSkills(connection, target) } == true
@@ -384,7 +385,7 @@ internal class MessageInput(
             (SKILLS in connection.features || reportsCommands(connection, target))
 
     private fun reportsCommands(connection: Connected, target: SuggestionTarget) =
-        target.files is FileTarget.Session &&
+        (target.files is FileTarget.Session || target.custom(connection)) &&
             target.agent != null &&
             machine.agents.agent(connection, target.agent)?.commands == true
 
@@ -422,6 +423,7 @@ internal class MessageInput(
                     val epoch = machine.link.directory.snapshot.value.cursor?.epoch ?: return null
                     SuggestionTarget(FileTarget.Project(NO_FOLDER), null, epoch)
                 } else return null
+        if (current.files == null && word.sign != '/') return null
         return when (word.sign) {
             ':' -> current.takeIf { it.agent != null && SKILL_TEXT in connection.features }
             '/' ->
@@ -875,11 +877,16 @@ internal class MessageInput(
         commandJob =
             machine.scope.launch {
                 if (!current(read)) return@launch
-                val known = known(read.connection, read.target)
-                if (current(read)) {
+                do {
+                    val known = known(read.connection, read.target)
+                    if (!current(read)) return@launch
+                    val before = suggestions
                     read.known = known
                     showCommands(read)
-                }
+                    if (before != null) suggestions?.after(before)
+                    if (!read.target.custom(read.connection)) return@launch
+                    delay(1500)
+                } while (current(read))
             }
     }
 
@@ -911,10 +918,35 @@ internal class MessageInput(
         }
     }
 
+    private fun SuggestionTarget.custom(connection: Connected) =
+        ACP_OFFERS in connection.features && agent?.startsWith("acp") == true
+
     private suspend fun known(connection: Connected, target: SuggestionTarget) = coroutineScope {
         val session = (target.files as? FileTarget.Session)?.id
+        if (target.custom(connection) && target.agent != null) {
+            val agent = target.agent
+            val result =
+                machine.actions.setup(
+                    connection,
+                    acpOffers(agent, target.files, target.model),
+                ) {
+                    true
+                }
+            val name = machine.agents.agent(connection, agent)?.displayName ?: agent
+            val list = (result as? SessionResult.Success)?.value?.commands?.commands.orEmpty()
+            val rows = list.map {
+                val about = listOfNotNull(name, it.description ?: it.hint).joinToString(" · ")
+                it.copy(description = about, canInsertText = false)
+            }
+            return@coroutineScope KnownNames(
+                rows.filter { it.skill },
+                rows,
+                (result as? SessionResult.Failure)?.message,
+                null,
+            )
+        }
         val skills =
-            if (target.agent == null || SKILLS !in connection.features) null
+            if (target.agent == null || target.files == null || SKILLS !in connection.features) null
             else async { machine.actions.skills(connection, target.agent, target.files) }
         val commands =
             if (session == null || !reportsCommands(connection, target)) null
@@ -947,8 +979,9 @@ internal class MessageInput(
             delay(-nextStart.elapsedNow())
             val read = open ?: return
             if (!current(read) || read.word.listsNames || suggestions?.loading != true) return
+            val files = read.target.files ?: return
             val result =
-                machine.actions.files(read.connection, read.target.files, read.word.query) {
+                machine.actions.files(read.connection, files, read.word.query) {
                     if (open !== read || !nextStart.hasPassedNow()) return@files false
                     nextStart = machine.clock.markNow() + 150.milliseconds
                     true
@@ -1009,6 +1042,7 @@ internal class MessageInput(
 
     private fun readSkill(read: Opening, name: String) {
         val agent = read.target.agent ?: return
+        val files = read.target.files ?: return
         if (SKILL_TEXT !in read.connection.features || machine.drafts.sending(key)) return
         val caret = value.selection
         val waiting = Suggestions(SKILLS_TITLE, message = "Reading skill…", loading = true)
@@ -1018,8 +1052,7 @@ internal class MessageInput(
             machine.scope.launch {
                 if (suggestions !== waiting) return@launch
                 if (!current(read)) return@launch dismiss()
-                val result =
-                    machine.actions.skillText(read.connection, agent, read.target.files, name)
+                val result = machine.actions.skillText(read.connection, agent, files, name)
                 if (suggestions !== waiting) return@launch
                 if (!current(read) || value.selection != caret || machine.drafts.sending(key))
                     return@launch dismiss()

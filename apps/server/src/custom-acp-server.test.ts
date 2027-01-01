@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { Directory } from "./directory.ts";
 import { tgzOf } from "./read-aloud/test-tar.ts";
 import { testZip } from "./test-zip.ts";
+import { offersAgent } from "./test-acp-offers.ts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
@@ -17,6 +18,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { sessionsStartResultSchema, settingsEntityId } from "@whaleshark/protocol";
+import type { AgentAdapter } from "./adapter.ts";
+import { TextCleaner } from "./clean-text.ts";
+import * as listing from "./acp-listing.ts";
+import { CustomAcp } from "./custom-acp.ts";
 import { memoryDatabase, setupConnection, setupHandlers } from "./test-connection.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { expect, test, vi, onTestFinished } from "vite-plus/test";
@@ -1113,4 +1118,257 @@ test("only the initiating connection can cancel a pending download and restart c
   expect(deadline).toHaveBeenCalledWith(570_000);
   expect(readdirSync(programs)).toEqual([]);
   expect(existsSync(join(dataDir, "custom-acp.json"))).toBe(false);
+});
+
+test("inspection offers independent selects, filtered commands and sign-in without a prompt", async () => {
+  mkdirSync(dataDir);
+  const peer = setupConnection({
+    handlers: setupHandlers({ home, dataDir, environment: async () => ({ HOME: home }) }),
+  });
+  peer.hello(["acp-offers", "custom-acp"]);
+  peer.request(1, "agents.acp", offersAgent(home));
+  const added = await peer.reply(1);
+  expect(added.error).toBeUndefined();
+  const agent = added.result?.id;
+  peer.request(2, "agents.acpOffers", { agent });
+  const listed = await peer.reply(2);
+  expect(listed.result).toMatchObject({
+    known: true,
+    commands: [
+      { name: "draw", hint: "color" },
+      { name: "dye", skill: true },
+    ],
+    options: [
+      { id: "profile" },
+      { id: "ink" },
+      { id: "mode", choices: [{ value: "write" }, { value: "plan", group: "Group" }] },
+    ],
+    auth: [
+      { kind: "agent" },
+      { kind: "terminal" },
+      { kind: "environment", variables: ["INK_TOKEN"] },
+    ],
+  });
+  expect(existsSync(join(home, "offers.cjs.prompt"))).toBe(false);
+  peer.request(3, "agents.list", {});
+  expect((await peer.reply(3)).result?.agents).toContainEqual(
+    expect.objectContaining({ id: agent, signInUnknown: true }),
+  );
+  peer.request(4, "agents.acpOffers", { agent, cwd: home });
+  expect((await peer.reply(4)).error).toBeDefined();
+});
+
+test("profile, ink and planning apply before a prompt, survive reopening and reject stale choices", async () => {
+  const server = await begin();
+  const peer = await connect();
+  const agent = (await peer.client.call("agents.acp", offersAgent(home))).id!;
+  const project = await addProject(peer);
+  const acpOptions = [
+    { id: "profile", value: "poet" },
+    { id: "ink", value: "green" },
+    { id: "mode", value: "plan" },
+  ];
+  await expect(
+    peer.client.call("sessions.start", {
+      project,
+      agent,
+      acpOptions: [{ id: "ink", value: "old" }],
+    }),
+  ).rejects.toThrow(/ink/);
+  const session = (await peer.client.call("sessions.start", { agent, project, acpOptions })).session
+    .id;
+  expect(await turn(peer, session, "describe")).toBe("done");
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe("poet green plan");
+  expect(await peer.client.call("agents.acpOffers", { agent, target: { session } })).toMatchObject({
+    commands: [],
+    known: true,
+  });
+  await stop(server);
+  await begin();
+  const next = await connect();
+  await next.client.call("sessions.setModel", {
+    session,
+    model: null,
+    thinkingLevel: null,
+    acpOptions: [{ id: "ink", value: "blue" }],
+  });
+  expect(await turn(next, session, "again")).toBe("done");
+  expect(lastAgentText(known(await timeline(next, session)))).toBe("poet blue plan");
+}, 60000);
+
+test("checking a saved agent for folder moves leaves discovery intact", async () => {
+  mkdirSync(dataDir);
+  const command = process.execPath;
+  const program = vi.spyOn(listing, "isolatedAcp").mockImplementation(async (...args) => {
+    const [, , , , , validate, work] = args;
+    if (typeof work === "function") throw new Error("Expected inspection");
+    const init = {
+      protocolVersion: 1,
+      agentCapabilities: { loadSession: true, auth: { status: {} } },
+      authMethods: [{ id: "device", name: "Device" }],
+    };
+    const ask = async (method: string) =>
+      method === "auth/status"
+        ? { state: "unknown" }
+        : {
+            sessionId: "ink",
+            configOptions: [
+              { id: "profile", type: "select", currentValue: "one", options: [{ value: "one" }] },
+            ],
+          };
+    return work.initialized(init, ask, home, validate(init));
+  });
+  const id = "acpink";
+  writeFileSync(
+    join(dataDir, "custom-acp.json"),
+    JSON.stringify([{ id, name: "Ink", command, args: [] }]),
+  );
+  const db = memoryDatabase();
+  const adapters: AgentAdapter[] = [];
+  const custom = new CustomAcp(db, dataDir, adapters, vi.fn(), vi.fn());
+  const run = { env: { HOME: home }, clean: new TextCleaner(), signal: AbortSignal.timeout(10000) };
+  try {
+    const check = adapters[0]!.canResumeInAnotherFolder;
+    if (typeof check !== "function") throw new Error("Expected a resume check");
+    expect(await check(run)).toBe(true);
+    const found = await custom.offers(id, run, "defaults");
+    expect(found.auth[0]?.name).toBe("Device");
+    expect(found.options[0]?.id).toBe("profile");
+    expect(await adapters[0]!.check(run)).toMatchObject({ signInUnknown: true });
+  } finally {
+    program.mockRestore();
+    custom.close();
+    db.close();
+  }
+});
+
+test("planning alongside auto keeps compatible choices through a model switch and restart", async () => {
+  const server = await begin();
+  const peer = await connect();
+  writeFileSync(join(home, "offers.cjs.models"), "");
+  const agent = (await peer.client.call("agents.acp", offersAgent(home))).id!;
+  const project = await addProject(peer);
+  const {
+    session: { id: session },
+  } = await peer.client.call("sessions.start", {
+    project,
+    agent,
+    model: "a",
+    mode: "auto",
+    acpOptions: [
+      { id: "ink", value: "green" },
+      { id: "mode", value: "plan" },
+    ],
+  });
+  expect(await turn(peer, session, "describe")).toBe("done");
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe("reporter green plan a");
+  await peer.client.call("sessions.setModel", { session, model: "b", thinkingLevel: null });
+  expect(await turn(peer, session, "describe")).toBe("done");
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe("reporter plan b");
+  await stop(server);
+  await begin();
+  const next = await connect();
+  expect(await turn(next, session, "again")).toBe("done");
+  expect(lastAgentText(known(await timeline(next, session)))).toBe("reporter plan b");
+});
+
+test("a fresh profile choice recovers from a retired option without accepting stale input", async () => {
+  const server = await begin();
+  const peer = await connect();
+  const agent = (await peer.client.call("agents.acp", offersAgent(home))).id!;
+  const project = await addProject(peer);
+  const acpOptions = [{ id: "ink", value: "green" }];
+  const {
+    session: { id: session },
+  } = await peer.client.call("sessions.start", { project, agent, acpOptions });
+  expect(await turn(peer, session, "describe")).toBe("done");
+  await stop(server);
+  writeFileSync(join(home, "offers.cjs.retired"), "");
+  await begin();
+  const next = await connect();
+  expect(await turn(next, session, "describe")).toBe("error");
+  const change = { session, model: null, thinkingLevel: null };
+  await expect(next.client.call("sessions.setModel", { ...change, acpOptions })).rejects.toThrow(
+    /ink/,
+  );
+  await next.client.call("sessions.setModel", {
+    ...change,
+    acpOptions: [{ id: "profile", value: "poet" }],
+  });
+  expect(await turn(next, session, "again")).toBe("done");
+  expect(lastAgentText(known(await timeline(next, session)))).toBe("poet write");
+});
+
+test("a session keeps compatible choices until the last option disappears", async () => {
+  mkdirSync(dataDir);
+  const agent = "acpink";
+  const models = ["a", "b"].map((id) => ({
+    id,
+    name: id,
+    default: id === "a",
+    description: null,
+    thinkingLevels: [],
+    defaultThinkingLevel: null,
+  }));
+  writeFileSync(
+    join(dataDir, "custom-acp.json"),
+    JSON.stringify([{ id: agent, name: "Ink", command: process.execPath, args: [], models }]),
+  );
+  const db = memoryDatabase();
+  const peer = setupConnection({
+    handlers: setupHandlers({ db, home, dataDir, environment: async () => ({ HOME: home }) }),
+  });
+  const available = vi.spyOn(CustomAcp.prototype, "offers");
+  const show = (...ids: string[]) =>
+    available.mockResolvedValue({
+      auth: [],
+      commands: [],
+      known: true,
+      options: ids.map((id) => ({
+        id,
+        name: id,
+        currentValue: "one",
+        choices: [
+          { value: "one", name: "One" },
+          { value: "two", name: "Two" },
+        ],
+      })),
+    });
+  const stored = () => db.prepare("SELECT choices FROM session_acp_choices").get()?.choices;
+  try {
+    peer.hello(["acp-offers", "custom-acp"]);
+    peer.request(1, "projects.add", { path: folder });
+    const added = await peer.reply(1);
+    if (!added.result) throw new Error(added.error?.message);
+    const project = (added.result.project as { id: string }).id;
+    peer.request(2, "projects.setTrust", { project, trust: "trusted" });
+    expect((await peer.reply(2)).error).toBeUndefined();
+    show("ink", "profile");
+    const profile = { id: "profile", value: "two" };
+    const ink = { id: "ink", value: "two" };
+    peer.request(3, "sessions.start", { agent, project, model: "a", acpOptions: [ink, profile] });
+    const started = await peer.reply(3);
+    if (!started.result) throw new Error(started.error?.message);
+    const session = (started.result.session as { id: string }).id;
+    const change = { session, model: "b", thinkingLevel: null };
+    show("profile");
+    peer.request(4, "sessions.setModel", change);
+    expect((await peer.reply(4)).error).toBeUndefined();
+    expect(stored()).toBe(JSON.stringify([profile]));
+    show("mode");
+    peer.request(5, "sessions.setModel", { ...change, acpOptions: [ink] });
+    expect((await peer.reply(5)).error?.message).toContain("ink");
+    expect(stored()).toBe(JSON.stringify([profile]));
+    const mode = { id: "mode", value: "one" };
+    peer.request(6, "sessions.setModel", { ...change, acpOptions: [mode] });
+    expect((await peer.reply(6)).error).toBeUndefined();
+    expect(stored()).toBe(JSON.stringify([mode]));
+    show();
+    peer.request(7, "sessions.setModel", { ...change, acpOptions: [] });
+    expect((await peer.reply(7)).error).toBeUndefined();
+    expect(stored()).toBe("[]");
+  } finally {
+    available.mockRestore();
+    db.close();
+  }
 });

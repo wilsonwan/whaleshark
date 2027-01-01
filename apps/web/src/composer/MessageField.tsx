@@ -68,6 +68,9 @@ function fitMessage(element: HTMLTextAreaElement) {
 
 export function MessageField({
   agent,
+  offerName,
+  offerModel,
+  withoutFolder,
   focusKey,
   draft,
   capabilities,
@@ -90,6 +93,9 @@ export function MessageField({
   addsAlso,
 }: {
   agent?: string;
+  offerName?: string;
+  offerModel?: string | null;
+  withoutFolder?: boolean;
   focusKey: string;
   draft: Draft;
   capabilities: AgentCapabilities;
@@ -147,7 +153,12 @@ export function MessageField({
   const connection = useConnection();
   const lists = hasFeature(connection, skillsFeature);
   const startsLine = useReturnStartsLine();
-  const skilled = !!agent && (lists || (!!target?.session && capabilities.commands));
+  const skilled =
+    !!agent &&
+    (lists ||
+      ((!!target?.session || hasFeature(connection, "acp-offers")) && capabilities.commands));
+  const defaults =
+    !!withoutFolder && !!agent?.startsWith("acp") && hasFeature(connection, "acp-offers");
   const project = useFromSource((state) => {
     const id =
       target?.project ?? state?.sessions.find((session) => session.id === target?.session)?.project;
@@ -177,6 +188,9 @@ export function MessageField({
           onChange(value.slice(0, start) + value.slice(end), undefined, start);
           review.open(start, start);
         },
+    offerName,
+    offerModel,
+    defaults && !readOnly && !offline,
   );
   const predicted = prediction && value === "" && !readOnly ? prediction : undefined;
   const canAttach = capabilities.images || capabilities.files;
@@ -522,7 +536,7 @@ export function MessageField({
             )}
             {folders.item}
             {addsAlso}
-            {target && skilled && (
+            {(target || defaults) && skilled && (
               <MenuItem icon={<WandSparkles />} disabled={!!offline} onClick={() => write("/")}>
                 Skills
               </MenuItem>

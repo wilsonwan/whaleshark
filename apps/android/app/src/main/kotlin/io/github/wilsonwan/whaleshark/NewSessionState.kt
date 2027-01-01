@@ -74,18 +74,19 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 clearOrigin()
                 updateDirectory(directory)
             },
-        ) {
+        ) { connection ->
             val project = projectId
             val snapshot = directory
             val epoch = snapshot.cursor?.epoch
-            if (
-                !opened ||
-                    project == null ||
-                    epoch == null ||
-                    snapshot.project(project)?.archived != false
-            )
-                null
-            else SuggestionTarget(FileTarget.Project(project), agentId, epoch)
+            when {
+                !opened || project == null || epoch == null -> null
+                project == NO_FOLDER ->
+                    if (ACP_OFFERS in connection.features && agentId?.startsWith("acp") == true)
+                        SuggestionTarget(null, agentId, epoch, chosen.model)
+                    else null
+                snapshot.project(project)?.archived != false -> null
+                else -> SuggestionTarget(FileTarget.Project(project), agentId, epoch, chosen.model)
+            }
         }
 
     val waiting = WaitingFiles(input)
@@ -103,6 +104,24 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     }
 
     private var chosen by mutableStateOf(ModelChoice())
+
+    private data class DraftOption(val model: String?, val value: String)
+
+    private val options = mutableStateMapOf<Pair<String?, String?>, Map<String, DraftOption>>()
+
+    fun acpControls(agent: Agent?, connection: Connected?): AcpControls? {
+        val key = projectId to agentId
+        val target = projectId?.takeUnless { it == NO_FOLDER }?.let { FileTarget.Project(it) }
+        val model = chosen.model
+        val draft = options[key].orEmpty().mapValues { it.value.value }
+        return acpControlsFor(machine, agent, connection, target, draft) { items ->
+            if (items.isEmpty()) options.remove(key)
+            else
+                options[key] =
+                    options[key].orEmpty() + items.mapValues { DraftOption(model, it.value) }
+        }
+    }
+
     private var savedModel = false
     private val draftModels = mutableMapOf<String, ModelChoice>()
 
@@ -843,6 +862,31 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 val local = target?.project ?: project
                 startingOn = there
                 if (there !== machine) remote = there.drafts.Start(DraftKey(there.machineId, null))
+                val draft = options[project to agent.id].orEmpty()
+                val model = sent.choice.model
+                val kept =
+                    if (draft.values.all { it.model == model }) draft
+                    else {
+                        if (ACP_OFFERS !in on.features) {
+                            failure = STALE_COMPUTER
+                            return@launch
+                        }
+                        val folder =
+                            local.takeUnless { it == NO_FOLDER }?.let { FileTarget.Project(it) }
+                        val call = acpOffers(agent.id, folder, model)
+                        val reply = there.actions.setup(on, call) { eligible() } ?: return@launch
+                        if (reply is SessionResult.Failure) {
+                            failure = reply.message
+                            return@launch
+                        }
+                        val offered = (reply as SessionResult.Success).value.options
+                        draft.filter { (id, item) ->
+                            item.model == model ||
+                                offered.any { row ->
+                                    row.id == id && row.choices.any { it.value == item.value }
+                                }
+                        }
+                    }
                 val start = remote ?: source
                 val windowModel =
                     if (
@@ -863,6 +907,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                         attachments = sent.draft.attachments,
                         mode = sent.mode,
                         connection = on,
+                        acpOptions = kept.mapValues { it.value.value },
                         model = sent.choice.model ?: windowModel?.id?.takeIf { tier != null },
                         thinkingLevel = sent.choice.level,
                         fast = sent.choice.fast,
@@ -898,6 +943,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                     is StartResult.Started -> {
                         made = null
                         draftModels.clear()
+                        options.clear()
                         pickedModel = false
                         pickedMode = false
                         named = false

@@ -167,6 +167,13 @@ export function acpCommands(
       const hint = isObject(row.input) ? row.input.hint : null;
       batch.push({
         name: row.name,
+        ...(hooks.custom &&
+          (row.skill === true ||
+            row.type === "skill" ||
+            row.kind === "skill" ||
+            (isObject(row._meta) && row._meta.skill === true)) && {
+            skill: true,
+          }),
         description: row.description === "" ? null : (row.description ?? null),
         hint: hint === "" ? null : (hint ?? null),
       });

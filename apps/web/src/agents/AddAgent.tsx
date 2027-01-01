@@ -3,6 +3,7 @@ import {
   acpDownloadsFeature,
   acpCommand,
   setupEvents,
+  type Result,
   type AcpChange,
   type AcpEntry,
   type AcpResult,
@@ -25,6 +26,8 @@ import { ConfirmRemoval, Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
 import { useProgram } from "./ProgramFields";
+import type { Selection } from "./SetupDialog";
+import type { Setups } from "./runs";
 import { leaveAgent, openAgentSettings } from "./open";
 
 export function AddAgent({ computers }: { computers: SettingsTarget[] }) {
@@ -396,7 +399,15 @@ function Registry({
   );
 }
 
-export function CustomActions({ agent }: { agent: Agent }) {
+export function CustomActions({
+  agent,
+  setups,
+  select,
+}: {
+  agent: Agent;
+  setups: Setups;
+  select: (next: Selection) => void;
+}) {
   const source = useSource();
   const [error, fail] = useState("");
   const [busy, setBusy] = useState(false);
@@ -408,6 +419,23 @@ export function CustomActions({ agent }: { agent: Agent }) {
     hasFeature(connection, customAcpFeature) &&
     hasFeature(connection, acpDownloadsFeature) &&
     agent.acp?.registry;
+  type Method = Result<"agents.acpOffers">["auth"][number];
+  const [methods, setMethods] = useState<Method[]>([]);
+  const [selected, choose] = useState<Method>();
+  const supported =
+    source.getConnection().source === "server" && hasFeature(source.getConnection(), "acp-offers");
+  useEffect(() => {
+    if (!supported || !agent.acp) return;
+    let current = true;
+    void source.acpOffers({ agent: agent.id }).then((reply) => {
+      if (!current) return;
+      if (reply.ok) setMethods(reply.value.auth);
+      else fail(reply.failure.message);
+    });
+    return () => {
+      current = false;
+    };
+  }, [supported, agent.id, agent.acp, source]);
   if (!agent.acp) return null;
   async function switchTo(program: Extract<AcpChange, { action: "setProgram" }>["program"]) {
     if (busy || !registry) return;
@@ -419,6 +447,34 @@ export function CustomActions({ agent }: { agent: Agent }) {
       edit(false);
     } else fail(result.failure.message);
     setBusy(false);
+  }
+  async function begin(method: Method, form: FormData) {
+    setBusy(true);
+    fail("");
+    if (method.kind === "environment") {
+      for (const name of method.variables ?? []) {
+        const value = form.get(name);
+        if (typeof value !== "string") {
+          setBusy(false);
+          return fail("Enter " + name + ".");
+        }
+        const reply = await source.setAgentSecret(agent.id, name, value);
+        if (!reply.ok) {
+          fail(reply.failure.message);
+          setBusy(false);
+          return;
+        }
+      }
+      const reply = await source.listModels(agent.id, "now");
+      if (!reply.ok) fail(reply.failure.message);
+      listAgents(source, true, true);
+    } else {
+      const reply = await setups.start({ agent: agent.id, action: "signIn", acpMethod: method.id });
+      if (reply?.ok) select({ agent, action: "signIn", run: reply.value, acpMethod: method });
+      else if (reply) fail(reply.failure.message);
+    }
+    setBusy(false);
+    choose(undefined);
   }
   async function change(method?: string) {
     setBusy(true);
@@ -482,7 +538,50 @@ export function CustomActions({ agent }: { agent: Agent }) {
           )}
         </div>
       )}
-      {agent.state === "signed-out" &&
+      {supported && agent.signInUnknown && (
+        <p>Sign-in could not be confirmed. You can still sign in.</p>
+      )}
+      {supported &&
+        methods.map((item) => (
+          <Button key={item.id} disabled={busy} onClick={() => choose(item)}>
+            {item.name}
+          </Button>
+        ))}
+      {selected && (
+        <form
+          className="flex w-full flex-col gap-2"
+          key={selected.id}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void begin(selected, new FormData(event.currentTarget));
+          }}
+        >
+          <p>
+            Changing this shared sign-in stops running sessions of {agent.name}. Conversation
+            history stays.
+          </p>
+          {selected.variables?.map((name) => (
+            <label key={name}>
+              {name}
+              <input
+                required
+                name={name}
+                type="password"
+                autoComplete="off"
+                className="block w-full bg-control p-2"
+              />
+            </label>
+          ))}
+          <Button type="submit" disabled={busy}>
+            {busy ? "Signing in…" : "Sign in"}
+          </Button>
+          <Button type="button" disabled={busy} onClick={() => choose(undefined)}>
+            Cancel
+          </Button>
+        </form>
+      )}
+      {!supported &&
+        agent.state === "signed-out" &&
         agent.acp.auth.map((method) => (
           <Button key={method.id} disabled={busy} onClick={() => void change(method.id)}>
             {/^(?:sign\s*in|log\s*in|authenticate|connect|continue|use|open|authorize)\b/iu.test(

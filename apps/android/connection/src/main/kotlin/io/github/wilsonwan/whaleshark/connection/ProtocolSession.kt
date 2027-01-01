@@ -303,6 +303,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         COMPUTER_USE,
         COMPUTER_PROCESSES,
         AGENT_UPDATES,
+        "acp-offers",
         CUSTOM_ACP,
         ACP_DOWNLOADS,
         "acp-details",

@@ -79,6 +79,7 @@ internal class AgentChoices(
     val customTarget: FileTarget? = null,
     val customId: String? = null,
     val chooseCustom: ((String?) -> Unit)? = null,
+    val acp: AcpControls? = null,
 ) {
     /** The agents a picker lists: those not turned off, and the one in use. */
     val offered
@@ -156,7 +157,7 @@ internal fun ModelButton(
         else
             choices.connection != null &&
                 agent != null &&
-                (agent.models || choices.offers.isNotEmpty())
+                (agent.models || choices.offers.isNotEmpty() || choices.acp != null)
     val rows = choices.comparison?.rows
     val name =
         if (rows == null) running.name ?: "No agent"

@@ -91,11 +91,12 @@ type Known = {
   localFailure?: string;
 };
 
-/** What the server knows for `/` and `:`, asked once for each opening. */
 function useCommands(
   open: boolean,
   attempt: number,
   { agent, target, reports }: { agent?: string; target: GitTarget | null; reports: boolean },
+  name?: string,
+  model?: string | null,
 ): Known | undefined {
   const source = useSource();
   const connection = useConnection();
@@ -107,48 +108,74 @@ function useCommands(
   );
   const project = target?.project ?? folder;
   useLayoutEffect(() => {
-    if (!open || (!session && !project)) return;
+    const custom = agent?.startsWith("acp") && hasFeature(connection, "acp-offers");
+    if (!open || (!session && !project && !custom)) return;
     let current = true;
-    void Promise.all([
-      lists && agent
-        ? source.listSkills(agent, session ? { session } : { project: project! })
-        : undefined,
-      reports && session ? source.listCommands(session) : undefined,
-    ]).then(
-      ([skills, commands]) => {
-        if (!current) return;
-        const failed = [skills, commands].find((reply) => reply && !reply.ok);
-        const codex = agent === "codex" && commands?.ok && commands.value.known;
-        const reported = commands?.ok ? commands.value.commands : [];
-        const listed = skills?.ok ? skills.value.skills : [];
-        const readable = new Set(listed.filter((row) => row.canInsertText).map((row) => row.name));
-        const ordered = codex
-          ? [...reported].sort((a, b) => a.name.localeCompare(b.name))
-          : reported;
-        setKnown({
-          skills: codex
-            ? ordered
-                .filter((row) => row.skill)
-                .map((row) => ({
-                  ...row,
-                  canInsertText: readable.has(row.name) ? true : undefined,
-                }))
-            : listed,
-          commands: ordered.map(({ canInsertText: _, ...command }) => command),
-          localFailure: skills?.ok ? skills.value.localFailure : undefined,
-          ...(failed && !failed.ok && { failure: failed.failure.message }),
-        });
-      },
-      () => {
-        if (current)
-          setKnown({ skills: [], commands: [], failure: "Could not list skills. Try again." });
-      },
-    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function load() {
+      void Promise.all([
+        lists && agent && !custom
+          ? source.listSkills(agent, session ? { session } : { project: project! })
+          : undefined,
+        custom && agent
+          ? source.acpOffers({
+              agent,
+              target: session ? { session } : project ? { project } : undefined,
+              model,
+            })
+          : reports && session
+            ? source.listCommands(session)
+            : undefined,
+      ]).then(
+        ([skills, commands]) => {
+          if (!current) return;
+          const failed = [skills, commands].find((reply) => reply && !reply.ok);
+          const codex = agent === "codex" && commands?.ok && commands.value.known;
+          if (custom) timer = setTimeout(load, 1500);
+          const reported = commands?.ok
+            ? commands.value.commands.map((row) =>
+                custom && name
+                  ? {
+                      ...row,
+                      description: [name, row.description || row.hint].filter(Boolean).join(" · "),
+                    }
+                  : row,
+              )
+            : [];
+          const listed = skills?.ok ? skills.value.skills : [];
+          const readable = new Set(
+            listed.filter((row) => row.canInsertText).map((row) => row.name),
+          );
+          const ordered = codex
+            ? [...reported].sort((a, b) => a.name.localeCompare(b.name))
+            : reported;
+          setKnown({
+            skills: codex
+              ? ordered
+                  .filter((row) => row.skill)
+                  .map((row) => ({
+                    ...row,
+                    canInsertText: readable.has(row.name) ? true : undefined,
+                  }))
+              : listed,
+            commands: ordered.map(({ canInsertText: _, ...command }) => command),
+            localFailure: skills?.ok ? skills.value.localFailure : undefined,
+            ...(failed && !failed.ok && { failure: failed.failure.message }),
+          });
+        },
+        () => {
+          if (current)
+            setKnown({ skills: [], commands: [], failure: "Could not list skills. Try again." });
+        },
+      );
+    }
+    load();
     return () => {
       current = false;
+      clearTimeout(timer);
       setKnown(undefined);
     };
-  }, [source, connection, open, attempt, agent, session, project, lists, reports]);
+  }, [source, connection, open, attempt, agent, session, project, lists, reports, name, model]);
   return known;
 }
 
@@ -213,6 +240,9 @@ export function useSuggestions(
   /** The threads that a message can name, in the chat of a project. */
   toName?: ThreadsToName,
   secret?: (start: number, end: number) => void,
+  offerName?: string,
+  offerModel?: string | null,
+  defaults = false,
 ) {
   const id = useId();
   const connection = useConnection();
@@ -233,10 +263,10 @@ export function useSuggestions(
   };
   const afterPick = useRef<number | null>(null);
   useLayoutEffect(() => {
-    if (!target && !secret) setCaret(null);
-  }, [target, secret]);
+    if (!target && !secret && !defaults) setCaret(null);
+  }, [target, secret, defaults]);
   const found =
-    caret !== null && (target || secret)
+    caret !== null && (target || secret || defaults)
       ? (wordAt(value, caret) ?? titleAt(value, caret, threads))
       : null;
   const word =
@@ -256,7 +286,7 @@ export function useSuggestions(
   const isTitle = query !== undefined && /\s/u.test(query);
   const tooLong = query !== undefined && Array.from(query).length > maxFindQueryLength;
   const noFiles = tooLong || isTitle;
-  const known = useCommands(names, attempt, { agent, target, reports });
+  const known = useCommands(names, attempt, { agent, target, reports }, offerName, offerModel);
   const files = useFiles(target, noFiles ? undefined : query);
   const loading = choice
     ? !choice.failure

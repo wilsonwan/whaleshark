@@ -166,8 +166,8 @@ test("New session keeps the draft while a signed-out agent is picked and signed 
   expect(field.value).toBe("Keep this");
 });
 
-async function pageWith(agent: Agent = target) {
-  const { fake, source } = await liveSource();
+async function pageWith(agent: Agent = target, features: string[] = []) {
+  const { fake, source } = await liveSource({ state: connectedState(1, "0.0.0", features) });
   const user = setupUser();
   render(
     <SourceProvider source={source}>
@@ -1651,6 +1651,7 @@ describe("the agents of several computers", () => {
     remoteFirst = false,
     limits = false,
     custom = false,
+    remoteFeatures = [] as string[],
     updates = false,
     both = false,
     own = false,
@@ -1678,7 +1679,7 @@ describe("the agents of several computers", () => {
       : connectedState(
           1,
           "1",
-          updates || both ? ["agent-updates"] : custom ? ["custom-acp"] : [],
+          updates || both ? ["agent-updates"] : custom ? ["custom-acp"] : remoteFeatures,
           forgeId,
         );
     const remote = sshSummary(forgeId, long, undefined, { state });
@@ -2352,6 +2353,43 @@ describe("the agents of several computers", () => {
     expect(screen.getByDisplayValue("part")).toBe(field);
     await user.clear(field);
     await waitFor(() => expect(b.waiting()).toContain("agents.setupRuns"));
+  });
+
+  test("an added agent starts sign-in and opens the terminal on the selected computer", async () => {
+    const { user, a, b, listed } = await start({ remoteFeatures: ["custom-acp", "acp-offers"] });
+    await listed([{ ...target, setup: undefined, acp: { auth: [] } }], true);
+    await act(async () =>
+      b.replyTo(
+        "agents.acpOffers",
+        result({
+          options: [],
+          commands: [],
+          known: false,
+          auth: [{ id: "login", kind: "terminal", name: "Account terminal" }],
+        }),
+      ),
+    );
+    const remote = within(screen.getByRole("region", { name: long }));
+    await user.click(remote.getByRole("button", { name: "Account terminal" }));
+    await user.click(remote.getByRole("button", { name: "Sign in" }));
+    expect(b.requests.find((r) => r.method === "agents.setupStart")?.params).toEqual({
+      agent: target.id,
+      action: "signIn",
+      acpMethod: "login",
+    });
+    expect(a.waiting()).not.toContain("agents.setupStart");
+    const run: SetupRun = {
+      id: crypto.randomUUID(),
+      agent: target.id,
+      action: "signIn",
+      started: 5,
+      state: "running",
+      ended: null,
+      check: null,
+      exitCode: null,
+    };
+    await act(async () => b.replyTo("agents.setupStart", result({ run })));
+    expect(button(`Stop on ${long}`)).toBeTruthy();
   });
 
   test("sign-in keeps its link when another computer disconnects", async () => {
@@ -3250,4 +3288,40 @@ test("a computer with only custom ACP keeps its package and command options", as
   await user.click(button(/Pebble/));
   expect(button("Add")).toBeTruthy();
   expect(change).toHaveBeenCalledTimes(1);
+});
+
+test("an added agent warns before starting its private terminal and accepts a key", async () => {
+  const { user, fake, run, output } = await pageWith(
+    { ...target, id: "acpink", setup: undefined, acp: { auth: [] } },
+    ["custom-acp", "acp-offers"],
+  );
+  await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
+  await user.click(button("Future"));
+  await act(async () =>
+    fake.replyTo(
+      "agents.acpOffers",
+      result({
+        options: [],
+        commands: [],
+        known: false,
+        auth: [{ id: "login", kind: "terminal", name: "Account terminal" }],
+      }),
+    ),
+  );
+  await user.click(button("Account terminal"));
+  expect(screen.getByText(/Changing this shared sign-in/)).toBeTruthy();
+  await user.click(button("Sign in"));
+  expect(fake.requests.find((item) => item.method === "agents.setupStart")?.params).toEqual({
+    agent: "acpink",
+    action: "signIn",
+    acpMethod: "login",
+  });
+  await act(async () => fake.replyTo("agents.setupStart", result({ run })));
+  output("Choose an account");
+  expect(screen.getByText("Choose an account")).toBeTruthy();
+  await user.click(button("down"));
+  expect(fake.requests.find((item) => item.method === "agents.setupInput")?.params).toEqual({
+    run: run.id,
+    key: "down",
+  });
 });

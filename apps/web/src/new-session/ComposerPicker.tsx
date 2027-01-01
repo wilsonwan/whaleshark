@@ -1,5 +1,6 @@
 import { copilotOptionsFeature } from "@whaleshark/protocol";
 import { CopilotAgentsMenu, WindowMenu, size, type CopilotChoice } from "./CopilotChoices";
+import type { AcpSelection, Result } from "@whaleshark/protocol";
 import { Popover } from "@base-ui/react/popover";
 import type { registerAgentPicker, PickerChoice } from "../agent-line";
 import { AgentMark } from "../agent-line/AgentMark";
@@ -115,6 +116,9 @@ function showSelected(list: HTMLDivElement | null) {
 interface Props {
   comparison?: { rows: ModelRow[] | null; set: (rows: ModelRow[] | null) => void };
   copilot?: CopilotChoice;
+  project?: string;
+  acpOptions?: AcpSelection;
+  pickOptions?: (options: AcpSelection) => void;
   register?: typeof registerAgentPicker;
   list: AgentList;
   agent: Agent | undefined;
@@ -213,6 +217,9 @@ function agentRows(
 
 export function ComposerPicker({
   comparison,
+  project,
+  acpOptions,
+  pickOptions,
   register,
   list,
   agent,
@@ -507,13 +514,13 @@ export function ComposerPicker({
               );
               return;
             }
-            setOpened(false);
+            if (!showOptions) setOpened(false);
             choose(item.agent, toChoice(item.model));
           }}
         >
           {stars && owner && <AgentMark agent={owner.id} />}
-          <span className="min-w-0">
-            <span className="block truncate">
+          <span className="min-w-0 whitespace-normal wrap-anywhere">
+            <span className="block">
               <Revealed text={item.name} />
             </span>
             <ModelNotes
@@ -555,6 +562,11 @@ export function ComposerPicker({
     );
   }
   const composer = !!register;
+  const showOptions = !!(
+    agent?.acp &&
+    (controls || pickOptions) &&
+    hasFeature(connection, "acp-offers")
+  );
   const speed = canChangeSpeed && !!current?.fast;
   const ultra = agent?.id === "claudecode" && toggleUltracode;
   const levels = current ? levelItems(current) : [];
@@ -699,13 +711,33 @@ export function ComposerPicker({
       <Popover.Portal>
         <Popover.Positioner side="top" align="end" sideOffset={8} className="z-50">
           <Popover.Popup
+            data-acp={showOptions ? "" : undefined}
+            data-model-picker
             aria-label={pickerName}
+            onKeyDownCapture={(event) => {
+              if (
+                !event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey ||
+                event.metaKey ||
+                !/^[1-9]$/.test(event.key)
+              )
+                return;
+              const button = event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                "[data-model-row] button[data-model-stop]",
+              )[Number(event.key) - 1];
+              if (button) {
+                event.preventDefault();
+                event.stopPropagation();
+                button.click();
+              }
+            }}
             initialFocus={(openType) =>
               openType === "mouse" || openType === "keyboard" || openType === "pen"
                 ? (search.current ?? true)
                 : true
             }
-            className="floating-layer flex max-h-[min(27.5rem,var(--available-height))] w-[min(492px,var(--available-width))] flex-col overflow-hidden rounded-card text-small"
+            className="floating-layer flex max-h-[min(27.5rem,var(--available-height))] w-[min(492px,var(--available-width))] data-acp:w-[min(790px,var(--available-width))] flex-col overflow-hidden rounded-card text-small"
           >
             {comparison && (
               <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2">
@@ -893,7 +925,7 @@ export function ComposerPicker({
                         disabled={disabled}
                         aria-pressed={model === null}
                         onClick={() => {
-                          setOpened(false);
+                          if (!showOptions) setOpened(false);
                           if (agent) choose(agent.id, null);
                         }}
                       >
@@ -989,6 +1021,18 @@ export function ComposerPicker({
                     )}
                   </div>
                 </div>
+              )}
+              {showOptions && agent && (
+                <OptionPanel
+                  key={JSON.stringify([agent.id, model, project, controls?.session])}
+                  agent={agent.id}
+                  project={project}
+                  session={controls?.session}
+                  model={model}
+                  level={level}
+                  draft={acpOptions}
+                  pick={pickOptions}
+                />
               )}
             </div>
             {refused && (
@@ -1207,6 +1251,128 @@ function Failure({ message, retry }: { message: string; retry: () => void }) {
       <button className={rowButton} onClick={retry}>
         Try again
       </button>
+    </div>
+  );
+}
+
+export function offeredChoices(
+  options: Result<"agents.acpOffers">["options"],
+  draft: AcpSelection,
+) {
+  return draft.filter(({ id, value }) =>
+    options.some((row) => row.id === id && row.choices.some((choice) => choice.value === value)),
+  );
+}
+
+function OptionPanel({
+  agent,
+  project,
+  session,
+  model,
+  level,
+  draft,
+  pick,
+}: {
+  agent: string;
+  project?: string;
+  session?: string;
+  model: string | null;
+  level: string | null;
+  draft?: AcpSelection;
+  pick?: (items: AcpSelection) => void;
+}) {
+  const source = useSource();
+  const [options, setOptions] = useState<Result<"agents.acpOffers">["options"]>();
+  const [error, fail] = useState("");
+  const [busy, wait] = useState(false);
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setOptions(undefined);
+    fail("");
+    void source
+      .acpOffers({
+        agent,
+        model,
+        target: session ? { session } : project ? { project } : undefined,
+      })
+      .then((reply) => {
+        if (!current) return;
+        if (reply.ok) {
+          setOptions(reply.value.options);
+          fail("");
+        } else fail(reply.failure.message);
+      });
+    return () => {
+      current = false;
+    };
+  }, [agent, project, session, model, source, attempt]);
+  async function choose(item?: AcpSelection[number]) {
+    const items = item ? [item] : [];
+    if (!session) {
+      const keep = offeredChoices(options ?? [], draft ?? []).filter((old) => old.id !== item?.id);
+      pick?.([...keep, ...items]);
+      return;
+    }
+    wait(true);
+    const reply = await source.setModel(
+      session,
+      model,
+      level,
+      undefined,
+      undefined,
+      undefined,
+      items,
+    );
+    wait(false);
+    if (!reply.ok) fail(reply.failure.message);
+    else retry((n) => n + 1);
+  }
+  return (
+    <div className="flex w-2/5 shrink-0 flex-col gap-3 overflow-y-auto border-l border-line p-3 wrap-anywhere">
+      {error ? (
+        <p role="alert">
+          {error} <button onClick={() => retry((n) => n + 1)}>Try again</button>
+        </p>
+      ) : !options ? (
+        "Loading options…"
+      ) : !options.length ? (
+        <>
+          No other options
+          {(session || !!draft?.length) && (
+            <button className={rowButton} disabled={busy} onClick={() => void choose()}>
+              Forget unavailable choices
+            </button>
+          )}
+        </>
+      ) : null}
+      {options?.map((row) => {
+        const saved = draft?.find((item) => item.id === row.id)?.value;
+        const value = row.choices.some((item) => item.value === saved) ? saved : row.currentValue;
+        return (
+          <fieldset key={row.id} disabled={busy} className="min-w-0">
+            <legend className="font-medium">{row.name}</legend>
+            {row.description && <p className="text-muted">{row.description}</p>}
+            {row.choices.map((item, index) => (
+              <div key={item.value}>
+                {item.group && row.choices[index - 1]?.group !== item.group && (
+                  <p className="mt-1 text-muted">{item.group}</p>
+                )}
+                <button
+                  className={cx(rowButton, "w-full flex-col items-start gap-0")}
+                  aria-pressed={value === item.value}
+                  onClick={() => void choose({ id: row.id, value: item.value })}
+                >
+                  {item.name}
+                  {item.description && (
+                    <span className="text-meta text-muted">{item.description}</span>
+                  )}
+                </button>
+              </div>
+            ))}
+          </fieldset>
+        );
+      })}
     </div>
   );
 }

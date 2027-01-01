@@ -1794,6 +1794,69 @@ describe("suggestions", () => {
   });
   const instructions = "Check the names.\nRead the summary.\nList the changes.";
 
+  test("without a folder only slash looks up the added agent's defaults", async () => {
+    const agent = { ...agentWith("acpink", { commands: true }), name: "Ink", acp: { auth: [] } };
+    const source = createMockSource({ projects: [], sessions: [] }, { agents: [agent] });
+    const lookup = vi.spyOn(source, "acpOffers").mockResolvedValue(
+      ok({
+        options: [],
+        auth: [],
+        known: true,
+        commands: [{ name: "mix", description: null, hint: "colors" }],
+      }),
+    );
+    const files = vi.spyOn(source, "findFiles");
+    const { user } = renderApp({ source });
+    await waitFor(() => expect(newSessionView()).toBeTruthy());
+    typeInto("/");
+    await screen.findByText("Ink · colors");
+    expect(lookup).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: "acpink", target: undefined }),
+    );
+    await user.keyboard("{Enter}");
+    expect(messageField().value).toBe("/mix ");
+    typeInto("@");
+    expect(files).not.toHaveBeenCalled();
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  test("the first slash shows added-agent commands and skills, then replaces the list", async () => {
+    const agent = { ...agentWith("acpink", { commands: true }), name: "Ink", acp: { auth: [] } };
+    const { source, user } = startApp({
+      sessions: [],
+      agents: [agent],
+      features: ["acp-offers", skillsFeature],
+    });
+    const lookup = vi
+      .spyOn(source, "acpOffers")
+      .mockResolvedValueOnce(
+        ok({
+          options: [],
+          auth: [],
+          known: true,
+          commands: [
+            { name: "mix", description: null, hint: "colors" },
+            { name: "draw", description: "Draw", hint: null, skill: true as const },
+          ],
+        }),
+      )
+      .mockResolvedValue(ok({ options: [], auth: [], commands: [], known: true }));
+    await waitFor(() => expect(newSessionView()).toBeTruthy());
+    typeInto("/");
+    await screen.findAllByRole("option");
+    expect(names()).toEqual(["/draw", "/mix"]);
+    expect(screen.getByText("Ink · colors")).toBeTruthy();
+    expect(lookup).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: "acpink", target: { project: "p1" } }),
+    );
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(messageField().value).toBe("/mix ");
+    typeInto("/");
+    await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText("/mix")).toBeNull());
+    expect(messageField().value).toBe("/");
+  });
+
   test("long descriptions give way to the names of skills, prompts, commands and files", async () => {
     const { source } = withText();
     const description = "Many details about this choice. ".repeat(30).trim();
