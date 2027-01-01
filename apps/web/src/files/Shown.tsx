@@ -1,7 +1,7 @@
 import { fileViewsFeature, maxReadSvgBytes } from "@whaleshark/protocol";
 import { memo, useEffect, useMemo, useRef } from "react";
 import { useSavedSetting } from "../saved-settings";
-import { Markdown, separatedRows } from "../markdown";
+import { FollowAnswerLink, Markdown, separatedRows } from "../markdown";
 import { hasFeature, useConnection } from "../sessions";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { ClosedPage } from "./ClosedPage";
@@ -159,7 +159,9 @@ export function Shown({
         {...(inDialog && readingArea(file.path))}
         className="-outline-offset-2 min-h-0 flex-1 overflow-auto p-2 select-text"
       >
-        <Markdown formulas text={text.replace(/^\uFEFF/, "")} />
+        <FollowAnswerLink value={null}>
+          <Markdown formulas text={text.replace(/^\uFEFF/, "")} />
+        </FollowAnswerLink>
       </div>
     );
   return (

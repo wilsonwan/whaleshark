@@ -24,6 +24,7 @@ import type {
   CommitResult,
   DiffRequest,
   BaseFiles,
+  BranchCommits,
   GitDiff,
   BranchChoice,
   BranchTarget,
@@ -78,7 +79,11 @@ export type GitCall =
       params: Record<string, never>;
     }
   | { action: "branches"; session: string; params: { forComparison?: true } }
-  | { action: "commits"; session: string; params: { offset: number; comparison?: GitComparison } }
+  | {
+      action: "commits";
+      session: string;
+      params: { offset: number; comparison?: GitComparison; lookup?: string };
+    }
   | {
       action: "baseFiles";
       session: string;
@@ -308,18 +313,24 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
             : { ...answer, more: more.map((file) => diffOf(repository, { ...first, ...file })) },
         );
       }),
-    commits: (session, offset, comparison) =>
-      run(
-        { action: "commits", session, params: { offset, ...(comparison && { comparison }) } },
+    commits: (session, offset, comparison, lookup) =>
+      run<BranchCommits>(
+        {
+          action: "commits",
+          session,
+          params: { offset, ...(comparison && { comparison }), ...(lookup && { lookup }) },
+        },
         (repository) =>
-          ok({
-            base: repository.remote ? "origin/main" : null,
-            commits:
-              repository.remote && !offset
-                ? [{ id: "a".repeat(40), subject: "Add a welcome note", at: 1700000000000 }]
-                : [],
-            more: false,
-          }),
+          lookup && !"a".repeat(40).startsWith(lookup)
+            ? failed("Commit unavailable", errorCode.notFound)
+            : ok({
+                base: !lookup && repository.remote ? "origin/main" : null,
+                commits:
+                  (lookup || repository.remote) && !offset
+                    ? [{ id: "a".repeat(40), subject: "Add a welcome note", at: 1700000000000 }]
+                    : [],
+                more: false,
+              }),
       ),
     baseFiles: (session, commit, comparison, details) =>
       run<BaseFiles>(

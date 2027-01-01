@@ -1,3 +1,4 @@
+import { AnswerLinks } from "./AnswerLinks";
 import { sight, useVisibleSession } from "../notifications";
 import { ProjectLinkContext } from "../markdown";
 import { ProjectLink, UsageRing, useThreadsToName } from "../missions";
@@ -165,17 +166,18 @@ function Conversation({
   return (
     <Page session={session}>
       <>
-        <Timeline
-          key={session.id}
-          session={session}
-          handle={timeline}
-          onStoppedChange={setStoppedEnd}
-          foldsEarlier={isChat}
-          keepsPlace={as !== "page"}
-          visible={visible}
-          {...(as === "thread" &&
-            session.state === "working" && { emptyText: "Getting the thread ready…" })}
-        />
+        <AnswerLinks key={session.id} session={session} visible={visible}>
+          <Timeline
+            session={session}
+            handle={timeline}
+            onStoppedChange={setStoppedEnd}
+            foldsEarlier={isChat}
+            keepsPlace={as !== "page"}
+            visible={visible}
+            {...(as === "thread" &&
+              session.state === "working" && { emptyText: "Getting the thread ready…" })}
+          />
+        </AnswerLinks>
         <div
           data-message-box=""
           className="flex max-h-(--composer-height) [--composer-height:45cqh] has-[[data-folder-card]]:max-h-[80cqh] shrink-0 flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges]"

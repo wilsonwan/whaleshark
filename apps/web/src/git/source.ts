@@ -115,6 +115,7 @@ export interface GitSource {
     session: string,
     offset: number,
     comparison?: GitComparison,
+    lookup?: string,
   ) => Promise<Outcome<BranchCommits>>;
   baseFiles: (
     session: string,
@@ -157,12 +158,27 @@ export interface GitSource {
 
 const GitContext = createContext<GitSource | null>(null);
 
-export function GitProvider({ source, children }: { source: GitSource; children: ReactNode }) {
-  return createElement(GitContext.Provider, { value: source }, children);
+export function GitProvider({
+  source,
+  children,
+  gitFor,
+}: {
+  source: GitSource;
+  children: ReactNode;
+  gitFor?: (machine: string) => GitSource;
+}) {
+  return createElement(
+    GitForMachine.Provider,
+    { value: gitFor ?? null },
+    createElement(GitContext.Provider, { value: source }, children),
+  );
 }
 
-export function useGitSource(): GitSource {
-  const source = useContext(GitContext);
+const GitForMachine = createContext<((machine: string) => GitSource) | null>(null);
+export function useGitSource(machine?: string): GitSource {
+  const own = useContext(GitContext);
+  const byMachine = useContext(GitForMachine);
+  const source = machine && byMachine ? byMachine(machine) : own;
   if (!source) throw new Error("No Git source");
   return source;
 }

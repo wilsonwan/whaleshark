@@ -82,6 +82,73 @@ class LinkedSheetTest : ShellFixture() {
 
     private fun gone(tag: String) = tag(tag).assertDoesNotExist()
 
+    private fun answerPull(repo: String, title: String): JsonObject {
+        val result =
+            fake.forge.mergeablePull {
+                put("number", 84)
+                put("title", title)
+            }
+        return JsonObject(
+            result + ("repository" to JsonObject(ScriptedLinks.repository(repo) - "host"))
+        )
+    }
+
+    private fun TestScope.follow(label: String) {
+        compose.onNodeWithText(label).performTouchInput { click() }
+        flush()
+    }
+
+    @Test
+    fun anAnswerOpensAnUnlinkedPullAndBackKeepsTheReadingPosition() = runTest {
+        val url = "https://www.github.com/ACME/Shop-Web/pull/84/?view=all#files"
+        start(null, listOf(said(1, 10, "agent", "[Inspect]($url)")))
+        fake.forge.enqueue("pullRequest", answerPull("shop-web", "Add delivery dates"))
+        val label = compose.onNodeWithText("Inspect")
+        val top = label.fetchSemanticsNode().boundsInRoot.top
+        follow("Inspect")
+        awaitTag("forge-title")
+        assertTrue(description("forge-title").contains("Add delivery dates"))
+        assertEquals(JsonPrimitive(84), fake.params("forge.pullRequest").last()["number"])
+        assertTrue(fake.params("links.add").isEmpty())
+        assertTrue(fake.params("pullRequests.watch").isEmpty())
+        press("back")
+        awaitTag("conversation")
+        assertEquals(top, label.fetchSemanticsNode().boundsInRoot.top, 1f)
+    }
+
+    @Test
+    fun aChangedRepositoryCannotSupplyTheRequestedNumber() = runTest {
+        val url = "https://github.com/acme/shop-web/pull/84#comment"
+        start(null, listOf(said(1, 10, "agent", "[Read]($url)")))
+        fake.forge.enqueue(
+            "pullRequest",
+            answerPull("shop-api", "Wrong pull"),
+            answerPull("shop-web", "Right pull"),
+        )
+        follow("Read")
+        awaitTag("retry-DETAIL")
+        gone("forge-title")
+        press("answer-url")
+        compose.onNodeWithText(url).assertExists()
+        press("cancel-link")
+        press("retry-DETAIL")
+        awaitTag("forge-title")
+        assertTrue(description("forge-title").contains("Right pull"))
+    }
+
+    @Test
+    fun anotherRepositoryAndCommitsStillAskBeforeLeaving() = runTest {
+        val other = "https://github.com/acme/shop-api/pull/84"
+        val commit = "https://github.com/acme/shop-web/commit/abcd123"
+        start(null, listOf(said(1, 10, "agent", "[Other]($other)\n\n[Commit]($commit)")))
+        for ((label, url) in listOf("Other" to other, "Commit" to commit)) {
+            follow(label)
+            compose.onNodeWithText(url).assertExists()
+            press("cancel-link")
+        }
+        assertTrue(fake.params("forge.pullRequest").isEmpty())
+    }
+
     @Test
     fun severalLinksStandInTheOrderOfTheServer() = runTest {
         sheet(ScriptedLinks.checkout())
@@ -451,19 +518,20 @@ class LinkedSheetTest : ShellFixture() {
         assertControls()
     }
 
-    private fun said(index: Int, time: Long, by: String) = buildJsonObject {
-        put("id", "i$index")
-        put("seq", index)
-        put("rev", index)
-        put("time", time)
-        put("kind", by)
-        put("text", "message $index")
-        if (by == "agent") {
-            put("author", "Agent")
-            put("model", JsonNull)
-            put("streaming", false)
+    private fun said(index: Int, time: Long, by: String, text: String = "message $index") =
+        buildJsonObject {
+            put("id", "i$index")
+            put("seq", index)
+            put("rev", index)
+            put("time", time)
+            put("kind", by)
+            put("text", text)
+            if (by == "agent") {
+                put("author", "Agent")
+                put("model", JsonNull)
+                put("streaming", false)
+            }
         }
-    }
 
     @Test
     fun laterLinksStayOffEarlierTurns() = runTest {

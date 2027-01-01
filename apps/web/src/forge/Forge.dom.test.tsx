@@ -4,10 +4,13 @@ import { commandById, runCommand } from "../commands/registry";
 import { currentView, getHistory, goBack, showView } from "../history/history";
 import { getMemory } from "../new-session/memory";
 import { createMockSource } from "../sessions/mock";
+import { agentItem } from "../test/timeline";
+import { friendsSource, missionId } from "../test/missions";
+import { openSession, repositoryOf } from "../test/git";
 import { failed, ok, type Outcome, type ConnectionStatus } from "../sessions";
 import { openPalette, closePalette } from "../shell/overlays";
 import { deferred } from "../test/agents";
-import { renderApp, newSessionView } from "../test/app";
+import { createMockGitSource, renderApp, newSessionView } from "../test/app";
 import { project, session } from "../test/sessions";
 import { createMockForgeSource } from "./mock-source";
 import { readProjectPage } from "./all-reads";
@@ -40,6 +43,100 @@ test("Forge leaves out sessions without a folder, even alongside a folder of tha
 
 describe("lists, search and items", () => {
   beforeEach(showEverythingInForge);
+
+  const answerUrl = "https://www.github.com/EXAMPLE/P1/pull/101/?diff=1#files";
+  function renderAnswer(source: ReturnType<typeof createMockSource>, id: string) {
+    source.write(id, agentItem(1, "[Inspect](" + answerUrl + ")"));
+    const forge = createMockForgeSource("p1", id);
+    source.forge = () => forge;
+    const git = createMockGitSource({
+      repositories: {
+        [id]: repositoryOf({ destination: { forge: "github", owner: "example", name: "p1" } }),
+      },
+    });
+    const { user } = renderApp({ source, git });
+    return { forge, user };
+  }
+  async function answer() {
+    const source = createMockSource({ projects: [project("p1")], sessions: [session("s")] });
+    const { forge, user } = renderAnswer(source, "s");
+    await openSession("s");
+    const link = await screen.findByRole("link", { name: "Inspect" });
+    return { forge, user, link };
+  }
+
+  const page = { kind: "mission", machine: "local", id: missionId } as const;
+  test.each([
+    { from: "coordinator chat", id: "chat", place: page },
+    { from: "open thread", id: "laptop", place: { ...page, thread: "laptop".padEnd(22, "_") } },
+  ])("Back from a pull request restores the project's $from", async ({ id, place }) => {
+    const { user } = renderAnswer(friendsSource(), id);
+    act(() => showView(place));
+    await user.click(await screen.findByRole("link", { name: "Inspect" }));
+    await screen.findByRole("heading", { name: "Update the sidebar 101" });
+    act(goBack);
+    expect(currentView(getHistory())).toEqual(place);
+    await screen.findByRole("link", { name: "Inspect" });
+  });
+
+  test("an unlinked answer pull returns to its conversation after signing in and retrying", async () => {
+    const { forge, user, link } = await answer();
+    const get = vi
+      .spyOn(forge, "pullRequest")
+      .mockResolvedValueOnce(failed("Sign in", "forge_signed_out"));
+    await user.click(link);
+    await screen.findByText(/GitHub is not signed in/);
+    expect(currentView(getHistory())).toMatchObject({
+      kind: "forge",
+      project: "p1",
+      machine: "local",
+      tab: "pullRequests",
+      item: "101",
+      repository: "example/p1",
+    });
+    expect(screen.getByText("Pull request #101")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open on GitHub" }).getAttribute("href")).toBe(
+      answerUrl,
+    );
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("heading", { name: "Update the sidebar 101" });
+    expect(get).toHaveBeenCalledWith(expect.objectContaining({ number: 101 }));
+    act(() => goBack());
+    await screen.findByRole("link", { name: "Inspect" });
+  });
+  test.each(["Next pull", "Related issue"])(
+    "opening %s leaves the answer link with its original pull request",
+    async (title) => {
+      const { forge, user, link } = await answer();
+      const reply = await forge.pullRequest({ number: 101 });
+      if (!reply.ok) throw new Error(reply.failure.message);
+      reply.value.pullRequest.chain = [
+        { number: 101, title: "Original pull", state: "open" },
+        { number: 102, title: "Next pull", state: "open" },
+      ];
+      reply.value.pullRequest.closesIssues = [{ number: 7, title: "Related issue", state: "open" }];
+      const failure = failed<never>("Cannot read the related item.", "forge_failed");
+      vi.spyOn(forge, "pullRequest").mockResolvedValueOnce(reply).mockResolvedValue(failure);
+      vi.spyOn(forge, "issue").mockResolvedValue(failure);
+      await user.click(link);
+      await user.click(await screen.findByRole("button", { name: new RegExp(title) }));
+      await screen.findByText("Cannot read the related item.");
+      expect(screen.queryByRole("link", { name: "Open on GitHub" })).toBeNull();
+      expect(screen.getByRole("heading", { name: "Item unavailable" })).toBeTruthy();
+    },
+  );
+  test("a different repository cannot supply the answer's numbered pull", async () => {
+    const { forge, user, link } = await answer();
+    const reply = await forge.pullRequest({ number: 101 });
+    if (!reply.ok) throw new Error(reply.failure.message);
+    vi.spyOn(forge, "pullRequest").mockResolvedValueOnce(
+      ok({ ...reply.value, repository: { ...reply.value.repository, name: "other" } }),
+    );
+    await user.click(link);
+    await screen.findByText(/Could not match this item/);
+    expect(screen.queryByRole("heading", { name: "Update the sidebar 101" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
 
   afterEach(() => {
     restoreRealTimers();

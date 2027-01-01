@@ -2,6 +2,7 @@ import { mediaTypeFor, type NamedThreads } from "@whaleshark/protocol";
 import { Square, SquareCheck } from "lucide-react";
 import {
   type ComponentType,
+  type MouseEvent,
   createContext,
   Fragment,
   memo,
@@ -24,10 +25,9 @@ import { threadOfEntry } from "./entry-thread";
 import { type FileName, namedPieces } from "./file-names";
 import { parseMarkdown, type Align, type Block, type Inline } from "./parse";
 
-/*
-  Links open outside the app: in a new tab with no opener and no referrer, or, in the desktop
-  app, in the system browser through the main process.
-*/
+export const FollowAnswerLink = createContext<
+  ((event: MouseEvent<HTMLAnchorElement>, href: string) => void) | null
+>(null);
 
 function Link({
   image,
@@ -40,6 +40,7 @@ function Link({
   href: string;
   children: ReactNode;
 }) {
+  const follow = useContext(FollowAnswerLink);
   const popup = useActionMenu();
   const [status, setStatus] = useState<string>();
   const path = new URL(href).pathname;
@@ -58,6 +59,7 @@ function Link({
     <>
       <a
         {...(media ? popup.events : {})}
+        onClick={follow ? (event) => follow(event, href) : undefined}
         href={href}
         title={href}
         target="_blank"

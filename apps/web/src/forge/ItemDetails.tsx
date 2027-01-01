@@ -358,6 +358,7 @@ export function ClosingDetails({ row }: { row: ForgeIssue | ForgePullRequest }) 
                 showView({
                   ...view,
                   tab,
+                  answerUrl: undefined,
                   item: String(item.number),
                   job: undefined,
                   redirected: undefined,
@@ -391,6 +392,7 @@ export function PullChain({ pull, repository, ...props }: StackProps & { reposit
                   ...view,
                   repository,
                   origin: undefined,
+                  answerUrl: item.number === pull.number ? view.answerUrl : undefined,
                   item: String(item.number),
                   job: undefined,
                   redirected: undefined,

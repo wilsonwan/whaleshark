@@ -206,6 +206,10 @@ export const gitCommitsParamsSchema = z.object({
   target: gitTargetSchema,
   offset: safeCount(),
   comparison: gitComparisonSchema.optional(),
+  lookup: z
+    .string()
+    .regex(/^[0-9a-f]{7,64}$/)
+    .optional(),
 });
 export const gitCommitsResultSchema = z.object({
   base: boundedText(maxPathLength).nullable(),

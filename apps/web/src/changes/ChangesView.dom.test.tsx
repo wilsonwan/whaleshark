@@ -1687,3 +1687,110 @@ test("a server with only the earlier commit feature gets no review options", asy
     params: { commit: "a".repeat(40) },
   });
 });
+
+test("answer links open the exact commit, replace it, and return to the branch list", async () => {
+  const { user, source, git } = start();
+  const base = "https://www.github.com/Sample/WhaleShark/commit/";
+  const id = "b".repeat(40);
+  const missing = base + "1".repeat(40) + "?show=1#diff";
+  const external = vi.spyOn(window, "open").mockReturnValue(null);
+  await openSession("s1");
+  await act(async () =>
+    source.write(
+      "s1",
+      agentItem(6, "[First](" + base + "AAAAAAA/) [Second](" + base + id + ") " + missing),
+    ),
+  );
+  const read = vi.spyOn(git, "commits");
+  await user.click(await screen.findByRole("link", { name: "First" }));
+  await screen.findByText("Welcome!");
+  expect(read).toHaveBeenCalledWith("s1", 0, "aaaaaaa");
+  expect(screen.getByText("aaaaaaaa")).toBeTruthy();
+  read.mockResolvedValueOnce({
+    ok: true,
+    value: { base: null, commits: [{ id, subject: "Second patch", at: 1 }], more: false },
+  });
+  const next = screen.getByRole("link", { name: "Second" });
+  act(() => next.focus());
+  await user.keyboard("{Enter}");
+  await screen.findByText("Second patch");
+  await waitFor(() =>
+    expect(git.calls).toContainEqual({
+      action: "diff",
+      session: "s1",
+      params: { side: "commit", commit: id, path: "welcome.md" },
+    }),
+  );
+  await user.click(screen.getByRole("button", { name: /Commits.*Second patch/ }));
+  await screen.findByText("Add a welcome note");
+  await user.click(screen.getByTitle(missing));
+  await waitFor(() =>
+    expect(external).toHaveBeenCalledWith(missing, "_blank", "noopener,noreferrer"),
+  );
+  expect(screen.getByRole("alert").textContent).toContain("unavailable here");
+  expect(screen.getByRole("link", { name: "Open on GitHub" }).getAttribute("href")).toBe(missing);
+  external.mockRestore();
+});
+test("choosing another link ignores a late lookup and preserves the other repository's URL", async () => {
+  const { source, git, user } = start();
+  const other = "https://github.com/another/whaleshark/pull/15#here";
+  const external = vi.spyOn(window, "open").mockReturnValue(null);
+  await openSession("s1");
+  await act(async () =>
+    source.write(
+      "s1",
+      agentItem(
+        6,
+        "[Local](https://github.com/sample/whaleshark/commit/aaaaaaa) [Other](" + other + ")",
+      ),
+    ),
+  );
+  git.setHold(["commits"]);
+  await user.click(await screen.findByRole("link", { name: "Local" }));
+  await screen.findByText("Looking up commit…");
+  await user.click(screen.getByRole("link", { name: "Other" }));
+  await waitFor(() =>
+    expect(external).toHaveBeenCalledWith(other, "_blank", "noopener,noreferrer"),
+  );
+  await act(async () => git.pending()[0]!.release());
+  expect(screen.queryByText("Looking up commit…")).toBeNull();
+  expect(screen.queryByText("aaaaaaaa")).toBeNull();
+  expect(external).toHaveBeenCalledTimes(1);
+  external.mockRestore();
+});
+test.each(["pull/15", "commit/aaaaaaa"])(
+  "a protected external open of another repository's %s leaves no alert",
+  async (path) => {
+    const { source, user } = start();
+    const href = "https://github.com/other/project/" + path + "?test=1#files";
+    const external = vi.spyOn(window, "open").mockReturnValue(null);
+    await openSession("s1");
+    await act(async () => source.write("s1", agentItem(6, "[Other](" + href + ")")));
+    await user.click(await screen.findByRole("link", { name: "Other" }));
+    await waitFor(() =>
+      expect(external).toHaveBeenCalledWith(href, "_blank", "noopener,noreferrer"),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    external.mockRestore();
+  },
+);
+test("an older server leaves commit links to the browser", async () => {
+  const { source, git } = start();
+  const read = vi.spyOn(git, "commits");
+  const connection = {
+    source: "server" as const,
+    state: connectedState(1, "1", ["git-commits"]),
+    machine: "local",
+    live: true,
+    tooOld: false,
+  };
+  source.getConnection = () => connection;
+  await openSession("s1");
+  await act(async () =>
+    source.write("s1", agentItem(6, "[Old](https://github.com/sample/whaleshark/commit/aaaaaaa)")),
+  );
+  const anchor = await screen.findByRole("link", { name: "Old" });
+  expect(fireEvent.click(anchor)).toBe(true);
+  expect(anchor.getAttribute("rel")).toBe("noopener noreferrer");
+  expect(read).not.toHaveBeenCalled();
+});

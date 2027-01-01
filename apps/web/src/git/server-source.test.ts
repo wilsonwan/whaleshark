@@ -678,3 +678,36 @@ test("review reads carry the same exact comparison and commit details are opt-in
     { method: "git.baseFiles", params: { target, commit, details: true } },
   ]);
 });
+
+test("only servers with both commit features receive lookup", async () => {
+  for (const features of [
+    [],
+    ["git-commits"],
+    ["git-commit-lookup"],
+    ["git-commits", "git-commit-lookup"],
+  ]) {
+    const fake = fakeServer(connectedState(1, "1", features));
+    const source = createGitServerSource(fake.server);
+    await flush();
+    const lookup = "abc0000";
+    const read = source.commits("s1", 0, undefined, lookup);
+    if (features.length === 2) {
+      expect(fake.requests).toMatchObject([
+        { method: "git.commits", params: { target, offset: 0, lookup } },
+      ]);
+      fake.replyTo(
+        "git.commits",
+        result<"git.commits">({
+          base: null,
+          commits: [{ id: lookup.padEnd(40, "0"), subject: "Change", at: 1 }],
+          more: false,
+        }),
+      );
+      expect((await read).ok).toBe(true);
+    } else {
+      expect((await read).ok).toBe(false);
+      expect(fake.requests).toHaveLength(0);
+    }
+    source.close();
+  }
+});

@@ -1817,11 +1817,61 @@ describe("changes against the base branch", () => {
     expect(page.commits.map((item) => item.subject)).toEqual(["Later", "First line", "Earlier"]);
   });
 
+  test("looks up an ancestor by full or abbreviated id without a remote or base", async () => {
+    write(repo, "one", "1");
+    commitAll(env, repo, "Local root");
+    const id = git(env, repo, "rev-parse", "HEAD").trim();
+    const at = Number(git(env, repo, "log", "-1", "--format=%ct")) * 1000;
+    write(repo, "one", "2");
+    commitAll(env, repo, "Current");
+    const head = git(env, repo, "rev-parse", "HEAD").trim();
+    const { reader, project } = open();
+    for (const lookup of [id, id.slice(0, 7)]) {
+      const result = await reader.commits({ target: { project }, offset: 0, lookup });
+      expect(result).toEqual({
+        base: null,
+        commits: [{ id, subject: "Local root", at }],
+        more: false,
+      });
+    }
+    expect(git(env, repo, "rev-parse", "HEAD").trim()).toBe(head);
+    const other = git(env, repo, "commit-tree", "HEAD^{tree}", "-m", "Unrelated").trim();
+    for (const lookup of [other, "1".repeat(40)])
+      await expect(
+        reader.commits({ target: { project }, offset: 0, lookup }),
+      ).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  test("an ambiguous abbreviation never selects the first object", async () => {
+    write(repo, "one", "1");
+    commitAll(env, repo, "First");
+    const lookup = git(env, repo, "rev-parse", "HEAD").slice(0, 7);
+    const { reader, project } = open(repo, {
+      wrap: (run) => async (command) => {
+        const result = await run(command);
+        if (!command.args.includes("--disambiguate=" + lookup)) return result;
+        return {
+          ...result,
+          stdout: Buffer.concat([result.stdout, Buffer.from(lookup + "0".repeat(33) + "\n")]),
+        };
+      },
+    });
+    await expect(reader.commits({ target: { project }, offset: 0, lookup })).rejects.toMatchObject({
+      code: "not_found",
+    });
+  });
+
   test("lists only branch commits, newest first, fifty at a time", async () => {
     const { work } = remoteWithClone();
     const { reader, project } = open(work);
     const page = (offset: number) => reader.commits({ target: { project }, offset });
     expect(await page(0)).toEqual({ base: "origin/main", commits: [], more: false });
+    const lookup = git(env, work, "rev-parse", "HEAD").trim();
+    expect(await reader.commits({ target: { project }, offset: 0, lookup })).toMatchObject({
+      base: null,
+      commits: [{ id: lookup }],
+      more: false,
+    });
     const dated = { ...env, GIT_COMMITTER_DATE: "1700000000 +0000" };
     for (let n = 1; n <= 51; n++)
       git(dated, work, "commit", "--allow-empty", "-qm", `Step ${n}\nsecond line`);

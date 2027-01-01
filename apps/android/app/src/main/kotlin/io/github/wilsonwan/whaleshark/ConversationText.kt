@@ -261,13 +261,17 @@ internal fun Markdown(parsed: ParsedMarkdown) {
     CompositionLocalProvider(LocalAnswerFiles provides files) { MarkdownBody(source, blocks) }
 }
 
+internal val LocalAnswerLink = compositionLocalOf<((String) -> Boolean)?> { null }
+
 internal val replySpacing = Arrangement.spacedBy(12.dp)
 
 @Composable
 private fun MarkdownBody(source: MarkdownSource, blocks: List<MarkdownBlock>) {
     var address by remember { mutableStateOf<String?>(null) }
     val present = remember(source.id) { IntArray(1) { blocks.size } }
-    val open = remember { { url: String -> address = url } }
+    val follow = LocalAnswerLink.current
+    val open: (String) -> Unit =
+        remember(follow) { { url -> if (follow?.invoke(url) != true) address = url } }
     Column(verticalArrangement = replySpacing) {
         val pictures = LocalSessionPictures.current
         val all =

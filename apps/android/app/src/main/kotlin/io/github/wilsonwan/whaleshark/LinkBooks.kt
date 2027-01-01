@@ -17,7 +17,12 @@ private fun Links.without(keys: Set<LinkKey>) =
     else copy(pulls = pulls.filter { it.key !in keys }, issues = issues.filter { it.key !in keys })
 
 /** A link to show on the Forge page, from the conversation of [session]. */
-internal data class LinkVisit(val session: String, val kind: LinkedKind, val number: Int)
+internal data class LinkVisit(
+    val session: String,
+    val kind: LinkedKind,
+    val number: Int,
+    val answer: ConversationPull? = null,
+)
 
 /** The [LinkBook]s of one connection. A book reads its session's links while it is shown. */
 @Stable
@@ -38,17 +43,48 @@ internal class LinkBooks(private val machine: MachineSessions) {
     /** The address of a link that this app has no page for, until it is opened or left. */
     var browsing by mutableStateOf<String?>(null)
 
+    var resolving by mutableStateOf<LinkVisit?>(null)
+        private set
+
+    fun follow(session: String, url: String): Boolean {
+        val answer = conversationPull(url)
+        resolving = answer?.let { LinkVisit(session, LinkedKind.PULL, it.number, it) }
+        return answer != null
+    }
+
+    fun cancelLookup() {
+        resolving = null
+    }
+
+    suspend fun resolve(visit: LinkVisit) {
+        val answer = visit.answer ?: return
+        val connection = machine.connection
+        val result = connection?.let {
+            machine.actions.pullRequest(it, visit.session) {
+                machine.connection === it && resolving === visit
+            }
+        }
+        if (resolving !== visit) return
+        resolving = null
+        if (machine.connection !== connection) return
+        val repository = if (result is SessionResult.Success) result.value.repository else null
+        if (repository != null && answer.repository.matches(repository)) chosen = visit
+        else browsing = answer.url
+    }
+
     /** Whether the Forge page shows a link of a session, so that going back returns there. */
     var visiting by mutableStateOf(false)
 
     /** Shows [link] of [session]. The Forge page only reads the session's own repository. */
     fun visit(session: String, link: SessionLink) {
+        cancelLookup()
         if (book(session).own?.let(link.repository::matches) == true)
             chosen = LinkVisit(session, link.key.kind, link.number)
         else browsing = githubLink(link.url)
     }
 
     fun open(session: String) {
+        cancelLookup()
         if (sheet?.session != session) sheet = LinkedView(session)
     }
 
@@ -56,6 +92,7 @@ internal class LinkBooks(private val machine: MachineSessions) {
      * Shows everything linked to [row], or the one pull request where the server keeps only that.
      */
     fun openAll(row: SessionRow) {
+        cancelLookup()
         if (supported) open(row.id)
         else
             row.session.pullRequest?.let {
@@ -64,6 +101,7 @@ internal class LinkBooks(private val machine: MachineSessions) {
     }
 
     fun close() {
+        cancelLookup()
         sheet = null
         chosen = null
         browsing = null

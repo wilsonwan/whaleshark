@@ -24,7 +24,12 @@ internal class ForgeNavigation(private val machine: MachineSessions) {
         return LazyListState().also { positions[tab] = revision to it }
     }
 
-    fun open(project: String, tab: ForgeTab = ForgeTab.PULLS, item: String? = null) {
+    fun open(
+        project: String,
+        tab: ForgeTab = ForgeTab.PULLS,
+        item: String? = null,
+        answer: ConversationPull? = null,
+    ) {
         close()
         if (
             EntityKey("project", project) !in machine.link.directory.snapshot.value.entities ||
@@ -41,6 +46,7 @@ internal class ForgeNavigation(private val machine: MachineSessions) {
                 tab,
                 item,
                 machine.drafts.forge,
+                answer = answer,
             )
     }
 

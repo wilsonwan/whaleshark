@@ -783,6 +783,10 @@ internal fun Conversation(
         )
     if (!archived) goingBack.question?.let { LostFilesDialog(it, goingBack::dismissQuestion) }
     val side = LocalSideChat.current?.sheet
+    val follow =
+        remember(machine, store.session) {
+            { url: String -> machine.links.follow(store.session, url) }
+        }
     Box(
         Modifier.fillMaxSize().pullsUp(side) {
             !list.canScrollForward && !page.snapshot.detached && keyboard.getBottom(density) == 0
@@ -826,6 +830,7 @@ internal fun Conversation(
                             }
                         CompositionLocalProvider(
                             LocalSessionPictures provides pictures,
+                            LocalAnswerLink provides follow,
                             LocalQuotes provides quotes,
                             LocalMessageActions provides actions,
                         ) {

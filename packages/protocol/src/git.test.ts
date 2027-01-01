@@ -15,6 +15,16 @@ import { methods } from "./methods.ts";
 
 const project = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
 const session = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
+
+test("commit lookup accepts only lowercase hexadecimal prefixes and leaves pagination alone", () => {
+  const schema = methods["git.commits"].params;
+  const page = { target: { session }, offset: 50 };
+  expect(schema.parse(page)).toEqual(page);
+  for (const lookup of ["abcdef0", "1".repeat(64)])
+    expect(schema.parse({ ...page, lookup }).lookup).toBe(lookup);
+  for (const lookup of ["abcdef", "ABCDEFA", "0".repeat(65), "HEAD~10", 1234567])
+    expect(schema.safeParse({ ...page, lookup }).success).toBe(false);
+});
 const head = "7154d8d982607159990765d4ccdda1f12ee8eaa7";
 
 const repository = (fields: Record<string, unknown> = {}) => ({

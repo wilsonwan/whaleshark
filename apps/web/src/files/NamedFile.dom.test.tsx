@@ -6,7 +6,7 @@ import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import type { MachineState } from "../desktop";
 import { readSavedSetting } from "../saved-settings";
 import { failed, ok } from "../sessions";
-import { createMockSource, renderApp } from "../test/app";
+import { createMockGitSource, createMockSource, renderApp } from "../test/app";
 import {
   click,
   deferred,
@@ -20,7 +20,7 @@ import {
   type,
   viewer,
 } from "../test/files";
-import { openSession, showTool } from "../test/git";
+import { openSession, repositoryOf, showTool } from "../test/git";
 import { connectedState } from "../test/server";
 import { project, session } from "../test/sessions";
 import { agentItem, userItem } from "../test/timeline";
@@ -568,6 +568,27 @@ test("a worktree that only changes its state leaves the open file alone", async 
   expect(screen.getByRole("dialog")).toBe(dialog);
   expect(dialog.textContent).not.toContain("Session folder unavailable");
 });
+
+test.each(["commit/aaaaaaa", "commit/1111111", "pull/15"])(
+  "a Markdown file opened from an answer leaves %s to the browser",
+  async (path) => {
+    const href = "https://github.com/sample/whaleshark/" + path + "?view=1#details";
+    const git = createMockGitSource({ repositories: { s1: repositoryOf() } });
+    const { source, user } = setup({ "CHANGELOG.md": { text: `[Change](${href})` } }, {}, git);
+    await openSession("s1");
+    await act(async () => source.write("s1", agentItem(1, "See [changes](CHANGELOG.md).")));
+    await user.click(await linkTo("changes"));
+    const dialog = await screen.findByRole("dialog", { name: "CHANGELOG.md" });
+    const link = await within(dialog).findByRole("link", { name: "Change" });
+    const lookup = vi.spyOn(git, "getPullRequest");
+    expect(fireEvent.click(link)).toBe(true);
+    expect(link.getAttribute("href")).toBe(href);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(lookup).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBe(dialog);
+  },
+);
 
 test("the dialog's Raw choice does not change a Markdown preview in Files", async () => {
   const { source, user } = await start({ ...folder, "open.md": { text: "# Open" } });

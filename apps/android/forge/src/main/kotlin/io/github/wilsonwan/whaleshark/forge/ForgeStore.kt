@@ -100,6 +100,7 @@ class ForgeStore(
     tab: ForgeTab = ForgeTab.PULLS,
     restored: String? = null,
     val work: ForgeWork = ForgeWork(),
+    private val answer: ConversationPull? = null,
 ) : AutoCloseable {
     private val owner = parent
     private val scope = parent + SupervisorJob(parent.coroutineContext.job)
@@ -1149,9 +1150,12 @@ class ForgeStore(
         account(true) { reload(true) }
     }
 
+    val answerLink: ConversationPull?
+        get() = answer?.takeIf { view.tab == ForgeTab.PULLS && view.item == it.number.toString() }
+
     private fun reload(refresh: Boolean) {
         view = view.copy(stale = false)
-        if (refresh || view.list.page == null) page(refresh = refresh)
+        if (answerLink == null && (refresh || view.list.page == null)) page(refresh = refresh)
         loadItem(refresh)
         if (
             refresh &&
@@ -1560,6 +1564,12 @@ class ForgeStore(
                     forgePullRequest(target, id.toInt(), true.takeIf { refresh }),
                     { loadItem(refresh, afterPull) },
                 ) { result ->
+                    if (answerLink?.repository?.matches(result.repository) == false) {
+                        problem(Part.DETAIL, "This PR belongs to another repository.") {
+                            loadItem(true)
+                        }
+                        return@read
+                    }
                     if (repository(result.repository) ?: return@read) {
                         page()
                         return@read

@@ -3,6 +3,17 @@ import { savedSettings, type SavedSettingName } from "./saved-settings.ts";
 
 const names = Object.keys(savedSettings) as SavedSettingName[];
 
+test("Git links default to the app on each device", () => {
+  const setting = savedSettings["reader.gitLinks"];
+  expect([setting.belongs, setting.initial, setting.values]).toEqual([
+    "device",
+    "app",
+    ["app", "browser"],
+  ]);
+  expect(setting.read("browser")).toBe("browser");
+  expect(setting.read("pane")).toBeUndefined();
+});
+
 test("every setting allows its own default", () => {
   for (const name of names) {
     const setting = savedSettings[name];

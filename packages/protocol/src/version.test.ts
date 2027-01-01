@@ -65,6 +65,7 @@ describe("compatibility", () => {
       "git-folders",
       "git-commits",
       "git-branch-review",
+      "git-commit-lookup",
       "git-whitespace-only",
       "git-auto-stage",
       "pull-publish-expected",

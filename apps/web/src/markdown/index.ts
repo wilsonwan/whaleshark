@@ -2,6 +2,7 @@ export { picturePath } from "./picture-path";
 export { CitationIcons, cachedIcons } from "./CitationIcon";
 export {
   Markdown,
+  FollowAnswerLink,
   type FileLinkProps,
   type PictureProps,
   type ProjectLinkProps,

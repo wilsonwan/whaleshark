@@ -1,9 +1,47 @@
 import { expect, test } from "vite-plus/test";
 import {
   gitHubRepositoryMethods,
+  conversationGitLink,
   repositoryAddress,
   sameRepository,
 } from "./github-repositories.ts";
+
+test("only commit and pull request destinations on GitHub qualify", () => {
+  const repository = { owner: "AC-me", name: "Widget.v1" };
+  const base = "https://www.github.com/AC-me/Widget.v1/";
+  expect(conversationGitLink(base + "commit/AbC1234/?v=1#file")).toEqual({
+    repository,
+    kind: "commit",
+    lookup: "abc1234",
+  });
+  expect(conversationGitLink(base + "pull/2147483647/")).toEqual({
+    repository,
+    kind: "pull",
+    number: 2147483647,
+  });
+  for (const path of [
+    "commit/abcdef",
+    "commit/" + "b".repeat(65),
+    "commit/abc123x",
+    "pull/0",
+    "pull/-1",
+    "pull/2147483648",
+    "pull/42/files",
+    "pull/42//",
+    "issues/42",
+  ])
+    expect(conversationGitLink(base + path)).toBeNull();
+  for (const prefix of [
+    "http://github.com",
+    "https://x@github.com",
+    "https://github.com:444",
+    "https://github.com.evil",
+    "https://@github.com",
+  ])
+    expect(conversationGitLink(prefix + "/a/b/pull/1")).toBeNull();
+  for (const path of ["a--b/x", "a/..", "a/%2f", "a/" + "x".repeat(101), "b".repeat(40) + "/repo"])
+    expect(conversationGitLink("https://github.com/" + path + "/pull/1")).toBeNull();
+});
 
 const widget = {
   url: "https://github.com/acme/widget.git",

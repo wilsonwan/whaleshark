@@ -48,6 +48,20 @@ private fun repositoryName(owner: String, name: String) =
             name != ".."
     }
 
+data class ConversationPull(val url: String, val repository: LinkRepository, val number: Int)
+
+private val pullAddress =
+    Regex(
+        """(?i:https://(?:www\.)?github\.com)(?::443)?/([^/?#]+)/([^/?#]+)/pull/([0-9]+)/?(?:[?#].*)?"""
+    )
+
+fun conversationPull(url: String): ConversationPull? {
+    val (owner, name, digits) = pullAddress.matchEntire(url)?.destructured ?: return null
+    repositoryName(owner, name) ?: return null
+    val number = digits.toIntOrNull()?.takeIf { it > 0 } ?: return null
+    return ConversationPull(url, LinkRepository("github", "github.com", owner, name), number)
+}
+
 private fun Fields.repository() =
     repositoryName(string("owner"), string("name")) ?: invalid(path, "expected a repository")
 

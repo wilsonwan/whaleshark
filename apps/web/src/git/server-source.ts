@@ -3,6 +3,8 @@ import {
   errorCode,
   gitSwitchFeature,
   gitBranchReviewFeature,
+  gitCommitsFeature,
+  gitCommitLookupFeature,
   gitCreateBranchFeature,
   type Params,
   type Result,
@@ -81,6 +83,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
   let connection: number | null = null;
   let stateSeen = false;
   let createBranch = false;
+  let lookupAvailable = false;
   let switching = false;
   let review = false;
   let creation = false;
@@ -95,6 +98,10 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
 
   function applyState(state: ServerState) {
     const next = state.state === "connected" ? state.connection : null;
+    lookupAvailable =
+      state.state === "connected" &&
+      state.features.includes(gitCommitsFeature) &&
+      state.features.includes(gitCommitLookupFeature);
     autoStage = state.state === "connected" && state.features.includes("git-auto-stage");
     stops = state.state === "connected" && state.features.includes("git-stop");
     createBranch = state.state === "connected" && state.features.includes(gitCreateBranchFeature);
@@ -200,8 +207,15 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
         ...(request.ignoreWhitespace ? { ignoreWhitespace: true } : {}),
         ...(request.more === undefined ? {} : { more: [...request.more] }),
       }),
-    commits: (session, offset, comparison) =>
-      call("git.commits", { target: { session }, offset, ...(comparison && { comparison }) }),
+    commits: (session, offset, comparison, lookup) =>
+      lookup !== undefined && !lookupAvailable
+        ? Promise.resolve(failed<never>(noGitSupport, errorCode.unsupported))
+        : call("git.commits", {
+            target: { session },
+            offset,
+            ...(comparison && { comparison }),
+            ...(lookup !== undefined && { lookup }),
+          }),
     baseFiles: (session, commit, comparison, details): Promise<Outcome<BaseFiles>> =>
       call("git.baseFiles", {
         target: { session },

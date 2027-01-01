@@ -1352,6 +1352,7 @@ function Commits({
           </span>
         </button>
         <ComparedFiles
+          key={selected.id}
           session={session}
           look={{ ...look, range: selected.id }}
           list={list}
@@ -1440,7 +1441,12 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
     setShownReveal(reveal);
     setRange(reveal.range);
     if (reveal.range !== choice) setShowsHidden(false);
-    setLed({ path: reveal.path });
+    if (reveal.commit) {
+      select(reveal.commit);
+      setFolds(new Map());
+      setShowsHidden(false);
+      setLed(null);
+    } else setLed({ path: reveal.path });
   }
   const goTo = useCallback(
     (place: ChangesPlace) => {
@@ -1466,6 +1472,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
   }, [led, goTo]);
   useEffect(() => {
     if (!reveal) return;
+    if (reveal.commit) return revealed(reveal);
     const show = () => {
       if (!goTo(reveal)) return false;
       revealed(reveal);
