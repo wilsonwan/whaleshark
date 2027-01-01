@@ -360,6 +360,7 @@ describe("settings.update", () => {
       keepRecord: true,
       updateByItself: true,
       updateAgents: false,
+      checkAgentUpdates: true,
     });
     const seq = directory.seq;
     expect(await call("settings.update", { defaultPermissionMode: "accept-edits" })).toMatchObject({
@@ -409,6 +410,7 @@ describe("settings.update", () => {
       keepRecord: true,
       updateByItself: true,
       updateAgents: false,
+      checkAgentUpdates: true,
     });
     expect(directory.seq).toBe(seq + 1);
     expect(logs).toContain("Set the setting defaultPermissionMode to accept-edits");
