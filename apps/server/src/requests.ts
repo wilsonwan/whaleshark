@@ -70,10 +70,9 @@ export function answerForm(details: RequestDetails, limits?: readonly AnswerLimi
     return {
       kind: "approval",
       choices: new Map(
-        details.choices.map((choice) => [
-          choice.id,
-          { label: choice.label, allows: choice.allows },
-        ]),
+        (details.folderChoice ? [...details.choices, details.folderChoice] : details.choices).map(
+          (choice) => [choice.id, { label: choice.label, allows: choice.allows }],
+        ),
       ),
     };
   }
@@ -111,6 +110,7 @@ export type OpenRequest =
       key: string;
       personOnly?: true;
       denyStops?: true;
+      folderEligible?: () => boolean;
     })
   | SettingsRequest
   | TrustRequest

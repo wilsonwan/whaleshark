@@ -9,6 +9,7 @@ import io.github.wilsonwan.whaleshark.protocol.ArchivePlace
 import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.Base
 import io.github.wilsonwan.whaleshark.protocol.Delivery
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_APPROVALS
 import io.github.wilsonwan.whaleshark.protocol.FavoriteModel
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.ForgeChange
@@ -1048,6 +1049,12 @@ class SessionActions(
                     ANSWER_ATTACHMENTS !in connection.features
             )
                 return Failure("This computer cannot take files with an answer.")
+            if (
+                answer is Answer.Approval &&
+                    answer.choice == "allow-folder" &&
+                    FOLDER_APPROVALS !in connection.features
+            )
+                return Failure("This computer cannot remember approvals for a folder.")
             if (!answer.matches(details)) return Failure("Choose a valid answer for this request.")
             return client.call(
                 answerRequest(session, request.id, details, answer),

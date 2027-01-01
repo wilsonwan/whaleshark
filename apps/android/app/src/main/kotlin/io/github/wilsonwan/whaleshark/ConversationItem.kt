@@ -669,7 +669,10 @@ internal fun RequestSubject(details: RequestDetails.Approval) {
         is ApprovalSubject.ToolCall -> {
             Revealed(subject.name)
             subject.input?.let { input ->
-                if (details.choices.any { it.reach == ChoiceReach.SESSION && it.words != null })
+                if (
+                    details.folderChoice != null ||
+                        details.choices.any { it.reach == ChoiceReach.SESSION && it.words != null }
+                )
                     Wrapped(input)
                 else ToolInput(input)
             }
@@ -705,6 +708,7 @@ private fun ItemContent.Request.words(): String {
                 when (val asked = details) {
                     is RequestDetails.Approval ->
                         if (details.installsTools) toolsAnswer(checkNotNull(choice).allows)
+                        else if (allowedInFolder()) "Allowed in this folder"
                         else
                             messageAnswer()?.let { answer ->
                                 instead?.let { "$answer: “$it”" } ?: answer
@@ -745,6 +749,11 @@ internal fun RequestDetails.brief() =
         .trim()
         .oneLine()
 
+private fun ItemContent.Request.allowedInFolder(): Boolean {
+    val selected = choice?.takeIf { it.allows } ?: return false
+    return (details as? RequestDetails.Approval)?.folderChoice?.choice?.label == selected.label
+}
+
 internal fun ItemContent.Request.result() =
     when (outcome) {
         RequestOutcome.OPEN -> "Waiting"
@@ -757,6 +766,7 @@ internal fun ItemContent.Request.result() =
             when (val asked = details) {
                 is RequestDetails.Approval ->
                     when {
+                        allowedInFolder() -> "Allowed in this folder"
                         allowedForSession() -> "Allowed for this session"
                         checkNotNull(choice).allows -> "Allowed"
                         else -> "Denied"

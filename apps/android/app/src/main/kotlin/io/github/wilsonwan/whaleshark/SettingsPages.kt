@@ -349,6 +349,9 @@ internal fun NewSessionsPage(
         val all = targets.all
         val writer = sessions.serverSettings
         Group("New sessions")
+        for (target in targets.targets) key(target.machine.entry.id) {
+            FolderApprovalEntry(target.sessions, targets.targets.size > 1)
+        }
         if (settings.knowsNewSessionAgent)
             NavRow(
                 "Agent and model",

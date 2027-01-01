@@ -79,6 +79,28 @@ async function connected(features: string[] = []) {
   return { fake, source };
 }
 
+test("only a computer announcing folder approvals receives the new calls and answer", async () => {
+  const older = await connected();
+  const before = older.fake.requests.length;
+  const answer = { kind: "approval" as const, choice: "allow-folder" };
+  expect((await older.source.listFolderApprovals()).ok).toBe(false);
+  expect((await older.source.revokeFolderApprovals(["one"])).ok).toBe(false);
+  expect((await older.source.answer("session", "request", answer)).ok).toBe(false);
+  expect(older.fake.requests).toHaveLength(before);
+  const { source, fake } = await connected(["folder-approvals"]);
+  const list = source.listFolderApprovals();
+  fake.replyTo("folderApprovals.list", resultOf({ approvals: [] }));
+  expect(await list).toEqual({ ok: true, value: [] });
+  const change = source.revokeFolderApprovals(["one"]);
+  expect(fake.requests.at(-1)?.params).toEqual({ ids: ["one"] });
+  fake.replyTo("folderApprovals.revoke", resultOf({}));
+  expect((await change).ok).toBe(true);
+  const yes = source.answer("session", "request", answer);
+  expect(fake.requests.at(-1)?.params).toEqual({ session: "session", request: "request", answer });
+  fake.replyTo("sessions.answer", resultOf({}));
+  expect((await yes).ok).toBe(true);
+});
+
 test("private file checks and deletion use the session id and only send an explicit choice", async () => {
   const { source, fake } = await connected(["delete-session", "delete-session-files"]);
   const folder = { path: "/data/without-folder/work", bytes: 4, shared: false };

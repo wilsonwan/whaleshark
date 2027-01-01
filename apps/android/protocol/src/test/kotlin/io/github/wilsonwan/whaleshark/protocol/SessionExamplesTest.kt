@@ -1214,6 +1214,9 @@ class SessionExamplesTest {
             "sessions.setMode" -> setMode(session(), mode())
             "sessions.switchAgent" -> switchAgent(session(), p.str("agent"))
             "sessions.restartAgent" -> restartAgent(session())
+            "folderApprovals.list" -> listFolderApprovals(p["project"]?.jsonPrimitive?.content)
+            "folderApprovals.revoke" ->
+                revokeFolderApprovals(p.getValue("ids").jsonArray.map { it.jsonPrimitive.content })
             "git.commits" ->
                 gitCommits(p.obj("target").str("session"), p.num("offset").toInt(), comparison())
             "git.baseFiles" ->
@@ -1615,6 +1618,8 @@ class SessionExamplesTest {
                 "sessions.setMode",
                 "sessions.switchAgent",
                 "sessions.restartAgent",
+                "folderApprovals.list",
+                "folderApprovals.revoke",
                 "git.init",
                 "git.status",
                 "git.diff",
@@ -2087,6 +2092,13 @@ class SessionExamplesTest {
                         }
                         if (method == SavedSettings.put) {
                             compareFields(raw["refused"], result)
+                            continue
+                        }
+                        if (method == listApprovals) {
+                            assertEquals(
+                                raw.objects("approvals").map { it.str("id") },
+                                result.map { (it as FolderApproval).id },
+                            )
                             continue
                         }
                         if (method == SessionMethods.usageSources) {

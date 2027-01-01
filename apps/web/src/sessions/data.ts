@@ -576,6 +576,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   retryWorktreeSetup: (session: string, attempt: string) => SetupResult;
   cancelWorktreeSetup: (session: string, attempt: string) => SetupResult;
   readTerminal: (session: string, terminal: string) => Promise<Outcome<string[]>>;
+  listFolderApprovals: (
+    ...args: T
+  ) => Promise<Outcome<Result<"folderApprovals.list">["approvals"]>>;
+  revokeFolderApprovals: (...args: [...T, ids: string[]]) => Promise<Outcome<void>>;
   cleanupPlan: (...args: [...T, signal?: AbortSignal]) => Promise<Outcome<CleanupPlan>>;
   cleanUp: (
     ...args: [...T, selection: Params<"worktrees.cleanUp">]

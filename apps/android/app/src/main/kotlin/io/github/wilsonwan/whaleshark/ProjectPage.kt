@@ -268,6 +268,13 @@ internal fun ProjectPage(
                 item("start") {
                     Column { ProjectStart(sheet, projects, reachable, keeping, several) }
                 }
+            for (place in project.places) {
+                val host = machines.find { it.entry.id == place.machine }?.sessions ?: continue
+                if (host.folderApprovalsSupported)
+                    item("approvals-${place.machine}") {
+                        FolderApprovalEntry(host, several, place.project.id)
+                    }
+            }
             for (one in reachable) {
                 if (
                     FOLDER_COMMANDS in one.connection.features &&

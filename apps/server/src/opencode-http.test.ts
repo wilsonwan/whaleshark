@@ -1,3 +1,5 @@
+import { DatabaseSync } from "node:sqlite";
+import { FolderApprovals } from "./folder-approvals.ts";
 import { plainText } from "./clean-text.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -381,6 +383,7 @@ function channel() {
 function transport(
   options: {
     reference?: string;
+    offerFolder?: AdapterOpenOptions["offerFolder"];
     movedFrom?: (folder: string) => boolean;
     copyOf?: AdapterOpenOptions["copyOf"];
     tools?: AdapterOpenOptions["tools"];
@@ -407,6 +410,7 @@ function transport(
   session = new OpenCodeSession(
     {
       ...open,
+      offerFolder: options.offerFolder,
       ...(options.movedFrom && { movedFrom: options.movedFrom }),
       reference: options.reference,
       copyOf: options.copyOf,
@@ -1132,8 +1136,10 @@ const form = { sessionID: "ses_a", id: "frm_1", fields: [{ key: "name", type: "s
 async function shellApprovals(
   reply?: () => Response | Promise<Response>,
   pending?: (path: string) => unknown[],
+  offerFolder?: AdapterOpenOptions["offerFolder"],
 ) {
   const f = transport({
+    offerFolder,
     pending,
     page: (id) => Response.json({ data: [{ type: "user", id }] }),
     route: (path) => {
@@ -1175,6 +1181,74 @@ async function shellApprovals(
   await start();
   return { ...f, start, finish, ask, call, request, requests, answer };
 }
+
+test.each(["delivered", "failed", "switched", "cancelled", "withdrawn", "rejected after delivery"])(
+  "a folder answer that is %s needs delivery and completion",
+  async (outcome) => {
+    const db = new DatabaseSync(":memory:");
+    const store = new FolderApprovals(db, () => 1234);
+    const scope = { project: "p", path: process.cwd(), agent: "opencode" };
+    const f = await shellApprovals(
+      () => (outcome === "failed" ? Response.json({}) : new Response(null, { status: 204 })),
+      undefined,
+      store.bind(scope, plainText, () => true),
+    );
+    try {
+      f.ask("a", "npm test");
+      await waitFor(() => expect(f.requests()).toHaveLength(1));
+      const [first] = f.requests();
+      expect(first.folderEligible?.()).toBe(true);
+      expect(first.details).toMatchObject({ folderChoice: { words: "Exactly npm test" } });
+      if (outcome === "withdrawn") {
+        f.send("permission.replied", { requestID: "a", reply: "reject" });
+        await waitFor(() => expect(first.folderEligible?.()).toBe(false));
+      }
+      f.answer(0, "allow-folder");
+      expect(store.list()).toEqual([]);
+      const repeat = outcome === "delivered" || outcome === "rejected after delivery";
+      if (repeat) {
+        await waitFor(() => expect(f.raw.join(" ")).toContain('a/reply {"decision":"once"}'));
+        f.ask("repeat", "npm test");
+      }
+      if (outcome === "rejected after delivery") {
+        f.send("permission.replied", { requestID: "a", reply: "reject" });
+        f.ask("again", "npm test");
+      }
+      if (outcome === "switched") {
+        await f.session.setMode("accept-edits");
+        f.ask("again", "npm test");
+      }
+      if (outcome === "failed")
+        await waitFor(() => expect(f.events.at(-1)).toMatchObject({ outcome: "failed" }));
+      else await f.finish(outcome === "cancelled");
+      if (repeat) expect(f.raw.join(" ")).toContain('repeat/reply {"decision":"once"}');
+      if (outcome === "switched" || outcome === "rejected after delivery")
+        expect(f.requests()).toHaveLength(2);
+      if (outcome !== "delivered") {
+        expect(store.list()).toEqual([]);
+        return;
+      }
+      expect(store.list()).toMatchObject([
+        { ...scope, rule: { command: "npm test", ordinaryArguments: false } },
+      ]);
+      await f.start();
+      f.ask("b", "npm test");
+      f.ask("c", "npm test -- extra");
+      f.call("d", { command: "cd pkg && npm test" });
+      f.request("d", "npm test");
+      await waitFor(() => expect(f.requests()).toHaveLength(3));
+      expect(f.requests().at(-1)?.details).not.toHaveProperty("folderChoice");
+      expect(f.raw.join(" ")).toContain('b/reply {"decision":"once"}');
+      store.revoke([store.list()[0].id]);
+      f.ask("e", "npm test");
+      await waitFor(() => expect(f.requests()).toHaveLength(4));
+      await f.finish();
+    } finally {
+      await f.session.close();
+      db.close();
+    }
+  },
+);
 
 test("only later requests match a delivered shell rule, across turns until a mode switch", async () => {
   const f = await shellApprovals();

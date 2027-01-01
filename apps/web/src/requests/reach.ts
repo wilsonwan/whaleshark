@@ -37,7 +37,10 @@ const rank = ({ choice }: Scope) => choiceReaches.indexOf(reachOf(choice)!);
   The choices that allow, the usual one first, when each says how far it reaches. Null when one does
   not: it may do something else than allow, so each needs a button of its own.
 */
-export function scopesOf({ choices, reason }: ApprovalDetails): readonly Scope[] | null {
+export function scopesOf(
+  { choices, reason }: ApprovalDetails,
+  folder?: ApprovalDetails["folderChoice"],
+): readonly Scope[] | null {
   const scopes: Scope[] = [];
   for (const choice of choices) {
     if (!choice.allows) continue;
@@ -52,6 +55,12 @@ export function scopesOf({ choices, reason }: ApprovalDetails): readonly Scope[]
     const own = rule && !(reach === "session" && durationOnly.test(rule.trim())) ? `: ${rule}` : "";
     scopes.push({ choice, words: reachWords[reach] + own, button: buttons[reach] });
   }
+  if (folder)
+    scopes.push({
+      choice: folder,
+      words: "In this folder, including future sessions",
+      button: "Allow in this folder",
+    });
   return scopes
     .sort((a, b) => rank(a) - rank(b))
     .map((scope) => {

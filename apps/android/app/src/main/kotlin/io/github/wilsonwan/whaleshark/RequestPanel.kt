@@ -505,6 +505,16 @@ internal fun RequestBody(
         is RequestDetails.Approval if details.message != null -> MessageAsked(details)
         is RequestDetails.Approval -> {
             details.agentWords()?.let { Explained(it) }
+            val folder = details.folderChoice
+            if (
+                folder != null &&
+                    FOLDER_APPROVALS in live?.features.orEmpty() &&
+                    request.reach == folder.choice.id
+            ) {
+                Explained("For this agent in this folder, including future sessions")
+                Wrapped(folder.path)
+                Explained(checkNotNull(folder.choice.words))
+            }
             Subject(details)
             (details.subject as? ApprovalSubject.ToolCall)?.let {
                 RunsOnHub(it.name, request.connection)
@@ -716,7 +726,21 @@ internal fun ApprovalAnswer(
     val instead =
         request.instead.takeIf { SAY_INSTEAD in connection.features && !details.installsTools }
     val writing = instead?.writing == true
-    val reaches = remember(details) { details.choices.reaches(details.reason) }
+    val folder = details.folderChoice?.takeIf { FOLDER_APPROVALS in connection.features }
+    val offered = details.choices + listOfNotNull(folder?.choice)
+    val reaches =
+        remember(details, folder) {
+            val ordinary = details.choices.reaches(details.reason)
+            if (folder == null || ordinary == null) ordinary
+            else
+                ordinary +
+                    Reach(
+                        folder.choice,
+                        ChoiceReach.ALWAYS,
+                        "In this folder, including future sessions",
+                        "Allow in this folder",
+                    )
+        }
     val reach = reaches?.let { all ->
         all.find { it.choice.id == request.reach } ?: all.first()
     }
@@ -740,7 +764,12 @@ internal fun ApprovalAnswer(
                     }
                 }
             } else
-                ApprovalButtons(details.choices, reach, enabled, request.unsent) {
+                ApprovalButtons(
+                    if (reaches == null) details.choices else offered,
+                    reach,
+                    enabled,
+                    request.unsent,
+                ) {
                     request.answer(connection, Answer.Approval(it.id))
                 }
         }

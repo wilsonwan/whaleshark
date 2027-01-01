@@ -153,6 +153,7 @@ export function requestDetails(server: ServerRequestDetails): RequestDetails | u
         ...(server.outside && { outside: server.outside }),
         ...(server.installs && { installs: server.installs }),
         ...(server.message && { message: server.message }),
+        ...(server.folderChoice && { folderChoice: server.folderChoice }),
         choices: approvalChoices(choices),
       };
     }

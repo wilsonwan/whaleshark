@@ -576,6 +576,8 @@ object SessionMethods {
                 setMode,
                 switchAgent,
                 restartAgent,
+                listApprovals,
+                revokeApprovals,
                 gitInit,
                 gitStatus,
                 gitDiff,

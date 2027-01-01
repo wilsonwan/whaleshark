@@ -435,6 +435,27 @@ It goes away when you write or leave the session.
   **Dismiss** lets the agent go on without one.
 - **Secret:** the agent needs a password or key. Press **Provide** or **Decline**.
 
+### Remember an approval for a folder
+
+**How far this reaches** starts with the shortest choice on every card. To let the same agent
+repeat a command in future sessions, choose **In this folder, including future sessions**.
+Check the full command, rule and folder path, then press **Allow in this folder**.
+Changing the choice alone does nothing. Whaleshark saves the rule after the turn finishes
+successfully. A session approval lasts only in that session.
+
+For example, `npm test` covers exactly that command. Adding an argument asks again.
+`ls *` covers one `ls` command with ordinary arguments, such as `ls -la` or `ls src`.
+A pipeline such as `ls | sort` still needs an answer. Some external tools also let you
+approve the exact inputs shown for the same account. Another folder, checkout, agent or
+computer needs its own approval.
+
+On your phone or desktop, open **Settings → Sessions → Folder approvals** on the computer
+that runs the session. You can also open **Folder approvals** in a folder’s settings to start
+with that folder selected. Check the path if two folders have the same name.
+Press **Revoke** to make the agent ask next time, even in a running session.
+To take back several approvals, filter the list, press **Revoke all shown** and check the
+count and folder before confirming. Work already allowed continues.
+
 ## When the agent fails
 
 The end of the conversation says why the agent stopped. **Details** has the words of the error itself.

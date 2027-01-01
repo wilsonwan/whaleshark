@@ -167,6 +167,7 @@ export const queuedFileReuseFeature = "queued-file-reuse";
 export const heldMessagesFeature = "held-messages";
 export const queueRevisionsFeature = "queue-revisions";
 export const queueEditsFeature = "queue-edits";
+export const folderApprovalsFeature = "folder-approvals";
 export const answerAttachmentsFeature = "answer-attachments";
 export const questionLimitsFeature = "question-limits";
 export const sayInsteadFeature = "say-instead";
@@ -275,6 +276,7 @@ export const supportedFeatures: readonly string[] = [
   missionConversationSearchFeature,
   sessionSearchFeature,
   speechRecommendationFeature,
+  folderApprovalsFeature,
   answerAttachmentsFeature,
   questionLimitsFeature,
   sayInsteadFeature,
@@ -744,6 +746,7 @@ export const serverFeatures: readonly string[] = [
   missionConversationSearchFeature,
   sessionSearchFeature,
   speechRecommendationFeature,
+  folderApprovalsFeature,
   answerAttachmentsFeature,
   questionLimitsFeature,
   sayInsteadFeature,

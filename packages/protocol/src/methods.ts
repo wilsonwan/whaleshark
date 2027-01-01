@@ -1,3 +1,4 @@
+import { folderApprovalMethods } from "./folder-approvals.ts";
 import { customAcpMethods } from "./custom-acp.ts";
 import { webhookMethods } from "./webhooks.ts";
 import { sessionMoveMethods } from "./session-move-methods.ts";
@@ -320,6 +321,7 @@ export const methods = {
   "browser.filmEnded": browserFilmEnded,
   ...mcpMethods,
   ...agentVariableMethods,
+  ...folderApprovalMethods,
   ...customAcpMethods,
   ...projectVariableMethods,
   ...projectRemovalMethods,

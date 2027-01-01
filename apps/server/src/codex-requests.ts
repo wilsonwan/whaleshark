@@ -27,6 +27,7 @@ import {
   type Fields,
   type RpcId,
 } from "./codex-rpc.ts";
+import type { FolderOffer, OfferFolder } from "./folder-approvals.ts";
 import { jsonBytes } from "./item-size.ts";
 import { maxOpenRequests, tooManyRequestsText, unshownRequestText } from "./requests.ts";
 import { SessionApprovals } from "./session-approval.ts";
@@ -46,6 +47,9 @@ interface Sink {
   /** Whether the tool asks the person itself, so that Codex may call it. */
   asksPerson?(tool: string): boolean;
   mayRemember?(): boolean;
+  offerFolder?: OfferFolder;
+  accountKey?(): string | undefined;
+  readAccount?(): Promise<string | undefined>;
 }
 
 type Call = {
@@ -60,6 +64,8 @@ type Call = {
       editKey?: string;
       reply: Parameters<typeof codexResult>[0];
       remember?: () => void;
+      folder?: FolderOffer;
+      delivered?: (folder: FolderOffer) => void;
     }
 );
 
@@ -202,7 +208,11 @@ export class CodexRequests {
     if (method === "serverRequest/resolved") {
       if (typeof requestId !== "string" && typeof requestId !== "number") return;
       const call = this.#pending.get(requestId);
-      if (call && call.thread === threadId && call.state === "open")
+      if (
+        call &&
+        call.thread === threadId &&
+        (call.state === "open" || call.method === elicitation)
+      )
         this.#withdraw(requestId, call);
     } else if (validThread(threadId) && this.#children.has(threadId)) {
       if (method === "thread/closed") {
@@ -336,7 +346,7 @@ export class CodexRequests {
     return true;
   }
 
-  replay(id: RpcId) {
+  replay(id: RpcId, checked?: { account?: string }) {
     const call = this.#pending.get(id);
     if (!call || call.state !== "early") return;
     const { thread, method, fingerprint, secret } = call;
@@ -381,12 +391,43 @@ export class CodexRequests {
       );
     }
     const sessionKey = "sessionKey" in prompt.reply ? prompt.reply.sessionKey : undefined;
-    if (sessionKey && this.#approvals.allows(sessionKey)) {
+    const turn = this.#approvals.folderTurn();
+    const rule = prompt.folderRule;
+    if (
+      rule &&
+      !checked &&
+      this.#sink.offerFolder &&
+      this.#sink.readAccount &&
+      !this.#approvals.allows(sessionKey)
+    ) {
+      void this.#sink
+        .readAccount()
+        .then((account) => {
+          if (this.#pending.get(id) === call)
+            this.replay(id, { account: turn.current() ? account : undefined });
+        })
+        .catch(() => this.#sink.fail(unshownRequestText));
+      return;
+    }
+    const account = checked ? checked.account : rule && this.#sink.accountKey?.();
+    const folder =
+      rule && account && prompt.details.kind === "approval"
+        ? this.#sink.offerFolder?.(
+            { ...rule, key: JSON.stringify([account, rule.key]) },
+            prompt.details,
+            () =>
+              turn.current() &&
+              this.#sink.mayRemember?.() !== false &&
+              account === this.#sink.accountKey?.(),
+          )
+        : undefined;
+    if (this.#approvals.allows(sessionKey, folder)) {
       this.#remove(id, call);
       return this.#send(id, codexResult(prompt.reply, { kind: "approval", choice: "allow-once" }));
     }
     const key = randomUUID();
-    const bytes = jsonBytes(prompt.reply);
+    if (folder && prompt.details.kind === "approval") prompt.details.folderChoice = folder.choice;
+    const bytes = jsonBytes(prompt.reply) + (folder && rule ? jsonBytes(rule) : 0);
     this.#bytes += bytes - call.bytes;
     if (bytes > maxItemBytes || this.#bytes > maxBytes) return this.#sink.fail(overflow);
     this.#pending.set(id, {
@@ -397,12 +438,14 @@ export class CodexRequests {
       editKey,
       bytes,
       reply: structuredClone(prompt.reply),
+      ...(folder && { folder, delivered: turn.delivered }),
       ...(sessionKey && { remember: this.#approvals.onSuccess(sessionKey) }),
     });
     this.#sink.report({
       type: "request",
       key,
       details: prompt.details,
+      ...(folder && { folderEligible: () => this.#pending.has(id) && folder.valid() }),
       ...prompt.context,
     });
   }
@@ -415,6 +458,12 @@ export class CodexRequests {
   answer(key: string, answer: Answer) {
     for (const [id, call] of this.#pending) {
       if (call.state !== "open" || call.key !== key) continue;
+      if (answer.kind === "approval" && answer.choice === "allow-folder") {
+        if (!call.folder?.valid()) return;
+        this.#remove(id, call);
+        if (this.#send(id, elicitationAccepted)) call.delivered?.(call.folder);
+        return;
+      }
       const result = codexResult(call.reply, answer);
       if (result === undefined) return;
       this.#remove(id, call);

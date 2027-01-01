@@ -4,6 +4,7 @@ import {
   maxSecretBytes,
   mcpSecretSchema,
   minSecretLength,
+  folderApprovalsFeature,
   sayInsteadFeature,
 } from "@whaleshark/protocol";
 import {
@@ -49,6 +50,7 @@ import { AgentToolsTerms } from "../devices";
 import { DiffView, lineCounts, type FileChange } from "../diff";
 import { RunsOnHub } from "../hub";
 import {
+  hasFeature,
   ready,
   sentenceOf,
   useConnection,
@@ -351,7 +353,10 @@ function ApprovalAsk({
   instead: Draft | null;
 }) {
   const { careful, lasting, usual } = carefulFirst(details.choices);
-  const scopes = scopesOf(details);
+  const folder = hasFeature(useConnection(), folderApprovalsFeature)
+    ? details.folderChoice
+    : undefined;
+  const scopes = scopesOf(details, folder);
   const scope =
     scopes && (scopes.find(({ words }) => words === answering.read().scope) ?? scopes[0]!);
   const writing = isWriting(instead);
@@ -383,6 +388,17 @@ function ApprovalAsk({
   };
   return parts(
     <>
+      {folder && scope?.choice === folder && (
+        <div className="flex flex-col gap-1 text-small wrap-anywhere">
+          <p>For this agent in this folder, including future sessions</p>
+          <pre className={codeBox}>
+            <Revealed text={folder.path} />
+          </pre>
+          <p className="whitespace-pre-wrap font-medium">
+            <Revealed text={folder.words} />
+          </p>
+        </div>
+      )}
       {words ? (
         <p className="text-muted wrap-anywhere">
           <Revealed text={words} />
@@ -394,7 +410,9 @@ function ApprovalAsk({
       ) : (
         <ApprovalAsked
           subject={details.subject}
-          exactInput={details.choices.some((choice) => choice.reach === "session" && choice.words)}
+          exactInput={
+            !!folder || details.choices.some((choice) => choice.reach === "session" && choice.words)
+          }
         />
       )}
       {reasonLast ? reason : null}
@@ -1450,6 +1468,23 @@ export function RequestCard({
     several.length ? several : [{ request: id, seq }],
   );
   const { open, chosen } = state;
+  const [moreBelow, setMoreBelow] = useState(false);
+  const folder = details?.kind === "approval" && details.folderChoice;
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body || !open || !folder) return;
+    body.scrollTop = 0;
+    const measure = () => setMoreBelow(body.scrollTop + body.clientHeight < body.scrollHeight - 1);
+    measure();
+    const observer =
+      typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+    observer?.observe(body);
+    body.addEventListener("scroll", measure);
+    return () => {
+      observer?.disconnect();
+      body.removeEventListener("scroll", measure);
+    };
+  }, [bodyRef, folder, open, state.scope]);
   const isInProject = useIsInProject(session);
   const pressAnswers =
     (!!chat || isInProject) && details?.kind === "question" && isOnePress(details.questions);
@@ -1549,6 +1584,7 @@ export function RequestCard({
       >
         {body}
       </div>
+      {folder && moreBelow && <p className="text-small text-muted">Scroll for more ↓</p>}
       {foot}
       <LockedLine />
       <p role="alert" className="text-small text-error wrap-anywhere empty:hidden">
