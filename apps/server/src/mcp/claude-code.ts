@@ -30,11 +30,11 @@ export async function ownMcpServers(
       if (length !== stat.size || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs)
         return { file, reason: "The file changed while it was read." };
       const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      return { file, servers: parseConfiguration(text, platform) };
+      return { file, ...parseConfiguration(text, platform) };
     } finally {
       await handle.close();
     }
   } catch {
-    return { file, reason: "Cannot read the MCP configuration or its entries." };
+    return { file, reason: "Cannot read the MCP configuration file." };
   }
 }

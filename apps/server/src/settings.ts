@@ -298,6 +298,10 @@ export interface SettingsOptions {
   log: (line: string) => void;
 }
 
+function projectsFolder(path: string) {
+  return path.startsWith("~\\") ? path.replaceAll("\\", "/") : path;
+}
+
 export class Settings {
   #options: SettingsOptions;
   #platform: NodeJS.Platform;
@@ -348,7 +352,8 @@ export class Settings {
           `The stored setting ${name} holds a value this server does not know, so it uses the default`,
         );
       } else {
-        values[name] = value;
+        values[name] =
+          name === "projectsFolder" && typeof value === "string" ? projectsFolder(value) : value;
       }
     }
     this.#values = values as unknown as SettingsValues;
@@ -478,6 +483,8 @@ export class Settings {
     if (caller !== "person") caller.check();
     const parsed = settingsUpdateParamsSchema.safeParse(params);
     if (!parsed.success) throw new SettingsError(errorCode.invalidParams, "Invalid settings");
+    if (parsed.data.projectsFolder)
+      parsed.data.projectsFolder = projectsFolder(parsed.data.projectsFolder);
     for (const path of [parsed.data.worktreeFolder, parsed.data.projectsFolder]) {
       if (!path) continue;
       const error = hostPathError(path, this.#platform);

@@ -2,7 +2,7 @@ import { errorCode, redactForgeTokens as redact } from "@whaleshark/protocol";
 import { isUtf8 } from "node:buffer";
 import type { AgentEnvironment, EnvironmentReader } from "./agent-environment.ts";
 import { startTree, type ProgramTree } from "./program-tree.ts";
-import { programs, type Programs } from "./program.ts";
+import { ProgramRefusal, programs, type Programs } from "./program.ts";
 import { compareVersions, formatVersion, parseVersion, type Version } from "./agent-versions.ts";
 import { ForgeSlots } from "./forge-slots.ts";
 import {
@@ -579,7 +579,9 @@ function execute(
         },
         { onExit: "force" },
       );
-    } catch {
+    } catch (error) {
+      if (error instanceof ProgramRefusal)
+        return reject(new MethodError(errorCode.forgeUnavailable, error.message));
       return failed();
     }
     const { child } = tree;

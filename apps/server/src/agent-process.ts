@@ -199,7 +199,9 @@ export class AgentProcess {
           log(`The agent process ${this.pid} of session ${sessionId} reported: ${osReason(error)}`);
         } else {
           reject(
-            new Error(`Cannot start the agent ${basename(options.command)}: ${osReason(error)}`),
+            new Error(`Cannot start the agent ${basename(options.command)}: ${osReason(error)}`, {
+              cause: error,
+            }),
           );
         }
       });

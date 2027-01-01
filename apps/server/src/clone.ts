@@ -47,6 +47,7 @@ import { folderExists, type Folders } from "./folders.ts";
 import { untilAborted } from "./forge-run.ts";
 import { gitMessage, type RunGit } from "./git-run.ts";
 import { authenticationMessage, withoutRemotes } from "./git-write.ts";
+import { isLocalAbsolutePath, nativePlatform } from "./host-paths.ts";
 import { MethodError } from "./method-error.ts";
 import type { Projects } from "./projects.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -62,17 +63,20 @@ const identitySchema = z.strictObject({
   birth: z.string().regex(/^-?\d{1,20}$/),
 });
 const cloneId = z.uuid();
-const recordsSchema = z
-  .array(
-    z.strictObject({
-      id: cloneId,
-      parent: realPathSchema.refine((path) => path.startsWith("/") && !controlCharacter.test(path)),
-      directory: identitySchema,
-      temporary: identitySchema,
-    }),
-  )
-  .max(maxRunningClones);
-type RecordEntry = z.output<typeof recordsSchema>[number];
+const recordsSchema = (platform: NodeJS.Platform) =>
+  z
+    .array(
+      z.strictObject({
+        id: cloneId,
+        parent: realPathSchema.refine(
+          (path) => isLocalAbsolutePath(path, platform) && !controlCharacter.test(path),
+        ),
+        directory: identitySchema,
+        temporary: identitySchema,
+      }),
+    )
+    .max(maxRunningClones);
+type RecordEntry = z.output<ReturnType<typeof recordsSchema>>[number];
 
 function identity(stats: BigIntStats) {
   return { dev: String(stats.dev), ino: String(stats.ino), birth: String(stats.birthtimeNs) };
@@ -154,7 +158,10 @@ async function cleanup(record: RecordEntry): Promise<boolean> {
   }
 }
 
-async function readRecords(file: string): Promise<RecordEntry[]> {
+export async function readRecords(
+  file: string,
+  platform: NodeJS.Platform = nativePlatform,
+): Promise<RecordEntry[]> {
   const handle = await open(
     file,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -173,7 +180,7 @@ async function readRecords(file: string): Promise<RecordEntry[]> {
       size += bytesRead;
     }
     if (size > maxRecordBytes) throw new Error("Clone records are too large");
-    return recordsSchema.parse(
+    return recordsSchema(platform).parse(
       JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(bytes.subarray(0, size))),
     );
   } finally {
@@ -181,8 +188,12 @@ async function readRecords(file: string): Promise<RecordEntry[]> {
   }
 }
 
-async function saveRecords(file: string, records: RecordEntry[]) {
-  const data = JSON.stringify(recordsSchema.parse(records));
+export async function saveRecords(
+  file: string,
+  records: RecordEntry[],
+  platform: NodeJS.Platform = nativePlatform,
+) {
+  const data = JSON.stringify(recordsSchema(platform).parse(records));
   if (Buffer.byteLength(data) > maxRecordBytes) throw new Error("Clone records are too large");
   const next = file + "." + randomUUID();
   try {

@@ -121,3 +121,47 @@ test("repository previews use the host's command paths and the stored Windows sp
     files: [{ reason: expect.any(String) }],
   });
 });
+
+test.each(["win32", "linux", "darwin"] as const)(
+  "repository previews on %s keep usable neighbours in order",
+  async (platform) => {
+    const h = harness();
+    const preview = (mcpServers: object) => {
+      h.write(".mcp.json", JSON.stringify({ mcpServers }));
+      return repoFiles(h.files, "p", [], platform);
+    };
+    const windows = platform === "win32";
+    const wrong = {
+      foreign: { command: windows ? "/tools/notes" : "C:/Tools/notes.exe" },
+      network: { command: "\\\\host\\share\\tool" },
+      malformed: { command: "tool", env: { BAD: 42 } },
+    };
+    expect(await preview({})).toEqual({ files: [{ file: ".mcp.json", servers: [] }] });
+    expect(await preview(wrong)).toMatchObject({
+      files: [{ reason: expect.stringContaining("on this computer") }],
+    });
+    const result = await preview({
+      first: {
+        command: windows ? "C:/Tools/notes.exe" : "/tools/notes",
+        env: { TOKEN: "private-value" },
+      },
+      ...wrong,
+      last: { command: "tool" },
+    });
+    expect(result.files).toMatchObject([
+      {
+        servers: [
+          {
+            name: "first",
+            transport: {
+              command: windows ? "C:\\Tools\\notes.exe" : "/tools/notes",
+              secretEnv: [{ name: "TOKEN", set: true }],
+            },
+          },
+          { name: "last" },
+        ],
+      },
+    ]);
+    expect(JSON.stringify(result)).not.toContain("private-value");
+  },
+);

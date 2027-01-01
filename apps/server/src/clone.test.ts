@@ -24,7 +24,7 @@ import {
   type ProjectTrust,
 } from "@whaleshark/protocol";
 import { afterEach, expect, onTestFinished, test, vi } from "vite-plus/test";
-import { Clones, recoverClones } from "./clone.ts";
+import { Clones, readRecords, recoverClones, saveRecords } from "./clone.ts";
 import { Directory } from "./directory.ts";
 import { Folders } from "./folders.ts";
 import { gitBusyMessage, gitRunner, type GitCommand, type RunGit } from "./git-run.ts";
@@ -1108,3 +1108,52 @@ test("a replacement after the move is never added and the message locates the ch
   expect(result.message).toContain(moved);
   expect(result.message).not.toContain("remains in the requested folder");
 });
+
+test.each(["win32", "linux", "darwin"] as const)(
+  "clone records keep only local absolute parents on %s",
+  async (platform) => {
+    const file = join(root, "clones.json");
+    const directory = { dev: "1", ino: "2", birth: "-1" };
+    const record = (parent: string) => ({
+      id: randomUUID(),
+      parent,
+      directory,
+      temporary: { ...directory, ino: "3" },
+    });
+    const windows = ["C:\\Code", "d:/Code", "\\\\?\\C:\\Code"];
+    const posix = ["/home/sam/code", "//home/sam/a\\b"];
+    const [local, foreign] = platform === "win32" ? [windows, posix] : [posix, windows];
+    const longest = local[0]!.padEnd(4096, "x");
+    for (const parent of [...local, longest]) {
+      const entries = [record(parent), record(local[1]!)];
+      await saveRecords(file, entries, platform);
+      expect(await readRecords(file, platform)).toEqual(entries);
+    }
+    const one = record(longest);
+    for (const entries of [
+      ...[
+        ...foreign,
+        "Code",
+        "C:Code",
+        "\\Code",
+        "~",
+        "~/Code",
+        "~\\Code",
+        "\\\\host\\share",
+        "\\\\.\\C:\\Code",
+        "\\\\?\\C:\\..\\Code",
+        longest + "x",
+        local[0] + "\n",
+      ].map((parent) => [record(parent)]),
+      [{ ...one, extra: true }],
+      [{ ...one, temporary: { ...directory, dev: "x" } }],
+      [one, one, one],
+    ]) {
+      await expect(saveRecords(file, entries, platform)).rejects.toThrow();
+      writeFileSync(file, JSON.stringify(entries));
+      await expect(readRecords(file, platform)).rejects.toThrow();
+    }
+    writeFileSync(file, "[]".padEnd(64 * 1024 + 1));
+    await expect(readRecords(file, platform)).rejects.toThrow("too large");
+  },
+);
