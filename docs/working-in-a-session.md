@@ -318,7 +318,17 @@ words, hold them and press **Side chat**.
   that look like keys alone.
 - If the connection drops as you send, the app checks whether the question arrived when it reconnects.
   If it did not arrive, it goes back in the box ahead of anything you typed since.
-- It stays when you close it. **New side chat** and **Delete side chat** are in its menu.
+- **New side chat** starts a separate conversation. On the desktop, use **+** in the tools pane.
+  Each chat has its own tab. Press **A** in that menu or Ctrl+Shift+S to return to your last chat.
+  Selecting words in the main session starts a new draft. Selecting words in a side chat keeps you there.
+- The session summary shows the newest three side chats and whether each is answering, finished,
+  stopped, interrupted or failed. Choose a title to reopen it, or the remaining count to see them all.
+  On the phone, tap **Side chats** above the message box or use the sheet menu to switch chats.
+  Back returns to the list when you opened a chat there.
+- Closing a tab or the sheet keeps every conversation you started. Chats appear on your other devices
+  after the first question. Each device keeps its own drafts and last chat.
+- To put a conversation away, choose **Archive side chat** and confirm its name. Use **Undo** or open
+  the archived side chats and choose **Restore**. Your other chats stay where they are.
 - It uses the model of the session, and its cost counts in **Usage**. In a long conversation, the first
   answer of Codex and Pi costs more. The side chat says so before you ask.
 - Claude Code, Codex, OpenCode and Pi can do this. Other agents do not show it.

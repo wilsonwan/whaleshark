@@ -38,6 +38,7 @@ import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_KEYS
+import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_LIST
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.USAGE_CHOICE
@@ -379,6 +380,13 @@ class FakeMachine(
 
     private suspend fun tell(chat: JsonObject) {
         if (chat.string("id") in subscriptions) emit(Event("sideChats.changed", chat))
+        if (SIDE_CHAT_LIST in features && chat.string("session") in subscriptions)
+            emit(
+                Event(
+                    "sideChats.listChanged",
+                    buildJsonObject { put("session", chat.string("session")) },
+                )
+            )
     }
 
     suspend fun deleteAside(chat: String) = tell(sideChats.mark(chat, "deleted", true))
@@ -413,8 +421,12 @@ class FakeMachine(
             return buildJsonObject {
                 put("accepted", params.string("key") in sideQuestions)
             }
+        if (call.method == "sideChats.list")
+            return sideChats.list(params.string("session"), "archived" in params)
         if (call.method == "sideChats.open") {
-            val opened = sideChats.open(params.string("session"), "fresh" in params)
+            val opened =
+                if ("chat" in params) checkNotNull(sideChats[params.string("chat")])
+                else sideChats.open(params.string("session"), "fresh" in params, "create" in params)
             if ("check" !in params) return chat(opened)
             return chat(
                 JsonObject(
@@ -424,13 +436,20 @@ class FakeMachine(
         }
         val id = params.string("chat")
         when (call.method) {
-            "sideChats.restore" -> return chat(sideChats.restore(id).also { tell(it) })
+            "sideChats.restore" -> {
+                val restored =
+                    if (SIDE_CHAT_LIST in features) sideChats.mark(id, "deleted", false)
+                    else sideChats.restore(id)
+                return chat(restored.also { tell(it) })
+            }
             "sideChats.delete" -> deleteAside(id)
             "sideChats.stop" -> tell(sideChats.mark(id, "working", false))
             "sideChats.send" -> {
+                val text = params.string("text")
+                if (id !in sideChats.titles) sideChats.titles[id] = text
                 if ("key" in params) sideQuestions.add(params.string("key"))
                 append(id, "user") {
-                    put("text", params.string("text"))
+                    put("text", text)
                     params["quotes"]?.let { put("quotes", it) }
                 }
                 sideChats.mark(id, "empty", false)

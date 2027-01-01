@@ -204,12 +204,28 @@ export function routed(
     stopBackground: (id, ...args) => entity(id, (s, key) => s.stopBackground(key, ...args)),
     listPorts: (id) => entity(id, (s, key) => s.listPorts(key)),
     stopPort: (id, ...args) => entity(id, (s, key) => s.stopPort(key, ...args)),
-    openSideChat: (id, replace, check) =>
+    listSideChats: (id, archived) =>
+      entity(id, async (source, key, { translate }) => {
+        const result = await source.listSideChats(key, archived);
+        return result.ok ? ok(result.value.map((row) => translate.sideChat(row))) : result;
+      }),
+    watchSideChatList: (whole, listener) =>
+      subscribe(whole, ({ source, retired }, id) =>
+        source.watchSideChatList(id, () => {
+          if (!retired.aborted) listener();
+        }),
+      ),
+    openSideChat: (id, replace, check, choice) =>
       entity(id, async (s, key, { translate }) => {
         const target = replace && splitId(replace);
         if (replace && (!target || translate.key(target.id) !== replace))
           return failed(missingMachine);
-        const chat = await s.openSideChat(key, target ? target.id : undefined, check);
+        if (choice && "chat" in choice) {
+          const parsed = splitId(choice.chat);
+          if (!parsed || translate.key(parsed.id) !== choice.chat) return failed(missingMachine);
+          choice = { chat: parsed.id };
+        }
+        const chat = await s.openSideChat(key, target ? target.id : undefined, check, choice);
         return chat.ok ? ok(translate.sideChat(chat.value)) : chat;
       }),
     sideChatReceived: (id, question) => entity(id, (s, key) => s.sideChatReceived(key, question)),

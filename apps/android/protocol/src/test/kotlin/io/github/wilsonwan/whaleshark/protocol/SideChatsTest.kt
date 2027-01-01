@@ -60,6 +60,19 @@ class SideChatsTest {
     }
 
     @Test
+    fun aListChangeNamesOnlyItsSession() {
+        val name = "sideChats.listChanged"
+        val raw = ExportedExamples.table("events").objects(name).first()
+        assertEquals(raw.str("session"), readSideChatListEvent(Event(name, raw)))
+        assertThrows(IllegalArgumentException::class.java) {
+            SideChats.open("s", create = true, chat = "c")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SideChats.open("s", replace = "a", chat = "b")
+        }
+    }
+
+    @Test
     fun aQuestionNeedsWords() {
         assertThrows(IllegalArgumentException::class.java) { SideChats.send("c", " \n") }
     }

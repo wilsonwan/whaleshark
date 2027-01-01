@@ -45,6 +45,7 @@ import type {
   ProjectRepository,
   SessionPort,
   SideChat,
+  SideChatSummary,
   LostFiles,
   SessionPoint,
   UsageSource,
@@ -777,12 +778,19 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** The ports that the programs of the session's folder listen on. */
   listPorts: (session: string) => Promise<Outcome<readonly SessionPort[]>>;
   stopPort: (session: string, stopToken: string, connection: number) => Promise<Outcome<void>>;
+  listSideChats: (session: string, archived?: boolean) => Promise<Outcome<SideChatSummary[]>>;
+  watchSideChatList: (session: string, listener: () => void) => () => void;
   /**
     The session's side chat, made when there is none, with its agent readied for the next
     question. Replacement succeeds only if `replace` matches the current chat's id. Use the
     chat's id in place of the session's in `fetchTimeline` and `subscribeTimeline`.
   */
-  openSideChat: (session: string, replace?: string, check?: string) => Promise<Outcome<SideChat>>;
+  openSideChat: (
+    session: string,
+    replace?: string,
+    check?: string,
+    target?: { create: true } | { chat: string },
+  ) => Promise<Outcome<SideChat>>;
   sideChatReceived: (session: string, key: string) => Promise<Outcome<boolean>>;
   askSideChat: (
     chat: string,
@@ -792,7 +800,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<void>>;
   stopSideChat: (chat: string) => Promise<Outcome<void>>;
   deleteSideChat: (chat: string) => Promise<Outcome<void>>;
-  /** Brings a deleted one back, in the place of a newer one of its session. */
+  /** Restores an archived side chat. */
   restoreSideChat: (chat: string) => Promise<Outcome<SideChat>>;
   /** Calls the listener with each new state of the chat, while its timeline is subscribed to. */
   watchSideChat: (chat: string, listener: (chat: SideChat) => void) => () => void;

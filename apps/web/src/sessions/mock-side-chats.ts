@@ -1,4 +1,9 @@
-import { errorCode, type SideChat } from "@whaleshark/protocol";
+import {
+  errorCode,
+  sideChatTitle,
+  type SideChatSummary,
+  type SideChat,
+} from "@whaleshark/protocol";
 import type { SessionSource } from "./data";
 import type { TimelineItem } from "../timeline";
 import { failed, ok } from "./project-actions";
@@ -15,6 +20,8 @@ type Written = Unplaced<
 
 type SideChatSource = Pick<
   SessionSource,
+  | "listSideChats"
+  | "watchSideChatList"
   | "openSideChat"
   | "sideChatReceived"
   | "askSideChat"
@@ -32,14 +39,21 @@ export function mockSideChats(
   /** Whether the timeline of the chat is subscribed to. */
   followed: (chat: string) => boolean,
 ): SideChatSource & { close: () => void } {
+  const lists = new Map<string, Set<() => void>>();
+  const summaries = new Map<string, SideChatSummary>();
+  const independent = new Set<string>();
+  const created = new Map<string, number>();
   const questions = new Map<string, string>();
   const chats = new Map<string, SideChat>();
   const answers = new Map<string, ReturnType<typeof setTimeout>>();
   const watchers = new Map<string, Set<(chat: SideChat) => void>>();
   let made = 0;
+  let lastCreated = 0;
   const gone = () => failed<never>("This side chat no longer exists.", errorCode.notFound);
   const current = (session: string) =>
-    [...chats.values()].find((chat) => chat.session === session && !chat.deleted);
+    [...chats.values()].find(
+      (chat) => chat.session === session && !chat.deleted && !independent.has(chat.id),
+    );
   const kept = (id: string) => {
     const chat = chats.get(id);
     return chat?.deleted ? undefined : chat;
@@ -47,6 +61,7 @@ export function mockSideChats(
   function change(chat: SideChat, update: Partial<SideChat>) {
     const next = { ...chat, ...update };
     chats.set(chat.id, next);
+    for (const listener of lists.get(chat.session) ?? []) listener();
     if (followed(chat.id)) for (const watcher of watchers.get(chat.id) ?? []) watcher(next);
     return next;
   }
@@ -66,6 +81,8 @@ export function mockSideChats(
         streaming: false,
         time,
       });
+    const summary = summaries.get(id);
+    if (summary) summary.state = outcome === "answered" ? "done" : "stopped";
     change(chat, { working: false });
   }
   function remove(chat: SideChat) {
@@ -73,10 +90,32 @@ export function mockSideChats(
     change(chats.get(chat.id)!, { deleted: true });
   }
   return {
-    openSideChat(session, replace, check) {
+    listSideChats(session, archived = false) {
+      return Promise.resolve(
+        ok(
+          [...summaries.values()]
+            .filter((row) => row.session === session && chats.get(row.id)?.deleted === archived)
+            .sort((a, b) => b.created - a.created || a.id.localeCompare(b.id))
+            .map((row) => ({ ...row })),
+        ),
+      );
+    },
+    watchSideChatList(session, listener) {
+      const listeners = lists.get(session) ?? new Set();
+      lists.set(session, listeners.add(listener));
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    openSideChat(session, replace, check, target) {
       const refused = refusal(session);
       if (refused) return Promise.resolve(failed(refused, errorCode.notAllowed));
-      const open = current(session);
+      const open = !target
+        ? current(session)
+        : "chat" in target
+          ? chats.get(target.chat)
+          : undefined;
+      if (target && "chat" in target && open?.session !== session) return Promise.resolve(gone());
       if (replace && open?.id !== replace)
         return Promise.resolve(failed("The side chat has changed.", errorCode.conflict));
       if (open && !replace)
@@ -93,6 +132,9 @@ export function mockSideChats(
         deleted: false,
       };
       chats.set(chat.id, chat);
+      lastCreated = Math.max(lastCreated + 1, Date.now());
+      created.set(chat.id, lastCreated);
+      if (target) independent.add(chat.id);
       return Promise.resolve(ok(chat));
     },
     sideChatReceived: (session, key) => Promise.resolve(ok(questions.get(key) === session)),
@@ -109,6 +151,13 @@ export function mockSideChats(
         text,
         ...(quotes && { quotes }),
         time: Date.now(),
+      });
+      summaries.set(id, {
+        id,
+        session: chat.session,
+        created: created.get(id)!,
+        title: summaries.get(id)?.title ?? sideChatTitle(text),
+        state: "working",
       });
       change(chat, { working: true, empty: false });
       answers.set(
@@ -132,7 +181,7 @@ export function mockSideChats(
       const chat = chats.get(id);
       if (!chat) return Promise.resolve(gone());
       const newer = current(chat.session);
-      if (newer && newer !== chat) {
+      if (!independent.has(id) && newer && newer !== chat) {
         if (!newer.empty)
           return Promise.resolve(
             failed("The newer side chat already has a question.", errorCode.conflict),

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { safeCount } from "./messages.ts";
 import { entityIdSchema } from "./directory.ts";
 import { quoteLinksSchema } from "./timeline.ts";
 import { messageKeySchema, messageTextSchema } from "./sessions.ts";
@@ -7,6 +8,24 @@ export const maxQuickReplyLength = 8192;
 export const quickRepliesFeature = "quick-replies";
 
 export const quickReplyDefault = (agent: string) => agent === "claudecode" || agent === "opencode";
+
+export const sideChatListFeature = "side-chat-list";
+
+export function sideChatTitle(question: string) {
+  return Array.from(question.trim().replace(/\s+/gu, " ")).slice(0, 80).join("") || "Side chat";
+}
+
+export const sideChatSummarySchema = z.object({
+  id: entityIdSchema,
+  session: entityIdSchema,
+  title: z
+    .string()
+    .min(1)
+    .refine((title) => Array.from(title).length <= 80),
+  created: safeCount(),
+  state: z.enum(["working", "done", "stopped", "interrupted", "failed"]),
+});
+export type SideChatSummary = z.output<typeof sideChatSummarySchema>;
 
 export const sideChatsFeature = "side-chats";
 
@@ -24,7 +43,7 @@ export const sideChatSchema = z.object({
   empty: z.boolean(),
   /** Whether its first answer reads the session's long conversation anew, which costs more. */
   costsMore: z.boolean(),
-  /** A deleted one comes back with `sideChats.restore`, for at least ten minutes. */
+  /** An archived conversation can be brought back with `sideChats.restore`. */
   deleted: z.boolean(),
   /** Whether the session received the question checked on open. */
   accepted: z.boolean().optional(),
@@ -35,18 +54,28 @@ export type SideChat = z.output<typeof sideChatSchema>;
 const oneChat = z.object({ chat: entityIdSchema });
 
 export const sideChatMethods = {
+  "sideChats.list": {
+    params: z.object({ session: entityIdSchema, archived: z.literal(true).optional() }),
+    result: z.object({ chats: z.array(sideChatSummarySchema) }),
+  },
   /**
-   * Gives a session's side chat, or makes one, and readies its agent. With `fresh`, a new one takes
-   * the place of the one there is, which is deleted. When `replace` names another chat than that
-   * one, it gives a conflict.
+   * Opens the named chat, creates an independent chat, or opens the legacy chat by default.
+   * Only the legacy chat can be replaced with `fresh`. A mismatched `replace` gives a conflict.
    */
   "sideChats.open": {
-    params: z.object({
-      session: entityIdSchema,
-      check: messageKeySchema.optional(),
-      fresh: z.literal(true).optional(),
-      replace: entityIdSchema.optional(),
-    }),
+    params: z
+      .object({
+        session: entityIdSchema,
+        check: messageKeySchema.optional(),
+        fresh: z.literal(true).optional(),
+        replace: entityIdSchema.optional(),
+        create: z.literal(true).optional(),
+        chat: entityIdSchema.optional(),
+      })
+      .refine(
+        ({ create, chat, fresh, replace }) =>
+          !(create && chat) && !((create || chat) && (fresh || replace)),
+      ),
     result: z.object({ chat: sideChatSchema }),
   },
   "sideChats.received": {
@@ -63,11 +92,12 @@ export const sideChatMethods = {
   },
   "sideChats.stop": { params: oneChat, result: z.object({}) },
   "sideChats.delete": { params: oneChat, result: z.object({}) },
-  /** Brings a deleted side chat back, in the place of a newer one of its session. */
+  /** Restores an archived side chat. */
   "sideChats.restore": { params: oneChat, result: z.object({ chat: sideChatSchema }) },
 };
 
 export const sideChatEvents = {
+  "sideChats.listChanged": { data: z.object({ session: entityIdSchema }) },
   "quickReplies.changed": {
     data: z.object({
       session: entityIdSchema,

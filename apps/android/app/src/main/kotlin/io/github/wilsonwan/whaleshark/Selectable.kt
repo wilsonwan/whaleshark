@@ -78,10 +78,7 @@ internal fun MachineSessions.quoteActions(id: String, close: () -> Unit = {}): Q
             if (!side) null
             else
                 { excerpt ->
-                    sideChat(id).apply {
-                        ask(excerpt)
-                        showRequested = true
-                    }
+                    askAside(id, excerpt)
                     close()
                 },
         )

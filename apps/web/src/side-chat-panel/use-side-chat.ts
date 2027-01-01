@@ -23,7 +23,11 @@ interface State {
 }
 
 /** The side chat of a session, opened with this and again after each new connection. */
-export function useSideChat(session: string, draft: Draft) {
+export function useSideChat(
+  session: string,
+  draft: Draft,
+  target?: { chat?: string; legacy?: boolean },
+) {
   const source = useSource();
   const connection = useConnection();
   const [state, setState] = useState<State>({});
@@ -68,13 +72,20 @@ export function useSideChat(session: string, draft: Draft) {
   const open = useCallback(() => {
     setState((now) => ({ ...now, stale: true }));
     const key = draft.read().question?.key;
-    if (!key) return take(source.openSideChat(session));
-    return take(source.openSideChat(session, undefined, key)).then((result) => {
+    const exact = target?.chat ?? latest.current.chat?.id;
+    const request =
+      target && (!target.legacy || exact)
+        ? source.openSideChat(session, undefined, key, exact ? { chat: exact } : { create: true })
+        : key
+          ? source.openSideChat(session, undefined, key)
+          : source.openSideChat(session);
+    if (!key) return take(request);
+    return take(request).then((result) => {
       if (result.ok && key === draft.read().question?.key)
         draft.finishQuestion(result.value.accepted === true);
       return result;
     });
-  }, [source, session, take, draft]);
+  }, [source, session, take, draft, target]);
 
   const online = connection.source === "sample" || connection.live;
   const route =

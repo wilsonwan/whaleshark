@@ -57,16 +57,23 @@ export const toolTabKeys: Record<ToolTab, string> = {
 };
 
 interface ClosedTab {
-  tab: ToolTab;
+  tab: OpenTab;
   /** Its index among the open tabs when it was closed. */
   place: number;
 }
 
+interface SideTabs {
+  ids: Record<string, string>;
+  last: "side-chat" | `side-chat:${string}`;
+  blank: boolean;
+}
+
 export interface TabArrangement {
+  side?: SideTabs;
   /** The open tabs, in the order shown. */
-  open: readonly ToolTab[];
+  open: readonly OpenTab[];
   /** The one of them that was shown last. */
-  selected?: ToolTab;
+  selected?: OpenTab;
   /** The tabs that were closed and not opened again, the last closed one at the end. */
   closed?: readonly ClosedTab[];
   /** The pane's width for this session, in pixels, once it was resized while the session was shown. */
@@ -80,16 +87,20 @@ const defaultArrangement: TabArrangement = Object.freeze({ open: [] });
 const listeners = new Set<() => void>();
 let memory: Record<string, TabArrangement> | null = null;
 
-export function isToolTab(value: unknown): value is ToolTab {
-  return typeof value === "string" && (toolTabs as readonly string[]).includes(value);
+export type OpenTab = ToolTab | `side-chat:${string}`;
+export function isToolTab(value: unknown): value is OpenTab {
+  return (
+    typeof value === "string" &&
+    ((toolTabs as readonly string[]).includes(value) || value.startsWith("side-chat:"))
+  );
 }
 
-const without = (closed: readonly ClosedTab[] = [], tab: ToolTab) =>
+const without = (closed: readonly ClosedTab[] = [], tab: OpenTab) =>
   closed.filter((one) => one.tab !== tab);
 
 const withClosed = (closed: readonly ClosedTab[]) => (closed.length > 0 ? { closed } : {});
 
-function readClosed(value: unknown, open: readonly ToolTab[]) {
+function readClosed(value: unknown, open: readonly OpenTab[]) {
   let closed: readonly ClosedTab[] = [];
   for (const entry of Array.isArray(value) ? value : []) {
     const { tab, place } = (entry ?? {}) as Record<string, unknown>;
@@ -98,6 +109,19 @@ function readClosed(value: unknown, open: readonly ToolTab[]) {
     closed = [...without(closed, tab), { tab, place }];
   }
   return withClosed(closed);
+}
+
+function readSide(value: unknown): SideTabs | undefined {
+  if (!value || typeof value !== "object") return;
+  const { ids, last, blank } = value as Record<string, unknown>;
+  if (!ids || typeof ids !== "object" || typeof blank !== "boolean") return;
+  if (!isToolTab(last) || (last !== "side-chat" && !last.startsWith("side-chat:"))) return;
+  const chats: Record<string, string> = {};
+  for (const [tab, id] of Object.entries(ids as Record<string, unknown>)) {
+    if (typeof id === "string" && (tab === "side-chat" || tab.startsWith("side-chat:")))
+      chats[tab] = id;
+  }
+  if (chats[last]) return { ids: chats, last: last as SideTabs["last"], blank };
 }
 
 function parse(text: string | null): Record<string, TabArrangement> {
@@ -112,10 +136,12 @@ function parse(text: string | null): Record<string, TabArrangement> {
   const result: Record<string, TabArrangement> = {};
   for (const [key, value] of Object.entries(raw)) {
     if (typeof value !== "object" || value === null) continue;
-    const { tabs, selected, width, closed } = value as Record<string, unknown>;
+    const { tabs, selected, width, closed, side } = value as Record<string, unknown>;
     const open = Array.isArray(tabs) ? [...new Set(tabs.filter(isToolTab))] : [];
+    const chats = readSide(side);
     result[key] = {
       open,
+      ...(chats && { side: chats }),
       ...(isToolTab(selected) && open.includes(selected) && { selected }),
       ...(typeof width === "number" && Number.isFinite(width) && width > 0 && { width }),
       ...readClosed(closed, open),
@@ -171,7 +197,21 @@ function change(session: string, update: (current: TabArrangement) => TabArrange
   save({ ...rest, [session]: update(current) });
 }
 
-export function closeToolTab(session: string, tab: ToolTab) {
+export function rememberToolChat(
+  session: string,
+  tab: SideTabs["last"],
+  id: string,
+  blank: boolean,
+) {
+  const { side } = arrangementFor(session);
+  if (side?.ids[tab] === id && side.last === tab && side.blank === blank) return;
+  change(session, (current) => ({
+    ...current,
+    side: { ids: { ...side?.ids, [tab]: id }, last: tab, blank },
+  }));
+}
+
+export function closeToolTab(session: string, tab: OpenTab) {
   change(session, ({ selected, closed = [], ...current }) => {
     const place = current.open.indexOf(tab);
     return {
@@ -184,7 +224,7 @@ export function closeToolTab(session: string, tab: ToolTab) {
 }
 
 /** Opens a closed tab where it was, or at the end of a shorter row, and makes it the selected one. */
-export function reopenToolTab(session: string, tab: ToolTab) {
+export function reopenToolTab(session: string, tab: OpenTab) {
   change(session, ({ closed = [], ...current }) => {
     const place = closed.find((one) => one.tab === tab)?.place ?? current.open.length;
     const open = current.open.filter((t) => t !== tab);
@@ -194,7 +234,7 @@ export function reopenToolTab(session: string, tab: ToolTab) {
 }
 
 /** Opens a tab, unless it is open, and makes it the selected one. */
-export function openToolTab(session: string, tab: ToolTab) {
+export function openToolTab(session: string, tab: OpenTab) {
   const { open, selected } = arrangementFor(session);
   if (selected === tab && open.includes(tab)) return;
   change(session, ({ closed, ...current }) => ({
@@ -206,7 +246,7 @@ export function openToolTab(session: string, tab: ToolTab) {
 }
 
 /** Moves a tab to the place of another, shifting the tabs between them. */
-export function moveToolTab(session: string, tab: ToolTab, to: ToolTab) {
+export function moveToolTab(session: string, tab: OpenTab, to: OpenTab) {
   change(session, (current) => {
     const open = current.open.filter((t) => t !== tab);
     const index = open.indexOf(to);

@@ -1,4 +1,4 @@
-import { entityIdSchema, type SideChat } from "@whaleshark/protocol";
+import { entityIdSchema, type SideChat, type SideChatSummary } from "@whaleshark/protocol";
 import { validMachine } from "../desktop/server";
 import type { TimelineItem, TimelinePage } from "../timeline/model";
 import type { Project, Session } from "./model";
@@ -42,7 +42,7 @@ export function translated(machine: string) {
   function page(value: TimelinePage): TimelinePage {
     return { ...value, items: value.items.map(item) };
   }
-  const sideChat = (chat: SideChat): SideChat => ({
+  const sideChat = <T extends SideChat | SideChatSummary>(chat: T): T => ({
     ...chat,
     id: key(chat.id),
     session: key(chat.session),

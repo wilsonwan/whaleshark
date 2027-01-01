@@ -1,1 +1,1 @@
-export { SideChatView } from "./SideChatView";
+export { SideChatList, SideChatView } from "./SideChatView";

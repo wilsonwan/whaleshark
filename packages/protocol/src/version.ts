@@ -100,7 +100,7 @@ import {
   manualWakeFeature,
   suggestNameFeature,
 } from "./sessions.ts";
-import { quickRepliesFeature, sideChatsFeature } from "./side-chats.ts";
+import { quickRepliesFeature, sideChatListFeature, sideChatsFeature } from "./side-chats.ts";
 import { terminalOpenPageFeature, terminalReadFeature } from "./terminals.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
 import { speechRecommendationFeature } from "./speech-recommendation.ts";
@@ -267,6 +267,7 @@ export const supportedFeatures: readonly string[] = [
   backgroundRequestsFeature,
   sharedProjectsFeature,
   sideChatsFeature,
+  sideChatListFeature,
   quickRepliesFeature,
   replaceSideChatFeature,
   sideChatKeysFeature,
@@ -490,6 +491,7 @@ export const androidAppName = "whaleshark-android";
  * alongside a steer. The server sends quickReplies.changed alongside a subscribed timeline.
  * `side-chats`: it keeps a chat beside a session, with the `sideChats.*` methods, for agents whose
  * capabilities have `sideChat`.
+ * `side-chat-list`: it lists, creates, opens and archives independent side chats of a session.
  * `side-chat-keys`: it takes a side question once and checks its key when reopening.
  * `replace-side-chat`: it checks the current chat id before replacing a side chat.
  * `terminal-read`: it gives the lines of a terminal as text with `terminals.read`.
@@ -721,6 +723,7 @@ export const serverFeatures: readonly string[] = [
   backgroundRequestsFeature,
   sharedProjectsFeature,
   sideChatsFeature,
+  sideChatListFeature,
   quickRepliesFeature,
   replaceSideChatFeature,
   sideChatKeysFeature,

@@ -175,6 +175,7 @@ internal class MachineSessions(
     val outside = OutsideSources(this)
     val agentPreferences = AgentPreferenceStore(this)
     val reads = ReadMarks(this)
+    val lastSideChats = places.sideChats
     val unseen = Unseen(this, places)
     val openedRows = OpenedRows(this)
     val agents = AgentList(this, clock)
@@ -228,6 +229,15 @@ internal class MachineSessions(
     fun changes(id: String) = changeViews.getOrPut(id) { SessionChanges(this, id) }
 
     private val sideChats = mutableMapOf<String, SideChatState>()
+    private val chatBooks = mutableMapOf<String, SideChatBook>()
+
+    fun chatBook(session: String) = chatBooks.getOrPut(session) { SideChatBook(this, session) }
+
+    fun askAside(session: String, excerpt: Excerpt) {
+        if (SIDE_CHAT_LIST in connection?.features.orEmpty()) chatBook(session).selection = excerpt
+        else sideChat(session).ask(excerpt)
+        sideChat(session).showRequested = true
+    }
 
     /** The side chat of a session, which stays when its sheet is closed. */
     fun sideChat(id: String) = sideChats.getOrPut(id) { SideChatState(this, id) }

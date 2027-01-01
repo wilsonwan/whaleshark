@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLOutputValue, StatementSync } from "node:sqlite";
-import type { QuoteLink } from "@whaleshark/protocol";
+import { sideChatTitle, type SideChatSummary, type QuoteLink } from "@whaleshark/protocol";
 import type { UsageSoFar } from "../adapter.ts";
 import {
   catchUp,
@@ -10,7 +10,13 @@ import {
   type TimelineStore,
 } from "../session-store.ts";
 
+// Older servers reserve NULL for their one chat and purge timestamps before the current time.
+const independent = Number.MAX_SAFE_INTEGER;
+const archived = independent - 1;
+export const activeSideChat = `(deleted_at IS NULL OR deleted_at = ${independent})`;
+
 export interface SideChatRecord {
+  independent: boolean;
   id: string;
   session: string;
   agent: string;
@@ -39,7 +45,8 @@ function record(row: Record<string, SQLOutputValue>): SideChatRecord {
         ? (JSON.parse(row.usage_so_far) as UsageSoFar)
         : undefined,
     created: Number(row.created),
-    deletedAt: row.deleted_at === null ? null : Number(row.deleted_at),
+    independent: row.deleted_at === independent,
+    deletedAt: row.deleted_at === archived ? Number(row.archived_at) : null,
   };
 }
 
@@ -57,6 +64,17 @@ export class SideChatStore implements TimelineStore {
 
   constructor(db: DatabaseSync) {
     this.db = db;
+    db.exec(`CREATE TABLE IF NOT EXISTS side_chat_archives (
+      chat_id TEXT PRIMARY KEY REFERENCES side_chats(id) ON DELETE CASCADE,
+      archived_at INTEGER NOT NULL
+    ) STRICT, WITHOUT ROWID;
+    CREATE TRIGGER IF NOT EXISTS retain_side_chat AFTER UPDATE OF deleted_at ON side_chats
+    WHEN NEW.asked = 1 AND NEW.deleted_at < ${archived}
+    BEGIN
+      INSERT OR REPLACE INTO side_chat_archives VALUES (NEW.id, NEW.deleted_at);
+      UPDATE side_chats SET deleted_at = ${archived} WHERE id = NEW.id;
+    END;
+    UPDATE side_chats SET deleted_at = deleted_at WHERE asked = 1 AND deleted_at < ${archived};`);
     this.#itemKind = db.prepare(
       "SELECT seq,json_extract(body,'$.kind') AS kind FROM side_chat_items WHERE chat_id=? AND id=?",
     );
@@ -72,7 +90,9 @@ export class SideChatStore implements TimelineStore {
   }
 
   chat(id: string): SideChatRecord | undefined {
-    const row = this.db.prepare("SELECT * FROM side_chats WHERE id = ?").get(id);
+    const row = this.db
+      .prepare("SELECT * FROM side_chats LEFT JOIN side_chat_archives ON chat_id=id WHERE id = ?")
+      .get(id);
     return row && record(row);
   }
 
@@ -91,10 +111,40 @@ export class SideChatStore implements TimelineStore {
     return row && record(row);
   }
 
-  insert({ id, session, agent, created }: SideChatRecord): void {
+  interrupted() {
+    return this.db.prepare("SELECT * FROM side_chats WHERE working = 1").all().map(record);
+  }
+
+  list(session: string, includeArchived: boolean): SideChatSummary[] {
+    const rows = this.db
+      .prepare(`SELECT id, created, working,
+      (SELECT json_extract(body,'$.text') FROM side_chat_items WHERE chat_id=side_chats.id
+        AND json_extract(body,'$.kind')='user' ORDER BY seq LIMIT 1) question,
+      (SELECT json_extract(body,'$.outcome') FROM side_chat_items WHERE chat_id=side_chats.id
+        ORDER BY seq DESC LIMIT 1) outcome
+      FROM side_chats WHERE session_id=? AND asked=1 AND ${includeArchived ? "NOT" : ""} ${activeSideChat}
+      ORDER BY created DESC, id`)
+      .all(session);
+    return rows.map(({ id, created, working, question, outcome }) => ({
+      id: String(id),
+      session,
+      created: Number(created),
+      title: sideChatTitle(String(question ?? "")),
+      state:
+        working === 1
+          ? "working"
+          : outcome === "stopped" || outcome === "interrupted" || outcome === "failed"
+            ? outcome
+            : "done",
+    }));
+  }
+
+  insert({ id, session, agent, created, independent: separate }: SideChatRecord): void {
     this.db
-      .prepare("INSERT INTO side_chats (id, session_id, agent, created) VALUES (?, ?, ?, ?)")
-      .run(id, session, agent, created);
+      .prepare(
+        "INSERT INTO side_chats (id, session_id, agent, created, deleted_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(id, session, agent, created, separate ? independent : null);
   }
 
   update(chat: SideChatRecord): void {
@@ -108,7 +158,7 @@ export class SideChatStore implements TimelineStore {
         chat.asked ? 1 : 0,
         chat.working ? 1 : 0,
         chat.usageSoFar ? JSON.stringify(chat.usageSoFar) : null,
-        chat.deletedAt,
+        chat.deletedAt ?? (chat.independent ? independent : null),
         chat.id,
       );
   }
@@ -119,14 +169,6 @@ export class SideChatStore implements TimelineStore {
 
   remove(id: string): void {
     this.db.prepare("DELETE FROM side_chats WHERE id = ?").run(id);
-  }
-
-  /** The chats deleted before a time, given as their ids. */
-  deletedBefore(time: number): string[] {
-    return this.db
-      .prepare("SELECT id FROM side_chats WHERE deleted_at < ?")
-      .all(time)
-      .map((row) => String(row.id));
   }
 
   /** Remembers a conversation an agent made for a chat, which stays known when the chat is gone. */

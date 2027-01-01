@@ -1,4 +1,5 @@
 import type { ProgramTree } from "./program-tree.ts";
+import { activeSideChat } from "./side-chats/store.ts";
 import { z } from "zod";
 import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
@@ -5112,7 +5113,7 @@ export class Sessions implements ToolSessions {
 
   async #requireResume(ids: string[]) {
     const chats = this.#options.db.prepare(
-      "SELECT agent FROM side_chats WHERE session_id=? AND deleted_at IS NULL AND agent_reference IS NOT NULL",
+      `SELECT DISTINCT agent FROM side_chats WHERE session_id=? AND ${activeSideChat} AND agent_reference IS NOT NULL`,
     );
     for (const id of ids) {
       if (this.#options.sideChatWorking?.(id))
@@ -5120,8 +5121,7 @@ export class Sessions implements ToolSessions {
           errorCode.sessionBusy,
           "Wait for the side chat to finish before moving.",
         );
-      const chat = chats.get(id);
-      if (chat) await this.#checkResume(String(chat.agent));
+      for (const chat of chats.all(id)) await this.#checkResume(String(chat.agent));
       const live = this.#find(id);
       const record = live?.record ?? this.#store.session(id);
       if (

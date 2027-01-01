@@ -81,6 +81,7 @@ internal val announcedFeatures =
         "say-instead",
         "background-requests",
         "side-chats",
+        "side-chat-list",
         "quick-replies",
         "replace-side-chat",
         "side-chat-keys",

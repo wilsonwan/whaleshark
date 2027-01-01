@@ -37,6 +37,7 @@ import {
   draftFor,
   draftSessions,
   readyFiles,
+  sideChatParent,
   sideChatPrefix,
   unsentReporters,
   hiddenKeyText,
@@ -784,7 +785,7 @@ export function sendUnsent(source: SessionSource) {
         !hasFeature(own.getConnection(), sideChatKeysFeature)
       )
         continue;
-      void draftFor(session, machine).checkQuestion(own, session.slice(sideChatPrefix.length));
+      void draftFor(session, machine).checkQuestion(own, sideChatParent(session));
     }
     for (const { machine, session } of unsentPlaces())
       if (back.has(machine)) unsentFor(session, machine);

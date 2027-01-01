@@ -1146,7 +1146,14 @@ class SessionExamplesTest {
             "sessions.goOn" -> goOnAfterLimit(session(), p.flag("on"))
             "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)
             "sessions.markUnread" -> markUnread(session())
-            "sideChats.open" -> SideChats.open(session(), p["replace"]?.jsonPrimitive?.content)
+            "sideChats.list" -> SideChats.list(session(), "archived" in p)
+            "sideChats.open" ->
+                SideChats.open(
+                    session(),
+                    p["replace"]?.jsonPrimitive?.content,
+                    create = "create" in p,
+                    chat = p["chat"]?.jsonPrimitive?.content,
+                )
             "sideChats.received" -> SideChats.received(session(), p.str("key"))
             "sideChats.send" -> SideChats.send(p.str("chat"), p.str("text"))
             "sideChats.stop" -> SideChats.stop(p.str("chat"))
@@ -1560,6 +1567,7 @@ class SessionExamplesTest {
                 "sessions.stop",
                 "sessions.stopSubagent",
                 "sessions.stopBackground",
+                "sideChats.list",
                 "sideChats.open",
                 "sideChats.received",
                 "sideChats.send",
@@ -2014,6 +2022,10 @@ class SessionExamplesTest {
                         assertEquals(raw["next"]?.jsonPrimitive?.longOrNull, result.next)
                     }
                     is List<*> -> {
+                        if (name == "sideChats.list") {
+                            compareFields(raw["chats"], result)
+                            continue
+                        }
                         if (method == GitWrites.branches) {
                             compareFields(raw["branches"], result)
                             continue

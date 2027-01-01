@@ -17,6 +17,8 @@ import { PageError } from "./MessageList";
 import { Button } from "../ui/Button";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
 
+const positions = new Map<string, number>();
+
 const look = { mode: "Balanced", reasoning: false } as const;
 
 /** The conversation of a side chat, small enough to stand beside its session. */
@@ -94,6 +96,17 @@ export function SideConversation({
     if (scroller && asked && asked.seq > previousEnd.current) scroller.scrollTop = 0;
     previousEnd.current = newest?.seq ?? 0;
   }, [scroller, asked, newest, view.timeline, feed, place]);
+  const address = JSON.stringify([session.machine, session.id, chat]);
+  const ready = !!newest;
+  useLayoutEffect(() => {
+    if (!scroller || !ready) return;
+    const saved = positions.get(address);
+    if (saved !== undefined) scroller.scrollTop = saved;
+    return () => {
+      if (scroller.scrollTop) positions.set(address, scroller.scrollTop);
+      else positions.delete(address);
+    };
+  }, [scroller, ready, address]);
   const [target, setTarget] = useTarget();
   const { quoteAction } = useQuoteAction(chat, view);
   const retryArrival = useArrival(chat, view, loadTo, {}, (seq) => {

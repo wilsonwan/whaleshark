@@ -1,7 +1,15 @@
+import {
+  canHaveSideChat,
+  chatState,
+  listTab,
+  openSideChat,
+  showChatTab,
+  tabForChat,
+  useChatList,
+} from "../side-chat";
 import { chooseDesktopHere, useSessionDesktop } from "../devices";
 import { useSavedSetting } from "../saved-settings";
 import { PathText, plainText, useSessionFolderStatus } from "../git";
-import { canHaveSideChat, openSideChat } from "../side-chat";
 import { goneWorktree } from "../worktrees";
 import { Arrange } from "./Arrange";
 import { knownLayout, useSummaryMenu } from "./Choices";
@@ -310,6 +318,7 @@ function Content({
   const reading = useComputerReading(shown.has("resources"));
   const services = useServices(session, shown.has("servers"), close);
   const links = useLinkedItems(session);
+  const { chats } = useChatList(facts.sideChat && shown.has("sideChat") ? session.id : undefined);
   const {
     folder: path,
     root,
@@ -390,16 +399,46 @@ function Content({
       </>
     ),
     sideChat: facts.sideChat && (
-      <LineButton
-        aria-label="Open side chat"
-        icon={<MessagesSquare />}
-        onClick={() => {
-          close();
-          showBeside(openSideChat);
-        }}
-      >
-        Side chat
-      </LineButton>
+      <>
+        <LineButton
+          aria-label="Open side chat"
+          icon={<MessagesSquare />}
+          onClick={() => {
+            close();
+            showBeside(openSideChat);
+          }}
+        >
+          Side chat
+        </LineButton>
+        {!!chats?.length && (
+          <>
+            <SectionHeading level={3} className="px-2">
+              Side chats
+            </SectionHeading>
+            {chats.slice(0, rowsShown).map(({ id, title, state }) => (
+              <LineButton
+                key={id}
+                icon={<MessageSquare />}
+                title={title}
+                end={chatState[state]}
+                onClick={() => {
+                  close();
+                  showBeside(() => showChatTab(tabForChat(session, id)));
+                }}
+              >
+                <bdi>{title}</bdi>
+              </LineButton>
+            ))}
+            <More
+              all={chats.length}
+              onClick={() => {
+                close();
+                showBeside(() => showChatTab(listTab));
+              }}
+            />
+          </>
+        )}
+      </>
     ),
     plan: plan && <ToDo plan={plan} />,
     limits: limit ? (
