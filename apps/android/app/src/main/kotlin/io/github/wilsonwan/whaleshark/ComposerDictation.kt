@@ -706,7 +706,19 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                                             left,
                                             left.length,
                                             -minOf(250, left.codePointCount(0, left.length)),
-                            
+                                        )
+                                    ),
+                                    right.substring(
+                                        0,
+                                        Character.offsetByCodePoints(
+                                            right,
+                                            0,
+                                            minOf(250, right.codePointCount(0, right.length)),
+                                        ),
+                                    ),
+                                )
+                            }
+                        else null,
                 )
 
         private var listener: PhoneListener? = null
