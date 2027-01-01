@@ -51,8 +51,8 @@ function displayed(text: string) {
     paragraph.length = 0;
   }
   for (const raw of text.split(/\r\n?|\n/u)) {
-    let line = fence && !quoted ? raw : raw.replace(/^ {0,3}>[ \t]?/u, "");
-    const inQuote = line !== raw;
+    let line: string = fence && !quoted ? raw : raw.replace(/^ {0,3}>[ \t]?/u, "");
+    const inQuote: boolean = line !== raw;
     if (inQuote !== quoted) {
       flush();
       quoted = inQuote;
