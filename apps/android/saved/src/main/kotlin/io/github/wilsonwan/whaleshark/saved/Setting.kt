@@ -335,6 +335,7 @@ object SettingNames {
             "codeTextSize",
             "panels.duration",
             "reader.mode",
+            "reader.foldReports",
             "reader.expandReasoning",
             "reader.fileLinks",
             "reader.gitLinks",

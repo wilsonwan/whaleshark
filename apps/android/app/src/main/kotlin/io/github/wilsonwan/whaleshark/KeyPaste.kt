@@ -23,6 +23,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 /** [text] took the place of [start] to [end] in [into]. */
 internal class Paste(val start: Int, val end: Int, val text: String, val into: String)
@@ -49,12 +51,13 @@ internal fun pasteBetween(before: TextFieldValue, after: TextFieldValue): Paste?
     )
 }
 
+@Composable internal fun secretColour() = LocalWhalesharkColors.current[ColorTokens.lookGreen]
+
 internal fun secretReference(name: String, folder: Boolean = false) =
     "🔒" + (if (folder) "$" else "") + name
 
 private val lockPattern = Regex("🔒([$]?[A-Za-z_][A-Za-z0-9_]*)")
 private val lockFont = FontFamily(Font(R.font.secret_lock))
-private val lockGreen = Color(0xff137345)
 
 internal fun String.needsLockSpace(end: Int, next: Char?) =
     next != null &&
@@ -67,18 +70,19 @@ internal fun String.temporaryNames() =
 internal fun String.lockStart(name: String) =
     lockPattern.findAll(this).firstOrNull { it.groupValues[1] == name }?.range?.first
 
-internal fun AnnotatedString.secretMarks(): AnnotatedString {
+/** Marks each named secret in [lock], the colour of an open lock on a light ground. */
+internal fun AnnotatedString.secretMarks(lock: Color): AnnotatedString {
     if (!contains("🔒")) return this
     return buildAnnotatedString {
         append(this@secretMarks)
         for (match in lockPattern.findAll(this@secretMarks)) {
             addStyle(
-                SpanStyle(color = lockGreen, background = Color(0xffdcfce7)),
+                SpanStyle(color = lock, background = lock.copy(alpha = 0.15f)),
                 match.range.first,
                 match.range.last + 1,
             )
             addStyle(
-                SpanStyle(fontFamily = lockFont, color = lockGreen),
+                SpanStyle(fontFamily = lockFont, color = lock),
                 match.range.first,
                 match.range.first + "🔒".length,
             )
@@ -163,8 +167,6 @@ internal fun reviewKeys(paste: Paste, project: String?, folder: Boolean): KeyRev
     return if (items.isEmpty()) null else KeyReview(paste, items)
 }
 
-private val duplicateColor = Color(0xfffbbf24)
-
 @Composable
 internal fun SecretChips(input: MessageInput) {
     val batch = input.review
@@ -181,13 +183,15 @@ internal fun SecretChips(input: MessageInput) {
                 modifier = Modifier,
                 onClick = { input.addSecret(secret) },
             ) {
-                Text(AnnotatedString(secretReference(secret.name)).secretMarks())
+                Text(AnnotatedString(secretReference(secret.name)).secretMarks(secretColour()))
             }
         } else {
             for (item in batch.active) {
                 val duplicate = input.conflict(item)
                 Surface(
-                    color = if (duplicate) duplicateColor else MaterialTheme.colorScheme.surface,
+                    color =
+                        if (duplicate) MaterialTheme.colorScheme.errorContainer
+                        else MaterialTheme.colorScheme.surface,
                     shape = MaterialTheme.shapes.small,
                 ) {
                     Action(
@@ -330,7 +334,10 @@ private fun SecretEditor(
     else if (shown.value.isNotEmpty() && shown.name.contains(shown.value))
         Text("Keep the value out of the name.")
     if (input.conflict(shown)) {
-        Surface(color = duplicateColor, contentColor = Color.Black) {
+        Surface(
+            color = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        ) {
             Text(
                 "Duplicate name. Keep the earlier value, replace it or rename this secret.",
                 Modifier.padding(6.dp),

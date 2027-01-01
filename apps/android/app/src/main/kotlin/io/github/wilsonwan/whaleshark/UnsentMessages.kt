@@ -88,6 +88,9 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         }
     }
 
+    /** Goes on with the messages that waited for the list of agents. */
+    fun agentsRead() = sendAll()
+
     private fun sendAll() {
         if (reachable() == null) afterSend.clear()
         for (key in outbox.places(machine.machineId)) send(key)

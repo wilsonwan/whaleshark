@@ -765,7 +765,7 @@ class SameSettingsTest : ShellFixture() {
         tag("compare-power").assert(hasText("Keep awake while an agent works"))
         tag("of-each-computer")
             .assertTextEquals(
-                "Every computer has its own writer of titles, permissions, folder trust and port forwarding. Choose a computer above to see its own."
+                "Every computer has its own writer of titles, permissions, folder trust, agent browser access and port forwarding. Choose a computer above to see its own."
             )
         tag("apart-continueAfterLimit").assertTextEquals("Only on Kiln: On")
         tag("continue-after-limit").performScrollTo().assertIsOff().performClick()

@@ -349,7 +349,7 @@ class SessionMovingTest {
         val to = DraftKey("new", "two")
         val file = Attachment("local", AttachmentKind.FILE, "notes.txt", 12, null)
         val chip = UploadChip(file)
-        val big = UploadChip(file.copy(id = "large", name = "large.txt", size = 30_000_000))
+        val big = UploadChip(file.copy(id = "large", name = "large.txt", size = 60_000_000))
         drafts[from] = Draft("one", chips = listOf(chip, big))
         assertTrue(drafts[from].moveSummary(true)!!.contains("large.txt"))
         drafts[to] = Draft("two")

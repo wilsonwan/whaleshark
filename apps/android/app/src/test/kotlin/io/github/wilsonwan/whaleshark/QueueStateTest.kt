@@ -1119,7 +1119,7 @@ class QueueStateTest {
     fun oversizedAttachmentsRemainRemovableButCannotBeSent() = runTest {
         val entry = queued(files = true)
         val files = entry.getValue("attachments").jsonArray
-        val tooLarge = files.first().jsonObject.changed { put("size", 5242881) }
+        val tooLarge = files.first().jsonObject.changed { put("size", 52428801) }
         open(
             listOf(entry.changed { put("attachments", JsonArray(listOf(tooLarge, files.last()))) })
         )

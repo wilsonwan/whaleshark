@@ -687,6 +687,7 @@ internal class AgentList(private val machine: MachineSessions, private val clock
         } else result = read
         machine.setups.agentsRead()
         machine.models.observe()
+        machine.unsent.agentsRead()
     }
 
     fun refresh(connection: Connected, fresh: Boolean = false) {

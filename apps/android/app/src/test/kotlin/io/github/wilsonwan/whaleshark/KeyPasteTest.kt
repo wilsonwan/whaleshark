@@ -380,11 +380,11 @@ class KeyPasteTest : ConversationFixture() {
     @Test
     fun lockGlyphsKeepTextAndOffsets() {
         val raw = "use 🔒TOKEN and 🔒\$FOLDER"
-        val marked = AnnotatedString(raw).secretMarks()
+        val marked = AnnotatedString(raw).secretMarks(androidx.compose.ui.graphics.Color.Green)
         assertEquals(raw, marked.text)
         val icons = marked.spanStyles.filter { it.item.fontFamily != null }
         assertEquals(listOf("🔒", "🔒"), icons.map { raw.substring(it.start, it.end) })
-        assertTrue(icons.all { it.item.color == androidx.compose.ui.graphics.Color(0xff137345) })
+        assertTrue(icons.all { it.item.color == androidx.compose.ui.graphics.Color.Green })
     }
 
     @Test

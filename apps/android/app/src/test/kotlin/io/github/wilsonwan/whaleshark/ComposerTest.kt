@@ -657,7 +657,11 @@ class ComposerTest : ConversationFixture() {
         val activity = compose.activity
         compose.runOnUiThread {
             activity.setContent {
-                CompositionLocalProvider(LocalSaveableStateRegistry provides registry) {
+                CompositionLocalProvider(
+                    LocalSaveableStateRegistry provides registry,
+                    io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors provides
+                        io.github.wilsonwan.whaleshark.theme.WhalesharkColors(false),
+                ) {
                     DraftField(
                         composer.input,
                         androidx.compose.ui.Modifier,
