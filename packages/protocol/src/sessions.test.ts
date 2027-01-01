@@ -7,6 +7,7 @@ import {
 import { entityKinds, maxSessionQueue } from "./directory.ts";
 import { maxFrameLength } from "./frame.ts";
 import { encodeMessage } from "./messages.ts";
+import { timelineWords } from "./timeline-find.ts";
 import {
   maxMessageLength,
   maxQueueEntryIdLength,
@@ -22,6 +23,8 @@ import {
   startComparisonSchema,
   comparisonResultSchema,
   sessionsStartParamsSchema,
+  timelineFindParamsSchema,
+  timelineFindResultSchema,
 } from "./sessions.ts";
 
 const session = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
@@ -47,6 +50,56 @@ test("Copilot session choices preserve omission and an explicit reset, and refus
     false,
   );
 });
+
+test("timeline.find keeps underscores within names and removes emphasis around them", () => {
+  const text = "_Set_ MAX_RETRY_COUNT in __my_app_config.ts__ and 漢_字_名.";
+  const shown = ["Set MAX_RETRY_COUNT in my_app_config.ts and 漢_字_名."];
+  for (const kind of ["agent", "thinking"]) expect(timelineWords({ kind, text })).toEqual(shown);
+  expect(
+    timelineWords({
+      kind: "request",
+      details: { kind: "question", questions: [{ text, header: null }] },
+    }),
+  ).toEqual(shown);
+});
+
+test("timeline.find joins soft wraps only inside Markdown paragraphs", () => {
+  const text =
+    "A line\nwrapped here\r\n  again\n\n## Title\nNext  \nline\n- one\n- two\n~~~\na\nb\n~~~";
+  expect(timelineWords({ kind: "agent", text })).toEqual([
+    "A line wrapped here again\n\nTitle\nNext  \nline\none\ntwo\n\na\nb\n",
+  ]);
+  expect(timelineWords({ kind: "user", text })).toEqual([text]);
+});
+
+test("timeline.find joins wrapped lines within each list item and quote paragraph", () => {
+  const text =
+    "- item one\n  wrapped here\n- next\n10. step ten\n    continued\n11. end\n" +
+    "> quote a\n> quote b\n>\n> another  \n> line\n\n~~~\n> raw\n- code\n~~~";
+  expect(timelineWords({ kind: "agent", text })).toEqual([
+    "item one wrapped here\nnext\nstep ten continued\nend\nquote a quote b\n\nanother  \nline\n\n\n> raw\n- code\n",
+  ]);
+});
+
+test("timeline.find accepts literal queries and bounded pages of positive counts", () => {
+  const valid = { session, query: "🐋".repeat(200), before: 1 };
+  expect(timelineFindParamsSchema.parse(valid)).toEqual(valid);
+  for (const change of [
+    { session: "" },
+    { query: "  " },
+    { query: valid.query + "!" },
+    { before: 0 },
+  ])
+    expect(timelineFindParamsSchema.safeParse({ ...valid, ...change }).success).toBe(false);
+  const hit = { item: "a", seq: 1, rev: 2, count: 2 };
+  expect(timelineFindResultSchema.parse({ matches: [hit] })).toEqual({ matches: [hit] });
+  expect(timelineFindResultSchema.safeParse({ matches: Array(51).fill(hit) }).success).toBe(false);
+  for (const change of [{ item: "" }, { seq: 0 }, { rev: 0 }, { count: 0 }])
+    expect(timelineFindResultSchema.safeParse({ matches: [{ ...hit, ...change }] }).success).toBe(
+      false,
+    );
+});
+
 test("an empty expected title guards the first rename", () => {
   const params = { session, title: "Mine", expected: "" };
   expect(sessionsRenameParamsSchema.parse(params)).toEqual(params);

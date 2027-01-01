@@ -2765,6 +2765,14 @@ export function createServerSource(
       if (boundary === "visible") return follow?.items.page().items.at(-1)?.seq;
       return follow?.state === "current" ? follow.cursor?.seq : undefined;
     },
+    findTimeline: (session, query, before) =>
+      announces("timeline-find")
+        ? call(
+            "timeline.find",
+            { session, query, ...(before !== undefined && { before }) },
+            (result) => result,
+          )
+        : Promise.resolve(failed("This server cannot search the conversation.")),
     fetchTimeline: async (session, before) => {
       const arriving = before === undefined && follows.get(session)?.newest;
       return (arriving && (await arriving)) || fetchPage(session, before);

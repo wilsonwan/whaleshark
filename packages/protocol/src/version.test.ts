@@ -39,6 +39,7 @@ describe("compatibility", () => {
       "phone-names",
       "visualChecks",
       "grown-items",
+      "timeline-find",
       "timeline-edits",
       "agent-fields",
       "phoneDoor",

@@ -24,6 +24,8 @@ import { mockWorktrees } from "./mock-worktrees";
 import { machineSettingsError } from "./worktree-actions";
 import { mockSetup, sampleSetup } from "../agents/mock";
 import {
+  countOccurrences,
+  timelineWords,
   describeIssue,
   errorCode,
   isFollowedSetting,
@@ -2336,6 +2338,17 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     },
     timelinePosition: (session, boundary) =>
       boundary === "visible" ? timeline(session).items.at(-1)?.seq : timeline(session).last,
+    async findTimeline(session, query, before) {
+      const { items, hasOlder } = page(session, before);
+      const matches = items.flatMap((item) => {
+        const count =
+          item.kind === "page"
+            ? Number(!item.removed && !!countOccurrences(item.title, query))
+            : timelineWords(item).reduce((n, part) => n + countOccurrences(part, query), 0);
+        return count ? [{ item: item.id, seq: item.seq, rev: item.rev, count }] : [];
+      });
+      return ok({ matches, ...(hasOlder && { before: items[0]!.seq }) });
+    },
     fetchTimeline(session, before) {
       const result = page(session, before);
       if (before === undefined) return Promise.resolve(result);

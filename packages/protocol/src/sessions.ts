@@ -695,6 +695,29 @@ export const archivedQuerySchema = z.string().refine((text) => {
   return count >= 1 && count <= maxArchivedQueryLength && /\S/u.test(text);
 }, `expected 1 to ${maxArchivedQueryLength} characters, not only white space`);
 
+export const timelineFindFeature = "timeline-find";
+
+export const timelineFindParamsSchema = timelineFetchParamsSchema.extend({
+  query: archivedQuerySchema,
+});
+
+export const timelineFindResultSchema = z.object({
+  matches: z
+    .array(
+      z.object({
+        item: itemIdSchema,
+        seq: z.int().positive(),
+        rev: z.int().positive(),
+        count: z.int().positive(),
+      }),
+    )
+    .max(maxPageItems),
+  before: timelineFetchParamsSchema.shape.before,
+});
+
+export type TimelineFindParams = z.output<typeof timelineFindParamsSchema>;
+export type TimelineFindResult = z.output<typeof timelineFindResultSchema>;
+
 const archiveCursorSchema = archivedPlaceSchema.extend({
   /** Where ordinary hits start, and whether more exact hits still come first. */
   resume: z

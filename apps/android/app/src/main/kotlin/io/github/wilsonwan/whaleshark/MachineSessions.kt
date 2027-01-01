@@ -134,6 +134,7 @@ internal class MachineSessions(
     val selected = MutableStateFlow<String?>(null)
 
     /** Where in a session its conversation goes once it is open. */
+    var conversationFind by mutableStateOf<ConversationFind?>(null)
     var place by mutableStateOf<SessionPlace?>(null)
 
     /** Where the open conversation is being read, or null at its end. */

@@ -853,6 +853,11 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   restorePage: (session: string, page: string, version: number) => Promise<Outcome<Page>>;
   /** The current cursor once caught up, or the last visible item’s sequence even while offline. */
   timelinePosition: (session: string, boundary?: "visible") => number | undefined;
+  findTimeline: (
+    session: string,
+    query: string,
+    before?: number,
+  ) => Promise<Outcome<Result<"timeline.find">>>;
   /**
     A page of a session's timeline: the newest items placed before `before`, or the newest of
     all when it is missing. The fetch is the truth.

@@ -353,6 +353,7 @@ object SessionMethods {
     val stopBackground = SessionMethod("sessions.stopBackground") { Unit }
     val setMode = SessionMethod("sessions.setMode") { Unit }
     val answer = SessionMethod("sessions.answer") { Unit }
+    val findTimeline = SessionMethod("timeline.find", ::readTimelineFind)
     val fetch =
         SessionMethod("timeline.fetch") {
             TimelinePage(it.list("items", read = ::readItem), it.boolean("older"))
@@ -626,6 +627,7 @@ object SessionMethods {
                 addFavorite,
                 removeFavorite,
                 answer,
+                findTimeline,
                 fetch,
                 subscribe,
                 unsubscribe,

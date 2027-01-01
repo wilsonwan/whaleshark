@@ -32,15 +32,19 @@ export function WayButtons({
   toMessage,
   toEnd,
   fresh,
+  finding,
 }: {
   toMessage: (() => void) | null;
   toEnd: (() => void) | null;
   /** Whether something new stands below the view. */
   fresh: boolean;
+  finding: boolean;
 }) {
   if (!toMessage && !toEnd) return null;
   return (
-    <div className="absolute top-2 right-4 z-10 flex gap-1.5 @min-[960px]:top-auto @min-[960px]:right-auto @min-[960px]:bottom-4 @min-[960px]:left-[calc(50%+366px)] @min-[960px]:flex-col @min-[960px]:items-start @min-[1340px]:left-[calc(50%+446px)]">
+    <div
+      className={`absolute ${finding ? "bottom-4" : "top-2"} right-4 z-10 flex gap-1.5 @min-[960px]:top-auto @min-[960px]:right-auto @min-[960px]:bottom-4 @min-[960px]:left-[calc(50%+366px)] @min-[960px]:flex-col @min-[960px]:items-start @min-[1340px]:left-[calc(50%+446px)]`}
+    >
       {toMessage && (
         <WayButton name="Your message" onClick={toMessage}>
           <ArrowUp aria-hidden />

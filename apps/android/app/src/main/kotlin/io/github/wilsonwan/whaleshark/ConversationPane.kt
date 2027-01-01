@@ -811,8 +811,11 @@ private fun ColumnScope.ConversationHistory(
 ) {
     val settings = LocalSettingsPlace.current
     val store = sessions?.timeline?.collectAsState()?.value?.takeIf { it.session == id }
-    // The same object while only its steps change, which the messages do not show.
-    val session = row?.session?.copy(plan = emptyList()).let { remember(it) { it } }
+    val finding = sessions?.conversationFind?.session == id
+    val session =
+        row?.session
+            ?.let { if (finding) it else it.copy(plan = emptyList()) }
+            .let { remember(it) { it } }
     val coordinates = (row?.owner as? MissionOf)?.takeIf { it.part == null && it.session == id }
     val beginning =
         if (sessions == null || coordinates == null) null

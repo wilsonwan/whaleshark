@@ -22,6 +22,12 @@ export interface FeedView {
   reloads: number;
 }
 
+interface ExpectedItem {
+  id: string;
+  rev: number;
+  signal: AbortSignal;
+}
+
 export interface Feed {
   getView(): FeedView;
   isCurrent(timeline: HeldTimeline): boolean;
@@ -38,7 +44,7 @@ export interface Feed {
   loadNewer(): void;
   returnToLatest(): void;
   /** Returns whether a fetch started. */
-  loadTo(seq: number): boolean;
+  loadTo(seq: number, expected?: ExpectedItem): boolean;
   loadRequest(seq: number): void;
   close(): void;
 }
@@ -218,7 +224,7 @@ export function openFeed(
     });
   }
 
-  function loadTo(seq: number, extendTail = false) {
+  function loadTo(seq: number, expected?: ExpectedItem, extendTail = false) {
     const { timeline, loadingOlder, reloads } = view;
     if (closed || loadingOlder || !timeline.loaded) return false;
     const tail = timeline.gap?.tail ?? timeline.from;
@@ -231,6 +237,16 @@ export function openFeed(
     source.fetchTimeline(session, seq + 1).then(
       (page) => {
         if (closed || view.reloads !== reloads) return;
+        if (
+          expected &&
+          (expected.signal.aborted ||
+            !page.items.some(
+              (item) => item.seq === seq && item.id === expected.id && item.rev === expected.rev,
+            ))
+        ) {
+          set({ ...view, loadingOlder: false });
+          return;
+        }
         if (extendTail && timeline.gap) {
           const first = page.items[0]?.seq ?? 0;
           const next = first > timeline.gap.before ? { ...timeline.gap, tail: first } : null;
@@ -372,7 +388,7 @@ export function openFeed(
       };
     },
     loadOlder(from = view.timeline.from) {
-      if (from === view.timeline.gap?.tail) loadTo(from - 1, true);
+      if (from === view.timeline.gap?.tail) loadTo(from - 1, undefined, true);
       else if (view.timeline.hasOlder) loadTo(view.timeline.from - 1);
     },
     loadRequest(seq) {

@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.protocol.QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.QuickReply
 import io.github.wilsonwan.whaleshark.protocol.RequestOutcome
 import io.github.wilsonwan.whaleshark.protocol.TimelineChange
+import io.github.wilsonwan.whaleshark.protocol.TimelineHit
 import io.github.wilsonwan.whaleshark.protocol.TimelineItem
 import io.github.wilsonwan.whaleshark.protocol.TimelinePage
 import io.github.wilsonwan.whaleshark.protocol.TimelineSubscription
@@ -741,7 +742,12 @@ internal constructor(
 
     suspend fun loadNewer() = readPage(forward = true)
 
-    private suspend fun readPage(target: Long? = null, forward: Boolean = false): Unit =
+    private suspend fun readPage(
+        target: Long? = null,
+        forward: Boolean = false,
+        expected: TimelineHit? = null,
+    ): Unit {
+        val caller = kotlin.coroutines.coroutineContext.job
         withContext(owner.dispatcher) {
             val state = mutable.value
             val boundary = state.pageBoundary ?: return@withContext
@@ -759,6 +765,20 @@ internal constructor(
                         else client.call(fetchTimeline(session, target?.plus(1) ?: boundary))
                     if (!isActive || source !== client.online) return@launch
                     page = null
+                    if (
+                        expected != null &&
+                            (!caller.isActive ||
+                                target != null &&
+                                    result is Success &&
+                                    result.value.items.none {
+                                        it.seq == target &&
+                                            it.id == expected.item &&
+                                            it.rev == expected.rev
+                                    })
+                    ) {
+                        mutable.value = mutable.value.copy(loadingOlder = false)
+                        return@launch
+                    }
                     when (result) {
                         is Failure ->
                             mutable.value =
@@ -822,6 +842,7 @@ internal constructor(
                 }
             page?.start()
         }
+    }
 
     private suspend fun nextPage(state: TimelineSnapshot): SessionResult<TimelinePage> {
         val end = checkNotNull(state.newerUntil) + 1
@@ -845,7 +866,7 @@ internal constructor(
      * Reads older items until the one at [seq] is there, and says whether it is. It stops when a
      * page cannot be read, and leaves that problem to the person.
      */
-    suspend fun loadTo(seq: Long): Boolean {
+    suspend fun loadTo(seq: Long, expected: TimelineHit? = null): Boolean {
         var nearbyPages = 2
         while (true) {
             val state = snapshot.first {
@@ -859,7 +880,7 @@ internal constructor(
             if (boundary <= seq) return true
             if (!state.older) return false
             val direct = boundary - seq > PAGE_SIZE * nearbyPages
-            readPage(target = seq.takeIf { direct })
+            readPage(target = seq.takeIf { direct }, expected = expected)
             nearbyPages--
             val next = snapshot.first { !it.loadingOlder }
             if (next.problem != null || next.pageBoundary == boundary) return false

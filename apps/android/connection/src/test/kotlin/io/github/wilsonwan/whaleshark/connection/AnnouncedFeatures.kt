@@ -79,6 +79,7 @@ internal val announcedFeatures =
         "conversation-search",
         "project-conversation-search",
         "session-search",
+        "timeline-find",
         "dictation-recommend",
         "folder-approvals",
         "answer-attachments",

@@ -242,6 +242,8 @@ import {
   sessionsUnqueueResultSchema,
   timelineEditsParamsSchema,
   timelineEditsResultSchema,
+  timelineFindParamsSchema,
+  timelineFindResultSchema,
   timelineFetchParamsSchema,
   timelineFetchResultSchema,
 } from "./sessions.ts";
@@ -534,6 +536,7 @@ export const methods = {
   ...goingBackMethods,
   /** Reads sessions by id, archived or not. */
   "sessions.get": { params: sessionsGetParamsSchema, result: sessionsGetResultSchema },
+  "timeline.find": { params: timelineFindParamsSchema, result: timelineFindResultSchema },
   "timeline.fetch": { params: timelineFetchParamsSchema, result: timelineFetchResultSchema },
   /** Only the edits of a session's timeline. For servers with the feature `timeline-edits`. */
   "timeline.edits": { params: timelineEditsParamsSchema, result: timelineEditsResultSchema },

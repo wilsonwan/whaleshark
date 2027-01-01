@@ -85,6 +85,44 @@ class SessionExamplesTest {
     }
 
     @Test
+    fun findJoinsSoftWrapsOnlyInsideMarkdownParagraphs() {
+        val text =
+            "A line\nwrapped here\r\n  again\n\n## Title\nNext  \nline\n- one\n- two\n~~~\na\nb\n~~~"
+        val content = ItemContent.Agent("Helper", null, text, false)
+        val words = timelineWords(TimelineItem("a", 1, 2, 3, content, 0)).single()
+        assertEquals("A line wrapped here again\n\nTitle\nNext  \nline\none\ntwo\n\na\nb\n", words)
+        assertEquals(listOf(2), occurrences(words, "line wrapped").toList())
+    }
+
+    @Test
+    fun findJoinsWrappedLinesWithinEachListItemAndQuoteParagraph() {
+        val text =
+            "- item one\n  wrapped here\n- next\n10. step ten\n    continued\n11. end\n" +
+                "> quote a\n> quote b\n>\n> another  \n> line\n\n~~~\n> raw\n- code\n~~~"
+        val content = ItemContent.Agent("Helper", null, text, false)
+        val words = timelineWords(TimelineItem("a", 1, 2, 3, content, 0)).single()
+        assertEquals(
+            "item one wrapped here\nnext\nstep ten continued\nend\nquote a quote b\n\nanother  \nline\n\n\n> raw\n- code\n",
+            words,
+        )
+    }
+
+    @Test
+    fun findReadsPunctuationAndDisplayedTextInOrder() {
+        val content =
+            ItemContent.Agent("Helper", null, "A **reef** [map](hidden)\n~~~\n*raw*\n~~~", false)
+        val words = timelineWords(TimelineItem("a", 1, 2, 3, content, 0)).single()
+        assertEquals("port map", toolOutputText("old\r\u001b[31mport\u001b[0m map").text)
+        assertEquals(listOf(2), occurrences(words, "REEF map").toList())
+        assertEquals(listOf(0, 2), occurrences("a.a.a", "A.").toList())
+        assertEquals(1, occurrences(words, "*raw*").count())
+        assertEquals(0, occurrences(words, "hidden").count())
+        assertThrows(IllegalArgumentException::class.java) { findTimeline("s", "  ") }
+        assertThrows(IllegalArgumentException::class.java) { findTimeline("s", "a".repeat(201)) }
+        assertEquals("timeline.find", findTimeline("s", "🐋".repeat(200)).method.name)
+    }
+
+    @Test
     fun thePhoneReadsBothBrowserNoticesWithoutFollowingTheDesktopPage() {
         val notice = itemExamples.first { it.str("kind") == "notice" }
         val opened = "The agent opened a page on port 5050 in Browser."
@@ -1395,6 +1433,8 @@ class SessionExamplesTest {
                     p["cursor"]?.jsonObject?.let { Cursor(it.str("epoch"), it.num("seq")) },
                     whole = p["whole"]?.jsonPrimitive?.boolean ?: false,
                 )
+            "timeline.find" ->
+                findTimeline(session(), p.str("query"), p["before"]?.jsonPrimitive?.long)
             "timeline.fetch" -> fetchTimeline(session(), p["before"]?.jsonPrimitive?.long)
             "timeline.unsubscribe" -> unsubscribeTimeline(session())
             else -> error(name)
@@ -1666,6 +1706,7 @@ class SessionExamplesTest {
                 "favorites.remove",
                 "timeline.subscribe",
                 "timeline.unsubscribe",
+                "timeline.find",
                 "timeline.fetch",
                 "terminals.list",
                 "terminals.create",
@@ -1923,6 +1964,7 @@ class SessionExamplesTest {
                             ),
                             result,
                         )
+                    is TimelineFindResult -> compareFields(raw, result)
                     is TimelinePage -> {
                         compareItems(raw, result.items)
                         assertEquals(raw.flag("older"), result.older)
@@ -2279,6 +2321,7 @@ class SessionExamplesTest {
                 "dictation.subscribe",
                 "dictation.begin",
                 "sessions.queue",
+                "timeline.find",
                 "timeline.fetch",
                 "timeline.subscribe",
                 "sessions.cli",

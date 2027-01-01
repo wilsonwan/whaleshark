@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LIBRARY
@@ -40,11 +41,14 @@ import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_KEYS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_LIST
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
+import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.USAGE_CHOICE
 import io.github.wilsonwan.whaleshark.protocol.encodeFrame
 import io.github.wilsonwan.whaleshark.protocol.encodeMessage
+import io.github.wilsonwan.whaleshark.protocol.occurrences
 import io.github.wilsonwan.whaleshark.protocol.parseMessage
+import io.github.wilsonwan.whaleshark.protocol.timelineWords
 import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
 import java.nio.ByteBuffer
 import java.util.Base64
@@ -1863,6 +1867,49 @@ class FakeMachine(
                 return ok(
                     buildJsonObject {
                         put("page", records(id).single { it.string("id") == key })
+                    }
+                )
+            }
+            "timeline.find" -> {
+                val before = params["before"]?.jsonPrimitive?.long
+                val query = params.string("query")
+                val rows = items(id).values.filter { before == null || it.number("seq") < before }
+                val part = SessionMethods.fetch.result(page(rows.sortedBy { it.number("seq") }))
+                return ok(
+                    buildJsonObject {
+                        if (part.older) put("before", part.items.first().seq)
+                        putJsonArray("matches") {
+                            for (item in part.items) {
+                                val visual = item.content as? ItemContent.Page
+                                val count =
+                                    if (visual == null)
+                                        timelineWords(item).sumOf { occurrences(it, query).count() }
+                                    else {
+                                        val html =
+                                            versions[id to visual.page]
+                                                ?.values
+                                                ?.lastOrNull()
+                                                ?.second
+                                                .orEmpty()
+                                        if (
+                                            !visual.removed &&
+                                                (visual.title.contains(query, true) ||
+                                                    html
+                                                        .replace(Regex("<[^>]*>"), "")
+                                                        .contains(query, true))
+                                        )
+                                            1
+                                        else 0
+                                    }
+                                if (count > 0)
+                                    addJsonObject {
+                                        put("item", item.id)
+                                        put("seq", item.seq)
+                                        put("rev", item.rev)
+                                        put("count", count)
+                                    }
+                            }
+                        }
                     }
                 )
             }

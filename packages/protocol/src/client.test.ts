@@ -114,6 +114,7 @@ describe("client connection", () => {
           "git-stop",
           "phones",
           "phone-sign-out",
+          "timeline-find",
           "timeline-edits",
           "github-sign-in",
           "github-tool",

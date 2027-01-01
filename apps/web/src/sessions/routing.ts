@@ -297,6 +297,8 @@ export function routed(
         ? part(parsed.machine)?.source.timelinePosition(parsed.id, boundary)
         : undefined;
     },
+    findTimeline: (whole, query, before) =>
+      entity(whole, (source, id) => source.findTimeline(id, query, before)),
     async fetchTimeline(whole, before) {
       const parsed = splitId(whole);
       const target = parsed && part(parsed.machine);

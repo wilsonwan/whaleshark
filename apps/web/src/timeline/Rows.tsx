@@ -1,4 +1,5 @@
-import { memo } from "react";
+import { FindContext, FoundEntry } from "./ConversationFind";
+import { memo, useContext } from "react";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { FileActivity } from "./EditCards";
@@ -50,6 +51,13 @@ export const StepView = memo(function StepView({
   /** When the person wrote last, where the first threads of a project may stand. */
   firstSince?: number | null;
 }) {
+  const find = useContext(FindContext);
+  if (row.kind === "entry" && find.matches.get(row.item.id)?.rev === row.item.rev)
+    return (
+      <FoundEntry item={row.item} selection={find}>
+        {row.item.kind === "page" ? <TimelineEntry item={row.item} now={now} /> : null}
+      </FoundEntry>
+    );
   const full = mode === "Full" || alone;
   if (row.kind === "files") {
     return (

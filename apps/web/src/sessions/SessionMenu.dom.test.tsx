@@ -113,6 +113,7 @@ test("the header offers what the row in the sidebar offers, and the items of its
     "Archive",
     "Copy session ID",
     "Your messages",
+    "Find in conversation",
     "Restart agent",
     "Start the agent anew",
     "Side chatCtrl+Shift+S",
