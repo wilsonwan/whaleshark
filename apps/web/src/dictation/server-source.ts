@@ -1,4 +1,5 @@
 import {
+  defaultRecognitionOptions,
   speechRecommendationFeature,
   voiceRepliesFeature,
   type MethodName,
@@ -46,6 +47,7 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
         checkedWords: boolean;
         engines: boolean;
         corrections: boolean;
+        options: boolean;
         recommends: boolean;
         voiceReplies: boolean;
       }
@@ -83,6 +85,7 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
             status: "available",
             state: visibleSettings(outcome.result, on.corrections),
             engines: on.engines,
+            ...(on.options && { options: true }),
           });
         }
         return;
@@ -104,6 +107,7 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
         id: next.connection,
         machine: next.machine,
         checkedWords: next.features.includes("checked-word-edits"),
+        options: next.features.includes("dictation-options"),
         engines: next.features.includes(enginesFeature),
         corrections: next.features.includes("dictation-corrections"),
         voiceReplies: next.features.includes(voiceRepliesFeature),
@@ -156,6 +160,7 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
       status: "available",
       state: visibleSettings(event.data, connection.corrections),
       engines: connection.engines,
+      ...(connection.options && { options: true }),
     });
   }
 
@@ -180,6 +185,13 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
     )
       return failed("Update the server to configure corrections.");
     if (
+      !connection?.options &&
+      (method === "dictation.unload" ||
+        (method === "dictation.configure" &&
+          Object.keys(params).some((key) => Object.hasOwn(defaultRecognitionOptions, key))))
+    )
+      return failed("Update the server to change recognition settings.");
+    if (
       !status.state.cloud &&
       (method === "dictation.setKey" ||
         method === "dictation.removeKey" ||
@@ -191,7 +203,8 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
               field !== "model" &&
               field !== "cleanUp" &&
               field !== "cleanUpInstructions" &&
-              field !== "correctionPhrase",
+              field !== "correctionPhrase" &&
+              !Object.hasOwn(defaultRecognitionOptions, field),
           )))
     )
       return failed("Cloud dictation is unavailable.");
@@ -274,6 +287,7 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
     download: (model) => call("dictation.download", { model }),
     cancelDownload: (model) => call("dictation.cancelDownload", { model }),
     deleteModel: (model) => call("dictation.deleteModel", { model }),
+    unload: () => call("dictation.unload", {}),
     resetGpu: () => call("dictation.resetGpu", {}),
     async recommend(languages) {
       if (status.status === "available" && !connection?.recommends) return ok(status.state.model);

@@ -3,6 +3,7 @@ import { providerNames } from "./display";
 import type { Microphone } from "./microphone";
 import {
   cloudProviders,
+  dictationOptionsSchema,
   dictationBeginParamsSchema,
   errorCode,
   maxAgentIdLength,
@@ -43,6 +44,7 @@ export const sampleModels: readonly SampleModel[] = [
     bytes: 527797280,
     licence: "Apache-2.0",
     languages: "14 languages",
+    languageCodes: "en fr de it es pt el nl pl zh ja ko vi ar".split(" "),
     wordList: false,
     liveText: false,
     measured: { wordErrors: 4.05, cpuSpeed: 18.93, gpuSpeed: 31.34 },
@@ -53,6 +55,7 @@ export const sampleModels: readonly SampleModel[] = [
     bytes: 2352361856,
     licence: "Apache-2.0",
     languages: "14 languages",
+    languageCodes: "en fr de it es pt el nl pl zh ja ko vi ar".split(" "),
     wordList: false,
     liveText: false,
     measured: { wordErrors: 3.27, cpuSpeed: 5.08, gpuSpeed: 9.41 },
@@ -157,6 +160,7 @@ export interface MockDictationSource extends DictationSource {
 export function createMockDictationSource({
   ticker,
   engines = true,
+  options = engines,
   recommended,
   initial = { ...sampleDictation(), cleanUpInstructions: "", correctionPhrase: "" },
   pieces = ["Check the connection", "and try again."],
@@ -169,6 +173,7 @@ export function createMockDictationSource({
   ticker: Ticker;
   /** Whether it takes an engine and terms on begin, as a newer server does. */
   engines?: boolean;
+  options?: boolean;
   /** The model it recommends, in place of the one it uses. */
   recommended?: string | null;
   initial?: MachineDictation;
@@ -187,7 +192,7 @@ export function createMockDictationSource({
     | undefined;
   let machine = initial;
   let unavailable: UnavailableReason | null = null;
-  let status: DictationStatus = { status: "available", state: machine, engines };
+  let status: DictationStatus = { status: "available", state: machine, engines, options };
   let nextFailure: string | null = null;
   let stopTicking: (() => void) | undefined;
   const listeners = new Set<() => void>();
@@ -195,7 +200,7 @@ export function createMockDictationSource({
   function publish() {
     status =
       unavailable === null
-        ? { status: "available", state: machine, engines }
+        ? { status: "available", state: machine, engines, options }
         : { status: "unavailable", reason: unavailable };
     for (const listener of listeners) listener();
   }
@@ -331,7 +336,8 @@ export function createMockDictationSource({
           if (!entry.keySet) return failed(`No key is set for ${name}.`, errorCode.cloudKeyMissing);
         }
         const dictation = `sample-${++sequence}`;
-        const liveText = provider === "local" && model?.liveText === true;
+        const liveText =
+          machine.liveText !== false && provider === "local" && model?.liveText === true;
         let piece = 0;
         let previewed = false;
         const stop = ticker(() => {
@@ -413,6 +419,7 @@ export function createMockDictationSource({
           ...(change.correctionPhrase !== undefined && {
             correctionPhrase: change.correctionPhrase,
           }),
+          ...dictationOptionsSchema.partial().parse(change),
           ...(change.cleanUp === undefined ? {} : { cleanUp: change.cleanUp }),
           ...(change.model === undefined ? {} : { model: change.model }),
           ...(change.device === undefined ? {} : { device: change.device }),
@@ -481,6 +488,12 @@ export function createMockDictationSource({
           stopTicking = undefined;
         }
         setDownload(id, { state: "absent" });
+        return ok(undefined);
+      }),
+    unload: () =>
+      act(() => {
+        machine = { ...machine, engine: { state: "stopped" }, using: null };
+        publish();
         return ok(undefined);
       }),
     resetGpu: () =>

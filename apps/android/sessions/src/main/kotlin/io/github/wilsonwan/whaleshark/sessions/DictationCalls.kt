@@ -50,6 +50,19 @@ internal constructor(private val client: SessionClient, private val worker: Coro
     suspend fun useModel(source: Connected, model: String) =
         on(source) { configureDictation(DictationChange(model = model)) }
 
+    suspend fun recognition(source: Connected, change: DictationChange): SessionResult<Unit> {
+        if (
+            DICTATION_OPTIONS !in source.features &&
+                (change.device == null || change != DictationChange(device = change.device))
+        )
+            return SessionResult.Failure("Update the server to change recognition settings.")
+        return on(source) { configureDictation(change) }
+    }
+
+    suspend fun unload(source: Connected) =
+        if (DICTATION_OPTIONS in source.features) on(source) { unloadDictation() }
+        else SessionResult.Failure("Update the server to unload the model.")
+
     suspend fun cleanUp(source: Connected, on: Boolean) = on(source) { configureDictation(on) }
 
     suspend fun setKey(source: Connected, provider: String, key: String) =

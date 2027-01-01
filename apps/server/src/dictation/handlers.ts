@@ -41,6 +41,7 @@ export type DictationHandlers = Pick<
   | "dictation.cancelDownload"
   | "dictation.deleteModel"
   | "dictation.resetGpu"
+  | "dictation.unload"
   | "dictation.recommend"
   | "dictation.begin"
   | "dictation.audio"
@@ -148,6 +149,10 @@ export function createDictationHandlers(
         await dictation.deleteModel(params.model);
         return {};
       },
+      "dictation.unload": async () => {
+        await dictation.unload();
+        return {};
+      },
       "dictation.resetGpu": () => {
         dictation.resetGpu();
         return {};
@@ -192,6 +197,7 @@ export function createDictationHandlers(
         const recording = new Recording({
           id,
           model: next.offer.id,
+          recognition: { ...dictation.recognition, liveText: next.offer.liveText },
           voiceReply: !!voiceReply && !!call.features?.includes(voiceRepliesFeature),
           words,
           ...(dictation.cleanUp && (entries.length || final)

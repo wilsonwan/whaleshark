@@ -108,6 +108,7 @@ describe("client connection", () => {
           "dictation-engines",
           "dictation-corrections",
           "short-text-writers",
+          "dictation-options",
           "checked-word-edits",
           "voice-replies",
           "question-field-start",

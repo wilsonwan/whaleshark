@@ -1,5 +1,7 @@
 import type {
   EngineDevice,
+  SpeechTask,
+  Transcript,
   EngineSystem,
   LoadedModel,
   ModelPaths,
@@ -20,8 +22,8 @@ export type EngineRequestBody =
   | { op: "detectVoice"; pcm: Int16Array }
   | { op: "loadVoiceDetection"; path: string }
   | { op: "resetVoice" }
-  | { op: "transcribe"; pcm: Int16Array; wordList: readonly string[] }
-  | { op: "startPreview" }
+  | ({ op: "transcribe"; pcm: Int16Array; wordList: readonly string[] } & SpeechTask)
+  | ({ op: "startPreview" } & SpeechTask)
   | { op: "feedPreview"; pcm: Int16Array }
   | { op: "endPreview" }
   | { op: "close" };
@@ -36,7 +38,7 @@ export interface ReplyResults {
   detectVoice: Float32Array;
   loadVoiceDetection: undefined;
   resetVoice: undefined;
-  transcribe: string;
+  transcribe: Transcript;
   startPreview: undefined;
   feedPreview: PreviewText;
   endPreview: undefined;
@@ -99,7 +101,23 @@ function parseLoaded(value: unknown): LoadedModel | undefined {
   const { device, liveText, wordList } = value;
   if ((device !== "gpu" && device !== "cpu") || typeof liveText !== "boolean") return undefined;
   if (typeof wordList !== "boolean") return undefined;
-  return { device, liveText, wordList };
+  const { languageCodes, canTranslateToEnglish } = value;
+  if (
+    languageCodes !== undefined &&
+    (!Array.isArray(languageCodes) ||
+      languageCodes.length > 256 ||
+      !languageCodes.every((code) => typeof code === "string" && /^[a-z]{2,3}$/.test(code)))
+  )
+    return undefined;
+  if (canTranslateToEnglish !== undefined && typeof canTranslateToEnglish !== "boolean")
+    return undefined;
+  return {
+    device,
+    liveText,
+    wordList,
+    ...(languageCodes && { languageCodes }),
+    ...(canTranslateToEnglish !== undefined && { canTranslateToEnglish }),
+  };
 }
 
 function parsePreview(value: unknown): PreviewText | undefined {
@@ -126,6 +144,17 @@ function parseOk(id: number, op: ReplyOp, result: unknown): ParsedMessage {
       }
       return { ok: true, message: { type: "reply", id, ok: true, op, result } };
     case "transcribe":
+      if (isRecord(result) && isEngineText(result.text) && isText(result.language, 32))
+        return {
+          ok: true,
+          message: {
+            type: "reply",
+            id,
+            ok: true,
+            op,
+            result: { text: result.text, language: result.language },
+          },
+        };
       return isEngineText(result)
         ? { ok: true, message: { type: "reply", id, ok: true, op, result } }
         : refused("an invalid or too long text");

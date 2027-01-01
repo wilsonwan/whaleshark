@@ -12,6 +12,7 @@ import { figures, scoreVocabulary } from "../apps/server/src/dictation/vocabular
 import { frameSamples, PieceCutter } from "../apps/server/src/dictation/pieces.ts";
 import { detectBatchFrames } from "../apps/server/src/dictation/recording.ts";
 import { pieceText } from "../apps/server/src/dictation/piece-text.ts";
+import { transcriptText } from "../apps/server/src/dictation/speech-engine.ts";
 import { Dictation, type DictationHold } from "../apps/server/src/dictation/dictation.ts";
 import { modelList } from "../apps/server/src/dictation/models.ts";
 import { serverArgs } from "../apps/server/src/paths.ts";
@@ -532,7 +533,7 @@ export async function checkVocabulary(
     for (const piece of pieces) {
       if (!piece) continue;
       const raw = await hold.transcribe(piece, { wordList });
-      texts.push(pieceText(raw, correct));
+      texts.push(pieceText(transcriptText(raw), correct));
     }
     out(name + "  " + figures(scoreVocabulary(entries, expected, texts.join(" "))));
   }
@@ -591,11 +592,11 @@ export async function runDictationCheck(
       const speech = probabilities.filter((probability) => probability >= 0.5).length;
       out(`Voice detection: ${speech} of ${probabilities.length} frames are speech`);
       const transcribeStart = performance.now();
-      const text = await hold.transcribe(pcm, { wordList: [] });
+      const text = transcriptText(await hold.transcribe(pcm, { wordList: [] }));
       out(`Transcription took ${Math.round(performance.now() - transcribeStart)} ms`);
       out(`Text: ${text}`);
       const secondStart = performance.now();
-      const secondText = await hold.transcribe(pcm, { wordList: [] });
+      const secondText = transcriptText(await hold.transcribe(pcm, { wordList: [] }));
       out(`Second transcription took ${Math.round(performance.now() - secondStart)} ms`);
       out(`Second text: ${secondText}`);
       if (parsed.model === liveTextModel && hold.model.liveText) {

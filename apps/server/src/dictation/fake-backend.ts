@@ -1,9 +1,16 @@
 import { connect } from "node:net";
 import type { EngineBackend } from "./engine-backend.ts";
-import type { EngineDevice, EngineSystem, LoadedModel, PreviewText } from "./speech-engine.ts";
+import type {
+  SpeechTask,
+  EngineDevice,
+  EngineSystem,
+  LoadedModel,
+  PreviewText,
+} from "./speech-engine.ts";
 
 export type FakeScript =
   | { name: "echo" }
+  | { name: "options"; languages: string[]; translate: boolean }
   | { name: "dictated" }
   | { name: "words"; supported: boolean; fail?: boolean }
   | { name: "stream" }
@@ -94,6 +101,10 @@ class FakeBackend implements EngineBackend {
     return {
       device: gpu ? "gpu" : "cpu",
       liveText: streams,
+      ...(this.#script.name === "options" && {
+        languageCodes: this.#script.languages,
+        canTranslateToEnglish: this.#script.translate,
+      }),
       wordList: this.#script.name === "words" ? this.#script.supported : streams,
     };
   }
@@ -131,10 +142,16 @@ class FakeBackend implements EngineBackend {
     this.#peak = 0;
   }
 
-  async transcribe(pcm: Int16Array, wordList: readonly string[]): Promise<string> {
+  async transcribe(
+    pcm: Int16Array,
+    wordList: readonly string[],
+    options: SpeechTask,
+  ): Promise<string> {
     this.#requireModel();
     await this.#step("transcribe");
     const script = this.#script;
+    if (script.name === "options")
+      return JSON.stringify([options.language, options.translateToEnglish]);
     if (script.name === "dictated") return "do not use vight two times";
     if (script.name === "words") {
       if (script.fail && wordList.length) throw new Error(`Could not encode ${wordList[0]}`);

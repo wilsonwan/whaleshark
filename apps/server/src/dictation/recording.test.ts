@@ -5,7 +5,7 @@ import type { DictationHold, ModelOffer } from "./dictation.ts";
 import { TestClock } from "./engine-test-support.ts";
 import { testModelList } from "./test-dictation.ts";
 import { frameSamples } from "./pieces.ts";
-import type { PreviewText, TranscribeOptions } from "./speech-engine.ts";
+import type { PreviewText, TranscribeOptions, Transcript } from "./speech-engine.ts";
 import { finishLimitMs, maxHeldSamples, Recording, type RecordingOptions } from "./recording.ts";
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -22,8 +22,9 @@ class FakeHold implements DictationHold {
   #pieces = 0;
   #fed = 0;
   probabilityCount: ((frames: number) => number) | undefined;
+  tasks: TranscribeOptions[] = [];
   transcribed: { samples: number; wordList: readonly string[] }[] = [];
-  text: (piece: number) => string = (piece) => `piece ${piece}`;
+  text: (piece: number) => Transcript = (piece) => `piece ${piece}`;
   previewText = (fed: number) => `${fed / 16} ms`;
 
   constructor(liveText = false) {
@@ -79,8 +80,9 @@ class FakeHold implements DictationHold {
     await this.#enter("resetVoice");
   }
 
-  async transcribe(pcm: Int16Array, options: TranscribeOptions): Promise<string> {
+  async transcribe(pcm: Int16Array, options: TranscribeOptions): Promise<Transcript> {
     await this.#enter("transcribe");
+    this.tasks.push(options);
     this.transcribed.push({ samples: pcm.length, wordList: options.wordList });
     const piece = ++this.#pieces;
     return this.text(piece) === `piece ${piece}`
@@ -122,6 +124,7 @@ type Sent = {
 
 function make(
   options: {
+    recognition?: RecordingOptions["recognition"];
     cleanUp?: RecordingOptions["cleanUp"];
     liveText?: boolean;
     hold?: Promise<DictationHold>;
@@ -135,6 +138,7 @@ function make(
   const ends: number[] = [];
   const recording = new Recording({
     id: "d1",
+    ...(options.recognition && { recognition: options.recognition }),
     ...(options.cleanUp ? { cleanUp: options.cleanUp } : {}),
     model: options.model ?? "small",
     hold: options.hold ?? Promise.resolve(hold),
@@ -810,3 +814,139 @@ test("only the final job receives the surrounding text and a long transcript byp
     ]);
   }
 });
+
+test("cloud pieces use silence and filler preferences without local language or translation hints", async () => {
+  for (const filter of [false, true]) {
+    const hold = new FakeHold(false);
+    hold.model.id = "cloud.custom";
+    hold.text = () => ({ text: "Um, hello uh, world.", language: "en" });
+    const world = make({
+      model: hold.model.id,
+      hold: Promise.resolve(hold),
+      recognition: {
+        language: "fr",
+        translateToEnglish: true,
+        filterSilence: filter,
+        removeFillers: filter,
+      },
+    });
+    world.send(join(silence(500), speech(500), silence(500)));
+    world.recording.finish();
+    await settle();
+    expect(hold.tasks[0]).toMatchObject({
+      language: null,
+      translateToEnglish: false,
+      removeFillers: filter,
+    });
+    expect(hold.transcribed[0]?.samples === 24000).toBe(!filter);
+    expect(world.named("dictation.text")[0]?.text).toBe(
+      filter ? "hello world." : "Um, hello uh, world.",
+    );
+  }
+});
+
+test.each([false, true])(
+  "the reported language protects non-English words (translation requested %s)",
+  async (translateToEnglish) => {
+    const world = make({ recognition: { translateToEnglish } });
+    world.hold.text = () => ({ text: "Um dia.", language: "pt" });
+    world.send(speech(1000));
+    world.recording.finish();
+    await settle();
+    expect(world.named("dictation.text")).toEqual([{ dictation: "d1", piece: 0, text: "Um dia." }]);
+  },
+);
+
+test("the begin snapshot suppresses previews but translates completed speech", async () => {
+  const recognition = { language: "fr", translateToEnglish: true, liveText: false };
+  const world = make({ liveText: true, recognition });
+  recognition.translateToEnglish = false;
+  world.hold.text = () => "Um, uh, UM! Summer uh_count drum.";
+  world.send(speech(1000));
+  await settle();
+  world.recording.finish();
+  await settle();
+  expect(world.hold.tasks[0]).toMatchObject({ language: "fr", translateToEnglish: true });
+  expect(world.hold.count("startPreview")).toBe(0);
+  expect(world.named("dictation.text")[0]?.text).toBe("Summer uh_count drum.");
+});
+test("filler-only speech clears a preview and leaves piece zero for the next words", async () => {
+  const world = make({ liveText: true });
+  world.hold.text = (piece) => (piece === 1 ? "Um, uh! UM." : "Hello uh, world.");
+  world.send(speech(1000));
+  await settle();
+  world.send(join(speech(2500), silence(704)));
+  await settle();
+  expect(world.named("dictation.preview")).toContainEqual({
+    dictation: "d1",
+    piece: 0,
+    committed: "",
+    tentative: "",
+  });
+  world.send(speech(600));
+  world.recording.finish();
+  await settle();
+  expect(world.named("dictation.text")).toEqual([
+    { dictation: "d1", piece: 0, text: "Hello world." },
+  ]);
+});
+test("keep fillers on request and outside English, and silence never yields text", async () => {
+  for (const recognition of [{ removeFillers: false }, { language: "pt" }]) {
+    const world = make({ recognition: { ...recognition, filterSilence: false } });
+    world.hold.text = () => "Um, um dia.";
+    world.send(join(silence(500), speech(500), silence(500)));
+    world.recording.finish();
+    await settle();
+    expect(world.hold.transcribed[0]?.samples).toBe(24000);
+    expect(world.named("dictation.text")[0]?.text).toBe("Um, um dia.");
+    const quiet = make({ recognition: { filterSilence: false } });
+    quiet.send(silence(1600));
+    quiet.recording.finish();
+    await settle();
+    expect(quiet.hold.tasks).toEqual([]);
+  }
+});
+
+test.each([
+  ["cloud.custom", "Um animal. Um hotel."],
+  ["multilingual", { text: "Bitte um Information.", language: "" }],
+] as const)(
+  "automatic recognition preserves words without a language from %s",
+  async (model, result) => {
+    const hold = new FakeHold();
+    hold.model.id = model;
+    hold.text = () => result;
+    const world = make({ model, hold: Promise.resolve(hold) });
+    world.send(speech(1000));
+    world.recording.finish();
+    await settle();
+    expect(world.named("dictation.text")[0]?.text).toBe(
+      typeof result === "string" ? result : result.text,
+    );
+  },
+);
+
+test.each(["multilingual", "cloud.custom"])(
+  "automatic recognition filters clearly English speech without a language from %s",
+  async (model) => {
+    const text = "Um, I think we should open the folder now, and then, uh, start the server again.";
+    for (const removeFillers of [undefined, false]) {
+      const hold = new FakeHold();
+      hold.model.id = model;
+      hold.text = () => (model === "multilingual" ? { text, language: "" } : text);
+      const world = make({
+        model,
+        hold: Promise.resolve(hold),
+        recognition: removeFillers === false ? { removeFillers } : {},
+      });
+      world.send(speech(1000));
+      world.recording.finish();
+      await settle();
+      expect(world.named("dictation.text")[0]?.text).toBe(
+        removeFillers === false
+          ? text
+          : "I think we should open the folder now, and then, start the server again.",
+      );
+    }
+  },
+);

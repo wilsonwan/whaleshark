@@ -31,9 +31,9 @@ async function run(backend: EngineBackend, request: EngineRequest): Promise<unkn
     case "resetVoice":
       return backend.resetVoice();
     case "transcribe":
-      return backend.transcribe(request.pcm, request.wordList);
+      return backend.transcribe(request.pcm, request.wordList, request);
     case "startPreview":
-      return backend.startPreview();
+      return backend.startPreview(request);
     case "feedPreview":
       return backend.feedPreview(request.pcm);
     case "endPreview":

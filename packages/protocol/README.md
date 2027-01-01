@@ -2776,6 +2776,7 @@ A server that announces the `dictation` feature transcribes speech with a local 
 | `dictation.cancelDownload` | `model`: a model's id.                                                      | An empty object, also when no download of it runs.                                    |
 | `dictation.deleteModel`    | `model`: a model's id.                                                      | An empty object.                                                                      |
 | `dictation.resetGpu`       | None.                                                                       | An empty object.                                                                      |
+| `dictation.unload`         | None.                                                                       | An empty object.                                                                      |
 
 | Event               | Data                                                                   |
 | ------------------- | ---------------------------------------------------------------------- |
@@ -2790,6 +2791,13 @@ The dictation state has these fields:
 - `gpu`: its `state` is `available`; `none` when the library reports no GPU; or `failed` with the remembered `message`, when a GPU failure is remembered and the CPU is used instead.
 - `dictating`: true while a dictation runs on the machine, whichever connection began it. It is sent to every subscriber.
 - `cloud` is absent on older servers. It holds `provider`, `cloudFallback`, `customAddress`, the detector's download state in `voiceDetection`, and a `providers` array. Each entry gives `id`, `model`, `keySet`, `consented` and, where a key is shared, `keySharing`; see [Shared keys](#shared-keys). The custom model is `null` until set.
+
+With `dictation-options`, the state includes the following settings. Pass any of them independently to `dictation.configure`. An omitted field keeps its value.
+
+- `language` is a lowercase language code or `null` for automatic detection (the default). Each model's `languageCodes` lists its explicit choices. An empty list means no choice.
+- `translateToEnglish` defaults to false. A model with `canTranslateToEnglish` can produce English directly. Incompatible explicit choices give `invalid_params`. Changing models resets incompatible choices.
+- `filterSilence`, `removeFillers` and `liveText` default to true. A preview also requires the model's `liveText` capability. Recognition options are taken at `dictation.begin`.
+- `unloadAfterMinutes` takes 0 (immediate), 2, 5, 10, 15 (default), 60 or `null` (never). `dictation.unload` stops an idle engine and succeeds if already stopped. It returns `dictation_busy` while loading or in use. The optional state field `engineBusy` includes work finishing after cancellation.
 
 ### Cloud dictation
 

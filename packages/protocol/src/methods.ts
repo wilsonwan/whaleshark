@@ -96,7 +96,9 @@ import {
   dictationFinishResultSchema,
   dictationPreviewSchema,
   dictationResetGpuParamsSchema,
+  dictationUnloadParamsSchema,
   dictationResetGpuResultSchema,
+  dictationUnloadResultSchema,
   dictationSubscribeParamsSchema,
   dictationSubscribeResultSchema,
   dictationTextSchema,
@@ -719,6 +721,7 @@ export const methods = {
     params: dictationResetGpuParamsSchema,
     result: dictationResetGpuResultSchema,
   },
+  "dictation.unload": { params: dictationUnloadParamsSchema, result: dictationUnloadResultSchema },
   /**
    * Begins a dictation, at most one on the machine, and gives its id at once, before the model
    * is loaded. Its events go to this connection only.

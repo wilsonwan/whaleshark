@@ -176,7 +176,14 @@ internal fun DictationPage(machine: Machine?, machines: List<Machine>, back: (()
                         else LOCAL_ENGINE
                     val fallback = if (perSession) one.name else model?.name
                     val showModel = if (perSession) null else useModel && one == model
-                    MachineDictation(one, it, engine, fallback, showModel)
+                    MachineDictation(
+                        one,
+                        it,
+                        engine,
+                        fallback,
+                        showModel,
+                        perSession || one == tried,
+                    )
                 }
             }
         }
@@ -263,6 +270,7 @@ private fun MachineDictation(
     chosen: String,
     fallback: String?,
     showModel: Boolean?,
+    showOptions: Boolean,
 ) {
     val state = speech.state
     val failure = speech.failure
@@ -292,9 +300,9 @@ private fun MachineDictation(
     if (note != null) Caption(note, rowRoom.testTag("dictates-${machine.entry.id}"))
     if (!engines) UpdateHere({ it.entry.id == machine.entry.id }, rowRoom)
     if (engines && provider != null) key(provider.id) { ServiceSetup(speech, provider, name) }
-    if (
+    val local =
         showModel ?: ((dictationEngine(chosen, state, engines) ?: state.provider) == LOCAL_ENGINE)
-    ) {
+    if (local) {
         var choosing by remember { mutableStateOf(false) }
         val model = state.models.find { it.id == state.model }
         NavRow(
@@ -307,6 +315,7 @@ private fun MachineDictation(
         }
         if (choosing) SpeechModelSheet(speech) { choosing = false }
     }
+    if (showOptions) RecognitionRows(speech, state, local)
     state.cleanUp?.let { on ->
         val settings = machine.settings()
         val choice =

@@ -42,7 +42,7 @@ export function recommendModel(
   computer: SpeechComputer & { gpu: boolean },
 ): string | null {
   const spoken = languages.map(primary);
-  const able = models.filter((model) => runsWell(model, computer));
+  const able = models.filter((model) => !model.manualOnly && runsWell(model, computer));
   const best =
     able.find(({ hears }) => spoken.every((language) => hears.includes(language))) ??
     able.find(({ hears }) => hears.includes(spoken[0]!));

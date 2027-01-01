@@ -189,3 +189,47 @@ test("a revision uses the piece bounds even with maximum escaping", () => {
   ])
     expect(accepts(schema, { ...data, ...change })).toBe(false);
 });
+
+test("recognition settings are independent, including explicit false and null", () => {
+  const old = dictationStateSchema.parse(eventExamples["dictation.changed"][0]);
+  const options = {
+    language: "fr",
+    translateToEnglish: true,
+    filterSilence: false,
+    removeFillers: false,
+    liveText: false,
+    unloadAfterMinutes: null,
+  };
+  const extended = {
+    ...old,
+    ...options,
+    models: old.models.map((model) => ({
+      ...model,
+      languageCodes: ["en", "fr"],
+      canTranslateToEnglish: true,
+    })),
+  };
+  for (const schema of [methods["dictation.subscribe"].result, events["dictation.changed"].data]) {
+    expect(schema.parse(old)).toEqual(old);
+    expect(schema.parse(extended)).toEqual(extended);
+  }
+  const configure = methods["dictation.configure"].params;
+  for (const [key, value] of Object.entries(options))
+    expect(configure.parse({ [key]: value })).toEqual({ [key]: value });
+  expect(
+    configure.parse({ language: null, translateToEnglish: false, unloadAfterMinutes: 0 }),
+  ).toEqual({ language: null, translateToEnglish: false, unloadAfterMinutes: 0 });
+  for (const bad of [
+    { language: "FR" },
+    { language: "french" },
+    { unloadAfterMinutes: 3 },
+    { liveText: null },
+    { removeFillers: 1 },
+    { filterSilence: "yes" },
+  ]) {
+    expect(accepts(configure, bad)).toBe(false);
+    expect(accepts(dictationStateSchema, { ...old, ...bad })).toBe(false);
+  }
+  expect(methods["dictation.unload"].params.parse({})).toEqual({});
+  expect(methods["dictation.unload"].result.parse({})).toEqual({});
+});

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { parseAddress } from "../apps/server/src/dictation/cloud-address.ts";
 import { createCloudTranscriber, providers } from "../apps/server/src/dictation/cloud-providers.ts";
+import { transcriptText } from "../apps/server/src/dictation/speech-engine.ts";
 import { systemSessionClock } from "../apps/server/src/timeline.ts";
 import {
   cloudKeySchema,
@@ -51,5 +52,5 @@ export async function checkCloudDictation(
       return key.data;
     },
   });
-  return client.transcribe(await clip(), [], new AbortController().signal);
+  return transcriptText(await client.transcribe(await clip(), [], new AbortController().signal));
 }
