@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+const val CLONE_DETAILS = "clone-details"
 const val CLONES_CHANGED = "clones.changed"
 
 sealed interface CloneState {
@@ -32,6 +33,8 @@ data class Clone(
     val parent: String,
     val name: String,
     val state: CloneState,
+    val bytesPerSecond: Long? = null,
+    val gitDetails: String? = null,
 )
 
 private const val MAX_CLONES = 10
@@ -61,6 +64,8 @@ private fun readClone(f: Fields): Clone {
         f.text("parent", ProtocolLimits.MAX_PATH_LENGTH),
         f.text("name", ProtocolLimits.MAX_PATH_LENGTH),
         state,
+        f.nullable("bytesPerSecond", ::readCount),
+        f.nullable("gitDetails") { value, path -> readText(value, path, 16384) },
     )
 }
 

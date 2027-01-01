@@ -27,6 +27,7 @@ import { bringTo } from "./bringing";
 import { FindProject } from "./FindProject";
 import { FirstCommitStep } from "./FirstCommitStep";
 import { FolderDialog } from "./FolderDialog";
+import { writeDuringClone } from "./incoming";
 import { FollowedClone } from "./FollowedClone";
 import { cloneRepository, goToProject } from "./followed-clones";
 import { useOffersNewFolder, useOffersProjectPlaces, useOffersRepositories } from "./new-folder";
@@ -207,13 +208,16 @@ function AddDialog({
   }
 
   async function clone(url: string, name: string) {
+    const from = getOverlays().addProject;
+    const incoming = !taker && (from === "elsewhere" || from === "projects");
     const begun = await attempt(() =>
-      cloneRepository(source, { url, name }, { serverChooses, isForForm: !!taker }),
+      cloneRepository(source, { url, name }, { serverChooses, isForForm: !!taker, incoming }),
     );
     if (!begun) return;
     if (!begun.ok) return setProblem(begun.failure.message);
     bringTo(alsoOn.chosen, { name, address: url });
     if (taker) return taker.onClone(begun.value, name);
+    if (incoming) return writeDuringClone(source, begun.value, name);
     setView({ kind: "clone", id: begun.value, revision: source.getClones().revision });
   }
 

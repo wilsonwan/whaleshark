@@ -596,6 +596,26 @@ class NewSessionTest {
         newSession.start(checkNotNull(connection), choices)
 
     @Test
+    fun openingInAFolderMovesAnEditableCloneDraftButRestoringDoesNot() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val machine = owner(fake)
+        val form = machine.newSession
+        machine.clones.write("clone", "Tables")
+        val incoming = checkNotNull(machine.clones.incoming)
+        incoming.receive(null)
+        form.close()
+        form.restore("p")
+        assertSame(incoming, machine.clones.incoming)
+        form.close()
+        form.open("p")
+        testScheduler.runCurrent()
+        assertNull(machine.clones.incoming)
+        assertEquals("p", machine.choices().project?.id)
+        assertEquals("first", form.draft.text)
+    }
+
+    @Test
     fun aFirstMessageCanBeAPastedFile() = runTest {
         val fake = FakeMachine(backgroundScope)
         fake.connect()
@@ -754,6 +774,20 @@ class NewSessionTest {
         first.exchangeText(second, "home")
         assertEquals(text, first.input.draft.text)
         assertTrue(second.input.draft.empty)
+    }
+
+    @Test
+    fun aWaitingMessageStaysOnItsComputerWhenAnotherFolderOpens() = runTest {
+        val first = owner(FakeMachine(backgroundScope).also { it.connect() })
+        val other = owner(FakeMachine(backgroundScope).also { it.connect() }, "home").newSession
+        other.edit("another draft")
+        first.clones.write("clone", "Tables")
+        val incoming = checkNotNull(first.clones.incoming)
+        assertTrue(incoming.send(first.choices()))
+        other.exchangeText(first.newSession, "office")
+        assertEquals("first", first.newSession.draft.text)
+        assertEquals("another draft", other.draft.text)
+        assertSame(first.newSession.draft, incoming.waiting?.draft)
     }
 
     @Test

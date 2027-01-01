@@ -106,7 +106,8 @@ internal fun StartComposer(
     val agents = sessions.agents
     val read = agents.current(connection)
     val choices = form.choices(directory, list)
-    val busy = form.pending != null
+    val incoming = sessions.clones.incoming
+    val busy = form.pending != null || incoming?.waiting != null
     val held = busy || form.dictating
     val draft = choices.draft
     val problem = choices.attachmentProblem
@@ -120,9 +121,10 @@ internal fun StartComposer(
                 busy -> "Starting the session."
                 secretProblem != null -> secretProblem
                 offline != null -> offline.text
+                incoming != null && !incoming.accepts -> "Wait for the folder before sending."
                 archived -> ARCHIVED_DRAFT
-                choices.project == null -> "Choose a folder."
-                choices.project.id != NO_FOLDER && !form.worktree.ready ->
+                incoming == null && choices.project == null -> "Choose a folder."
+                incoming == null && choices.project?.id != NO_FOLDER && !form.worktree.ready ->
                     if (form.worktree.known) "Choose where to work."
                     else "Checking where the session can work."
                 read == null -> "Loading agents."
@@ -180,6 +182,10 @@ internal fun StartComposer(
         form.prepare(mayChoose)
     }
     fun begin(sent: StartChoices, withoutFetch: Boolean = false): Boolean {
+        if (incoming != null)
+            return connection != null &&
+                sessions.clones.incoming === incoming &&
+                incoming.send(sent)
         val began = connection != null && form.start(connection, sent, automatic, withoutFetch)
         if (began && form.shown && form.comparison.rows == null) actions.started()
         return began
@@ -207,8 +213,8 @@ internal fun StartComposer(
         manager.clearFocus()
         actions.close()
     }
-    LaunchedEffect(focus, form, opened) {
-        if (opened && !withoutKeyboard) focus.requestFocus()
+    LaunchedEffect(focus, form, opened, incoming?.id) {
+        if (opened && (!withoutKeyboard || incoming != null)) focus.requestFocus()
     }
     BackHandler(enabled = opened) {
         if (form.input.suggestions != null) form.input.dismiss() else close()
@@ -296,12 +302,15 @@ internal fun StartComposer(
                             form.worktree.skipFetch()
                             begin(form.choices(directory, list), withoutFetch = true)
                         }
-                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("starting"))
+                    if (form.pending != null)
+                        LinearProgressIndicator(Modifier.fillMaxWidth().testTag("starting"))
                 }
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                     Arrangement.spacedBy(8.dp),
                 ) {
+                    if (incoming != null)
+                        Text(incoming.name.marked(), Modifier.testTag("incoming-folder"))
                     ProjectChip(machine, connections, choices.project, !held, actions)
                     ConnectionChip(
                         connections,
@@ -319,7 +328,11 @@ internal fun StartComposer(
                                     it.sessions?.newSession?.nameComputer(true)
                                 }
                     }
-                    if (choices.project != null && choices.project.id != NO_FOLDER)
+                    if (
+                        incoming == null &&
+                            choices.project != null &&
+                            choices.project.id != NO_FOLDER
+                    )
                         PlaceChip(form.worktree, !held)
                 }
             }
@@ -381,6 +394,7 @@ internal fun StartComposer(
             when {
                 talking && form.dictating -> Unit
                 form.comparison.rows != null ||
+                    incoming != null ||
                     talking ||
                     busy ||
                     listening ||
@@ -402,7 +416,14 @@ internal fun StartComposer(
                     )
             }
         }
-        if (options && !held && CLI_CONVERSATIONS in connection?.features.orEmpty()) {
+        if (options && incoming != null)
+            CloneStrip(sessions, incoming, connection, directory) { focus.requestFocus() }
+        if (
+            options &&
+                incoming == null &&
+                !held &&
+                CLI_CONVERSATIONS in connection?.features.orEmpty()
+        ) {
             val folder =
                 choices.project
                     ?.id
@@ -426,10 +447,11 @@ private fun ProjectChip(
     actions: StartActions,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
+    val cloning = machine.sessions?.clones?.incoming != null
     Chip(
-        current?.name ?: "Folder",
+        if (cloning) "Change folder" else current?.name ?: "Folder",
         "new-project",
-        label = "Folder: ${current?.name ?: "none"}",
+        label = if (cloning) "Change folder" else "Folder: ${current?.name ?: "none"}",
         icon = {
             if (current == null || current.id == NO_FOLDER)
                 Icon(LineIcons.folder, contentDescription = null, Modifier.size(16.dp))

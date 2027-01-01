@@ -287,35 +287,60 @@ const phases = [
   ["Updating files", "checking-out"],
 ] as const;
 const units = ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB"];
-type Progress = Pick<Clone, "phase" | "percent" | "received">;
+type Progress = Pick<Clone, "phase" | "percent" | "received" | "bytesPerSecond">;
 
-function progressReader(update: (progress: Progress) => void) {
+function amount(match: RegExpExecArray | null) {
+  if (!match) return null;
+  const power = units.indexOf(match[2]!);
+  const bytes = Math.round(Number(match[1]) * 1024 ** power);
+  return power >= 0 && Number.isSafeInteger(bytes) ? bytes : null;
+}
+
+function phaseOf(text: string) {
+  const line = text.replace(/^remote: /, "");
+  return phases.find(([prefix]) => line.startsWith(prefix + ":"))?.[1];
+}
+
+export function cloneSnapshot(clones: Clone[], details: boolean) {
+  if (details) return { clones };
+  return { clones: clones.map(({ bytesPerSecond: _speed, gitDetails: _details, ...job }) => job) };
+}
+
+const diagnosticLimit = 64 * 1024;
+
+function progressReader(update: (progress: Progress) => void, report: (line: string) => void) {
   let line = "";
   let length = 0;
+  let carriage = false;
   let received: number | null = null;
   function parse() {
-    const text = line.replace(/^remote: /, "").trimEnd();
-    const phase = phases.find(([prefix]) => text.startsWith(prefix + ":"))?.[1];
-    if (!phase) return;
-    const percent = Number(/:\s*(\d+)%/.exec(text)?.[1]);
-    if (phase === "receiving") {
-      const size = /,\s*(\d+(?:\.\d+)?) (\w+)\s*\|/.exec(text);
-      if (size) {
-        const power = units.indexOf(size[2]!);
-        const bytes = Math.round(Number(size[1]) * 1024 ** power);
-        if (power >= 0 && Number.isSafeInteger(bytes)) received = bytes;
-      }
+    const text = line
+      .slice(0, 256)
+      .replace(/^remote: /, "")
+      .trimEnd();
+    const phase = phaseOf(text);
+    if (!phase) {
+      if (length <= diagnosticLimit) report(line);
+      return;
     }
-    update({ phase, percent: percent <= 100 ? percent : null, received });
+    const percent = Number(/:\s*(\d+)%/.exec(text)?.[1]);
+    let bytesPerSecond = null;
+    if (phase === "receiving") {
+      received = amount(/,\s*(\d+(?:\.\d+)?) (\w+)(?=\s*(?:\||,|$))/.exec(text)) ?? received;
+      bytesPerSecond = amount(/\|\s*(\d+(?:\.\d+)?) (\w+)\/s\b/.exec(text));
+    }
+    update({ phase, percent: percent <= 100 ? percent : null, received, bytesPerSecond });
   }
   return (text: string) => {
     for (const char of text) {
       if (char === "\r" || char === "\n") {
         if (length) parse();
+        else if (char === "\r" || !carriage) report("");
+        carriage = char === "\r";
         line = "";
         length = 0;
-      } else if (length < 256) {
-        line += char;
+      } else {
+        if (length < diagnosticLimit) line += char;
         length++;
       }
     }
@@ -355,6 +380,13 @@ function gitFailure(
       errorCode.gitFailed,
       "The repository holds damaged objects, so it was not cloned.",
     );
+  return new MethodError(
+    errorCode.gitFailed,
+    gitMessage(redacted(stderr, url, path, parent, temp)),
+  );
+}
+
+function redacted(stderr: string, url: string, path: string, parent: string, temp: string) {
   const hidden = new Set([path]);
   try {
     hidden.add(decodeURIComponent(path));
@@ -376,7 +408,20 @@ function gitFailure(
       return folder ? "the folder" : "the file";
     },
   );
-  return new MethodError(errorCode.gitFailed, gitMessage(text));
+  return text.replace(/:\/\/[^\s/]*@/g, "://***@");
+}
+
+function diagnosis(stderr: string, url: string, path: string, parent: string, temp: string) {
+  const clean = stderr.replace(/\r\n?/g, "\n").replace(/(?!\n)[\p{Cc}\p{Cf}]/gu, "");
+  const lines = clean
+    .split("\n")
+    .filter(
+      (line) =>
+        !phaseOf(line.trimStart()) &&
+        !/^(?:Cloning into |remote: Total |Checking connectivity)/.test(line),
+    );
+  const text = redacted(lines.join("\n"), url, path, parent, temp).trim();
+  return Array.from(text).slice(0, 16384).join("") || null;
 }
 
 function deadline() {
@@ -394,6 +439,7 @@ interface Job {
   ways: CloneWays;
   state: Running;
   pending?: Progress;
+  details?: string | null;
   controller: AbortController;
   finished: Promise<void>;
 }
@@ -513,6 +559,8 @@ export class Clones {
       phase: "connecting",
       percent: null,
       received: null,
+      bytesPerSecond: null,
+      gitDetails: null,
       endedAt: null,
       project: null,
       code: null,
@@ -621,6 +669,8 @@ export class Clones {
       await checkedOut?.handle.close();
     }
     if (job.pending) end = { ...end, ...job.pending };
+    end.bytesPerSecond = null;
+    if (end.state === "failed") end.gitDetails = job.details ?? null;
     this.#running.delete(id);
     this.#ended.unshift(end);
     this.#ended.length = Math.min(this.#ended.length, maxEndedClones);
@@ -673,19 +723,35 @@ export class Clones {
       else diskTimer = clock.setTimeout(() => void checkSpace(), 5000);
     };
     let progressTimer: unknown;
-    const onStderr = progressReader((progress) => {
-      job.pending = progress;
-      if (progressTimer !== undefined) return;
-      progressTimer = clock.setTimeout(() => {
-        progressTimer = undefined;
-        const latest = job.pending!;
-        const { phase, percent, received } = job.state;
-        if (latest.phase === phase && latest.percent === percent && latest.received === received)
-          return;
-        job.state = { ...job.state, ...latest };
-        this.#send();
-      }, 250);
-    });
+    let diagnostic = "";
+    let streamed = false;
+    const progress = progressReader(
+      (progress) => {
+        job.pending = progress;
+        if (progressTimer !== undefined) return;
+        progressTimer = clock.setTimeout(() => {
+          progressTimer = undefined;
+          const latest = job.pending!;
+          const { phase, percent, received } = job.state;
+          if (
+            latest.phase === phase &&
+            latest.percent === percent &&
+            latest.received === received &&
+            latest.bytesPerSecond === job.state.bytesPerSecond
+          )
+            return;
+          job.state = { ...job.state, ...latest };
+          this.#send();
+        }, 250);
+      },
+      (line) => {
+        if ((line || diagnostic) && diagnostic.length < diagnosticLimit) diagnostic += line + "\n";
+      },
+    );
+    const onStderr = (chunk: string) => {
+      streamed = true;
+      progress(chunk);
+    };
     try {
       await Promise.race([checkSpace(), aborted(signal, job)]);
       signal.throwIfAborted();
@@ -725,9 +791,18 @@ export class Clones {
           join(temp, "repo"),
         ],
       });
-      onStderr("\n");
-      if (output.code !== 0)
+      progress("\n");
+      if (output.code !== 0) {
+        job.details = diagnosis(
+          streamed ? diagnostic : output.stderr,
+          url,
+          address.path,
+          parent,
+          temp,
+        );
         throw gitFailure(output.stderr, address.host, url, address.path, parent, temp);
+      }
+      job.details = null;
     } finally {
       checking = false;
       clock.clearTimeout(diskTimer);

@@ -141,9 +141,25 @@ opens when it is added.
 New folders and clones go into `projects` in your home folder. To use another one, go to **Settings**,
 **Folders**, **New folders** and press **Change…**. Each computer has its own.
 
-You can close the window while a repository is cloned: the sidebar shows how far it is, with
-**Cancel**, and says why if it fails, with **Try again**. When it is done, the folder is chosen for
-your next session.
+When you clone a repository for a new session, you can start writing straight away. The line below
+the message shows how far the clone has got. **No progress** means the numbers and phase have
+stayed the same for ten seconds. The clone keeps going. Use **Cancel** to stop it.
+
+Press **Send** to start in the cloned folder once it is ready. **Edit** takes the message back
+without stopping the clone. If you leave the message unsent, it stays a draft. You can work in
+another session and use **Open draft** on the clone notice to return. Keep the app running for
+a waiting message to send. While it waits, **New session here** on the same computer returns
+to that draft. If you start another clone there, it downloads separately and the message stays
+with the first clone. To replace the waiting message with work from an issue or pull request,
+press **Edit** in **New session** first.
+
+To use the draft in another folder on the same computer, choose **Change folder** and select
+the folder. If a message is waiting, press **Edit** first. The text and attachments stay in the
+composer. A running clone continues, but its completion no longer changes the chosen folder.
+
+If cloning stops or fails, the message and attachments stay in the box. Open **Details** for the
+Git error. Choose **Try again** to clone again, then press **Send** again when you are ready.
+If the computer no longer knows the clone, check **Folders** before trying again.
 
 If the folder holds settings or instructions for agents, Whaleshark asks **Trust this folder?**. Press
 **Trust** only if you know where the folder comes from. A folder without them asks nothing.

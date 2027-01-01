@@ -31,7 +31,8 @@ import {
   sameClone,
   useFollowedClones,
 } from "./followed-clones";
-import { useOffersRepositories } from "./new-folder";
+import { reconcileIncoming, showIncoming, useIncoming } from "./incoming";
+import { useOffersRepositories, useOffersProjectPlaces } from "./new-folder";
 import { TooOld } from "../connection";
 
 /** The repository as a person reads it. */
@@ -72,7 +73,7 @@ export function CloneNotice() {
   return null;
 }
 
-/** One clone that runs or failed: how far it is or why it stopped, and what a person can do. */
+/** A clone in progress or awaiting a decision. */
 export function CloneItem({
   job,
   className,
@@ -88,6 +89,8 @@ export function CloneItem({
 }) {
   const source = useSource();
   const snapshot = useClones();
+  const incoming = useIncoming(source);
+  const draft = incoming?.id === job.id ? incoming : undefined;
   const machine = useMachineName() ?? "this connection";
   const live = ready(useConnection()) && snapshot.current;
   const serverChooses = useOffersRepositories();
@@ -122,7 +125,13 @@ export function CloneItem({
     >
       <div className="flex flex-col">
         <p className="font-medium">
-          <PathText text={label} />
+          {draft ? (
+            <button type="button" onClick={() => showIncoming(draft)}>
+              <PathText text={label} /> · Open draft
+            </button>
+          ) : (
+            <PathText text={label} />
+          )}
         </p>
         <p className="text-muted">
           {source.forMachine && (
@@ -136,6 +145,7 @@ export function CloneItem({
         </p>
       </div>
       {job.state === "running" && <CloneProgress job={job} />}
+      {draft?.trust && <p role="status">Needs your answer</p>}
       {job.state === "failed" && (
         <p role="alert" className="text-error">
           <PathText text={job.message} />
@@ -156,7 +166,7 @@ export function CloneItem({
             Cancel
           </Button>
         )}
-        {job.state === "failed" && (
+        {!draft && job.state === "failed" && (
           <>
             {signsIn && (
               <Button
@@ -182,8 +192,12 @@ export function CloneItem({
 /** What of the clones of the source's computer a person still has to know. */
 function useOpenClones() {
   const { clones, dismissed } = useClones();
+  const incoming = useIncoming(useSource());
   return clones.filter(
-    (job) => job.state === "running" || (job.state === "failed" && !dismissed.has(job.id)),
+    (job) =>
+      job.state === "running" ||
+      (job.state === "failed" && !dismissed.has(job.id)) ||
+      (job.state === "done" && incoming?.id === job.id && incoming.trust === job.project),
   );
 }
 
@@ -228,10 +242,10 @@ export function Clones() {
   );
 }
 
-/** The clones that run, and those that failed while the app was open, on the source's computer. */
+/** Running clones, drafts awaiting trust and failures seen while the app was open. */
 export function CloneNotices({ className }: { className?: string }) {
   const { seen } = useFollowedClones();
-  const open = useOpenClones().filter((job) => job.state === "running" || seen.has(job.id));
+  const open = useOpenClones().filter((job) => job.state !== "failed" || seen.has(job.id));
   return open.map((job) => (
     <CloneItem key={job.id} job={job} className={cx("rounded-card bg-fill p-3", className)}>
       <DismissClone job={job} />
@@ -258,9 +272,16 @@ export function AllCloneNotices({ className }: { className?: string }) {
 
 function FollowClones() {
   const source = useSource();
-  const { clones, current } = useClones();
+  const snapshot = useClones();
+  const { clones, current } = snapshot;
   const { started } = useFollowedClones();
+  const incoming = useIncoming(source);
+  const connection = useConnection();
+  const places = useOffersProjectPlaces();
   const projects = useSourceState()?.projects;
+  useEffect(() => {
+    if (incoming) reconcileIncoming(source, incoming, places);
+  }, [incoming, source, places, snapshot, projects, connection]);
   useEffect(() => {
     noteRunning(clones);
     if (!current) return;

@@ -3,7 +3,7 @@ import { sizeText } from "../composer";
 import type { Clone } from "../sessions";
 import { Progress } from "../ui/Progress";
 
-const phases = {
+export const phases = {
   connecting: "Connecting",
   counting: "Preparing",
   compressing: "Preparing",

@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import { chooseTarget, newMachine, selectTarget, writingNewSession } from "../new-session";
 import type { Clone, CloneInput, Outcome, SessionSource } from "../sessions";
 import { closeAddProject, getOverlays } from "../shell";
+import { resetIncoming } from "./incoming";
 import { openSession } from "./open-session";
 
 interface Followed {
@@ -54,6 +55,7 @@ export async function beginClone(
   source: SessionSource,
   input: CloneInput,
   isForForm = false,
+  incoming = false,
 ): Promise<Outcome<string>> {
   const begun = await source.startClone(input);
   if (begun.ok) {
@@ -61,7 +63,7 @@ export async function beginClone(
     publish({
       ...followed,
       seen: new Set(followed.seen).add(begun.value),
-      [asked]: new Set(followed[asked]).add(begun.value),
+      ...(!incoming && { [asked]: new Set(followed[asked]).add(begun.value) }),
     });
   }
   return begun;
@@ -74,11 +76,17 @@ export const isForForm = (id: string) => followed.forForm.has(id);
 export async function cloneRepository(
   source: SessionSource,
   { url, name }: { url: string; name: string },
-  { serverChooses, isForForm }: { serverChooses: boolean; isForForm?: boolean },
+  {
+    serverChooses,
+    isForForm,
+    incoming,
+  }: { serverChooses: boolean; isForForm?: boolean; incoming?: boolean },
 ): Promise<Outcome<string>> {
-  if (serverChooses) return beginClone(source, { url }, isForForm);
+  if (serverChooses) return beginClone(source, { url }, isForForm, incoming);
   const home = await source.listFolder({ hidden: false });
-  return home.ok ? beginClone(source, { url, name, parent: home.value.home }, isForForm) : home;
+  return home.ok
+    ? beginClone(source, { url, name, parent: home.value.home }, isForForm, incoming)
+    : home;
 }
 
 /** The same clone again. A folder name the server chose is chosen anew where it can do that. */
@@ -117,5 +125,6 @@ export function finishClone(id: string, project: string, source: SessionSource) 
 
 export function resetFollowedClones() {
   watched = null;
+  resetIncoming();
   publish(nothing());
 }
