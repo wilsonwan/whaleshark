@@ -25,6 +25,13 @@ export const nodeFileName = "node";
 export const launcherFileName = "whaleshark";
 export const executableFiles: ReadonlySet<string> = new Set([nodeFileName, launcherFileName]);
 
+/** The systems a bundle is built for, as Node names them. */
+export const bundleSystems = ["linux", "win32"] as const;
+export type BundleSystem = (typeof bundleSystems)[number];
+export const windowsNodeFileName = "node.exe";
+/** Runs the server's program from any folder on Windows. */
+export const windowsLauncherFileName = "whaleshark-server.cmd";
+
 export const maxBundleFiles = 20_000;
 export const maxPathBytes = 512;
 /** `maxBundleFiles` entries of about 150 bytes each. */
@@ -43,7 +50,7 @@ export interface BundleFile {
 
 export interface BundleManifest {
   version: string;
-  platform: "linux";
+  platform: BundleSystem;
   arch: BundleArch;
   /** The version of the bundle's Node, such as `26.15.1`. */
   node: string;
@@ -59,14 +66,19 @@ export interface BundleManifest {
   files: BundleFile[];
 }
 
-/** Throws an Error that names the first problem. */
-export function parseManifest(value: unknown): BundleManifest {
+/**
+ * Throws an Error that names the first problem. A manifest for another system than `system` is
+ * one: a computer only ever takes a bundle for its own.
+ */
+export function parseManifest(value: unknown, system: BundleSystem = "linux"): BundleManifest {
   const record = asRecord(value, "The manifest");
   if (record.version === undefined) throw new Error("The manifest has no version");
   const version = checkBundleVersion(record.version, "The manifest's version");
-  if (record.platform !== "linux") throw new Error("The manifest's platform is not linux");
+  if (record.platform !== system) throw new Error(`The manifest's platform is not ${system}`);
   const arch = bundleArchs.find((candidate) => candidate === record.arch);
   if (arch === undefined) throw new Error("The manifest's arch is not x64 or arm64");
+  if (system === "win32" && arch !== "x64")
+    throw new Error("The manifest's arch is not x64, the only one a Windows bundle is built for");
   if (typeof record.node !== "string" || !/^[0-9]+\.[0-9]+\.[0-9]+$/.test(record.node)) {
     throw new Error("The manifest's node is not a Node version");
   }
@@ -94,11 +106,19 @@ export function parseManifest(value: unknown): BundleManifest {
     throw new Error(`The manifest lists more than ${maxBundleFiles} files`);
   }
   const seen = new Set<string>();
+  const folded = new Set<string>();
   const files = record.files.map((item: unknown): BundleFile => {
     const file = asRecord(item, "A file of the manifest");
     const { path, size, sha256 } = file;
     if (typeof path !== "string") throw new Error("A file of the manifest has no path");
     checkPath(path);
+    if (system === "win32") {
+      checkWindowsPath(path);
+      const lower = path.toLowerCase();
+      if (folded.has(lower) && !seen.has(path))
+        throw new Error(`The manifest lists ${quote(path, maxShownPath)} twice, in other capitals`);
+      folded.add(lower);
+    }
     if (path === manifestFileName) throw new Error(`The manifest lists ${manifestFileName}`);
     if (seen.has(path)) throw new Error(`The manifest lists ${quote(path, maxShownPath)} twice`);
     seen.add(path);
@@ -113,7 +133,7 @@ export function parseManifest(value: unknown): BundleManifest {
   if (!seen.has(entry)) throw new Error(`The entry ${quote(entry, maxShownPath)} is not a file`);
   return {
     version,
-    platform: "linux",
+    platform: system,
     arch,
     node: record.node,
     protocol,
@@ -144,13 +164,26 @@ function checkPath(path: string): void {
   }
 }
 
+const windowsDevice = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i;
+
+/** Windows reads these as a drive, another folder, a pattern or a device, or drops their end. */
+function checkWindowsPath(path: string): void {
+  const shown = quote(path, maxShownPath);
+  for (const part of path.split("/")) {
+    let control = false;
+    for (let at = 0; at < part.length; at++) control ||= part.charCodeAt(at) < 0x20;
+    if (control || /[\\:*?"<>|]/.test(part) || /[. ]$/.test(part) || windowsDevice.test(part))
+      throw new Error(`The path ${shown} is not a plain path on Windows`);
+  }
+}
+
 /**
  * Reads and checks the manifest of the bundle in `dir`. The manifest is opened without following
  * a symbolic link, and read only up to `maxManifestBytes`. Throws an Error with a message for
  * people when it is missing, unreadable or invalid; the cause of a missing one has the code
  * `ENOENT`.
  */
-export function readManifest(dir: string): BundleManifest {
+export function readManifest(dir: string, system: BundleSystem = "linux"): BundleManifest {
   const path = join(dir, manifestFileName);
   let text: string;
   try {
@@ -165,7 +198,7 @@ export function readManifest(dir: string): BundleManifest {
     throw new Error(`${path} is not valid JSON`);
   }
   try {
-    return parseManifest(value);
+    return parseManifest(value, system);
   } catch (error) {
     throw new Error(`${path}: ${(error as Error).message}`, { cause: error });
   }
@@ -268,7 +301,11 @@ export function verifyBundle(dir: string, manifest: BundleManifest): string | un
       return `${shown} cannot be read: ${osReason(error)}`;
     }
     if (sha256 !== file.sha256) return `${shown} does not match its SHA-256`;
-    if (executableFiles.has(file.path) && (lstatSync(join(dir, file.path)).mode & 0o100) === 0) {
+    if (
+      manifest.platform === "linux" &&
+      executableFiles.has(file.path) &&
+      (lstatSync(join(dir, file.path)).mode & 0o100) === 0
+    ) {
       return `${shown} is not executable`;
     }
     tree.delete(file.path);

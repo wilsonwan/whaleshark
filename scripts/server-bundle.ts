@@ -25,8 +25,11 @@ import {
   manifestFileName,
   maxManifestBytes,
   parseManifest,
+  windowsLauncherFileName,
+  windowsNodeFileName,
   type BundleArch,
   type BundleManifest,
+  type BundleSystem,
 } from "../apps/server/src/bundle/manifest.ts";
 import { videoProgramFile } from "../apps/server/src/devices/video-program.ts";
 import { isUnloaded, keptPackages, type KeptPackage } from "../apps/server/src/bundle/native.ts";
@@ -45,7 +48,7 @@ import {
 } from "./bundle-problems.ts";
 import { wayListName, wayListSchema } from "../apps/server/src/guests/way/source.ts";
 import { wayFileName } from "./guest-way-build.ts";
-import { findPackage } from "./installed-package.ts";
+import { findPackage, installedPackage } from "./installed-package.ts";
 import { noticesText, ownLicence, serverEntries } from "./licences/server.ts";
 import {
   ensureArchive,
@@ -58,12 +61,26 @@ import {
 } from "./node-runtime.ts";
 import { buildVersion, nightlyVariable } from "./release-version.ts";
 import { commitTime, packRelease } from "./server-tarball.ts";
+import {
+  ensurePackage,
+  extractWindowsNode,
+  lockedPackage,
+  needsVisualCpp,
+  unpackPackage,
+  visualCppNotice,
+  windowsLauncherText,
+  windowsReleaseFileName,
+} from "./windows-bundle.ts";
 
 export const checkoutRoot = fileURLToPath(new URL("..", import.meta.url));
 
+/** What a bundle can be built for: the platforms of a release, and Windows. */
+export type BundleTarget = ServerPlatform | "win32-x64";
+
 export interface BundlePlatform {
+  system: BundleSystem;
   arch: BundleArch;
-  /** The ELF `e_machine` of the platform's programs. */
+  /** The ELF `e_machine` of the platform's programs. Windows has none. */
   elfMachine: number;
   cpuName: string;
   /**
@@ -89,19 +106,34 @@ const sharedOtherCpuWords = [
   "loong64",
 ];
 
-export const bundlePlatforms: Readonly<Record<ServerPlatform, BundlePlatform>> = {
+export const bundlePlatforms: Readonly<Record<BundleTarget, BundlePlatform>> = {
   "linux-x64": {
+    system: "linux",
     arch: "x64",
     elfMachine: 0x3e,
     cpuName: "x86-64",
     otherCpuWords: [...sharedOtherCpuWords, "arm64", "aarch64"],
   },
   "linux-arm64": {
+    system: "linux",
     arch: "arm64",
     elfMachine: 0xb7,
     cpuName: "AArch64",
     otherCpuWords: [...sharedOtherCpuWords, "x64", "x86", "amd64"],
   },
+  "win32-x64": {
+    system: "win32",
+    arch: "x64",
+    elfMachine: 0,
+    cpuName: "x86-64",
+    otherCpuWords: [...sharedOtherCpuWords, "arm64", "aarch64"],
+  },
+};
+export const bundleTargets = Object.keys(bundlePlatforms) as readonly BundleTarget[];
+
+/** The machine a target is built on, when it is not the machine it runs on. Nothing of it is run there. */
+const builtElsewhere: Readonly<Partial<Record<BundleTarget, ServerPlatform>>> = {
+  "win32-x64": "linux-x64",
 };
 
 /** The platform of a machine whose Node reports `arch`. Throws for a CPU the server is not built for. */
@@ -113,12 +145,12 @@ export function machinePlatform(arch: string = process.arch): ServerPlatform {
   return platform;
 }
 
-export function bundleDir(platform: ServerPlatform): string {
+export function bundleDir(platform: BundleTarget): string {
   return join(checkoutRoot, "apps", "server", "dist", "bundle", platform);
 }
 
 export interface BundleArgs {
-  platform: ServerPlatform;
+  platform: BundleTarget;
   buildId: string | undefined;
   /** The folder with the packed programs that let guests in from outside. */
   way: string | undefined;
@@ -150,17 +182,24 @@ export function parseBundleArgs(
   } catch (error) {
     return (error as Error).message;
   }
-  const platform = values.platform ?? machine;
-  if (!serverPlatforms.some((candidate) => candidate === platform)) {
-    return `The platform is ${serverPlatforms.join(" or ")}`;
+  const platform = bundleTargets.find((candidate) => candidate === (values.platform ?? machine));
+  if (platform === undefined) {
+    return `The platform is ${bundleTargets.slice(0, -1).join(", ")} or ${bundleTargets.at(-1)}`;
   }
-  if (platform !== machine) {
+  const builder = builtElsewhere[platform];
+  if (builder !== undefined && builder !== machine) {
+    return `${platform} is built on ${builder}, and this machine is ${machine}`;
+  }
+  if (builder === undefined && platform !== machine) {
     return `This machine builds only ${machine}: the native packages and the bundle check must run on the CPU they are for`;
+  }
+  if (builder !== undefined && values.way !== undefined) {
+    return `A bundle for ${platform} holds no program that lets guests in from outside`;
   }
   if (values.build !== undefined && !buildIdPattern.test(values.build)) {
     return "The build id is 1 to 40 characters of 0-9, A-Z, a-z, . and -";
   }
-  return { platform: machine, buildId: values.build, way: values.way };
+  return { platform, buildId: values.build, way: values.way };
 }
 
 const run = promisify(execFile);
@@ -320,6 +359,7 @@ export async function buildLib(
   checkout: string,
   outDir: string | undefined,
   arch: BundleArch,
+  system: BundleSystem = "linux",
 ): Promise<string[]> {
   const root = realpathSync(checkout);
   const serverDir = join(root, "apps", "server");
@@ -333,7 +373,7 @@ export async function buildLib(
     logLevel: "warn",
     publicDir: false,
     plugins: [portableSsh, withoutFakeBackend(serverSrc)],
-    ssr: { noExternal: true, external: keptPackages(arch).map((entry) => entry.name) },
+    ssr: { noExternal: true, external: keptPackages(arch, system).map((entry) => entry.name) },
     build: {
       ssr: true,
       ...(outDir === undefined ? { write: false } : { outDir, emptyOutDir: true }),
@@ -412,13 +452,15 @@ export function copyKeptPackages(
   packages: readonly KeptPackage[],
   serverDir: string,
   into: string,
+  /** The folders of packages that the build machine has not installed, by their names. */
+  fetched: ReadonlyMap<string, string> = new Map(),
 ): void {
   const found = new Map<string, string>();
   for (const entry of packages) {
     const from = entry.dependent === undefined ? serverDir : found.get(entry.dependent);
     if (from === undefined)
       throw new Error(`${entry.name} comes after its dependent ${entry.dependent}`);
-    const folder = findPackage(from, entry.name);
+    const folder = fetched.get(entry.name) ?? findPackage(from, entry.name);
     found.set(entry.name, folder);
     copyPackage(folder, join(into, "node_modules", entry.name), entry.skip ?? []);
   }
@@ -426,6 +468,8 @@ export function copyKeptPackages(
 
 export interface ManifestFields {
   version: string;
+  /** Linux when missing. */
+  platform?: BundleSystem;
   arch: BundleArch;
   node: string;
   protocol: number;
@@ -441,12 +485,11 @@ export function writeManifest(dir: string, fields: ManifestFields): BundleManife
     if (sha256 === undefined) throw new Error(`${path} changed while it was hashed`);
     return { path, size, sha256 };
   });
-  const manifest = parseManifest({
-    ...fields,
-    platform: "linux",
-    database: latestVersion(migrations),
-    files,
-  });
+  const platform = fields.platform ?? "linux";
+  const manifest = parseManifest(
+    { ...fields, platform, database: latestVersion(migrations), files },
+    platform,
+  );
   const text = `${JSON.stringify(manifest, null, 2)}\n`;
   if (Buffer.byteLength(text) > maxManifestBytes) throw new Error("The manifest is too large");
   writeFileSync(join(dir, manifestFileName), text, { flag: "wx" });
@@ -462,15 +505,19 @@ export function replaceFolder(partial: string, final: string): void {
 export interface BuildOptions {
   checkout: string;
   outDir: string;
-  platform: ServerPlatform;
+  platform: BundleTarget;
   buildId?: string;
   /** The folder with the packed programs that let guests in from outside. A release has them. */
   way?: string;
   /** The environment that may name a nightly version. */
   env?: NodeJS.ProcessEnv;
   node: NodeDownload & { version: string };
-  library: LibraryDownload;
-  patchelf: NodeDownload;
+  /** Linux only. */
+  library?: LibraryDownload;
+  /** Linux only. */
+  patchelf?: NodeDownload;
+  /** Fetches a package that the build machine has not installed. The registry when missing. */
+  fetchPackage?: typeof ensurePackage;
   videoProgram: NodeDownload;
   cacheDir: string;
   maxBytes?: number;
@@ -499,63 +546,109 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
   ).version;
   const version = bundleVersion(packageVersion, options.buildId, options.env);
   const platform = bundlePlatforms[options.platform];
+  const windows = platform.system === "win32";
   const mtime = await commitTime(options.checkout);
   const parent = dirname(options.outDir);
   mkdirSync(parent, { recursive: true });
   const partial = mkdtempSync(join(parent, `.${basename(options.outDir)}.partial-`));
+  const extracted = mkdtempSync(join(tmpdir(), "wsb-node-"));
   try {
     log(`Pinned Node ${options.node.version}`);
     const { cacheDir } = options;
     const archive = await ensureArchive({ ...options.node, cacheDir });
-    const libraryPackage = await ensureArchive({ ...options.library, cacheDir });
-    const patchelfArchive = await ensureArchive({ ...options.patchelf, cacheDir });
     const videoProgram = await ensureArchive({ ...options.videoProgram, cacheDir });
     copyFileSync(videoProgram, join(partial, videoProgramFile));
     chmodSync(join(partial, videoProgramFile), fileMode);
-    const extracted = mkdtempSync(join(tmpdir(), "wsb-node-"));
-    try {
+    const fetched = new Map<string, string>();
+    const serverFolder = join(realpathSync(options.checkout), "apps", "server");
+    if (windows) {
+      const files = extractWindowsNode(archive, options.node.version, extracted);
+      copyFileSync(files.node, join(partial, windowsNodeFileName));
+      chmodSync(join(partial, windowsNodeFileName), fileMode);
+      copyFileSync(files.license, join(partial, "NODE-LICENSE"));
+      chmodSync(join(partial, "NODE-LICENSE"), fileMode);
+      log("Fetching the native packages for Windows");
+      const lockfile = readFileSync(join(options.checkout, "pnpm-lock.yaml"), "utf8");
+      const folders = new Map<string, string>();
+      for (const entry of keptPackages(platform.arch, platform.system)) {
+        const from = entry.dependent === undefined ? serverFolder : folders.get(entry.dependent);
+        if (from === undefined) continue;
+        const installed = installedPackage(from, entry.name);
+        if (installed !== undefined) {
+          folders.set(entry.name, installed);
+          continue;
+        }
+        const wanted = (
+          JSON.parse(readFileSync(join(from, "package.json"), "utf8")) as {
+            optionalDependencies?: Record<string, string>;
+          }
+        ).optionalDependencies?.[entry.name];
+        if (wanted === undefined)
+          throw new Error(`${entry.dependent} does not name a version of ${entry.name}`);
+        const locked = lockedPackage(lockfile, entry.name, wanted);
+        const packed = await (options.fetchPackage ?? ensurePackage)(locked, cacheDir);
+        const folder = await unpackPackage(packed, join(extracted, `package-${fetched.size}`));
+        fetched.set(entry.name, folder);
+        folders.set(entry.name, folder);
+      }
+    } else {
+      const { library, patchelf } = options;
+      if (library === undefined || patchelf === undefined)
+        throw new Error(`The build for ${options.platform} needs its library and patchelf`);
+      const libraryPackage = await ensureArchive({ ...library, cacheDir });
+      const patchelfArchive = await ensureArchive({ ...patchelf, cacheDir });
       const files = await extractNode(archive, options.node.version, options.platform, extracted);
       copyFileSync(files.node, join(partial, "node"));
       chmodSync(join(partial, "node"), executableMode);
       log("Stripping Node");
       await (options.strip ?? stripProgram)(join(partial, "node"));
-      const library = await extractLibrary(libraryPackage, options.library.file, extracted);
-      copyFileSync(library, join(partial, libraryFileName));
+      const libraryFile = await extractLibrary(libraryPackage, library.file, extracted);
+      copyFileSync(libraryFile, join(partial, libraryFileName));
       chmodSync(join(partial, libraryFileName), fileMode);
-      const patchelf = await extractPatchelf(patchelfArchive, extracted);
-      await findLibrariesBeside(join(partial, "node"), patchelf);
+      const patchelfProgram = await extractPatchelf(patchelfArchive, extracted);
+      await findLibrariesBeside(join(partial, "node"), patchelfProgram);
       copyFileSync(files.license, join(partial, "NODE-LICENSE"));
       chmodSync(join(partial, "NODE-LICENSE"), fileMode);
-    } finally {
-      rmSync(extracted, { recursive: true, force: true });
     }
     log("Building the server");
-    const modules = await buildLib(options.checkout, join(partial, "lib"), platform.arch);
-    const entries = serverEntries(options.checkout, modules, [platform.arch]);
-    writeFileSync(
-      join(partial, noticesFileName),
-      noticesText(ownLicence(options.checkout), entries),
-      { mode: fileMode },
+    const modules = await buildLib(
+      options.checkout,
+      join(partial, "lib"),
+      platform.arch,
+      platform.system,
     );
     writeGuestProgram(
       join(options.checkout, "apps", "server", "src", "guests"),
       join(partial, guestFolderName),
     );
-    if (options.way !== undefined) writeWayList(options.way, version, options.platform, partial);
+    if (options.way !== undefined && !windows)
+      writeWayList(options.way, version, options.platform as ServerPlatform, partial);
     log("Copying the native packages");
-    copyKeptPackages(
-      keptPackages(platform.arch),
-      join(realpathSync(options.checkout), "apps", "server"),
-      partial,
+    copyKeptPackages(keptPackages(platform.arch, platform.system), serverFolder, partial, fetched);
+    const entries = serverEntries(options.checkout, modules, [platform.arch], platform.system);
+    const notices = noticesText(ownLicence(options.checkout), entries);
+    writeFileSync(
+      join(partial, noticesFileName),
+      windows
+        ? `${notices}\n${"=".repeat(80)}\n\n${visualCppNotice(needsVisualCpp(partial, listTree(partial)))}`
+        : notices,
+      { mode: fileMode },
     );
     writeFileSync(
       join(partial, "package.json"),
       `${JSON.stringify({ name: "whaleshark-server", version, type: "module", private: true }, null, 2)}\n`,
     );
-    writeFileSync(join(partial, launcherFileName), launcherText);
-    chmodSync(join(partial, launcherFileName), executableMode);
+    if (windows) {
+      writeFileSync(join(partial, windowsLauncherFileName), windowsLauncherText, {
+        mode: fileMode,
+      });
+    } else {
+      writeFileSync(join(partial, launcherFileName), launcherText);
+      chmodSync(join(partial, launcherFileName), executableMode);
+    }
     const manifest = writeManifest(partial, {
       version,
+      platform: platform.system,
       arch: platform.arch,
       node: options.node.version,
       protocol: protocolMajor,
@@ -571,9 +664,11 @@ export async function buildServerBundle(options: BuildOptions): Promise<BuildRes
       version,
       arch: platform.arch,
       mtime,
+      ...(windows && { name: windowsReleaseFileName(version) }),
     });
     return { dir: options.outDir, version, manifest, tarball };
   } finally {
     rmSync(partial, { recursive: true, force: true });
+    rmSync(extracted, { recursive: true, force: true });
   }
 }

@@ -158,10 +158,22 @@ test("a bundle with no release file beside it fails before any program of the bu
 });
 
 test("the bundle is the machine's own under apps/server/dist unless another is named", () => {
-  expect(parseCheckArgs([], "x64")).toEqual({ bundle: bundleDir("linux-x64") });
-  expect(parseCheckArgs([], "arm64")).toEqual({ bundle: bundleDir("linux-arm64") });
+  const x64 = { bundle: bundleDir("linux-x64"), platform: "linux-x64" };
+  expect(parseCheckArgs([], "x64")).toEqual(x64);
+  expect(parseCheckArgs([], "arm64")).toEqual({
+    bundle: bundleDir("linux-arm64"),
+    platform: "linux-arm64",
+  });
   expect(parseCheckArgs([], "ia32")).toContain("this machine is ia32");
-  expect(parseCheckArgs(["--bundle", "/x/y"])).toEqual({ bundle: "/x/y" });
+  expect(parseCheckArgs(["--bundle", "/x/y"], "x64")).toEqual({ ...x64, bundle: "/x/y" });
+  expect(parseCheckArgs(["--platform", "win32-x64"], "x64")).toEqual({
+    bundle: bundleDir("win32-x64"),
+    platform: "win32-x64",
+  });
+  expect(parseCheckArgs(["--platform", "linux-arm64"], "x64")).toBe(
+    "This machine checks only linux-x64 by running it",
+  );
+  expect(parseCheckArgs(["--platform", "other"], "x64")).toContain("The platform is");
   expect(parseCheckArgs(["--bundle"])).toContain("--bundle");
   expect(parseCheckArgs(["--other"])).toContain("--other");
   expect(parseCheckArgs(["extra"])).toContain("extra");

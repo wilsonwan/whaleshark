@@ -533,6 +533,7 @@ test("every job has a fixed name, so a skipped job never shows an unfilled expre
     wsl: "Server in WSL",
     build: "Lint, types and desktop start-up",
     "package-windows": "Windows installer",
+    "bundle-windows": "Server bundle on Windows",
     package: "Linux app and server",
     "bundle-arm64": "Server for ARM",
     "guest-way": "Way for guests: x64",

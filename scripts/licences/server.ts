@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { Licence } from "../../apps/web/src/licences/list.ts";
-import type { BundleArch } from "../../apps/server/src/bundle/manifest.ts";
+import type { BundleArch, BundleSystem } from "../../apps/server/src/bundle/manifest.ts";
 import { videoProgram } from "../../apps/server/src/devices/video-program.ts";
 import { keptPackages } from "../../apps/server/src/bundle/native.ts";
 import nodeRuntime from "../../apps/server/node-runtime.json" with { type: "json" };
@@ -47,14 +47,18 @@ export function checkEngineParts(licences: string, engineLicence: string): void 
   }
 }
 
-function keptEntries(serverDir: string, arches: readonly BundleArch[]): Licence[] {
+function keptEntries(
+  serverDir: string,
+  arches: readonly BundleArch[],
+  system: BundleSystem,
+): Licence[] {
   const entries = new Map<string, Licence>();
   const folders = new Map<string, string>();
   const covered = new Map<string, Set<string>>();
   for (const arch of arches)
-    for (const { name, dependent } of keptPackages(arch)) {
+    for (const { name, dependent } of keptPackages(arch, system)) {
       const from = dependent === undefined ? serverDir : folders.get(dependent)!;
-      if (dependent !== undefined && name.includes(`linux-${arch}`)) {
+      if (dependent !== undefined && name.includes(`${system}-${arch}`)) {
         covered.set(dependent, (covered.get(dependent) ?? new Set([dependent])).add(name));
         const installed = installedPackage(from, name);
         if (installed !== undefined && existsSync(join(installed, "licenses")))
@@ -112,6 +116,7 @@ export function serverEntries(
   checkout: string,
   files: readonly string[],
   arches: readonly BundleArch[],
+  system: BundleSystem = "linux",
 ): Licence[] {
   if (!files.some((file) => file.endsWith(wordsModule)))
     throw new Error("The server has no common words, so their licence entry matches nothing");
@@ -119,7 +124,7 @@ export function serverEntries(
   const terminal = findPackage(serverDir, "node-pty");
   return finishEntries([
     ...packageFolders(files).map((folder) => packageEntry(folder, places)),
-    ...keptEntries(serverDir, arches),
+    ...keptEntries(serverDir, arches, system),
     ...Object.values(engineParts).map(({ file, ...part }) => ({
       ...part,
       places,
@@ -131,7 +136,7 @@ export function serverEntries(
       note: "Built into the Node add-ons of node-pty and onnxruntime-node.",
     },
     nodeEntry(),
-    libraryEntry(),
+    ...(system === "linux" ? [libraryEntry()] : []),
     videoProgramEntry(),
     {
       name: "Top English word lists",
