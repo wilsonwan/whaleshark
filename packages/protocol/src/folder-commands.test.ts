@@ -186,3 +186,25 @@ test("repository defaults ignore additions but validate the whole recognized fil
     expect(review.safeParse({ ...request, command: invalid }).success).toBe(false);
   }
 });
+
+test("cleanup has a single approval independent of setup in saved and expected commands", () => {
+  const params = projectChoicesMethods["projects.setChoices"].params;
+  const both = { name: "Build", line: "make", setup: true, waitForSetup: true, cleanup: true };
+  const other = { name: "Stop", line: "make stop", cleanup: true };
+  const choices = { project: "tools", commands: [both, { ...other, cleanup: false }] };
+  expect(params.parse(choices)).toEqual(choices);
+  for (const field of ["commands", "expectedCommands"]) {
+    expect(params.safeParse({ ...choices, [field]: [both, other] }).success).toBe(false);
+    expect(params.safeParse({ ...choices, [field]: [{ ...both, cleanup: "true" }] }).success).toBe(
+      false,
+    );
+  }
+  expect(
+    terminalsCreateParamsSchema.parse({
+      target: { session: "s" },
+      cols: 80,
+      rows: 24,
+      command: both,
+    }).command,
+  ).toEqual({ name: "Build", line: "make" });
+});

@@ -51,6 +51,7 @@ fun iconChoices(project: String) =
 
 const val FOLDER_COMMANDS = "folder-commands"
 const val WORKTREE_RESTORE = "worktree-restore"
+const val WORKTREE_ARCHIVE_COMMAND = "worktree-archive-command"
 const val WORKTREE_SETUP = "worktree-setup"
 const val WORKTREE_SETUP_WAIT = "worktree-setup-wait"
 const val MAX_FOLDER_COMMANDS = 20
@@ -62,15 +63,18 @@ data class FolderCommand(
     val page: String? = null,
     val setup: Boolean = false,
     val waitForSetup: Boolean = false,
+    val cleanup: Boolean = false,
 ) {
     internal fun json(
         pages: Boolean = false,
         setupSupported: Boolean = false,
         waitSupported: Boolean = false,
+        cleanupSupported: Boolean = false,
     ) = buildJsonObject {
         put("name", name)
         put("line", line)
         if (pages) put("page", page)
+        if (cleanupSupported) put("cleanup", cleanup)
         if (setupSupported) {
             put("setup", setup)
             if (waitSupported) {
@@ -89,17 +93,24 @@ fun setFolderCommands(
     pages: Boolean,
     setupSupported: Boolean = false,
     waitSupported: Boolean = false,
+    cleanupSupported: Boolean = false,
 ) =
     choose(project) {
         if (setupSupported) {
             require(commands.count { it.setup } <= 1)
             require(expectedCommands.count { it.setup } <= 1)
         }
+        require(commands.count { it.cleanup } <= 1)
+        require(expectedCommands.count { it.cleanup } <= 1)
         putJsonArray("commands") {
-            commands.forEach { add(it.json(pages, setupSupported, waitSupported)) }
+            commands.forEach {
+                add(it.json(pages, setupSupported, waitSupported, cleanupSupported))
+            }
         }
         putJsonArray("expectedCommands") {
-            expectedCommands.forEach { add(it.json(pages, setupSupported, waitSupported)) }
+            expectedCommands.forEach {
+                add(it.json(pages, setupSupported, waitSupported, cleanupSupported))
+            }
         }
     }
 
@@ -170,6 +181,7 @@ internal fun readFolderCommand(f: Fields) =
             ?.takeIf(::validCommandPage),
         f.optional("setup", ::readBoolean) == true,
         f.optional("waitForSetup", ::readBoolean) == true,
+        f.optional("cleanup", ::readBoolean) == true,
     )
 
 internal fun readRepositoryDefaults(data: Fields) =

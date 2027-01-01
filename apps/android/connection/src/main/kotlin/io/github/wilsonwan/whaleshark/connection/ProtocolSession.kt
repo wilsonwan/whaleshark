@@ -172,6 +172,7 @@ import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.USAGE_CHOICE
 import io.github.wilsonwan.whaleshark.protocol.VisualCheck
 import io.github.wilsonwan.whaleshark.protocol.VisualChecks
+import io.github.wilsonwan.whaleshark.protocol.WORKTREE_ARCHIVE_COMMAND
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_RESTORE
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP_WAIT
@@ -373,6 +374,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         WORKTREE_RESTORE,
         WORKTREE_SETUP,
         WORKTREE_SETUP_WAIT,
+        WORKTREE_ARCHIVE_COMMAND,
         FOLDER_PINS,
         FOLDER_ORDER,
         FOLDER_ARCHIVE,

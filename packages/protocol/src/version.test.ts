@@ -159,6 +159,7 @@ describe("compatibility", () => {
       "worktree-restore",
       "worktree-setup",
       "worktree-setup-wait",
+      "worktree-archive-command",
       "folder-pins",
       "folder-order",
       "folder-archive",

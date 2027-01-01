@@ -327,3 +327,53 @@ test("cleanup leaves a worktree alone while a program from its finished setup ru
   expect(await cleanUp(await propose())).toMatchObject([{ session, outcome: "removed" }]);
   expect(existsSync(tree)).toBe(false);
 });
+
+test("a failed archive command leaves one notice, a private change notification and a worktree ready for cleaning", async () => {
+  const {
+    client,
+    peer,
+    project,
+    advance,
+    merged: { session },
+  } = await scene();
+  await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
+  await client.call("projects.setChoices", {
+    project: project.id,
+    commands: [
+      { name: "Stop services", line: "echo bright-lighthouse >&2; exit 4", cleanup: true },
+    ],
+  });
+  await client.call("sessions.rename", { session, title: "Receipt layout" });
+  await client.call("notifications.subscribe", {});
+  await client.call("sessions.archive", { session, archived: true });
+  const changes = await vi.waitFor(async () => {
+    await advance(50);
+    const sent = peer.events.flatMap((event) =>
+      event.name === "notifications.sent" && event.data.notification.change
+        ? [event.data.notification]
+        : [],
+    );
+    expect(sent).toHaveLength(1);
+    return sent;
+  }, wait);
+  expect(changes).toMatchObject([
+    {
+      change: expect.any(String),
+      cause: "worktree-cleanup-failed",
+      request: null,
+      title: "Worktree cleanup failed",
+      text: "Open “Receipt layout” in Archived.",
+    },
+  ]);
+  expect(JSON.stringify(changes)).not.toContain("bright-lighthouse");
+  expect(await timeline(peer, session)).toMatchObject([
+    {
+      kind: "notice",
+      text: expect.stringMatching(/Stop services.*code 4[\s\S]*bright-lighthouse/),
+    },
+  ]);
+  expect((await client.call("terminals.list", { target: { session } })).terminals).toEqual([]);
+  expect(
+    (await client.call("worktrees.cleanupPlan", {})).proposed.map((entry) => entry.session),
+  ).toContain(session);
+});

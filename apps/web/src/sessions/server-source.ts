@@ -43,6 +43,7 @@ import {
   checkedReadsFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
+  worktreeArchiveCommandFeature,
   terminalReadFeature,
   restorePinFeature,
   mcpAppsFeature,
@@ -2550,9 +2551,15 @@ export function createServerSource(
         return failed("Update the server to choose a custom folder icon.", errorCode.unsupported);
       const params = { project, ...change };
       const setupSupported = announces(worktreeSetupFeature);
-      if (!setupSupported || !announces(worktreeSetupWaitFeature)) {
-        const compatible = ({ setup, waitForSetup: _, ...command }: CommandChoice) =>
-          setupSupported && setup !== undefined ? { ...command, setup } : command;
+      const wait = setupSupported && announces(worktreeSetupWaitFeature);
+      const cleanupSupported = announces(worktreeArchiveCommandFeature);
+      if (!wait || !cleanupSupported) {
+        const compatible = ({ setup, waitForSetup, cleanup, ...command }: CommandChoice) => ({
+          ...command,
+          ...(setupSupported && setup !== undefined && { setup }),
+          ...(wait && waitForSetup !== undefined && { waitForSetup }),
+          ...(cleanupSupported && cleanup !== undefined && { cleanup }),
+        });
         if (params.commands) params.commands = params.commands.map(compatible);
         if (params.expectedCommands)
           params.expectedCommands = params.expectedCommands.map(compatible);

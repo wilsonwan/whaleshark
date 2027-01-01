@@ -352,6 +352,41 @@ class ProjectPageTest : ComputersFixture() {
     }
 
     @Test
+    fun cleanupTransfersOnSaveAndEditingTheLineDisablesIt() = runTest {
+        val stop = JsonObject(command("Stop", "make stop") + ("cleanup" to JsonPrimitive(true)))
+        val laptop =
+            shown("laptop" to listOf(folder(stop))) {
+                    features += listOf("folder-commands", "worktree-archive-command")
+                }
+                .getValue("laptop")
+        scrollTo("command-0").assertTextContains("Cleanup")
+        open("add-command")
+        tag("command-cleanup").assertIsOff().assertIsNotEnabled()
+        tag("command-name").performTextInput("Down")
+        tag("command-line").performTextInput("make down")
+        tag("command-preview").assertTextEquals("make down")
+        tag("command-cleanup").performScrollTo().performClick()
+        compose.onNodeWithText("Saving replaces Stop as the cleanup command.").assertExists()
+        assertTrue(laptop.chosen().isEmpty())
+        tag("save-command").performScrollTo()
+        press("save-command")
+        val sent = laptop.chosen().single()
+        assertEquals(JsonArray(listOf(stop)), sent["expectedCommands"])
+        val commands = sent.getValue("commands").jsonArray
+        assertEquals(JsonPrimitive(false), commands.first().jsonObject["cleanup"])
+        assertEquals(JsonPrimitive(true), commands.last().jsonObject["cleanup"])
+        laptop.change(folder(*commands.map { it.jsonObject }.toTypedArray()))
+        settle()
+        open("command-1")
+        tag("command-cleanup").assertIsOn()
+        tag("command-line").performTextReplacement("make new")
+        tag("command-cleanup").assertIsOff()
+        compose
+            .onNodeWithText("Turn on cleanup again to approve the changed command.")
+            .assertExists()
+    }
+
+    @Test
     fun setupTransfersOnSaveAndTheNewLineNeedsApproval() = runTest {
         val page = "http://localhost:5173/"
         val dev = JsonObject(dev(page) + ("setup" to JsonPrimitive(true)))
@@ -364,6 +399,7 @@ class ProjectPageTest : ComputersFixture() {
         open("add-command")
         tag("command-setup").assertIsOff().assertIsNotEnabled()
         tag("command-wait").assertDoesNotExist()
+        tag("command-cleanup").assertDoesNotExist()
         tag("command-name").performTextInput("Install")
         val line = "make install --prefix=local"
         tag("command-line").performTextInput(line)

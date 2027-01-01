@@ -4,6 +4,7 @@ import {
   maxCommandPageLength,
   maxFolderCommands,
   readCommandPage,
+  worktreeArchiveCommandFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
   type CommandChoice,
@@ -37,6 +38,8 @@ interface Draft extends ShortcutEdit {
   name: string;
   line: string;
   page: string;
+  cleanup: boolean;
+  renewCleanup?: boolean | undefined;
   setup: boolean;
   waitForSetup: boolean;
   original?: SavedCommand;
@@ -56,6 +59,8 @@ export function ProjectCommands({
   const hasPages = hasFeature(source.getConnection(), commandPagesFeature);
   const hasSetup = hasFeature(source.getConnection(), worktreeSetupFeature);
   const hasWait = hasSetup && hasFeature(source.getConnection(), worktreeSetupWaitFeature);
+  const hasCleanup = hasFeature(source.getConnection(), worktreeArchiveCommandFeature);
+  const cleaner = rows.find((row) => row.cleanup);
   const approved = rows.find((row) => row.setup);
   const hint = useId();
   const [draft, edit] = useState<Draft | null>(null);
@@ -70,12 +75,14 @@ export function ProjectCommands({
     name,
     line,
     page = null,
+    cleanup = false,
     setup = false,
     waitForSetup = false,
   }: CommandChoice): CommandChoice => ({
     name,
     line,
     ...(hasPages && { page }),
+    ...(hasCleanup && { cleanup }),
     ...(hasSetup && { setup }),
     ...(hasWait && { waitForSetup: setup && waitForSetup }),
   });
@@ -120,6 +127,11 @@ export function ProjectCommands({
               {hasSetup && row.setup && (
                 <span className="rounded bg-accent-soft px-1.5 text-small text-accent">Setup</span>
               )}
+              {hasCleanup && row.cleanup && (
+                <span className="rounded bg-accent-soft px-1.5 text-small text-accent">
+                  Cleanup
+                </span>
+              )}
             </span>
             <code className="font-code text-code whitespace-pre-wrap text-muted">
               <Revealed text={row.line} controls ignorables />
@@ -136,6 +148,7 @@ export function ProjectCommands({
               edit({
                 ...row,
                 page: shortPage(row.page),
+                cleanup: hasCleanup && !!row.cleanup,
                 setup: hasSetup && !!row.setup,
                 waitForSetup: hasWait && !!row.waitForSetup,
                 original: row,
@@ -182,20 +195,24 @@ export function ProjectCommands({
               name: draft.name.trim(),
               line: draft.line,
               page,
+              cleanup: hasCleanup && draft.cleanup,
               setup: hasSetup && draft.setup,
               waitForSetup: hasWait && draft.setup && draft.waitForSetup,
             };
             const index = rows.findIndex(
-              ({ name, line, page, setup, waitForSetup }) =>
+              ({ name, line, page, setup, waitForSetup, cleanup }) =>
                 name === draft.original?.name &&
                 line === draft.original.line &&
                 page === draft.original.page &&
+                (!hasCleanup || !!cleanup === !!draft.original.cleanup) &&
                 (!hasSetup || !!setup === !!draft.original.setup) &&
                 (!hasWait || !!waitForSetup === !!draft.original.waitForSetup),
             );
-            const next: CommandChoice[] = rows.map((row) =>
-              command.setup && row.setup ? { ...row, setup: false, waitForSetup: false } : row,
-            );
+            const next: CommandChoice[] = rows.map((row) => ({
+              ...row,
+              ...(command.setup && row.setup && { setup: false, waitForSetup: false }),
+              ...(command.cleanup && row.cleanup && { cleanup: false }),
+            }));
             if (!draft.original) next.push(command);
             else if (index === -1) return fail("This command changed or was removed.");
             else next[index] = command;
@@ -229,7 +246,14 @@ export function ProjectCommands({
             mono
             value={draft.line}
             onChange={(e) =>
-              edit({ ...draft, line: e.target.value, setup: false, waitForSetup: false })
+              edit({
+                ...draft,
+                line: e.target.value,
+                cleanup: false,
+                renewCleanup: draft.cleanup || draft.renewCleanup,
+                setup: false,
+                waitForSetup: false,
+              })
             }
           />
           {hasPages && (
@@ -255,44 +279,72 @@ export function ProjectCommands({
               </p>
             </div>
           )}
-          {hasSetup && (
+          {(hasSetup || hasCleanup) && (
             <div className="flex w-full min-w-0 flex-col items-start gap-1.5">
               {draft.line && (
                 <code className="w-full font-code text-code wrap-anywhere whitespace-pre-wrap">
                   <Revealed text={draft.line} controls ignorables />
                 </code>
               )}
-              <Switch
-                label="Run when creating a worktree"
-                checked={draft.setup}
-                disabled={locked || !draft.line.trim()}
-                onCheckedChange={(setup) => edit({ ...draft, setup, waitForSetup: false })}
-              />
-              {hasWait && (
-                <Switch
-                  label="Wait for setup before starting the agent"
-                  className="max-w-full [&>span]:whitespace-normal"
-                  checked={draft.waitForSetup}
-                  disabled={locked || !draft.setup}
-                  onCheckedChange={(waitForSetup) => edit({ ...draft, waitForSetup })}
-                />
+              {hasSetup && (
+                <>
+                  <Switch
+                    label="Run when creating a worktree"
+                    checked={draft.setup}
+                    disabled={locked || !draft.line.trim()}
+                    onCheckedChange={(setup) => edit({ ...draft, setup, waitForSetup: false })}
+                  />
+                  {hasWait && (
+                    <Switch
+                      label="Wait for setup before starting the agent"
+                      className="max-w-full [&>span]:whitespace-normal"
+                      checked={draft.waitForSetup}
+                      disabled={locked || !draft.setup}
+                      onCheckedChange={(waitForSetup) => edit({ ...draft, waitForSetup })}
+                    />
+                  )}
+                  <p className="text-small text-muted">
+                    {!draft.setup
+                      ? "Turn on automatic setup to run this command in each new worktree on this computer."
+                      : hasWait && draft.waitForSetup
+                        ? "The agent waits until the command succeeds in the new worktree."
+                        : "The agent starts alongside the automatic command in each new worktree."}
+                  </p>
+                  {draft.setup && approved && approved.name !== draft.original?.name && (
+                    <p className="text-small wrap-anywhere" role="status">
+                      Saving will stop <Revealed text={approved.name} /> from running automatically.
+                    </p>
+                  )}
+                  {!draft.setup && draft.original?.setup && draft.original.line !== draft.line && (
+                    <p className="text-small" role="status">
+                      Turn on automatic setup again to approve the changed command.
+                    </p>
+                  )}
+                </>
               )}
-              <p className="text-small text-muted">
-                {!draft.setup
-                  ? "Turn on automatic setup to run this command in each new worktree on this computer."
-                  : hasWait && draft.waitForSetup
-                    ? "The agent waits until the command succeeds in the new worktree."
-                    : "The agent starts alongside the automatic command in each new worktree."}
-              </p>
-              {draft.setup && approved && approved.name !== draft.original?.name && (
-                <p className="text-small wrap-anywhere" role="status">
-                  Saving will stop <Revealed text={approved.name} /> from running automatically.
-                </p>
-              )}
-              {!draft.setup && draft.original?.setup && draft.original.line !== draft.line && (
-                <p className="text-small" role="status">
-                  Turn on automatic setup again to approve the changed command.
-                </p>
+              {hasCleanup && (
+                <>
+                  <Switch
+                    label="Run in the worktree when archiving"
+                    className="max-w-full [&>span]:whitespace-normal"
+                    checked={draft.cleanup}
+                    disabled={locked || !draft.line.trim()}
+                    onCheckedChange={(cleanup) => edit({ ...draft, cleanup, renewCleanup: false })}
+                  />
+                  <p className="text-small text-muted">
+                    Runs after the session’s other commands stop, never in the main folder.
+                  </p>
+                  {draft.cleanup && cleaner && cleaner.name !== draft.original?.name && (
+                    <p className="text-small wrap-anywhere" role="status">
+                      Saving replaces <Revealed text={cleaner.name} /> as the cleanup command.
+                    </p>
+                  )}
+                  {!draft.cleanup && draft.renewCleanup && (
+                    <p className="text-small" role="status">
+                      Turn on cleanup again to approve the changed command.
+                    </p>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -318,7 +370,14 @@ export function ProjectCommands({
             className="self-start"
             disabled={locked}
             onClick={() =>
-              edit({ name: "", line: "", page: "", setup: false, waitForSetup: false })
+              edit({
+                name: "",
+                line: "",
+                page: "",
+                cleanup: false,
+                setup: false,
+                waitForSetup: false,
+              })
             }
           >
             Add command

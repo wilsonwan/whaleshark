@@ -14,6 +14,7 @@ import {
   folderCommandsFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
+  worktreeArchiveCommandFeature,
   ForwardStreams,
   isMethodName,
   maxFrameLength,
@@ -197,7 +198,8 @@ export class ServerConnection {
             !!options.handlers.offersSessionMoves?.()) &&
           ((feature !== folderCommandsFeature &&
             feature !== worktreeSetupFeature &&
-            feature !== worktreeSetupWaitFeature) ||
+            feature !== worktreeSetupWaitFeature &&
+            feature !== worktreeArchiveCommandFeature) ||
             options.handlers.offersFolderCommands?.() !== false),
       ),
       app: { name: options.app.name, version: options.app.version },

@@ -74,6 +74,7 @@ describe("messages", () => {
       expect(hello.features.includes("folder-commands")).toBe(offered);
       expect(hello.features.includes("worktree-setup")).toBe(offered);
       expect(hello.features.includes("worktree-setup-wait")).toBe(offered);
+      expect(hello.features.includes("worktree-archive-command")).toBe(offered);
     },
   );
 

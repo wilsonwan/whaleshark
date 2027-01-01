@@ -492,6 +492,20 @@ class NoticesTest {
     }
 
     @Test
+    fun cleanupFailureWorksWithoutASessionAndHidesItsNameWhenLocked() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val failure =
+            change("1", "cleanup-one", "worktree-cleanup-failed")
+                .copy(title = "Worktree cleanup failed", text = "Open Shop in Archived.")
+        Notices(app, { true }).showChange(failure, "Lamp")
+        assertEquals("Worktree cleanup failed", title(shown()))
+        assertEquals("Open Shop in Archived.", text(Notification.EXTRA_BIG_TEXT))
+        Notices(app) { true }.showChange(failure, "Lamp")
+        assertEquals("Worktree cleanup failed", title(shown()))
+        assertFalse(shown().extras.toString().contains("Shop"))
+    }
+
+    @Test
     fun appLockKeepsNamesOutOfAChange() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         Notices(app) { true }.showChange(change("1"), "Lamp")

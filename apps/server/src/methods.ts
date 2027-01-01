@@ -154,6 +154,7 @@ import { ActionError, quickMessage, activeSender, maxQueued, Sessions } from "./
 import { heldWorktreeNames } from "./session-store.ts";
 import { SessionStore } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
+import { WorktreeArchiveCommands } from "./worktree-archive-command.ts";
 import { WorktreeSetups } from "./worktree-setups.ts";
 import { MergeArchive } from "./merge-archive.ts";
 import { WorktreeCleanup } from "./worktree-cleanup.ts";
@@ -982,9 +983,9 @@ function serverHandlers(
     sideChatWorking: (id) => sideChats?.working(id) ?? false,
     checkSideChatRecovery: (id) => sideChats?.checkRecovery(id),
     closeSideChats: (id) => sideChats?.closeSession(id),
-    closeTerminals: async (id, removal) => {
+    closeTerminals: async (id, removal, waitForExit) => {
       await Promise.all([
-        closeSessionTerminals(terminals, id, parts.log, removal),
+        closeSessionTerminals(terminals, id, parts.log, removal, waitForExit),
         sideChats?.closeSession(id),
       ]);
     },
@@ -1263,6 +1264,16 @@ function serverHandlers(
     unapproved: (project) =>
       projects.get(project)?.repositoryDefaults?.commands.find((row) => row.command.setup),
   });
+  const archiveCommands = new WorktreeArchiveCommands({
+    store: new SessionStore(parts.db),
+    terminals,
+    approved: (project) =>
+      projects.get(project)?.choices?.commands?.find((command) => command.cleanup),
+    notice: (id, text) => sessions.addNotice(id, text, "cleanup"),
+    notify: (notice) => notifications.say(notice),
+    log: parts.log,
+  });
+  sessions.archiveCommands = archiveCommands;
   sessions.waitForSetup = (session, resume) => worktreeSetups.waitForSetup(session, resume);
   sessions.onAgentStart = (session, state) => worktreeSetups.agent(session, state);
   const sessionWorktrees = new SessionWorktrees({
@@ -1352,6 +1363,7 @@ function serverHandlers(
   });
   parts.onStop(() => worktreeDeletion.close());
   const cleanup = new WorktreeCleanup({
+    archiveCommands,
     setups: worktreeSetups,
     cleanPrivateFolders: () =>
       cleanPrivateFolders(
@@ -1711,6 +1723,7 @@ function serverHandlers(
     recordings.close();
     sessions.usage.stop();
     usageHistory.close();
+    await archiveCommands.stop();
     jobs?.stop();
     projects.stop();
     worktreeSetups.stop();
@@ -2665,19 +2678,24 @@ async function closeSessionTerminals(
   session: string,
   log: (line: string) => void,
   removal = false,
+  waitForExit = false,
 ): Promise<void> {
   await terminals.settleSession(session);
+  let failed = false;
   for (const terminal of terminals.list({ session })) {
+    if (terminal.state === "lost") failed = true;
     const closing =
-      terminal.state === "running" && terminals.isSetup(terminal.id)
+      waitForExit || (terminal.state === "running" && terminals.isSetup(terminal.id))
         ? closeSetupTerminal(terminals, terminal.id)
         : terminals.close(terminal.id, removal);
     await closing.catch((error: unknown) => {
+      failed = true;
       log(
         `Cannot close terminal ${terminal.id} of session ${session}: ${error instanceof Error ? error.message : String(error)}`,
       );
     });
   }
+  if (waitForExit && failed) throw new Error("Could not stop all session terminals.");
 }
 
 async function closeProjectTerminals(

@@ -51,6 +51,7 @@ interface Options {
     "worktreesIn" | "worktree" | "detachedWorktree" | "session" | "worktreeUsers"
   >;
   sessions: Pick<Sessions, "read" | "pullRequest" | "addNotice">;
+  archiveCommands?: { held(id: string): boolean };
   terminals: Pick<Terminals, "settleSession" | "list" | "opening" | "isSetup">;
   setups: Pick<WorktreeSetups, "running" | "attempts">;
   programsOf?: typeof programsOf;
@@ -301,6 +302,11 @@ export class WorktreeCleanup {
   }
 
   #held(record: Candidate): Skip | undefined {
+    if (this.#options.archiveCommands?.held(record.id))
+      return {
+        reason: "terminal",
+        message: "The worktree’s archive command is waiting or running.",
+      };
     const { terminals, setups, store } = this.#options;
     const attempts = setups.attempts(record.id);
     const lastSuccess = attempts.findLastIndex(({ state }) => state === "succeeded");

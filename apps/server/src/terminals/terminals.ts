@@ -127,6 +127,10 @@ interface Peer {
   turn: Promise<void>;
 }
 
+type AutomaticCommand =
+  | ((folder: string) => void)
+  | { folder: string; beforeCleanup: () => Promise<void> };
+
 type HostState =
   | { kind: "none" }
   | { kind: "connecting"; ready: Promise<HostConnection | undefined> }
@@ -278,10 +282,10 @@ export class Terminals {
     signal?: AbortSignal,
     job?: string,
     command?: FolderCommand,
-    checkSetup?: (folder: string) => void,
+    automatic?: AutomaticCommand,
   ): Promise<Terminal> {
     const created = this.#creating.then(() =>
-      this.#create(target, size, startedBy, signal, job, command, checkSetup),
+      this.#create(target, size, startedBy, signal, job, command, automatic),
     );
     const done = created.catch(() => {});
     this.#creating = done;
@@ -493,20 +497,23 @@ export class Terminals {
     signal?: AbortSignal,
     job?: string,
     command?: FolderCommand,
-    checkSetup?: (folder: string) => void,
+    automatic?: AutomaticCommand,
   ): Promise<Terminal> {
     signal?.throwIfAborted();
     await this.settled();
     if (this.#host.kind === "unavailable") throw unavailable(this.#host.reason);
+    const cleanup = typeof automatic === "object" ? automatic : undefined;
     if (job !== undefined && (!target.session || !jobNameSchema.safeParse(job).success))
       throw new MethodError(errorCode.invalidParams, "A job needs a session and a valid name.");
-    if (target.session) this.#options.checkCreate?.(target.session, job !== undefined, command);
-    const folder = await this.#options.folder(target);
+    if (target.session && !cleanup)
+      this.#options.checkCreate?.(target.session, job !== undefined, command);
+    const folder = cleanup?.folder ?? (await this.#options.folder(target));
     const env = { ...(await this.#options.environment()) };
     signal?.throwIfAborted();
     const connection = await this.#ensureHost();
     signal?.throwIfAborted();
-    if (target.session) this.#options.checkCreate?.(target.session, job !== undefined, command);
+    if (target.session && !cleanup)
+      this.#options.checkCreate?.(target.session, job !== undefined, command);
     const entries = [...this.#entries.values()];
     const ofTarget = entries.filter(({ terminal }) => sameTarget(terminal.target, target));
     if (command) {
@@ -517,7 +524,7 @@ export class Terminals {
       const running = ofTarget.find(
         ({ terminal }) => terminal.state === "running" && terminal.command?.line === command.line,
       );
-      if (running && checkSetup)
+      if (running && automatic)
         throw new MethodError(
           errorCode.conflict,
           "This command is already running in another terminal.",
@@ -545,7 +552,7 @@ export class Terminals {
     );
     if (finished) {
       await this.close(finished.terminal.id);
-      return this.#create(target, size, startedBy, signal, job, command, checkSetup);
+      return this.#create(target, size, startedBy, signal, job, command, automatic);
     }
     if (startedBy === "agent" && ofTarget.length >= maxTerminalsPerTarget) {
       const oldest = ofTarget.find(
@@ -554,7 +561,7 @@ export class Terminals {
       if (oldest) {
         await this.close(oldest.terminal.id);
         signal?.throwIfAborted();
-        return this.#create(target, size, startedBy, signal, job, command, checkSetup);
+        return this.#create(target, size, startedBy, signal, job, command, automatic);
       }
     }
     if (entries.length >= maxTerminals) {
@@ -572,8 +579,12 @@ export class Terminals {
     const names = new Set(ofTarget.map(({ terminal }) => terminal.name));
     let n = 1;
     while (names.has(`Terminal ${n}`)) n++;
-    if (target.session && startedBy === "user" && !checkSetup) this.#pages?.install(env);
-    checkSetup?.(folder);
+    if (target.session && startedBy === "user" && !automatic) this.#pages?.install(env);
+    if (typeof automatic === "function") automatic(folder);
+    if (cleanup) {
+      await cleanup.beforeCleanup();
+      signal?.throwIfAborted();
+    }
     let entry: Entry | undefined;
     await connection.request<HostResults["create"]>(
       {
@@ -594,12 +605,12 @@ export class Terminals {
         if (record !== undefined && record.job === job) entry = this.#keepTerminal(record);
       },
       undefined,
-      checkSetup && ((record) => this.#closeLateSetup(record)),
+      automatic && ((record) => this.#closeLateSetup(record)),
     );
     if (entry === undefined) throw unavailable("The terminal host sent an invalid reply.");
     if (signal?.aborted) {
       if (entry.terminal.job) this.jobs?.cancel(entry.terminal.id);
-      if (checkSetup) await closeSetupTerminal(this, entry.terminal.id);
+      if (automatic) await closeSetupTerminal(this, entry.terminal.id);
       else await this.close(entry.terminal.id);
       throw signal.reason;
     }
