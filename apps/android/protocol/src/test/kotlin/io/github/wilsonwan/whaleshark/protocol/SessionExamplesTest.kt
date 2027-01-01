@@ -665,11 +665,20 @@ class SessionExamplesTest {
                                 value is EntityData.Session && it.name == "worktreeCleaned" ->
                                     (fields["worktree"] as? JsonObject)?.get("cleaned")
                                         ?: JsonPrimitive(false)
+                                value is WorktreeSetup && it.name == "fromStart" ->
+                                    fields["fromStart"] ?: JsonPrimitive(false)
                                 value is EntityData.Session && it.name == "worktree" ->
                                     fields["worktree"]?.jsonObject?.get("state")
                                 else -> fields[it.name]
                             }
-                        compareFields(source, field)
+                        try {
+                            compareFields(source, field)
+                        } catch (e: AssertionError) {
+                            throw AssertionError(
+                                "${value::class.simpleName}.${it.name}: ${e.message}",
+                                e,
+                            )
+                        }
                     }
             }
         }
@@ -1621,14 +1630,14 @@ class SessionExamplesTest {
     @Test
     fun uploadBounds() {
         val name = "🐋".repeat(255)
-        uploadAttachment(name, 20L * 1024 * 1024, Int.MAX_VALUE)
+        uploadAttachment(name, ProtocolLimits.MAX_FILE_BYTES.toLong(), Int.MAX_VALUE)
         uploadAttachment("🐋", 0, 1)
         for (invalid in listOf("", name + "🐋")) assertThrows(
             IllegalArgumentException::class.java
         ) {
             uploadAttachment(invalid, 1, 1)
         }
-        for (invalid in listOf(-1L, 20L * 1024 * 1024 + 1)) assertThrows(
+        for (invalid in listOf(-1L, ProtocolLimits.MAX_FILE_BYTES + 1L)) assertThrows(
             IllegalArgumentException::class.java
         ) {
             uploadAttachment(name, invalid, 1)

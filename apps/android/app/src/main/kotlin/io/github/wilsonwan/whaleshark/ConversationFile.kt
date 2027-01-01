@@ -13,6 +13,7 @@ internal suspend fun ConversationSource.uploadTo(
     eligible: () -> Boolean,
 ): SessionResult<Attachment> {
     val changed = SessionResult.Failure("The connection or draft changed. Try again.")
+    val online = target.connection ?: return changed
     val pages = mutableListOf<String>()
     var before: Long? = null
     var size = row.label.encodeToByteArray().size.toLong()
@@ -63,7 +64,7 @@ internal suspend fun ConversationSource.uploadTo(
     }
     destination.uploads++
     return try {
-        destination.actions.upload(target.connection, name, size, { file.open() }, asFile = true) {}
+        destination.actions.upload(online, name, size, { file.open() }, asFile = true) {}
     } finally {
         destination.uploads--
     }
