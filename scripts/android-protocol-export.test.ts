@@ -121,6 +121,8 @@ test("the export holds the major, the limits, the states and every example of ev
     maxCompactionErrorLength: 4000,
     maxSubagentNameLength: 100,
     maxSubagentDescriptionLength: 1000,
+    maxSubagentTaskLength: 4000,
+    maxSubagentSteps: 64,
     maxSubagentToolLength: 200,
     maxSubagentSummaryLength: 400,
     maxSubagentResultLength: 16_000,

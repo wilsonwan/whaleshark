@@ -333,7 +333,7 @@ private fun MoveOptions(
     val bytes = preview.bytes
     val agents =
         remote.agents.listed(connection)?.let {
-            offeredAgents(it, remote.folderPreferences(project.data), null)
+            offeredAgents(it, remote.folderPreferences(project?.data), null)
         }
     val ready = agents.orEmpty().filter { it.state == AgentState.READY }
     var chosen by rememberSaveable { mutableStateOf(previous?.agent) }

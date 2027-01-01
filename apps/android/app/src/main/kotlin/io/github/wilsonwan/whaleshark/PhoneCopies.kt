@@ -140,16 +140,20 @@ internal class PhoneCopies(private val folder: File) {
 
 internal class PictureRefused(message: String) : IOException(message)
 
+/** The four bytes of a PNG chunk name as text. */
+private fun Int.tag() =
+    String(ByteArray(4) { (this ushr (24 - 8 * it)).toByte() }, Charsets.ISO_8859_1)
+
 private fun File.animatedPng(): Boolean =
     RandomAccessFile(this, "r").use { data ->
-        if (length() < 8 || data.readInt() != 0x89504e47.toInt()) return false
+        if (length() < 8 || data.readInt().tag() != "\u0089PNG") return false
         data.seek(8)
         while (data.filePointer + 12 <= length()) {
             val count = data.readInt()
             if (count < 0) return true
-            when (data.readInt()) {
-                0x6163544c -> return true
-                0x49444154 -> return false
+            when (data.readInt().tag()) {
+                "acTL" -> return true
+                "IDAT" -> return false
             }
             data.seek(data.filePointer + count + 4)
         }

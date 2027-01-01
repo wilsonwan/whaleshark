@@ -272,7 +272,7 @@ describe("Dictation page", () => {
     const { user } = await openPage(dictation);
     const language = screen.getByRole("combobox", { name: "Spoken language" });
     expect(language.textContent).toBe("Automatic");
-    const advanced = screen.getByText("Advanced");
+    const advanced = screen.getByText("More recognition options");
     expect(advanced.closest("details")?.open).toBe(false);
     await user.click(language);
     await user.click(await screen.findByRole("option", { name: "French" }));
@@ -338,7 +338,7 @@ describe("Dictation page", () => {
     const { user } = await openPage(dictation);
     await user.click(screen.getByRole("combobox", { name: "Spoken language" }));
     await user.click(await screen.findByRole("option", { name: "Automatic" }));
-    await user.click(screen.getByText("Advanced"));
+    await user.click(screen.getByText("More recognition options"));
     await user.click(screen.getByRole("switch", { name: "Translate speech into English" }));
     expect(configure.mock.calls).toEqual([[{ language: null }], [{ translateToEnglish: true }]]);
   });
@@ -346,7 +346,7 @@ describe("Dictation page", () => {
     const source = createMockDictationSource({ ticker: manualTicker().ticker, options: false });
     const configure = vi.spyOn(source, "configure");
     const { user } = await openPage(source);
-    await user.click(screen.getByText("Advanced"));
+    await user.click(screen.getByText("More recognition options"));
     expect(screen.getAllByText(/Update the server on this computer/).length).toBeGreaterThan(1);
     await user.click(screen.getByRole("switch", { name: "Filter silence" }));
     expect(configure).not.toHaveBeenCalled();
@@ -357,7 +357,7 @@ describe("Dictation page", () => {
       const resetGpu = vi.spyOn(dictation, "resetGpu");
       const configure = vi.spyOn(dictation, "configure");
       const { user } = await openPage(dictation);
-      await user.click(screen.getByText("Advanced"));
+      await user.click(screen.getByText("More recognition options"));
       const line = (text: string) => screen.getByText(text);
       expect(line("Starts when you dictate.")).toBeTruthy();
       act(() => dictation.update({ engine: { state: "loading" }, using: "gpu" }));
@@ -575,7 +575,7 @@ describe("Dictation page", () => {
       const local = vi.spyOn(here, "configure");
       const remote = vi.spyOn(there, "configure");
       await choose(user, /^build-linux/);
-      await user.click(screen.getByText("Advanced"));
+      await user.click(screen.getByText("More recognition options"));
       const silence = () => screen.getByRole("switch", { name: "Filter silence" });
       await user.click(silence());
       expect(remote).toHaveBeenCalledWith({ filterSilence: false });

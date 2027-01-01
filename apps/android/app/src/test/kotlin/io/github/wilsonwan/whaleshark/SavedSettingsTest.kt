@@ -123,6 +123,7 @@ private val stateNames =
                 "returnKey" to setOf("composer.returnKey"),
                 "openAtLastMessage" to setOf("sessions.openAtLastMessage"),
                 "showSkillsInSlash" to setOf("composer.showSkillsInSlash"),
+                "dictateOnPhone" to emptySet(),
                 "dictationEnabled" to setOf("dictation.enabled"),
                 "snoozeTimes" to setOf("sessions.snoozeTimes"),
                 "fetchBeforeWorktree" to setOf("newSession.fetchFirst"),
@@ -132,6 +133,7 @@ private val stateNames =
         ReadingSettings::class.java to
             mapOf(
                 "mode" to setOf("reader.mode"),
+                "foldReports" to setOf("reader.foldReports"),
                 "messages" to setOf("messageTextSize"),
                 "code" to setOf("codeTextSize"),
                 "font" to emptySet(),
@@ -191,6 +193,7 @@ class SavedSettingsTest {
                     compared(Theme.entries.associateWith { it.name.lowercase() }, phone.theme),
                 "reader.mode" to
                     compared(ReaderMode.entries.associateWith { it.label }, reading.mode),
+                "reader.foldReports" to compared(reading.foldReports),
                 "messageTextSize" to compared(textSizes, reading.messages),
                 "codeTextSize" to compared(textSizes, reading.code),
                 "changes.colours" to

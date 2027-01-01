@@ -237,7 +237,10 @@ export function MoveDialog({
       target &&
       lists
         .get(target)
-        ?.filter((a) => destinations.some((p) => folderAgentEnabled(settings, p, a.id)));
+        ?.filter(
+          (a) =>
+            !destinations.length || destinations.some((p) => folderAgentEnabled(settings, p, a.id)),
+        );
     const agents = all?.filter((a) => a.state === "ready");
     const blocked =
       !match.reason && !agents?.length

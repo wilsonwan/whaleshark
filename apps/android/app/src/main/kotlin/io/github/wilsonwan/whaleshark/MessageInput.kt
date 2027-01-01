@@ -1016,13 +1016,14 @@ internal class MessageInput(
             delay(-nextStart.elapsedNow())
             val read = open ?: return
             if (!current(read) || read.word.listsNames || suggestions?.loading != true) return
+            val files = read.target.files ?: return
             val query = read.word.query
             if (read.word.sign == '#' || ':' in query) {
                 nextStart = machine.clock.markNow() + 150.milliseconds
                 referenceJob =
                     machine.scope.launch {
                         if (read.word.sign == '#') {
-                            val result = machine.pullRows(read.connection, read.target.files, query)
+                            val result = machine.pullRows(read.connection, files, query)
                             if (current(read)) showFiles(read, result)
                         } else
                             machine.modelRows(read.connection, query) {
@@ -1056,7 +1057,7 @@ internal class MessageInput(
                     machine.scope.launch {
                         machine.referenceRows(
                             read.connection,
-                            read.target.files,
+                            files,
                             read.project,
                             mission(),
                             query,
@@ -1069,7 +1070,7 @@ internal class MessageInput(
             val result =
                 machine.actions.files(
                     read.connection,
-                    read.target.files,
+                    files,
                     query,
                     folders = COMPOSER_REFERENCES in read.connection.features,
                 ) {

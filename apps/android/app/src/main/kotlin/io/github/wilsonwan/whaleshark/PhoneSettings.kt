@@ -68,8 +68,8 @@ internal class PhoneSettings(
                                 saved["$id/syntax"],
                             )
                             ?.let {
-                            id to it
-                        }
+                                id to it
+                            }
                     }
                     .toMap()
             },

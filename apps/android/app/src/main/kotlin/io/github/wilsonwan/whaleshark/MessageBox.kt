@@ -503,9 +503,11 @@ internal fun DraftField(
             left?.invoke() ?: focus.clearFocus()
         }
     }
+    val lock = secretColour()
     CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
         TextField(
-            value = input.value.let { it.copy(annotatedString = it.annotatedString.secretMarks()) },
+            value =
+                input.value.let { it.copy(annotatedString = it.annotatedString.secretMarks(lock)) },
             onValueChange = input::type,
             readOnly = readOnly,
             enabled = enabled,

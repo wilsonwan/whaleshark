@@ -279,6 +279,8 @@ export const packageSource: ExportSource = {
     maxCompactionErrorLength,
     maxSubagentNameLength: subagentLimits.name,
     maxSubagentDescriptionLength: subagentLimits.description,
+    maxSubagentTaskLength: subagentLimits.task,
+    maxSubagentSteps: subagentLimits.steps,
     maxSubagentToolLength: subagentLimits.lastTool,
     maxSubagentSummaryLength: subagentLimits.summary,
     maxSubagentResultLength: subagentLimits.result,

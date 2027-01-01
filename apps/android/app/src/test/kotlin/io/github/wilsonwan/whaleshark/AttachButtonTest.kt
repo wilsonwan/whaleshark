@@ -158,7 +158,11 @@ class AttachButtonTest : ActivityResultRegistryOwner {
         val clips = ClipData.newRawUri("first", provider.uri)
         clips.addItem(ClipData.Item(android.net.Uri.parse("file:///other")))
         clips.addItem(ClipData.Item(second))
-        val (files, errors) = checkNotNull(droppedPictures(clips)).read(app)
+        val selection = checkNotNull(droppedPictures(clips))
+        val (files, errors) =
+            java.util.concurrent.Executors.newSingleThreadExecutor()
+                .submit<Pair<List<PickedFile>, List<String>>> { selection.read(app) }
+                .get()
         assertEquals(listOf(provider.uri, second), provider.queries)
         assertEquals(2, files.size)
         assertTrue(files.all { it.image })
