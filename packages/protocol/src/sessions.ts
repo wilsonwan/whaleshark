@@ -533,6 +533,17 @@ export const sessionsUnsentParamsSchema = z.object({
 });
 export const sessionsUnsentResultSchema = z.object({});
 
+export const sessionsSetAutoArchiveParamsSchema = z.object({
+  session: entityIdSchema,
+  neverAutoArchive: z.boolean(),
+});
+export const sessionsPreviewArchiveParamsSchema = z.object({
+  archiveInactive: z.boolean(),
+  archiveIdleDays: z.int().min(1).max(365),
+  archiveKeepPullRequests: z.boolean(),
+});
+export const sessionsPreviewArchiveResultSchema = z.object({ count: safeCount() });
+
 export const restorePinFeature = "restore-pin";
 
 export const sessionsPinParamsSchema = z.object({

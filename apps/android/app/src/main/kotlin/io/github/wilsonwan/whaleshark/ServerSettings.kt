@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
+import io.github.wilsonwan.whaleshark.protocol.AUTOMATIC_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.FollowedSetting
@@ -61,6 +62,16 @@ internal class ServerSettings(private val machine: MachineSessions) {
         val titleWriter = change.titleWriter != null
         if (connection == null) {
             lastFailure = SaveFailure("Not connected to ${machine.name}.", titleWriter)
+            return
+        }
+        if (
+            AUTOMATIC_ARCHIVE !in connection.features &&
+                (change.archiveInactive != null ||
+                    change.archiveIdleDays != null ||
+                    change.archiveKeepPullRequests != null ||
+                    change.archiveOnClose != null)
+        ) {
+            lastFailure = SaveFailure("Update the server to change automatic archive.", false)
             return
         }
         if (

@@ -137,6 +137,7 @@ export const customLimitsFeature = "custom-limits";
 export const usageChoiceFeature = "usage-choice";
 export const resetIdFeature = "reset-id";
 export const archiveAfterMergeFeature = "archive-after-merge";
+export const automaticArchiveFeature = "automatic-archive";
 export const forgeCommentKindFeature = "forge-comment-kind";
 export const forgeStartRemoteFeature = "forge-start-remote";
 export const forgeComparisonFeature = "forge-comparison";
@@ -394,6 +395,7 @@ export const supportedFeatures: readonly string[] = [
   acpDetailsFeature,
   acpUpdateTargetFeature,
   archiveAfterMergeFeature,
+  automaticArchiveFeature,
   resetIdFeature,
   cliConversationsFeature,
   usageChoiceFeature,
@@ -850,6 +852,7 @@ export const serverFeatures: readonly string[] = [
   computerProcessesFeature,
   agentUpdatesFeature,
   archiveAfterMergeFeature,
+  automaticArchiveFeature,
   resetIdFeature,
   cliConversationsFeature,
   usageChoiceFeature,

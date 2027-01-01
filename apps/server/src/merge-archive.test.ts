@@ -1,14 +1,15 @@
-import { queueRestoreMs, type ArchiveAfterMerge } from "@whaleshark/protocol";
+import { queueRestoreMs, untilWoken, type ArchiveAfterMerge } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { MergeArchive } from "./merge-archive.ts";
 import type { NewPullLink } from "./link-store.ts";
 import { setup, projectId, tick } from "./sessions-test-support.ts";
 
 const day = 86400000;
-function scene() {
-  const context = setup();
+function scene(
+  context = setup(),
+  session = context.sessions.start({ project: projectId, agent: "test" }).session.id,
+) {
   const { sessions, clock, db } = context;
-  const session = sessions.start({ project: projectId, agent: "test" }).session.id;
   const link = (
     number: number,
     state: NewPullLink["pullRequest"]["state"] = "merged",
@@ -51,18 +52,24 @@ function scene() {
       number,
     });
   let choice: ArchiveAfterMerge = "off";
-  const refresh = vi.fn();
+  const settings = {
+    archiveInactive: false,
+    archiveIdleDays: 7,
+    archiveKeepPullRequests: false,
+    archiveOnClose: false,
+  };
+  const refresh = vi.fn<(session: string) => void>();
   const worker = new MergeArchive({
     db,
     clock,
     sessions,
-    choice: () => choice,
+    settings: () => ({ ...settings, archiveAfterMerge: choice }),
     refresh,
     fail: (error) => {
       throw error;
     },
   });
-  sessions.onMerged = () => worker.changed();
+  sessions.onArchiveChange = () => worker.changed();
   worker.start();
   const check = (value = choice) => {
     choice = value;
@@ -70,7 +77,7 @@ function scene() {
     clock.advance(0);
     return sessions.read({ sessions: [session] }).sessions[0]?.data.archivedAt != null;
   };
-  return { ...context, worker, session, link, unlink, check, refresh };
+  return { ...context, settings, worker, session, link, unlink, check, refresh };
 }
 
 test("only all merged pulls qualify and the usual archive lists the session", () => {
@@ -84,6 +91,31 @@ test("only all merged pulls qualify and the usual archive lists the session", ()
   link(2);
   expect(check()).toBe(true);
   expect(sessions.archivedPage({}).sessions.map((row) => row.id)).toContain(session);
+});
+
+test("session changes share four pull refreshes per minute and still act on a merge", () => {
+  const { sessions, session, clock, link, check, refresh } = scene();
+  link(1, "open");
+  for (let number = 2; number <= 20; number++) {
+    const other = sessions.start({ project: projectId, agent: "test" }).session.id;
+    link(number, "open", other);
+  }
+  clock.jump(day);
+  check("now");
+  expect(refresh).toHaveBeenCalledTimes(4);
+  for (let i = 0; i < 4; i++) {
+    sessions.rename({ session, title: "Title " + i });
+    clock.advance(0);
+  }
+  expect(refresh).toHaveBeenCalledTimes(4);
+  link(1);
+  clock.advance(0);
+  expect(sessions.isArchived(session)).toBe(true);
+  clock.advance(59_999);
+  expect(refresh).toHaveBeenCalledTimes(4);
+  clock.advance(1);
+  expect(refresh).toHaveBeenCalledTimes(8);
+  expect(new Set(refresh.mock.calls.map(([id]) => id)).size).toBe(8);
 });
 
 test("off and shutdown stop polling and archiving", () => {
@@ -259,7 +291,7 @@ test.each([true, false])(
       db,
       clock,
       sessions: next.sessions,
-      choice: () => "now",
+      settings: () => ({ archiveAfterMerge: "now" }),
       refresh: vi.fn(),
       fail: (error) => {
         throw error;
@@ -423,4 +455,220 @@ test("an offline child draft brings back the automatically archived group only",
   worker.unsent({ device: "phone", sessions: [child] });
   expect(sessions.isArchived(session)).toBe(true);
   expect(sessions.isArchived(child)).toBe(true);
+});
+
+test("preview and startup count a tree once at the exact day since its last answer", async () => {
+  const { session, sessions, clock, db, worker, report, settings } = scene();
+  const child = sessions.start({ project: projectId, agent: "test" }).session.id;
+  db.prepare("UPDATE sessions SET parent_id=? WHERE id=?").run(session, child);
+  clock.jump(day);
+  sessions.send({ session: child, text: "Review" });
+  await tick();
+  clock.jump(1000);
+  report({ type: "turn-ended", outcome: "done" });
+  await tick();
+  settings.archiveInactive = true;
+  clock.jump(7 * day - 1);
+  expect(worker.preview(settings).count).toBe(0);
+  clock.jump(1);
+  sessions.markRead({ session: child });
+  expect(worker.preview(settings).count).toBe(1);
+  expect(sessions.isArchived(session)).toBe(false);
+  worker.close();
+  await sessions.close();
+  const next = setup({ clock, db });
+  const restarted = new MergeArchive({
+    db,
+    clock,
+    sessions: next.sessions,
+    settings: () => settings,
+    refresh: vi.fn(),
+    fail: (e) => {
+      throw e;
+    },
+  });
+  restarted.start();
+  clock.advance(0);
+  expect(next.sessions.isArchived(child)).toBe(true);
+  restarted.unsent({ device: "phone", sessions: [child] });
+  expect(next.sessions.isArchived(session)).toBe(false);
+  expect(restarted.preview(settings).count).toBe(0);
+  restarted.close();
+  await next.sessions.close();
+});
+
+test("child pins, snoozes, device drafts and exemptions protect every rule across restart", async () => {
+  const { session, sessions, clock, db, worker, settings, link, check } = scene();
+  const child = sessions.start({ project: projectId, agent: "test" }).session.id;
+  db.prepare("UPDATE sessions SET parent_id=? WHERE id=?").run(session, child);
+  link(1);
+  clock.jump(8 * day);
+  settings.archiveInactive = true;
+  sessions.pin({ session: child, pinned: true });
+  expect(worker.preview(settings).count).toBe(0);
+  sessions.pin({ session: child, pinned: false });
+  sessions.snooze({ session: child, until: clock.time + day });
+  expect(check("now")).toBe(false);
+  sessions.snooze({ session: child, until: null });
+  worker.unsent({ device: "desktop", sessions: [child] });
+  expect(worker.preview(settings).count).toBe(0);
+  worker.unsent({ device: "desktop", sessions: [] });
+  sessions.setAutoArchive({ session: child, neverAutoArchive: true });
+  clock.jump(8 * day);
+  expect(check()).toBe(false);
+  settings.archiveOnClose = true;
+  link(2, "closed", child);
+  expect(check()).toBe(false);
+  await sessions.archive({ session, archived: true });
+  expect(
+    sessions.archivedPage({}).sessions.find((row) => row.id === child)?.data.neverAutoArchive,
+  ).toBe(true);
+  await sessions.archive({ session, archived: false });
+  worker.close();
+  await sessions.close();
+  const next = setup({ db, clock });
+  const restarted = new MergeArchive({
+    db,
+    clock,
+    sessions: next.sessions,
+    settings: () => ({ ...settings, archiveAfterMerge: "now" }),
+    refresh: vi.fn(),
+    fail: (e) => {
+      throw e;
+    },
+  });
+  clock.jump(8 * day);
+  restarted.start();
+  clock.advance(0);
+  expect(next.sessions.isArchived(session)).toBe(false);
+  expect(restarted.preview(settings).count).toBe(0);
+  next.sessions.setAutoArchive({ session: child, neverAutoArchive: false });
+  expect(restarted.preview(settings).count).toBe(1);
+  restarted.close();
+  await next.sessions.close();
+});
+
+test("closed and merged links can finish together and unarchive starts a fresh idle interval", async () => {
+  const { session, sessions, clock, settings, check, worker, link } = scene();
+  settings.archiveInactive = true;
+  settings.archiveKeepPullRequests = true;
+  link(1, "closed");
+  link(2, "merged");
+  clock.jump(10 * day);
+  expect(check("now")).toBe(false);
+  expect(worker.preview(settings).count).toBe(0);
+  settings.archiveOnClose = true;
+  for (const state of ["open", "draft"] as const) {
+    link(3, state);
+    expect(check()).toBe(false);
+  }
+  link(3, "closed");
+  expect(check()).toBe(true);
+  await sessions.archive({ session, archived: false });
+  link(3, "closed");
+  settings.archiveKeepPullRequests = false;
+  clock.jump(7 * day - 1);
+  expect(check()).toBe(false);
+  clock.jump(1);
+  expect(worker.preview(settings).count).toBe(1);
+  expect(check()).toBe(true);
+});
+
+test.each([false, true])(
+  "a timed wake starts a full idle interval for preview and archive (keep pulls %s)",
+  (keepPulls) => {
+    const { sessions, session, clock, worker, settings, check } = scene();
+    settings.archiveInactive = true;
+    settings.archiveKeepPullRequests = keepPulls;
+    sessions.snooze({ session, until: clock.now() + 10 * day });
+    clock.jump(10 * day - 60_000);
+    expect(check()).toBe(false);
+    clock.advance(60_000);
+    expect(sessions.isArchived(session)).toBe(false);
+    clock.jump(7 * day - 1);
+    expect(worker.preview(settings).count).toBe(0);
+    expect(check()).toBe(false);
+    clock.jump(1);
+    expect(worker.preview(settings).count).toBe(1);
+    expect(check()).toBe(true);
+  },
+);
+
+test.each([
+  { kind: "subagent", offline: false },
+  { kind: "subagent", offline: true },
+  { kind: "automation run", offline: false },
+  { kind: "automation run", offline: true },
+])(
+  "waking a snoozed $kind restarts inactivity for its group without a Back marker (offline $offline)",
+  async ({ kind, offline }) => {
+    const first = setup();
+    const { db, clock } = first;
+    const start = () => first.sessions.start({ project: projectId, agent: "test" }).session.id;
+    const root = start();
+    const target = kind === "subagent" ? start() : root;
+    if (kind === "subagent")
+      db.prepare("UPDATE sessions SET parent_id=? WHERE id=?").run(root, target);
+    else db.prepare("UPDATE sessions SET schedule_id='nightly' WHERE id=?").run(target);
+    first.sessions.snooze({ session: target, until: clock.now() + 10 * day });
+    await first.sessions.close();
+    clock.jump(offline ? 11 * day : 10 * day - 60_000);
+    const { sessions, worker, settings, check, directory } = scene(setup({ db, clock }), root);
+    settings.archiveInactive = true;
+    if (!offline) {
+      expect(check()).toBe(false);
+      clock.advance(60_000);
+    }
+    expect(worker.preview(settings).count).toBe(0);
+    expect(check()).toBe(false);
+    const data = directory.get("session", target)?.data;
+    expect(data).toMatchObject({ snoozedUntil: null, unread: false });
+    expect(data).not.toHaveProperty("wokeAt");
+    clock.jump(7 * day - 1);
+    expect(worker.preview(settings).count).toBe(0);
+    expect(check()).toBe(false);
+    clock.jump(1);
+    expect(worker.preview(settings).count).toBe(1);
+    expect(check()).toBe(true);
+    expect(sessions.isArchived(target)).toBe(true);
+  },
+);
+
+test.each(["timed", "indefinite"])(
+  "Wake now starts a full idle interval for preview and archive after snoozing (%s)",
+  (kind) => {
+    const { sessions, session, clock, worker, settings, check } = scene();
+    settings.archiveInactive = true;
+    sessions.snooze({ session, until: kind === "timed" ? clock.now() + 20 * day : untilWoken });
+    clock.jump(10 * day);
+    expect(check()).toBe(false);
+    sessions.snooze({ session, until: null });
+    expect.soft(worker.preview(settings).count).toBe(0);
+    clock.advance(0);
+    expect(sessions.isArchived(session)).toBe(false);
+    clock.jump(7 * day - 1);
+    expect(worker.preview(settings).count).toBe(0);
+    expect(check()).toBe(false);
+    clock.jump(1);
+    expect(worker.preview(settings).count).toBe(1);
+    expect(check()).toBe(true);
+  },
+);
+
+test("Wake now leaves the existing wait after a merge alone", () => {
+  const { sessions, session, clock, link, check } = scene();
+  link(1);
+  sessions.snooze({ session, until: untilWoken });
+  clock.jump(day);
+  expect(check("day")).toBe(false);
+  sessions.snooze({ session, until: null });
+  expect(check()).toBe(true);
+});
+
+test("refreshing a pull does not restart inactivity", () => {
+  const { clock, settings, link, check } = scene();
+  settings.archiveInactive = true;
+  clock.jump(7 * day);
+  link(1, "open");
+  expect(check()).toBe(true);
 });

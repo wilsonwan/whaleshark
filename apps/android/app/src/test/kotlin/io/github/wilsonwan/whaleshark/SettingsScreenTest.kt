@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.AUTOMATIC_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
@@ -409,11 +410,78 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun aFailedCountCanBeRetriedAndAnOldReplyCannotEnableApply() = runTest {
+        val fake = connected(FakeMachine.settings()) { features += AUTOMATIC_ARCHIVE }
+        openSettings("new-sessions")
+        settle()
+        fake.failNext("sessions.previewArchive", "session_busy", "Try later.")
+        tap("archive-inactive")
+        settle()
+        tag("archive-apply").assertIsNotEnabled()
+        text("Could not count sessions.").assertExists()
+        val held = fake.hold("sessions.previewArchive")
+        tap("archive-retry")
+        settle()
+        tag("archive-days").performTextReplacement("0")
+        settle()
+        held.complete(Unit)
+        settle()
+        tag("archive-apply").assertIsNotEnabled()
+        text("would move to Archived now.").assertDoesNotExist()
+        tag("archive-days").performTextReplacement("365")
+        settle()
+        tag("archive-apply").assertIsEnabled()
+        assertTrue(fake.params("settings.update").isEmpty())
+    }
+
+    @Test
+    fun previewInactivityBeforeSavingOnThisComputer() = runTest {
+        val fake = connected(FakeMachine.settings()) { features += AUTOMATIC_ARCHIVE }
+        openSettings("new-sessions")
+        settle()
+        tag("archive-inactive").assertIsOff().performClick()
+        settle()
+        tag("archive-days").assertTextContains("7")
+        text("0 sessions would move to Archived now.").assertExists()
+        assertEquals(
+            JsonPrimitive(7),
+            fake.params("sessions.previewArchive").single()["archiveIdleDays"],
+        )
+        for (value in listOf("0", "1.5", "366", "")) {
+            tag("archive-days").performTextReplacement(value)
+            settle()
+            text("Enter a whole number from 1 to 365.").assertExists()
+            tag("archive-apply").assertIsNotEnabled()
+        }
+        assertEquals(1, fake.params("sessions.previewArchive").size)
+        tap("archive-cancel")
+        settle()
+        tag("archive-inactive").assertIsOff()
+        tap("archive-inactive")
+        tag("archive-days").performTextReplacement("12")
+        tap("archive-keep-pulls")
+        settle()
+        val proposal = fake.params("sessions.previewArchive").last()
+        assertEquals(JsonPrimitive(12), proposal["archiveIdleDays"])
+        assertEquals(JsonPrimitive(true), proposal["archiveKeepPullRequests"])
+        assertTrue(fake.params("settings.update").isEmpty())
+        tap("archive-apply")
+        settle()
+        assertEquals(proposal, fake.lastChange())
+        tap("archive-on-close")
+        settle()
+        assertEquals(JsonPrimitive(true), fake.lastChange()["archiveOnClose"])
+    }
+
+    @Test
     fun archiveAfterMergeChangesOnTheComputer() = runTest {
         val fake = connected(FakeMachine.settings())
         openSettings("new-sessions")
         settle()
         tag("archive-after-merge").assertTextContains("Off")
+        tag("archive-inactive").assertDoesNotExist()
+        tag("archive-on-close").assertDoesNotExist()
+        assertTrue(fake.params("sessions.previewArchive").isEmpty())
         for (choice in listOf("now", "day", "week", "off")) {
             tap("archive-after-merge")
             tap("archive-after-merge-$choice")

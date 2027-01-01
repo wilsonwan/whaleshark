@@ -1,10 +1,13 @@
 import { describe, expect, test } from "vite-plus/test";
+import { settingsUpdateParamsSchema } from "./settings.ts";
 import { entityKinds, entityListSchema } from "./directory.ts";
 import {
   isTitle,
   maxGetSessions,
   maxTitleLength,
   sessionsGetParamsSchema,
+  sessionsPreviewArchiveParamsSchema,
+  sessionsSetAutoArchiveParamsSchema,
   sessionsRenameParamsSchema,
   sessionsSnoozeParamsSchema,
   untilWoken,
@@ -115,4 +118,26 @@ describe("the params of the session list's methods", () => {
     expect(accepts(sessionsGetParamsSchema, { sessions: [] })).toBe(false);
     expect(accepts(sessionsGetParamsSchema, { sessions: [session, session] })).toBe(false);
   });
+});
+
+test("automatic archive has bounded whole days and an optional archived session exemption", () => {
+  for (const days of [0, 1, 1.5, 7, 365, 366, "7", null]) {
+    const valid = days === 1 || days === 7 || days === 365;
+    const update = { archiveIdleDays: days };
+    expect(accepts(settingsUpdateParamsSchema, update)).toBe(valid);
+    expect(
+      accepts(sessionsPreviewArchiveParamsSchema, {
+        ...update,
+        archiveInactive: true,
+        archiveKeepPullRequests: false,
+      }),
+    ).toBe(valid);
+  }
+  for (const neverAutoArchive of [true, false]) {
+    const change = { session, neverAutoArchive };
+    expect(sessionsSetAutoArchiveParamsSchema.parse(change)).toEqual(change);
+    const data = { ...sessionData, archivedAt: 2, neverAutoArchive };
+    expect(entityKinds.session.data.parse(data)).toEqual(data);
+  }
+  expect(accepts(sessionsSetAutoArchiveParamsSchema, { session })).toBe(false);
 });

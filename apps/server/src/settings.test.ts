@@ -79,6 +79,10 @@ describe("the defaults", () => {
       continueAfterLimit: false,
       snoozeUntilLimit: false,
       archiveAfterMerge: "off",
+      archiveInactive: false,
+      archiveIdleDays: 7,
+      archiveKeepPullRequests: false,
+      archiveOnClose: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
@@ -115,6 +119,23 @@ describe("the defaults", () => {
 });
 
 describe("an update", () => {
+  test("automatic archive settings survive restart and unrelated changes from an older app", () => {
+    const { db, settings } = setup();
+    settings.load();
+    const rules = {
+      archiveInactive: true,
+      archiveIdleDays: 365,
+      archiveKeepPullRequests: true,
+      archiveOnClose: true,
+    };
+    settings.update("person", rules);
+    settings.update("person", { archiveAfterMerge: "week" });
+    const next = setup(db);
+    next.settings.load();
+    expect(next.settings.values).toMatchObject({ ...rules, archiveAfterMerge: "week" });
+    expect(next.logs).toEqual([]);
+  });
+
   test("it stores each setting given, changes the directory once and logs a line for each", () => {
     const { settings, db, directory, changes, logs } = setup();
     settings.load();
@@ -143,6 +164,10 @@ describe("an update", () => {
       continueAfterLimit: false,
       snoozeUntilLimit: false,
       archiveAfterMerge: "off",
+      archiveInactive: false,
+      archiveIdleDays: 7,
+      archiveKeepPullRequests: false,
+      archiveOnClose: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
@@ -191,6 +216,10 @@ describe("an update", () => {
           continueAfterLimit: false,
           snoozeUntilLimit: false,
           archiveAfterMerge: "off",
+          archiveInactive: false,
+          archiveIdleDays: 7,
+          archiveKeepPullRequests: false,
+          archiveOnClose: false,
           worktreeSweep: false,
           worktreeIdleDays: 14,
           allowPortForwardStreams: true,
@@ -242,6 +271,10 @@ describe("an update", () => {
       continueAfterLimit: false,
       snoozeUntilLimit: false,
       archiveAfterMerge: "off",
+      archiveInactive: false,
+      archiveIdleDays: 7,
+      archiveKeepPullRequests: false,
+      archiveOnClose: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
@@ -311,6 +344,10 @@ describe("an update", () => {
       continueAfterLimit: false,
       snoozeUntilLimit: false,
       archiveAfterMerge: "off",
+      archiveInactive: false,
+      archiveIdleDays: 7,
+      archiveKeepPullRequests: false,
+      archiveOnClose: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,

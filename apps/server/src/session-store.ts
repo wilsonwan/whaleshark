@@ -93,6 +93,7 @@ export interface SessionRecord {
   titleByUser: boolean;
   unread: Unread;
   pinnedAt: number | null;
+  neverAutoArchive?: boolean;
   snoozedUntil: number | null;
   /** When its snooze last ended by the clock. Absent from the next snooze on. */
   wokeAt?: number;
@@ -347,7 +348,7 @@ const sessionAndWorktreeColumns = `${sessionColumns
   .map((column) => `s.${column}`)
   .join(
     ", ",
-  )}, compared.batch AS comparison_id, compared.agent AS comparison_agent,compared.model AS comparison_model, copilot.tier, copilot.agent_id, choices.fast, choices.ultracode, woken.at AS woke_at, CASE WHEN s.state = 'error' THEN
+  )}, compared.batch AS comparison_id, compared.agent AS comparison_agent,compared.model AS comparison_model, EXISTS(SELECT 1 FROM settings WHERE name='neverAutoArchive/'||s.id AND value='true') AS never_auto_archive, copilot.tier, copilot.agent_id, choices.fast, choices.ultracode, woken.at AS woke_at, CASE WHEN s.state = 'error' THEN
     (SELECT json_extract(body, '$.limit') FROM timeline_items WHERE session_id = s.id
       AND json_extract(body, '$.kind') IN ('turn-end','agent-switch') ORDER BY seq DESC LIMIT 1)
     END AS last_limit, ${linkColumns}, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state,
@@ -440,6 +441,7 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     titleByUser: Number(row.title_by_user) === 1,
     unread: storedUnread(row.unread_by, row.unread_seq),
     pinnedAt: nullableNumber(row.pinned_at),
+    ...(row.never_auto_archive === 1 && { neverAutoArchive: true }),
     snoozedUntil: nullableNumber(row.snoozed_until),
     wokeAt: nullableNumber(row.woke_at) ?? undefined,
     limit:

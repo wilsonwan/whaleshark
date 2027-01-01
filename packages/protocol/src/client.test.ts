@@ -286,6 +286,7 @@ describe("client connection", () => {
           "acp-details",
           "acp-update-target",
           "archive-after-merge",
+          "automatic-archive",
           "reset-id",
           "cli-conversations",
           "usage-choice",

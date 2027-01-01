@@ -51,6 +51,10 @@ const privateNames = [
   "projectsFolder",
   "keepRecord",
   "archiveAfterMerge",
+  "archiveInactive",
+  "archiveIdleDays",
+  "archiveKeepPullRequests",
+  "archiveOnClose",
   "agentSettingsAccess",
   "agentAnswerScope",
   "allowPortForwardStreams",
@@ -347,6 +351,10 @@ test.each(["default", "widened"])(
             "agentDetails",
             "agentPreferences",
             "archiveAfterMerge",
+            "archiveInactive",
+            "archiveIdleDays",
+            "archiveKeepPullRequests",
+            "archiveOnClose",
             "updateAgents",
           ].includes(name)
             ? "invalid_input"

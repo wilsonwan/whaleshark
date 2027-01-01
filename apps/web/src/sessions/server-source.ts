@@ -86,6 +86,7 @@ import {
   maxGetSessions,
   sessionsStopSubagentParamsSchema,
   archiveAfterMergeFeature,
+  automaticArchiveFeature,
   quickRepliesFeature,
   skillTextFeature,
   customLimitMethods,
@@ -245,6 +246,7 @@ function sessionOf(
     unread: data.unread ?? false,
     ...(data.unreadRevision !== undefined && { unreadRevision: data.unreadRevision }),
     pinnedAt: data.pinnedAt ?? null,
+    ...(data.neverAutoArchive && { neverAutoArchive: true }),
     snoozedUntil: data.snoozedUntil ?? null,
     archivedAt: data.archivedAt ?? null,
     ...(data.wokeAt !== undefined && { wokeAt: data.wokeAt }),
@@ -796,6 +798,10 @@ export function createServerSource(
           usageSources,
           promptSuggestions,
           archiveAfterMerge,
+          archiveInactive,
+          archiveIdleDays,
+          archiveKeepPullRequests,
+          archiveOnClose,
           keepAwake,
           keepRecord,
           onlyHere,
@@ -848,6 +854,12 @@ export function createServerSource(
           ...(promptSuggestions !== undefined && { promptSuggestions }),
           ...(archiveAfterMerge !== undefined &&
             announces(archiveAfterMergeFeature) && { archiveAfterMerge }),
+          ...(announces(automaticArchiveFeature) && {
+            archiveInactive: archiveInactive ?? false,
+            archiveIdleDays: archiveIdleDays ?? 7,
+            archiveKeepPullRequests: archiveKeepPullRequests ?? false,
+            archiveOnClose: archiveOnClose ?? false,
+          }),
           ...(keepAwake !== undefined && { keepAwake }),
           ...(keepRecord !== undefined && { keepRecord }),
           ...(onlyHere !== undefined && { onlyHere }),
@@ -2122,6 +2134,18 @@ export function createServerSource(
     },
     keep: (session, kept) => call("sessions.keep", { session, kept }, done),
     reportUnsent: (device, sessions) => call("sessions.unsent", { device, sessions }, done),
+    setAutoArchive: (session, neverAutoArchive) =>
+      announces(automaticArchiveFeature)
+        ? call("sessions.setAutoArchive", { session, neverAutoArchive }, done)
+        : Promise.resolve(
+            failed("Update the server to change automatic archive.", errorCode.unsupported),
+          ),
+    previewArchive: (proposal) =>
+      announces(automaticArchiveFeature)
+        ? call("sessions.previewArchive", proposal, ({ count }) => count)
+        : Promise.resolve(
+            failed("Update the server to preview automatic archive.", errorCode.unsupported),
+          ),
     pin: (session, restore) =>
       call(
         "sessions.pin",
@@ -2694,6 +2718,14 @@ export function createServerSource(
         !announces("short-text-writers")
       )
         return failed("Update the server to choose separate writers.");
+      if (
+        ("archiveInactive" in change ||
+          "archiveOnClose" in change ||
+          "archiveIdleDays" in change ||
+          "archiveKeepPullRequests" in change) &&
+        !announces(automaticArchiveFeature)
+      )
+        return failed("Update the server to change automatic archive.", errorCode.unsupported);
       if (
         "allowPortForwardStreams" in change &&
         (!live || settings?.allowPortForwardStreams === undefined)

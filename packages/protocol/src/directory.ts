@@ -772,6 +772,7 @@ export const entityKinds = {
         unreadRevision: z.int().optional(),
         /** When it was pinned, in milliseconds since the epoch. Absent from older servers: read as null. */
         pinnedAt: safeCount().nullable().optional(),
+        neverAutoArchive: z.boolean().optional(),
         limitWait: z
           .object({
             resetsAt: safeCount().nullable(),
@@ -854,6 +855,10 @@ export const entityKinds = {
       subagentFailures: subagentSettings.subagentFailures.optional(),
       continueAfterLimit: z.boolean().optional(),
       archiveAfterMerge: archiveAfterMergeSchema.optional(),
+      archiveInactive: z.boolean().optional(),
+      archiveIdleDays: z.int().min(1).max(365).optional(),
+      archiveKeepPullRequests: z.boolean().optional(),
+      archiveOnClose: z.boolean().optional(),
       snoozeUntilLimit: z.boolean().optional(),
       worktreeSweep: z.boolean().optional(),
       worktreeIdleDays: z.int().min(1).max(365).optional(),

@@ -94,6 +94,10 @@ const {
   agentDetails: _agentDetails,
   keepRecord: _,
   archiveAfterMerge: _archive,
+  archiveInactive: _archiveInactive,
+  archiveIdleDays: _archiveIdleDays,
+  archiveKeepPullRequests: _archiveKeepPullRequests,
+  archiveOnClose: _archiveOnClose,
   agentPreferences: _agentPreferences,
   ...settingsForAgents
 } = settingsUpdateParamsSchema.shape;

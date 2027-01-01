@@ -211,6 +211,7 @@ describe("compatibility", () => {
       "computer-processes",
       "agent-updates",
       "archive-after-merge",
+      "automatic-archive",
       "reset-id",
       "cli-conversations",
       "usage-choice",

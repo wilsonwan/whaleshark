@@ -11,7 +11,7 @@ import { Revealed } from "../ui/Revealed";
 import type { SourceMachine } from "./data";
 import { useFolderRecovery } from "./folder-recovery";
 import { useIssueLink } from "./issue-link";
-import { rowSentence, stateText, TitleText, type Sentence } from "./look";
+import { ArchiveExemption, rowSentence, stateText, TitleText, type Sentence } from "./look";
 import { TitleField } from "./TitleField";
 import { isBack, type Section, type Session } from "./model";
 import { useOrigin } from "./Origin";
@@ -41,6 +41,7 @@ export function rowName(session: Session, project: string): string {
     session.hold && `working in the background: ${session.hold.reason}`,
     session.unread && (isBack(session) ? "back from snooze" : "unread"),
     session.pinnedAt !== null && "pinned",
+    session.neverAutoArchive && "never archive automatically",
   ]
     .filter(Boolean)
     .join(", ");
@@ -163,6 +164,7 @@ function TitleLine(props: RowLookProps & { children: ReactNode }) {
     <span className="flex h-5 w-full items-center gap-1.5">
       {children}
       {!props.sidebar && session.pinnedAt !== null && <PinMark />}
+      {session.neverAutoArchive && <ArchiveExemption />}
       {computer !== undefined && <Computer name={computer} away={away !== null} />}
       <span className="row-marks flex shrink-0 items-center gap-1.5 empty:hidden">
         {!away && session.terminals?.some(terminalWorking) && (

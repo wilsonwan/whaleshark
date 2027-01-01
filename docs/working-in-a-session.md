@@ -1534,11 +1534,35 @@ If the session has a worktree, the question shows its branch and folder. **Also 
 is there if nothing in it is changed and no other session uses it. A branch with commits that are
 nowhere else stays.
 
-In **Settings**, then **Sessions**, you can have the computer archive a session at once, a day or a
-week after all its pull requests have merged and work has stopped. This is off at first and leaves
-alone pinned sessions, sessions of a project and sessions you bring back and write in again.
-If you choose **Unarchive** after a merge, the session stays visible until another pull request
-merges, even if you only read it.
+### Archive sessions automatically
+
+In **Settings → Sessions → Archive**, choose a computer. Its rules run even when both apps are
+closed. Each rule starts off.
+
+- **Archive inactive sessions** waits for 7 days unless you choose another number from 1 to 365.
+  Each day is 24 hours. Starting a session, writing and finishing work count as activity. Reading
+  and checking pull requests do not. The wait starts over when a snooze ends on its own or you
+  choose **Wake now**. Turn on **Keep sessions with pull requests** to skip linked sessions for
+  this rule only.
+- After all linked pull requests merge and work stops, you can archive at once, after a day or
+  after a week.
+- **Archive when a pull request closes without merging** waits for at least one such close, for
+  all other linked pull requests to close or merge and for work to stop.
+
+When you turn on inactivity archiving or edit its days or exception, the computer counts how many
+sessions would move now. Check the count and choose **Apply** or **Cancel**. If the count fails,
+choose **Retry**. Increasing the days or switching off a rule leaves earlier sessions in **Archived**.
+
+A session and its unarchived subagents count as one. Activity in any of them resets the wait.
+A pin, a snooze, work in progress, a question or an unsent message keeps the group visible.
+Project sessions are left alone. To keep a session visible indefinitely, open its menu and choose
+**Automatic archive → Never archive automatically**. A shield marks the choice. You can still
+archive by hand. Choose **Use computer settings** to follow the rules again.
+
+Open an archived conversation and choose **Unarchive**, or just write and send a message to bring
+it back. Bringing it back starts a fresh wait for inactivity. The same completed pull requests
+won’t immediately archive it again. A session you write in again after bringing it back stays
+out of the pull request rules.
 
 ### Act on several sessions at once
 

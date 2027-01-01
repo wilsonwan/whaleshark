@@ -67,6 +67,7 @@ internal val announcedFeatures =
         "acp-details",
         "acp-update-target",
         "archive-after-merge",
+        "automatic-archive",
         "reset-id",
         "cli-conversations",
         "guests",

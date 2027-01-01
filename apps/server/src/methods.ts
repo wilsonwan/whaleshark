@@ -500,7 +500,14 @@ function serverHandlers(
     changed(params, before) {
       if (params.allowPortForwardStreams === false) forwards.cancel();
       if (params.discoverSessionPorts === false) servers.clear();
-      if (params.archiveAfterMerge !== undefined) mergeArchive.changed();
+      if (
+        params.archiveAfterMerge !== undefined ||
+        params.archiveInactive !== undefined ||
+        params.archiveIdleDays !== undefined ||
+        params.archiveKeepPullRequests !== undefined ||
+        params.archiveOnClose !== undefined
+      )
+        mergeArchive.changed();
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
       if (params.promptSuggestions === false) sessions.withdrawSuggestions();
@@ -1343,11 +1350,11 @@ function serverHandlers(
     db: parts.db,
     clock: sessionClock,
     sessions,
-    choice: () => settings.values.archiveAfterMerge,
+    settings: () => settings.values,
     refresh: (session) => pullRequests.after(session, "turn", { ended: "all" }),
     fail: parts.fail,
   });
-  sessions.onMerged = () => mergeArchive.changed();
+  sessions.onArchiveChange = () => mergeArchive.changed();
   parts.onStop(async () => mergeArchive.close());
   const cleanupChecks = new CleanupChecks({
     clock: sessionClock,
@@ -2283,6 +2290,8 @@ function serverHandlers(
     "sessions.suggestName": (params) => sessions.suggestName(params),
     "sessions.rename": (params) => sessions.rename(params, "person"),
     "sessions.unsent": (params) => mergeArchive.unsent(params),
+    "sessions.setAutoArchive": (params) => sessions.setAutoArchive(params),
+    "sessions.previewArchive": (params) => mergeArchive.preview(params),
     "sessions.pin": (params) => sessions.pin(params),
     "sessions.keep": (params) => sessions.keep(params),
     "sessions.snooze": (params) => sessions.snooze(params),

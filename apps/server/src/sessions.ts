@@ -1179,8 +1179,7 @@ export class Sessions implements ToolSessions {
     if (due.length > 0) {
       inTransaction(this.#options.db, () => {
         for (const id of due) {
-          const record = this.#store.session(id)!;
-          this.#store.updateSession({ ...record, ...this.#woken(record, now) });
+          this.#saveWake(this.#store.session(id)!, now, "timer");
         }
       });
       for (const id of due) this.#logWoken(id);
@@ -2563,6 +2562,20 @@ export class Sessions implements ToolSessions {
     return {};
   }
 
+  setAutoArchive({
+    session,
+    neverAutoArchive,
+  }: ParsedParams<"sessions.setAutoArchive">): Result<"sessions.setAutoArchive"> {
+    const live = this.#get(session);
+    if (!!live.record.neverAutoArchive === neverAutoArchive) return {};
+    this.#options.db
+      .prepare("INSERT OR REPLACE INTO settings(name,value) VALUES(?,?)")
+      .run("neverAutoArchive/" + session, JSON.stringify(neverAutoArchive));
+    live.record.neverAutoArchive = neverAutoArchive;
+    this.#put(live);
+    return {};
+  }
+
   pin(params: ParsedParams<"sessions.pin">): Result<"sessions.pin"> {
     const live = this.#get(params.session);
     const { pinnedAt, archivedAt } = live.record;
@@ -2606,7 +2619,7 @@ export class Sessions implements ToolSessions {
     if (params.expected !== undefined && params.expected !== live.record.snoozedUntil)
       throw new MethodError(errorCode.sessionBusy, "The snooze has changed.");
     if (until === null) {
-      if (live.record.snoozedUntil !== null) this.#change(live, { snoozedUntil: null });
+      if (live.record.snoozedUntil !== null) this.#wake(live, this.#clock.now(), "manual");
       return {};
     }
     const snooze = this.#snooze(live, until, this.#clock.now());
@@ -2817,14 +2830,30 @@ export class Sessions implements ToolSessions {
   }
 
   canArchiveAfterMerge(session: string, cutoff: number, unsent: ReadonlySet<string>) {
+    return this.canAutomaticallyArchive(session, cutoff, unsent, "merge");
+  }
+
+  canAutomaticallyArchive(
+    session: string,
+    cutoff: number,
+    unsent: ReadonlySet<string>,
+    rule: "inactive" | "without-pulls" | "close" | "merge",
+  ) {
     const { db, mission } = this.#options;
-    if (this.#closed) return false;
+    if (this.#closed || !this.#sessions.has(session)) return false;
+    let closed = false;
+    const completed = rule === "merge" || rule === "close";
     for (const id of this.#tree(session)) {
       const live = this.#sessions.get(id);
       if (!live) continue;
       const { record } = live;
       if (
         record.lastActivity > cutoff ||
+        (!completed && record.wokeAt !== undefined && record.wokeAt > cutoff) ||
+        record.neverAutoArchive ||
+        record.snoozedUntil !== null ||
+        live.unconfirmedCommands ||
+        [...this.#starting].some((start) => start.parent === id) ||
         record.pinnedAt !== null ||
         record.continueAt !== null ||
         record.pendingHandover !== undefined ||
@@ -2847,21 +2876,42 @@ export class Sessions implements ToolSessions {
         sessionWatches(db, id).length
       )
         return false;
+      const unmarkedWake = completed ? null : "manualWake/" + id;
       if (
         db
           .prepare(`SELECT 1 WHERE
-        EXISTS(SELECT 1 FROM settings WHERE name=? AND (value='-1' OR value LIKE '[%' OR CAST(value AS INTEGER)>?))
+        EXISTS(SELECT 1 FROM settings WHERE name IN (?,?) AND CAST(value AS INTEGER)>?)
+        OR EXISTS(SELECT 1 FROM mission_sessions WHERE session=?)
         OR EXISTS(SELECT 1 FROM schedules WHERE enabled=1 AND (creator=? OR json_extract(definition,'$.target.session')=?))
         OR EXISTS(SELECT 1 FROM terminal_jobs WHERE session=? AND told=0 AND suppressed=0)
         OR (SELECT json_extract(body,'$.time') FROM timeline_items WHERE session_id=? ORDER BY seq DESC LIMIT 1)>?
-        OR EXISTS(SELECT 1 FROM pending_subagent_reports WHERE parent_id=?)
-        OR EXISTS(SELECT 1 FROM session_pull_requests p LEFT JOIN settings m ON m.name='merged/'||p.session_id
-        WHERE p.session_id=? AND (p.state<>'merged' OR coalesce(CAST(m.value AS INTEGER),p.checked_at)>?))`)
-          .get("restored/" + id, cutoff, id, id, id, id, cutoff, id, id, cutoff)
+        OR EXISTS(SELECT 1 FROM pending_subagent_reports WHERE parent_id=?)`)
+          .get("activity/" + id, unmarkedWake, cutoff, id, id, id, id, id, cutoff, id)
       )
         return false;
+      if (
+        completed &&
+        db
+          .prepare(
+            "SELECT 1 FROM settings WHERE name=? AND (value='-1' OR value LIKE '[%' OR CAST(value AS INTEGER)>?)",
+          )
+          .get("restored/" + id, cutoff)
+      )
+        return false;
+      if (rule === "inactive") continue;
+      for (const pull of db
+        .prepare(
+          `SELECT p.state, coalesce(CAST(m.value AS INTEGER),p.checked_at) AS merged FROM session_pull_requests p LEFT JOIN settings m ON m.name='merged/'||p.session_id WHERE p.session_id=?`,
+        )
+        .all(id)) {
+        if (rule === "without-pulls") return false;
+        if (rule === "merge" && (pull.state !== "merged" || Number(pull.merged) > cutoff))
+          return false;
+        if (pull.state === "closed") closed = true;
+        else if (pull.state !== "merged") return false;
+      }
     }
-    return true;
+    return rule !== "close" || closed;
   }
 
   hasRunningChildren(id: string): boolean {
@@ -5038,26 +5088,35 @@ export class Sessions implements ToolSessions {
     this.#wakeTimer = undefined;
     const now = this.#clock.now();
     for (const id of this.#store.snoozesDue(now)) {
-      const live = this.#get(id);
-      this.#change(live, this.#woken(live.record, now));
+      this.#wake(this.#get(id), now, "timer");
       this.#logWoken(id);
     }
     this.#scheduleWake();
   }
 
-  /** What the end of a snooze by the clock changes. Only what stands in the person's own list is marked. */
-  #woken(record: SessionRecord, now: number): Partial<SessionRecord> {
-    const isListed =
+  #wake(live: Live, now: number, cause: "timer" | "manual"): void {
+    live.record = inTransaction(this.#options.db, () => this.#saveWake(live.record, now, cause));
+    this.#put(live);
+  }
+
+  #saveWake(record: SessionRecord, now: number, cause: "timer" | "manual"): SessionRecord {
+    const mark =
+      cause === "timer" &&
       !record.parent &&
       (!record.schedule || record.kept) &&
       record.archivedAt === null &&
       !this.#options.mission?.(record.id, record.parent);
-    if (!isListed) return { snoozedUntil: null };
-    return {
-      snoozedUntil: null,
-      wokeAt: now,
-      unread: afterActivity(record.unread, record.seq),
-    };
+    const next = { ...record, snoozedUntil: null };
+    if (mark) {
+      next.wokeAt = now;
+      next.unread = afterActivity(record.unread, record.seq);
+    } else {
+      this.#options.db
+        .prepare("INSERT OR REPLACE INTO settings(name,value) VALUES(?,?)")
+        .run("manualWake/" + record.id, String(now));
+    }
+    this.#store.updateSession(next);
+    return next;
   }
 
   #logWoken(id: string): void {
@@ -9277,14 +9336,11 @@ export class Sessions implements ToolSessions {
       delivery.check,
     );
   }
-  onMerged?: () => void;
+  onArchiveChange?: () => void;
   publishLinks(id: string) {
     const live = this.#get(id);
     recordMerge(this.#options.db, id, this.#clock.now(), live.record.links?.pulls ?? 0);
-    if (this.#syncLinks(live)) {
-      this.#put(live);
-      this.onMerged?.();
-    }
+    if (this.#syncLinks(live)) this.#put(live);
   }
   #syncLinks(live: Live) {
     const { pullRequest, links, search } = this.#store.links.summaries(live.record.id);
@@ -9488,6 +9544,7 @@ export class Sessions implements ToolSessions {
     if (live.record.links?.pulls) this.#syncLinks(live);
     live.line.offer(this.#latestLine(live));
     this.#options.directory.put({ kind: "session", id: live.record.id, data: this.#data(live) });
+    if (live.record.archivedAt === null && !live.turn) this.onArchiveChange?.();
     if (this.#waiting.size && this.#data(live).state !== "working") {
       for (const notify of this.#waiting) notify(live.record.id);
     }

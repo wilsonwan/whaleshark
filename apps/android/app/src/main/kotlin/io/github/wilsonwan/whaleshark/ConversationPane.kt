@@ -744,6 +744,13 @@ private fun Place(
         Arrangement.spacedBy(5.dp),
         Alignment.CenterVertically,
     ) {
+        if (row.session.neverAutoArchive)
+            Icon(
+                LineIcons.shield,
+                contentDescription = "Never archive automatically",
+                Modifier.size(14.dp).testTag("conversation-archive-exempt"),
+                tint = colors.onSurfaceVariant,
+            )
         if (run != null)
             Icon(
                 LineIcons.calendarClock,

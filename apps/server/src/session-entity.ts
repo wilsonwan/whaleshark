@@ -52,6 +52,7 @@ export function session(
       unread: record.unread !== null,
       ...(record.unread && { unreadRevision: record.unread.seq }),
       pinnedAt: record.archivedAt === null ? record.pinnedAt : null,
+      ...(record.neverAutoArchive && { neverAutoArchive: true }),
       snoozedUntil: record.snoozedUntil,
       ...(record.wokeAt !== undefined &&
         record.wokeAt >= record.lastActivity &&

@@ -310,6 +310,8 @@ object SessionMethods {
         SessionMethod("sessions.suggestName") { it.text("title", Limits.MAX_TITLE_LENGTH) }
     val rename = SessionMethod("sessions.rename") { Unit }
     val unsent = SessionMethod("sessions.unsent") { Unit }
+    val setAutoArchive = SessionMethod("sessions.setAutoArchive") { Unit }
+    val previewArchive = SessionMethod("sessions.previewArchive") { it.count("count") }
     val pin = SessionMethod("sessions.pin") { Unit }
     val keep = SessionMethod("sessions.keep") { Unit }
     val privateFiles =
@@ -563,6 +565,8 @@ object SessionMethods {
                 rename,
                 pin,
                 unsent,
+                setAutoArchive,
+                previewArchive,
                 keep,
                 privateFiles,
                 delete,

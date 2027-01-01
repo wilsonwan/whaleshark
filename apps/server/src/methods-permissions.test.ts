@@ -130,6 +130,28 @@ describe("agents.list", () => {
   });
 });
 
+test("automatic archive previews leave the directory alone and exemptions reach subscribers", async () => {
+  const { call, start, directory } = connected();
+  const session = await start();
+  const seq = directory.seq;
+  const proposal = { archiveInactive: true, archiveIdleDays: 1, archiveKeepPullRequests: false };
+  expect(await call("sessions.previewArchive", proposal)).toMatchObject({ result: { count: 0 } });
+  expect(
+    await call("sessions.previewArchive", { ...proposal, archiveIdleDays: 1.5 }),
+  ).toMatchObject({ error: { code: "invalid_params" } });
+  expect(directory.seq).toBe(seq);
+  for (const neverAutoArchive of [true, false]) {
+    const before = directory.seq;
+    expect(await call("sessions.setAutoArchive", { session, neverAutoArchive })).toMatchObject({
+      result: {},
+    });
+    expect(directory.seq).toBeGreaterThan(before);
+    expect(directory.get("session", session)?.data.neverAutoArchive ?? false).toBe(
+      neverAutoArchive,
+    );
+  }
+});
+
 describe("settings.update", () => {
   const settingsData = (directory: Directory) => directory.get("settings", "machine")?.data;
 
@@ -206,6 +228,10 @@ describe("settings.update", () => {
       continueAfterLimit: false,
       snoozeUntilLimit: false,
       archiveAfterMerge: "off",
+      archiveInactive: false,
+      archiveIdleDays: 7,
+      archiveKeepPullRequests: false,
+      archiveOnClose: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
@@ -249,6 +275,10 @@ describe("settings.update", () => {
       continueAfterLimit: false,
       snoozeUntilLimit: false,
       archiveAfterMerge: "off",
+      archiveInactive: false,
+      archiveIdleDays: 7,
+      archiveKeepPullRequests: false,
+      archiveOnClose: false,
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
@@ -284,6 +314,7 @@ describe("settings.update", () => {
     ],
     ["an excessive subagent depth", { subagentDepth: 9 }],
     ["a fractional child limit", { subagentsRunning: 1.5 }],
+    ["an excessive archive threshold", { archiveIdleDays: 366 }],
     ["a zero failure streak", { subagentFailures: 0 }],
     ["nothing", {}],
   ])("%s gives invalid_params, and nothing changes", async (_, params) => {

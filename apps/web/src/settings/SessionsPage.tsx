@@ -1,7 +1,10 @@
+import { automaticArchiveFeature } from "@whaleshark/protocol";
+import { connectionId, hasFeature } from "../sessions";
+import { AutomaticArchive } from "./AutomaticArchive";
 import { useSavedSetting } from "../saved-settings";
 import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
-import { useDeliveryChoice, useScope, useServerDiscovery } from "./scope";
+import { useDeliveryChoice, useScope, useTargets, useServerDiscovery } from "./scope";
 import { useDesktop } from "../connection";
 import { ApprovalSettings } from "./FolderApprovals";
 import { ForwardSetting } from "./ForwardSetting";
@@ -37,7 +40,10 @@ export function SessionsPage() {
   const supported = useDeliveryChoice();
   const { discovery, forwarding } = useServerDiscovery();
   const platform = useDesktop().platform;
-  const { chosen } = useScope();
+  const { chosen, all } = useScope();
+  const [target] = useTargets(false);
+  const automatic =
+    !all && target && hasFeature(target.connection, automaticArchiveFeature) && target.settings;
   const [returnKey, setReturnKey] = useSavedSetting("composer.returnKey");
   const [showSkills, setShowSkills] = useSavedSetting("composer.showSkillsInSlash");
   const sendKey = useModifiedReturn();
@@ -103,23 +109,39 @@ export function SessionsPage() {
       <SettingsGroup title="Snooze">
         <SnoozeChoicesSetting />
       </SettingsGroup>
-      {archive.known && (
+      {(archive.known || automatic) && (
         <SettingsGroup title="Archive">
-          <SettingRow
-            name="Archive a session after its pull request was merged"
-            state={archive}
-            control={(id) => (
-              <Select
-                aria-labelledby={id}
-                className="w-48"
-                items={archiveTimes}
-                value={archive.mixed ? null : archive.value}
-                placeholder="Mixed"
-                disabled={archive.disabled}
-                onValueChange={(value) => void archive.write(value)}
-              />
-            )}
-          />
+          {archive.known && (
+            <SettingRow
+              name="Archive a session after its pull request was merged"
+              description="Wait for all linked pull requests to merge and for work to stop."
+              state={archive}
+              control={(id) => (
+                <Select
+                  aria-labelledby={id}
+                  className="w-48"
+                  items={archiveTimes}
+                  value={archive.mixed ? null : archive.value}
+                  placeholder="Mixed"
+                  disabled={archive.disabled}
+                  onValueChange={(value) => void archive.write(value)}
+                />
+              )}
+            />
+          )}
+          {automatic && target && (
+            <AutomaticArchive
+              key={JSON.stringify([
+                target.machine,
+                connectionId(target.connection),
+                automatic.archiveInactive,
+                automatic.archiveIdleDays,
+                automatic.archiveKeepPullRequests,
+              ])}
+              source={target.source}
+              settings={automatic}
+            />
+          )}
         </SettingsGroup>
       )}
       <SettingsGroup title="When a limit stops an agent">

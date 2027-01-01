@@ -42,6 +42,20 @@ class ServerSettingsTest {
     }
 
     @Test
+    fun aStaleArchiveEditorCannotWriteToAnOlderConnection() = runTest {
+        val (fake, machine) = connected()
+        val settings = machine.serverSettings
+        settings.save(SettingsChange(archiveOnClose = true))
+        settings.save(SettingsChange(archiveInactive = true, archiveIdleDays = 14))
+        testScheduler.runCurrent()
+        assertEquals("Update the server to change automatic archive.", settings.failure)
+        assertTrue(fake.params("settings.update").isEmpty())
+        settings.save(SettingsChange(archiveAfterMerge = "day"))
+        testScheduler.runCurrent()
+        assertEquals(setOf("archiveAfterMerge"), fake.params("settings.update").single().keys)
+    }
+
+    @Test
     fun overlappingSavesStayBusyUntilTheLastEnds() = runTest {
         val (fake, machine) = connected()
         val first = fake.hold("settings.update")

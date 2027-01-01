@@ -120,6 +120,10 @@ export interface MachineSettings {
   usageSources?: Record<string, boolean>;
   promptSuggestions?: boolean;
   archiveAfterMerge?: ArchiveAfterMerge;
+  archiveInactive?: boolean;
+  archiveIdleDays?: number;
+  archiveKeepPullRequests?: boolean;
+  archiveOnClose?: boolean;
   keepAwake?: boolean;
   keepRecord?: boolean;
   /**
@@ -160,6 +164,9 @@ export type SettingsChange = {
   | { usageSources: Record<string, boolean> }
   | { promptSuggestions: boolean }
   | { archiveAfterMerge: ArchiveAfterMerge }
+  | Params<"sessions.previewArchive">
+  | { archiveInactive: false }
+  | { archiveOnClose: boolean }
   | { keepAwake: boolean }
   | { keepRecord: boolean }
   | { allowPortForwardStreams: boolean }
@@ -275,6 +282,7 @@ export type RowAction =
   | "unpin"
   | "keep in the list"
   | "take out of the list"
+  | "change automatic archive for"
   | "rename"
   | "suggest a new name for"
   | "snooze"
@@ -627,6 +635,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   keep: (id: string, kept: boolean) => Promise<Outcome<void>>;
   reportUnsent?: (device: string, sessions: string[]) => Promise<Outcome<void>>;
   pin: (id: string, restore?: number) => Promise<Outcome<void>>;
+  setAutoArchive: (id: string, neverAutoArchive: boolean) => Promise<Outcome<void>>;
+  previewArchive: (
+    ...args: [...T, proposal: Params<"sessions.previewArchive">]
+  ) => Promise<Outcome<number>>;
   unpin: (id: string) => Promise<Outcome<void>>;
   canWriteTitles?: (agent: string) => boolean;
   suggestName: (id: string, title: string) => Promise<Outcome<string>>;

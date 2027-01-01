@@ -456,6 +456,13 @@ private fun Headline(
     val colors = MaterialTheme.colorScheme
     val calls = row.session.state == SessionState.NEEDS_YOU || row.session.unread
     Row(verticalAlignment = Alignment.CenterVertically) {
+        if (row.session.neverAutoArchive)
+            Icon(
+                LineIcons.shield,
+                contentDescription = "Never archive automatically",
+                Modifier.padding(end = 6.dp).size(14.dp).testTag("row-archive-exempt"),
+                tint = colors.onSurfaceVariant,
+            )
         if (!selecting && row.session.pinnedAt != null)
             Icon(
                 LineIcons.pin,
