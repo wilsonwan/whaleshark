@@ -1544,7 +1544,8 @@ async function prePushSource(location: HookLocation): Promise<"file" | "command"
     names.every((name) => name.startsWith("event-disabled\t")) &&
     (await configValue(location, "hook.pre-push.enabled", ["--type=bool"])) === "false"
   )
-    return "disabled";
+    // A Git that lists the file without that mark still runs it.
+    return entries.includes("hook from hookdir") ? "file" : "disabled";
   if (names.some((name) => !name.startsWith("disabled\t"))) return "command";
   const events = await run({
     ...options,
