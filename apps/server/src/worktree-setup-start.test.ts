@@ -490,7 +490,7 @@ test("repository setup waits for approval and checks the root definition again o
   const session = await scene.start({ branch: "after-approval" });
   const setup = (await call("sessions.worktreeSetup", { session })).setup!;
   expect(setup).toMatchObject({ state: "running", waitForSetup: true });
-  const check = fake.create.mock.calls[0]![6]!;
+  const check = fake.create.mock.calls[0]![6] as (folder: string) => void;
   const { sessionFolder } = await scene.details(session);
   expect(() => check(sessionFolder)).not.toThrow();
   writeFileSync(file, JSON.stringify({ commands: [command] }));
@@ -521,7 +521,7 @@ test("revoking while a setup terminal opens skips setup and releases the waiting
     const folder = await new Promise<string>((resolve) => {
       finish = resolve;
     });
-    args[6]!(folder);
+    (args[6] as (folder: string) => void)(folder);
     throw new Error("The launch should have been refused.");
   });
   const session = await scene.start({ branch: "late" });
