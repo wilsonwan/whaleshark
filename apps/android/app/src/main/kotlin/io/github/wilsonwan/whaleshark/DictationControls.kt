@@ -336,6 +336,17 @@ internal fun LevelBars(heard: List<Float>, modifier: Modifier) {
 @Composable
 internal fun RecordingLevel(owner: Dictated, modifier: Modifier = Modifier) {
     val attempt = owner.machine.dictation.current(owner)
+    if (attempt?.cleaning == true) {
+        Row(
+            modifier.testTag("dictation-status"),
+            Arrangement.spacedBy(8.dp),
+            Alignment.CenterVertically,
+        ) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Action("Skip", "skip-clean-up") { attempt.skipCleanUp() }
+        }
+        return
+    }
     val levels = attempt?.levels?.collectAsState()
     var elapsed by remember(attempt) { mutableLongStateOf(0L) }
     LaunchedEffect(attempt, attempt?.finishing) {

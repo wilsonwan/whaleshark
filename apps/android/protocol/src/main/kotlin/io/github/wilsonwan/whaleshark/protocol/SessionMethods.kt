@@ -138,6 +138,7 @@ object SessionMethods {
     val dictationRecommend = SessionMethod("dictation.recommend", ::readRecommendedModel)
     val dictationBegin = SessionMethod("dictation.begin", ::readDictationBegin)
     val dictationAudio = SessionMethod("dictation.audio") { Unit }
+    val dictationSkipCleanUp = SessionMethod("dictation.skipCleanUp") { Unit }
     val dictationFinish = SessionMethod("dictation.finish") { Unit }
     val dictationCancel = SessionMethod("dictation.cancel") { Unit }
     val dictationDownload = SessionMethod("dictation.download") { Unit }
@@ -453,6 +454,7 @@ object SessionMethods {
                 dictationRecommend,
                 dictationBegin,
                 dictationAudio,
+                dictationSkipCleanUp,
                 dictationFinish,
                 dictationCancel,
                 dictationDownload,

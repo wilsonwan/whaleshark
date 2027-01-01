@@ -30,7 +30,8 @@ class DictationTest {
         server.receive(encodeMessage(future))
         assertNull(readDictationEvent(future))
         assertTrue(received.isEmpty())
-        for (type in listOf("changed", "text", "revised", "preview", "notice", "ended")) {
+        for (type in
+            listOf("changed", "text", "cleaning", "revised", "preview", "notice", "ended")) {
             val name = "dictation.$type"
             for (raw in events.objects(name)) {
                 val event = Event(name, raw.with("unknown", "future"))
@@ -47,6 +48,7 @@ class DictationTest {
                         assertEquals(raw.num("piece"), result.piece)
                         assertEquals(raw.str("text"), result.text)
                     }
+                    is DictationEvent.Cleaning -> assertEquals("cleaning", type)
                     is DictationEvent.Revised -> {
                         assertEquals("revised", type)
                         assertEquals(raw.num("piece"), result.piece)
@@ -106,6 +108,7 @@ class DictationTest {
             refused { finishDictation(id) }
             refused { dictationAudio(id, 0, "AAA=") }
             invalid { SessionMethods.dictationBegin.result(begin.with("dictation", id)) }
+            invalid { read("cleaning", example("cleaning").with("dictation", id)) }
             invalid { read("ended", example("ended").with("dictation", id)) }
         }
         val model = "a.-0".repeat(16)
@@ -182,6 +185,7 @@ class DictationTest {
     fun endMessagesAndCleanUp() {
         fun end(data: JsonObject) = read("ended", data) as DictationEvent.Ended
         val success = example("ended")
+        lengths(1, 4000) { assertEquals(it, end(success.with("replacement", it)).replacement) }
         val failure = success.with("reason", "failed")
         val future = success.with("reason", "new".repeat(1000))
         assertEquals("failed", end(future).reason)

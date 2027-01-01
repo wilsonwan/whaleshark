@@ -170,6 +170,8 @@ export const dictationStateSchema = z.object({
   /** Whether a dictation runs on the machine, whichever connection began it. */
   dictating: z.boolean(),
   cleanUp: z.boolean().optional(),
+  cleanUpInstructions: optionalText(2000).optional(),
+  correctionPhrase: optionalText(100).optional(),
   cloud: cloudStateSchema.optional(),
 });
 
@@ -187,6 +189,8 @@ export const dictationConfigureParamsSchema = z
     customAddress: customAddressSchema.nullable().optional(),
     cloudFallback: z.boolean().optional(),
     cleanUp: z.boolean().optional(),
+    cleanUpInstructions: optionalText(2000).optional(),
+    correctionPhrase: optionalText(100).optional(),
   })
   .refine(
     (params) => Object.values(params).some((value) => value !== undefined),
@@ -327,6 +331,8 @@ export const wordListMethods = {
 export const maxBeginTerms = wordListLimit;
 
 export const dictationBeginParamsSchema = z.object({
+  finalCleanUp: z.literal(true).optional(),
+  context: z.strictObject({ before: optionalText(250), after: optionalText(250) }).optional(),
   voiceReply: z.boolean().optional(),
   /** A project of this server, whose word list is used. */
   project: entityIdSchema.optional(),
@@ -400,12 +406,14 @@ export const dictationEndedSchema = z.discriminatedUnion("reason", [
   z.object({
     dictation: dictationIdSchema,
     cleanUp,
+    replacement: boundedText(maxPieceTextLength).optional(),
     reason: z.enum(["finished", "cancelled"]),
     message: z.null(),
   }),
   z.object({
     dictation: dictationIdSchema,
     cleanUp,
+    replacement: boundedText(maxPieceTextLength).optional(),
     reason: z.enum(["limit", "too_slow", "failed"]),
     message: boundedText(maxDictationEndMessageLength),
   }),

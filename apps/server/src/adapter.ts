@@ -110,7 +110,7 @@ export interface AgentAdapter {
   /** `added` goes to the model after the adapter's own instructions, as instructions too. */
   pullRequestText?: GitTextOperation;
   commitText?: GitTextOperation;
-  cleanUp?: IsolatedTextOperation;
+  cleanUp?: (options: DictationWriterOptions) => Promise<string>;
   /**
    * The models the agent offers now, in its order, each checked by the server against the
    * protocol's schema. It starts no conversation, leaves none in the agent's own history and spends
@@ -165,9 +165,12 @@ export interface AgentAdapter {
   ): Promise<AgentCheck>;
 }
 
-type IsolatedTextOperation = (
-  options: TitleOptions & { sessionId?: never; reference?: never; tools?: never },
-) => Promise<string>;
+export interface DictationWriterOptions extends TitleOptions {
+  cleanUpInstructions?: string;
+  sessionId?: never;
+  reference?: never;
+  tools?: never;
+}
 
 export interface TitleOptions extends CheckOptions {
   model?: string;

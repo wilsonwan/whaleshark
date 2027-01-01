@@ -232,6 +232,8 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
     listOfNotNull(
         "dictation",
         "dictation-engines",
+        "dictation-corrections",
+        "short-text-writers",
         "checked-word-edits",
         READ_ALOUD,
         "favorites",

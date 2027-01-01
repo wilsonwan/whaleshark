@@ -95,7 +95,7 @@ describe("Dictation page", () => {
         within(page)
           .getAllByRole("heading", { level: 3 })
           .map((title) => title.textContent),
-      ).toEqual(["Models", "Options"]);
+      ).toEqual(["Models", "Options", "Advanced"]);
       expect(within(page).queryByRole("combobox", { name: "Computer" })).toBeNull();
       expect(within(page).getByText("Sound goes to this server and no further.")).toBeTruthy();
       expect(
@@ -377,6 +377,35 @@ describe("Dictation page", () => {
 
   describe("Clean-up by model", () => {
     const toggle = () => screen.getByRole("switch", { name: "Clean-up by model" });
+
+    test("advanced choices persist on the computer and can return to the built-in behaviour", async () => {
+      const { dictation } = mockDictation();
+      const { user } = await openPage(dictation);
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      screen.getByText(/nearby draft text, never audio, and may charge for usage/);
+      const field = (name: string) => screen.getByRole("textbox", { name });
+      await user.type(field("Instructions"), "Use sentence case");
+      await user.click(screen.getAllByRole("button", { name: "Save" })[0]!);
+      await user.type(field("Correction phrase"), "try again");
+      await user.click(screen.getAllByRole("button", { name: "Save" })[1]!);
+      expect(dictation.state()).toMatchObject({
+        state: { cleanUpInstructions: "Use sentence case", correctionPhrase: "try again" },
+      });
+      await user.click(screen.getByRole("button", { name: "Use built-in instructions" }));
+      await user.click(screen.getByRole("button", { name: "Clear phrase" }));
+      expect(dictation.state()).toMatchObject({
+        state: { cleanUpInstructions: "", correctionPhrase: "" },
+      });
+    });
+
+    test("an older computer still offers its clean-up switch alone", async () => {
+      const { dictation } = mockDictation();
+      dictation.update({ cleanUpInstructions: undefined, correctionPhrase: undefined });
+      await openPage(dictation);
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      expect(screen.queryByText("Correction phrase")).toBeNull();
+      expect(screen.queryByText(/nearby draft text/)).toBeNull();
+    });
 
     test("the model API writer note tells people where clean-up text goes", async () => {
       const source = createMockSource({ projects: [], sessions: [] });

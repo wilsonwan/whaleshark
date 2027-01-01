@@ -9,7 +9,7 @@ import { savedCommandsSchema, repositoryDefaultsSchema } from "./folder-commands
 import { folderMarkSchema } from "./folder-marks.ts";
 import { gitTextRulesSchema, gitTextStyleSchema, projectGitTextSchema } from "./git-text.ts";
 import { z } from "zod";
-import { titleApiSchema } from "./title-api.ts";
+import { titleApiSchema, titleModelSchema } from "./title-api.ts";
 import { titleInstructionsSchema } from "./title-instructions.ts";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
@@ -273,6 +273,9 @@ export const newSessionAgentSchema = z.object({
   fast: z.boolean(),
 });
 export const agentWriterSchema = newSessionAgentSchema.omit({ fast: true });
+export const apiWriterSchema = z.strictObject({ api: z.literal(true), model: titleModelSchema });
+export const shortTextWriterSchema = agentWriterSchema.or(apiWriterSchema);
+export type ShortTextWriter = z.output<typeof shortTextWriterSchema>;
 export const titleWriterSchema = agentWriterSchema.or(z.literal("api"));
 export type TitleWriter = z.output<typeof titleWriterSchema>;
 
@@ -815,6 +818,8 @@ export const entityKinds = {
       newSessionAgent: newSessionAgentSchema.nullable().optional(),
       /** Null while none is set. Absent from older servers. */
       titleWriter: titleWriterSchema.nullable().optional(),
+      gitTextWriter: shortTextWriterSchema.nullable().optional(),
+      dictationWriter: shortTextWriterSchema.nullable().optional(),
       titleInstructions: titleInstructionsSchema.optional(),
       titleApi: titleApiSchema.nullable().optional(),
       titleKeySet: z.boolean().optional(),

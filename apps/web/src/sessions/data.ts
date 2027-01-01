@@ -22,6 +22,7 @@ import type {
   NewSessionAgent,
   TitleApi,
   TitleWriter,
+  ShortTextWriter,
   AgentDetails,
   AgentPreferences,
   OnlyModels,
@@ -81,6 +82,8 @@ export interface MachineSettings {
   defaultProjectTrust: ProjectTrust;
   newSessionAgent?: NewSessionAgent | null;
   titleWriter?: TitleWriter | null;
+  gitTextWriter?: ShortTextWriter | null;
+  dictationWriter?: ShortTextWriter | null;
   titleInstructions?: string;
   titleApi?: TitleApi | null;
   titleKeySet?: boolean;
@@ -165,6 +168,8 @@ export type SettingsChange = {
   | { updateAgents: boolean }
   | { newSessionAgent: NewSessionAgent | null }
   | { titleWriter: TitleWriter | null }
+  | { gitTextWriter: ShortTextWriter | null }
+  | { dictationWriter: ShortTextWriter | null }
   | { titleInstructions: string }
   | { titleApi: TitleApi | null }
   | { agentPreferences: AgentPreferences; onlyModels?: OnlyModels; agentDetails?: AgentDetails }

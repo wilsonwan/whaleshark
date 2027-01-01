@@ -393,6 +393,35 @@ describe("the settings", () => {
     expect(again.dictation.state()).toMatchObject({ model: "second", device: "cpu" });
   });
 
+  test("instructions and cues survive a restart on this computer and can be cleared independently", () => {
+    const { dictation, dataDir } = setup({ downloaded: false });
+    expect(dictation.state()).toMatchObject({
+      cleanUp: false,
+      cleanUpInstructions: "",
+      correctionPhrase: "",
+    });
+    dictation.configure({
+      cleanUpInstructions: "Use full stops",
+      correctionPhrase: "replace that",
+    });
+    const next = setup({ dataDir, downloaded: false }).dictation;
+    expect(next.state()).toMatchObject({
+      cleanUp: false,
+      cleanUpInstructions: "Use full stops",
+      correctionPhrase: "replace that",
+    });
+    next.configure({ cleanUpInstructions: "" });
+    expect(next.state()).toMatchObject({
+      cleanUpInstructions: "",
+      correctionPhrase: "replace that",
+    });
+    next.configure({ correctionPhrase: "" });
+    expect(setup({ dataDir, downloaded: false }).dictation.state()).toMatchObject({
+      cleanUpInstructions: "",
+      correctionPhrase: "",
+    });
+  });
+
   test("clean-up is opt-in, survives restart and preserves cloud consent and a loaded engine", async () => {
     const { dictation, dataDir, pids, states } = setup();
     expect(dictation.state().cleanUp).toBe(false);

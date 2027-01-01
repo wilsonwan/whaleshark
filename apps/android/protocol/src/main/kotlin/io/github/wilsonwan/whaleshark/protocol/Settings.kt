@@ -67,6 +67,13 @@ data class TitleApiState(val keySet: Boolean, val canWriteTitles: Boolean)
 
 fun titleApiState() = SessionCall(SessionMethods.titleApiState, JsonObject(emptyMap()))
 
+data class ShortWriter(val writer: TitleWriter, val model: String? = null)
+
+internal fun readShortWriter(value: JsonElement, path: String): ShortWriter =
+    if (value is JsonObject && value["api"] == JsonPrimitive(true))
+        ShortWriter(TitleWriter.Api, Fields(value, path).text("model", 256))
+    else ShortWriter(readTitleWriter(value, path))
+
 internal fun readTitleWriter(value: JsonElement, path: String): TitleWriter =
     when (value) {
         JsonNull -> TitleWriter.Session

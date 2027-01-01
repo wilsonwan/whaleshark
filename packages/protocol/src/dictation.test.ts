@@ -15,6 +15,37 @@ const accepts = (schema: { safeParse(value: unknown): { success: boolean } }, va
 const base64 = (bytes: number) => btoa("\u0001".repeat(bytes));
 const pcm = (samples: number) => base64(samples * 2);
 
+test("final clean-up bounds count Unicode characters and allow reverting both settings", () => {
+  const point = "🐋";
+  const configure = methods["dictation.configure"].params;
+  for (const [field, max] of [
+    ["cleanUpInstructions", 2000],
+    ["correctionPhrase", 100],
+  ] as const) {
+    for (const n of [0, max, max + 1])
+      expect(accepts(configure, { [field]: point.repeat(n) })).toBe(n <= max);
+  }
+  for (const n of [250, 251]) {
+    const text = point.repeat(n);
+    expect(
+      accepts(methods["dictation.begin"].params, {
+        finalCleanUp: true,
+        context: { before: text, after: text },
+      }),
+    ).toBe(n === 250);
+  }
+  for (const n of [0, 4000, 4001]) {
+    expect(
+      accepts(dictationEndedSchema, {
+        dictation: id,
+        message: null,
+        reason: "finished",
+        replacement: point.repeat(n),
+      }),
+    ).toBe(n === 4000);
+  }
+});
+
 describe("the audio chunk", () => {
   test("takes 1 to 16,000 samples of whole 16-bit values", () => {
     expect(maxAudioChunkSamples).toBe(16_000);

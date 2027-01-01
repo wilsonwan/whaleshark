@@ -32,6 +32,7 @@ export interface Active {
   /** Whether it hears a recording made before, not the microphone. */
   replay?: boolean;
   notice?: string;
+  skipCleanUp?: () => void;
   /** Where speech goes now, after another device changed it. */
   moved?: string;
   preview?: { piece: number; committed: string; tentative: string };
@@ -219,7 +220,23 @@ export function dictate(
     ...(ongoing.ready && { ready: ongoing.ready }),
     ...(!replay && { sound: ongoing.sound }),
     ...(replay && { microphone: replay.microphone }),
-    params: dictationParams(home, target, projectId, agent),
+    params: dictationParams(
+      home,
+      target,
+      projectId,
+      agent,
+      !replay && status.state.cleanUp && status.state.cleanUpInstructions !== undefined
+        ? {
+            before: Array.from(field.value.slice(0, field.selectionStart)).slice(-250).join(""),
+            after: Array.from(field.value.slice(field.selectionEnd)).slice(0, 250).join(""),
+          }
+        : undefined,
+    ),
+    cleaning: (skipCleanUp) => update({ kind: "transcribing", skipCleanUp, preview: undefined }),
+    replacement: (text) =>
+      afterComposition(draft, () => {
+        if (!cancelled) words.replaceAll(text);
+      }),
     started: (id) => {
       const actual = cloudProviders.find((p) => id === `cloud.${p}`);
       update({

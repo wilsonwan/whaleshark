@@ -174,6 +174,8 @@ export class Dictation {
       gpu: this.#gpuState(),
       dictating: this.#dictating,
       cleanUp: this.#settings.cleanUp,
+      cleanUpInstructions: this.#settings.cleanUpInstructions ?? "",
+      correctionPhrase: this.#settings.correctionPhrase ?? "",
       cloud: this.#cloud.state(
         this.#settings,
         this.#downloads.get(voiceId) ?? {
@@ -267,6 +269,8 @@ export class Dictation {
         change.customAddress === undefined ? this.#settings.customAddress : change.customAddress,
       cloudFallback: change.cloudFallback ?? this.#settings.cloudFallback,
       cleanUp: change.cleanUp ?? this.#settings.cleanUp,
+      cleanUpInstructions: change.cleanUpInstructions ?? this.#settings.cleanUpInstructions,
+      correctionPhrase: change.correctionPhrase ?? this.#settings.correctionPhrase,
     };
     const changed =
       next.model !== this.#settings.model ||

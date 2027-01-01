@@ -139,6 +139,8 @@ const values = z
   })
   .omit({
     titleApi: true,
+    gitTextWriter: true,
+    dictationWriter: true,
     titleInstructions: true,
     projectsFolder: true,
     updateByItself: true,

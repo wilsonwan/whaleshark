@@ -134,6 +134,14 @@ export function spokenDraft(draft: Draft, initial: HTMLTextAreaElement) {
     return true;
   }
 
+  function replaceAll(text: string) {
+    follow();
+    undo ??= snapshot();
+    const change = speech.replaceAll(text, (next) => !problem(next));
+    if (!change) return;
+    draft.update(apply([change]), change.start);
+  }
+
   function append(pieces: Iterable<string>) {
     follow();
     speech.selection = { start: speech.text.length, end: speech.text.length };
@@ -156,6 +164,7 @@ export function spokenDraft(draft: Draft, initial: HTMLTextAreaElement) {
 
   return {
     write,
+    replaceAll,
     prepend,
     append,
     cancel,

@@ -111,7 +111,12 @@ class FakeHold implements DictationHold {
 
 type Sent = {
   [
-    N in "dictation.revised" | "dictation.text" | "dictation.preview" | "dictation.ended"
+    N in
+      | "dictation.cleaning"
+      | "dictation.revised"
+      | "dictation.text"
+      | "dictation.preview"
+      | "dictation.ended"
   ]: EventData<N>;
 };
 
@@ -636,12 +641,13 @@ describe("previews", () => {
   });
 });
 
-function withCleanUp(safe = () => true) {
+function withCleanUp(safe = () => true, final = false) {
   const calls: { text: string; sent: number; signal: AbortSignal; answer: () => void }[] = [];
   const world = make({
     liveText: true,
     cleanUp: {
       entries: [{ term: "Vite" }],
+      ...(final && { final, context: { before: "left", after: "right" } }),
       writer: () => ({
         safe,
         submit: (text, sent, signal, complete) => {
@@ -770,4 +776,37 @@ test("previews and empty transcriptions do no work and a transcription failure a
   });
   expect(world.calls[0].signal.aborted).toBe(true);
   expect(world.named("dictation.revised")).toEqual([]);
+});
+
+test("only the final job receives the surrounding text and a long transcript bypasses it", async () => {
+  for (const long of [false, true]) {
+    const world = withCleanUp(undefined, true);
+    const first = long ? "a".repeat(2100) : "Order four";
+    const last = long ? "b".repeat(2100) : "no I mean six";
+    world.hold.text = (i) => (i === 1 ? first : last);
+    world.send(join(speech(4000), silence(704), speech(500)));
+    await settle();
+    expect(world.calls).toHaveLength(0);
+    world.recording.finish();
+    await settle();
+    expect(world.named("dictation.text").map((p) => p.text)).toEqual([first, last]);
+    if (long) {
+      expect(world.calls).toHaveLength(0);
+      expect(world.named("dictation.cleaning")).toEqual([]);
+    } else {
+      expect(world.calls).toHaveLength(1);
+      expect(JSON.parse(world.calls[0].text)).toEqual({
+        before: "left",
+        after: "right",
+        transcript: first + " " + last,
+      });
+      expect(world.named("dictation.cleaning")).toEqual([{ dictation: "d1" }]);
+      world.recording.skipCleanUp();
+      await settle();
+      expect(world.calls[0].signal.aborted).toBe(true);
+    }
+    expect(world.named("dictation.ended")).toMatchObject([
+      { reason: "finished", cleanUp: { skipped: 1 } },
+    ]);
+  }
 });

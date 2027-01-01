@@ -4,6 +4,8 @@ internal val announcedFeatures =
     listOf(
         "dictation",
         "dictation-engines",
+        "dictation-corrections",
+        "short-text-writers",
         "checked-word-edits",
         "read-aloud",
         "favorites",

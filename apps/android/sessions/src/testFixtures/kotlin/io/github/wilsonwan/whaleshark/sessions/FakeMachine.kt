@@ -1213,6 +1213,7 @@ class FakeMachine(
             "dictation.subscribe" -> return ok(dictation.state)
             "dictation.begin" -> return ok(dictation.begin)
             "dictation.audio",
+            "dictation.skipCleanUp",
             "dictation.finish",
             "dictation.cancel",
             "dictation.download",

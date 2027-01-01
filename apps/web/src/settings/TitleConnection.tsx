@@ -7,7 +7,7 @@ import {
 } from "@whaleshark/protocol";
 import { useCallback, useRef, useState } from "react";
 import { plainText } from "../git/paths";
-import type { ApiStatus, SessionSource } from "../sessions";
+import { hasFeature, type ApiStatus, type SessionSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
@@ -50,7 +50,7 @@ export function TitleConnection({
           {many && `${target.name} only. `}
           {saved
             ? `${plainText(saved.model)} at ${saved.address}.`
-            : "For titles and dictation, instead of an agent"}{" "}
+            : "A shared connection for session titles, Git writing and dictation."}{" "}
           {saved &&
             status?.ok &&
             (keySet ? (
@@ -150,6 +150,7 @@ function ConnectionForm({ target, keySet, ready, close, refresh, removed }: Form
     setAddress(nextAddress);
     setTyped(false);
     setModels(undefined);
+    setResponse(undefined);
     setFailure(undefined);
     setKeyAction(undefined);
   }
@@ -170,18 +171,24 @@ function ConnectionForm({ target, keySet, ready, close, refresh, removed }: Form
     return key;
   }
 
-  async function check() {
+  const [response, setResponse] = useState<string>();
+  async function check(generate = false) {
     if (!validKey()) return;
     setFailure(undefined);
     setModels(undefined);
+    setResponse(undefined);
     setBusy("check");
     const key = keyAction === "remove" ? null : password.current?.value.trim();
     try {
       const reply = await source.checkTitleApi({
         endpoint,
         key,
+        ...(generate && { model }),
       });
-      if (reply.ok) setModels([...new Set(reply.value.models)]);
+      if (reply.ok && generate) {
+        if (reply.value.respondingModel) setResponse(plainText(reply.value.respondingModel));
+        else setFailure("The model did not confirm generation.");
+      } else if (reply.ok) setModels([...new Set(reply.value.models)]);
       else
         setFailure(
           key && reply.failure.message.includes(key)
@@ -341,6 +348,7 @@ function ConnectionForm({ target, keySet, ready, close, refresh, removed }: Form
             onClick={() => {
               setFailure(undefined);
               setModels(undefined);
+              setResponse(undefined);
               setKeyAction(undefined);
             }}
           >
@@ -366,6 +374,7 @@ function ConnectionForm({ target, keySet, ready, close, refresh, removed }: Form
                 onClick={() => {
                   setFailure(undefined);
                   setModels(undefined);
+                  setResponse(undefined);
                   setKeyAction("remove");
                 }}
               >
@@ -393,6 +402,7 @@ function ConnectionForm({ target, keySet, ready, close, refresh, removed }: Form
             setTyped(!!event.currentTarget.value.trim());
             setFailure(undefined);
             setModels(undefined);
+            setResponse(undefined);
           }}
         />
       )}
@@ -400,49 +410,33 @@ function ConnectionForm({ target, keySet, ready, close, refresh, removed }: Form
         <Button disabled={locked || !!addressError} onClick={() => void check()}>
           Check
         </Button>
+        {hasFeature(connection, "short-text-writers") && (
+          <Button
+            disabled={locked || !!addressError || !modelValid || missing}
+            onClick={() => void check(true)}
+          >
+            Test
+          </Button>
+        )}
         <span role="status" className="text-small text-muted">
-          {busy === "check"
-            ? "Checking…"
-            : models
-              ? `Connection checked. ${models.length} ${models.length === 1 ? "model" : "models"} found.`
-              : "Check to list models."}
+          {response
+            ? response + " responded."
+            : busy === "check"
+              ? "Checking…"
+              : models
+                ? `Connection checked. ${models.length} ${models.length === 1 ? "model" : "models"} found.`
+                : "Check to list models."}
         </span>
       </div>
-      <Autocomplete.Root
-        items={models ?? []}
-        value={model}
-        onValueChange={setModel}
-        disabled={locked}
-        openOnInputClick
-        limit={100}
-      >
-        <label>
-          Model
-          <Autocomplete.Input
-            render={<Input />}
-            placeholder={models?.length ? "Search models or enter a model ID" : "Enter a model ID"}
-          />
-        </label>
-        {!!models?.length && (
-          <Autocomplete.Portal>
-            <Autocomplete.Positioner sideOffset={4} className="z-50">
-              <Autocomplete.Popup className="floating-layer w-[var(--anchor-width)] rounded-card text-small">
-                <Autocomplete.List className="max-h-[min(14rem,var(--available-height))] overflow-y-auto p-1 empty:hidden">
-                  {(id: string) => (
-                    <Autocomplete.Item
-                      key={id}
-                      value={id}
-                      className="rounded-mark px-2 py-1 wrap-anywhere data-highlighted:bg-hover"
-                    >
-                      {id}
-                    </Autocomplete.Item>
-                  )}
-                </Autocomplete.List>
-              </Autocomplete.Popup>
-            </Autocomplete.Positioner>
-          </Autocomplete.Portal>
-        )}
-      </Autocomplete.Root>
+      <ModelInput
+        models={models}
+        model={model}
+        setModel={(next) => {
+          setModel(next);
+          setResponse(undefined);
+        }}
+        locked={locked}
+      />
       {model && !modelValid && (
         <p role="alert" className="text-small text-error">
           Use 1 to 256 characters without spaces or control characters.
@@ -461,5 +455,55 @@ function ConnectionForm({ target, keySet, ready, close, refresh, removed }: Form
         </p>
       )}
     </Dialog>
+  );
+}
+
+export function ModelInput({
+  model,
+  setModel,
+  models,
+  locked,
+}: {
+  model: string;
+  setModel: (id: string) => void;
+  models?: string[];
+  locked: boolean;
+}) {
+  return (
+    <Autocomplete.Root
+      items={models ?? []}
+      value={model}
+      onValueChange={setModel}
+      disabled={locked}
+      openOnInputClick
+      limit={100}
+    >
+      <label>
+        Model
+        <Autocomplete.Input
+          render={<Input />}
+          placeholder={models?.length ? "Search models or enter a model ID" : "Enter a model ID"}
+        />
+      </label>
+      {!!models?.length && (
+        <Autocomplete.Portal>
+          <Autocomplete.Positioner sideOffset={4} className="z-50">
+            <Autocomplete.Popup className="floating-layer w-[var(--anchor-width)] rounded-card text-small">
+              <Autocomplete.List className="max-h-[min(14rem,var(--available-height))] overflow-y-auto p-1 empty:hidden">
+                {(id: string) => (
+                  <Autocomplete.Item
+                    key={id}
+                    value={id}
+                    className="rounded-mark px-2 py-1 wrap-anywhere data-highlighted:bg-hover"
+                  >
+                    {id}
+                  </Autocomplete.Item>
+                )}
+              </Autocomplete.List>
+            </Autocomplete.Popup>
+          </Autocomplete.Positioner>
+        </Autocomplete.Portal>
+      )}
+    </Autocomplete.Root>
   );
 }

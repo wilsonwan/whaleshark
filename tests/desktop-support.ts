@@ -20,6 +20,8 @@ export const initialSettings: MachineSettings = {
   defaultProjectTrust: "ask",
   newSessionAgent: null,
   titleWriter: null,
+  gitTextWriter: null,
+  dictationWriter: null,
   titleInstructions: "",
   worktreeFolder: null,
   projectsFolder: null,

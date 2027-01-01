@@ -20,6 +20,8 @@ import {
   newSessionAgentSchema,
   agentWriterSchema,
   type TitleWriter,
+  type ShortTextWriter,
+  apiWriterSchema,
   type MachineIcon,
   type NewSessionAgent,
   subagentSettings,
@@ -53,13 +55,14 @@ export const newSessionAgentUpdateSchema = z
     message: "expected a model with a thinking level or fast mode",
   });
 
-export const titleWriterUpdateSchema = z
+const agentWriterUpdateSchema = z
   .strictObject(agentWriterSchema.shape)
   .refine(({ model, thinkingLevel }) => model !== null || thinkingLevel === null, {
     path: ["model"],
     message: "expected a model with a thinking level",
-  })
-  .or(z.literal("api"));
+  });
+export const titleWriterUpdateSchema = agentWriterUpdateSchema.or(z.literal("api"));
+export const shortTextWriterUpdateSchema = agentWriterUpdateSchema.or(apiWriterSchema);
 
 export type SettingsValues = {
   defaultPermissionMode: PermissionMode;
@@ -67,6 +70,8 @@ export type SettingsValues = {
   /** Null while none is set. */
   newSessionAgent?: NewSessionAgent | null;
   titleWriter?: TitleWriter | null;
+  gitTextWriter?: ShortTextWriter | null;
+  dictationWriter?: ShortTextWriter | null;
   titleInstructions?: string;
   titleApi?: TitleApi | null;
   /** Null for `worktrees` in the data folder. */
@@ -148,6 +153,8 @@ export const settingsUpdateParamsSchema = z
     /** Null clears it. */
     newSessionAgent: newSessionAgentUpdateSchema.nullable().optional(),
     titleWriter: titleWriterUpdateSchema.nullable().optional(),
+    gitTextWriter: shortTextWriterUpdateSchema.nullable().optional(),
+    dictationWriter: shortTextWriterUpdateSchema.nullable().optional(),
     titleInstructions: titleInstructionsSchema.optional(),
     titleApi: titleApiSchema.nullable().optional(),
     /** Null restores the default. */
@@ -202,6 +209,8 @@ export const settingsUpdateParamsSchema = z
       params.defaultProjectTrust !== undefined ||
       params.newSessionAgent !== undefined ||
       params.titleWriter !== undefined ||
+      params.gitTextWriter !== undefined ||
+      params.dictationWriter !== undefined ||
       params.titleInstructions !== undefined ||
       params.titleApi !== undefined ||
       params.worktreeFolder !== undefined ||

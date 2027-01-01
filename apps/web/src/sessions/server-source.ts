@@ -756,6 +756,8 @@ export function createServerSource(
           defaultProjectTrust,
           newSessionAgent,
           titleWriter,
+          gitTextWriter,
+          dictationWriter,
           titleInstructions,
           titleApi,
           titleKeySet,
@@ -800,6 +802,10 @@ export function createServerSource(
           defaultProjectTrust,
           ...(newSessionAgent !== undefined && { newSessionAgent }),
           ...(titleWriter !== undefined && { titleWriter }),
+          ...(announces("short-text-writers") && {
+            gitTextWriter: gitTextWriter ?? null,
+            dictationWriter: dictationWriter ?? null,
+          }),
           ...(announces(sessionTitleInstructionsFeature) && {
             titleInstructions: titleInstructions ?? "",
           }),
@@ -2647,6 +2653,8 @@ export function createServerSource(
     },
     titleApiState: () => call("titleApi.state", {}, (result) => result),
     checkTitleApi: async (params) => {
+      if (params.model && !announces("short-text-writers"))
+        return failed("Update the server to test generation.");
       const reply = await ask("titleApi.check", params, { timeoutMs: 15_000 });
       if (reply.outcome === "result") return ok(reply.result);
       if (reply.outcome === "failure") return failed(appFailures[reply.reason]);
@@ -2664,6 +2672,11 @@ export function createServerSource(
     },
     removeTitleKey: () => call("titleApi.removeKey", {}, done),
     updateSettings: async (change) => {
+      if (
+        ("dictationWriter" in change || "gitTextWriter" in change) &&
+        !announces("short-text-writers")
+      )
+        return failed("Update the server to choose separate writers.");
       if (
         "allowPortForwardStreams" in change &&
         (!live || settings?.allowPortForwardStreams === undefined)

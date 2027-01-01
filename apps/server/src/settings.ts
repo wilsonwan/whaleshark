@@ -29,6 +29,7 @@ import {
   projectTrustSchema,
   newSessionAgentUpdateSchema,
   titleWriterUpdateSchema,
+  shortTextWriterUpdateSchema,
   titleInstructionsSchema,
   titleApiSchema,
   gitTextRulesSchema,
@@ -103,6 +104,8 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   defaultProjectTrust: projectTrustSchema,
   newSessionAgent: newSessionAgentUpdateSchema.nullable(),
   titleWriter: titleWriterUpdateSchema.nullable(),
+  gitTextWriter: shortTextWriterUpdateSchema.nullable(),
+  dictationWriter: shortTextWriterUpdateSchema.nullable(),
   titleInstructions: titleInstructionsSchema,
   titleApi: titleApiSchema.nullable(),
   worktreeFolder: worktreeFolderSchema.nullable(),
@@ -180,6 +183,8 @@ const settingAccess: Record<Name, Rule> = {
   worktreeIdleDays: { access: "agent", confirm: false },
   newSessionAgent: { access: "agent", confirm: true },
   titleWriter: { access: "person", confirm: false },
+  gitTextWriter: { access: "person", confirm: false },
+  dictationWriter: { access: "person", confirm: false },
   titleInstructions: { access: "person", confirm: false },
   titleApi: { access: "person", confirm: false },
   worktreeFolder: { access: "agent", confirm: true },
@@ -490,8 +495,31 @@ export class Settings {
       const error = hostPathError(path, this.#platform);
       if (error) throw new SettingsError(errorCode.invalidParams, error);
     }
-    const writer = parsed.data.titleWriter;
-    if (writer && writer !== "api") {
+    const next = parsed.data.titleApi;
+    const old = this.#values.titleApi;
+    if (
+      caller === "person" &&
+      next !== undefined &&
+      (!next || (old && (next.kind !== old.kind || next.address !== old.address)))
+    ) {
+      if (this.#values.titleWriter === "api" && parsed.data.titleWriter === undefined)
+        parsed.data.titleWriter = null;
+      for (const field of ["gitTextWriter", "dictationWriter"] as const) {
+        const value = this.#values[field];
+        if (value && "api" in value && parsed.data[field] === undefined) parsed.data[field] = null;
+      }
+    }
+    for (const writer of [
+      parsed.data.titleWriter,
+      parsed.data.gitTextWriter,
+      parsed.data.dictationWriter,
+    ]) {
+      if (!writer || writer === "api") continue;
+      if ("api" in writer) {
+        if (!(next === undefined ? old : next))
+          throw new SettingsError(errorCode.invalidParams, "Set a model API connection first.");
+        continue;
+      }
       const adapter = this.#options.adapters?.find(({ id }) => id === writer.agent);
       if (!adapter) throw new SettingsError(errorCode.invalidParams, "Unknown title writer agent.");
       if (!adapter.title)

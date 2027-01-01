@@ -10,6 +10,7 @@ import type { CleanUpResult, TitleQueue } from "./title-queue.ts";
 type Settings = Pick<
   SessionsOptions,
   | "titleWriter"
+  | "shortWriter"
   | "titleInstructions"
   | "containsToken"
   | "titleApi"
@@ -42,6 +43,11 @@ function operationOf(
       const write = adapter.title?.bind(adapter);
       return write && ((options) => write(instructions ? { ...options, instructions } : options));
     }
+    case "cleanUp": {
+      const write = adapter.cleanUp?.bind(adapter);
+      if (!write || !instructions) return write;
+      return (options) => write({ ...options, cleanUpInstructions: instructions });
+    }
     case "branchName": {
       const write = adapter.branchName?.bind(adapter);
       return write && ((options) => write({ ...options, instructions }));
@@ -53,8 +59,6 @@ function operationOf(
         write && ((options) => write(instructions ? { ...options, added: instructions } : options))
       );
     }
-    default:
-      return adapter[operation]?.bind(adapter);
   }
 }
 
@@ -100,13 +104,30 @@ export class TextWriters {
     operation: Operation,
     instructions = "",
   ) {
-    const choice = this.#options.titleWriter?.();
+    const override =
+      operation === "title"
+        ? undefined
+        : this.#options.shortWriter?.(
+            operation === "cleanUp" ? "dictationWriter" : "gitTextWriter",
+          );
+    const api = override && "api" in override ? override : undefined;
+    const choice = override
+      ? "api" in override
+        ? "api"
+        : override
+      : this.#options.titleWriter?.();
     const id = choice === "api" ? undefined : (choice?.agent ?? agent);
     const different = choice === "api" || id !== agent;
     const safe = (text: string) =>
-      different ? this.safe(text, agent, project) : operation !== "cleanUp" || this.safe(text);
+      operation === "cleanUp"
+        ? this.safe(text, agent, project) &&
+          (!id || id === agent || this.safe(text, id)) &&
+          !this.#options.containsToken?.(text) &&
+          !(this.#options.titleApi?.key && text.includes(this.#options.titleApi.key))
+        : !different || this.safe(text, agent, project);
     const safeInstructions = () => {
       if (!instructions) return true;
+      if (operation === "cleanUp") return safe(instructions);
       if (operation !== "title") return !choice || safe(instructions);
       const key = this.#options.titleApi?.key;
       return (
@@ -119,7 +140,7 @@ export class TextWriters {
     const instructionsAllowed = operation !== "title" || safeInstructions();
     if (choice === "api") {
       const write = instructionsAllowed
-        ? this.#options.titleApi?.writer(operation, instructions)
+        ? this.#options.titleApi?.writer(operation, instructions, api?.model)
         : undefined;
       const title = async ({ text, signal }: TitleOptions) => {
         signal.throwIfAborted();
@@ -162,8 +183,8 @@ export class TextWriters {
     return { id, title, safe, different, instructionsAllowed };
   }
 
-  dictation(agent?: string, project?: string) {
-    const writer = this.#writer(agent, project, "cleanUp");
+  dictation(agent?: string, project?: string, instructions = "") {
+    const writer = this.#writer(agent, project, "cleanUp", instructions);
     if (!writer) return;
     const { safe } = writer;
     return {

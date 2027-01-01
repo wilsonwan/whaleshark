@@ -6,6 +6,10 @@ import type { AgentAdapter, TitleOptions } from "./adapter.ts";
 import { fakeAdapterWith } from "./fake-agent.ts";
 import { startProvider } from "./dictation/test-cloud.ts";
 import type { Call } from "./methods.ts";
+import { TitleService } from "./title-api.ts";
+import { Directory } from "./directory.ts";
+import { Settings } from "./settings.ts";
+import { SavedSettings } from "./saved-settings/index.ts";
 import type { Sessions } from "./sessions.ts";
 import { memoryDatabase, setupHandlers } from "./test-connection.ts";
 import { testAdapter, TestClock } from "./test-sessions.ts";
@@ -74,6 +78,168 @@ async function setup(
     call,
   };
 }
+
+test("Git and dictation can override the title model and follow it again", async () => {
+  const write = vi.fn(async ({ model }: TitleOptions) => model ?? "agent");
+  const jobs = {
+    title: write,
+    branchName: write,
+    commitText: async ({ model }: TitleOptions) => "Commit " + model,
+    pullRequestText: async ({ model }: TitleOptions) => "Proposal " + model,
+    cleanUp: write,
+  };
+  const h = await setup(
+    { ...fakeAdapterWith({}), ...jobs },
+    { ...jobs, title: async () => "Session title" },
+  );
+  const update = (params: ParsedParams<"settings.update">) =>
+    h.handlers["settings.update"](params, { ...h.call, features: ["short-text-writers"] });
+  const speech = () =>
+    new Promise((resolve) =>
+      h.sessions
+        .dictationWriter("test")!
+        .submit("spoken", h.clock.now(), new AbortController().signal, resolve),
+    );
+  await update({ gitTextWriter: selected, dictationWriter: { ...defaults, model: "fake-small" } });
+  const session = await h.start();
+  h.sessions.send({ session, text: "A task" });
+  await expect.poll(() => h.title(session)).toBe("Session title");
+  expect(await h.branch("Branch")).toBe("fake-large");
+  expect(await h.sessions.commitWriter(session).write("Patch", h.clock.now())).toBe(
+    "Commit fake-large",
+  );
+  expect(await h.sessions.pullRequestWriter(session).write("Proposal", h.clock.now())).toBe(
+    "Proposal fake-large",
+  );
+  await h.set(defaults);
+  expect(await speech()).toEqual({ answer: "fake-small" });
+  expect(await h.branch("Still explicit")).toBe("fake-large");
+  await update({ dictationWriter: null, gitTextWriter: null });
+  expect(await h.branch("Inherited")).toBe("agent");
+  await h.set(selected);
+  expect(await speech()).toEqual({ answer: "fake-large" });
+});
+
+test.each([null, "https://second.invalid"])(
+  "changing the connection to %s clears only its writers on restart",
+  async (address) => {
+    const h = await setup();
+    const call = { ...h.call, features: ["short-text-writers"] };
+    const titleApi = { kind: "openai" as const, address: "https://first.invalid", model: "one" };
+    const api = { api: true as const, model: "two" };
+    const update = (params: ParsedParams<"settings.update">) =>
+      h.handlers["settings.update"](params, call);
+    const reload = () => {
+      const settings = new Settings({
+        db: h.db,
+        directory: new Directory(),
+        saved: new SavedSettings(h.db, () => h.clock.now()),
+        containsToken: () => false,
+        log: (line) => h.logs.push(line),
+      });
+      settings.load();
+      return settings.values;
+    };
+    await update({ titleApi, titleWriter: "api", dictationWriter: api, gitTextWriter: selected });
+    await update({ titleApi: { ...titleApi, model: "new-default" } });
+    expect(reload()).toMatchObject({
+      titleWriter: "api",
+      dictationWriter: api,
+      gitTextWriter: selected,
+    });
+    await update({ titleApi: address ? { ...titleApi, address } : null });
+    expect(reload()).toMatchObject({
+      titleWriter: null,
+      dictationWriter: null,
+      gitTextWriter: selected,
+    });
+  },
+);
+
+test.each(["anthropic", "openai"] as const)(
+  "testing %s requires a generation response identifying the model",
+  async (kind) => {
+    const h = await setup();
+    const endpoint = { kind, address: "https://service.invalid" };
+    const service = new TitleService(
+      h.home,
+      (line) => h.logs.push(line),
+      () => ({ ...endpoint, model: "other" }),
+    );
+    const key = "made-up-key";
+    service.setKey({ ...endpoint, key });
+    const reply =
+      kind === "openai"
+        ? { choices: [{ message: { content: "Ready" }, finish_reason: "stop" }] }
+        : { content: [{ type: "text", text: "Ready" }], stop_reason: "end_turn" };
+    const check = (result: unknown) =>
+      service.check(
+        { model: "selected" },
+        undefined,
+        async (target, credential, path, _signal, body) => {
+          expect(target).toMatchObject(endpoint);
+          expect(credential).toBe(key);
+          expect(path).toBe(kind === "openai" ? "/chat/completions" : "/messages");
+          expect(JSON.parse(body!)).toEqual({
+            model: "selected",
+            ...(kind === "anthropic" && { max_tokens: 16 }),
+            messages: [{ role: "user", content: "Reply with the single word Ready." }],
+          });
+          return result;
+        },
+      );
+    expect(await check({ ...reply, model: "actual" })).toEqual({
+      models: [],
+      respondingModel: "actual",
+    });
+    for (const invalid of [reply, { data: [{ id: "selected" }] }, { ...reply, model: key }])
+      await expect(check(invalid)).rejects.toThrow(/invalid answer/);
+    expect(JSON.stringify(h.logs)).not.toContain(key);
+  },
+);
+
+test("testing a model generates fixed text and rejects a key in the response", async () => {
+  const h = await setup();
+  const key = "synthetic-private-key";
+  const call = { ...h.call, features: ["short-text-writers"] };
+  const seen: unknown[] = [];
+  const api = await startProvider(async (req, res) => {
+    let text = "";
+    req.setEncoding("utf8");
+    for await (const chunk of req) text += String(chunk);
+    seen.push([req.method, req.url, JSON.parse(text)]);
+    res.end(
+      JSON.stringify({
+        model: seen.length === 1 ? "responding" : key,
+        choices: [{ message: { content: "Ready" }, finish_reason: "stop" }],
+      }),
+    );
+  });
+  onTestFinished(api.close);
+  const endpoint = { kind: "openai" as const, address: api.origin };
+  await h.handlers["settings.update"](
+    {
+      titleApi: { ...endpoint, model: "default" },
+      titleInstructions: "private title instructions",
+    },
+    call,
+  );
+  await h.handlers["titleApi.setKey"]({ ...endpoint, key }, call);
+  const check = () => h.handlers["titleApi.check"]({ model: "selected" }, call);
+  expect(await check()).toEqual({ models: [], respondingModel: "responding" });
+  expect(seen).toEqual([
+    [
+      "POST",
+      "/chat/completions",
+      {
+        model: "selected",
+        messages: [{ role: "user", content: "Reply with the single word Ready." }],
+      },
+    ],
+  ]);
+  await expect(check()).rejects.toThrow(/invalid answer/);
+  expect(JSON.stringify(h.logs)).not.toContain(key);
+});
 
 test.each(["anthropic", "openai"] as const)(
   "the %s API writes all four jobs through the queue",

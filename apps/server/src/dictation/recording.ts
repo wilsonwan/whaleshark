@@ -56,6 +56,7 @@ interface Preview {
 }
 
 type DictationEventName =
+  | "dictation.cleaning"
   | "dictation.revised"
   | "dictation.text"
   | "dictation.preview"
@@ -94,6 +95,9 @@ export class Recording {
   #transcribing = 0;
   #nextPiece = 0;
   #cleanUp: CleanUp | undefined;
+  #transcript = "";
+  #replacement?: string;
+  #cleaning = false;
   #preview: Preview = { mode: "idle", fedTo: 0, shown: false };
   #previewOpen = false;
   #hold: DictationHold | undefined;
@@ -146,6 +150,13 @@ export class Recording {
 
   finish(): void {
     this.#finish("finished");
+  }
+
+  skipCleanUp() {
+    if (this.#cleaning && this.#phase.name === "finishing") {
+      this.#replacement = undefined;
+      this.#finished(this.#phase.reason);
+    }
   }
 
   cancel(): void {
@@ -239,6 +250,11 @@ export class Recording {
     const sent = clock.now();
     send("dictation.text", { dictation: this.id, piece, text });
     if (!this.#cleanUp || this.#over()) return;
+    if (this.#options.cleanUp?.final) {
+      if (this.#transcript.length <= maxPieceTextLength * 2)
+        this.#transcript += (this.#transcript && !/^\p{P}/u.test(text) ? " " : "") + text;
+      return;
+    }
     this.#cleanUp.submit(
       text,
       sent,
@@ -310,6 +326,31 @@ export class Recording {
     const phase = this.#phase;
     if (phase.name !== "finishing") return false;
     if (phase.flushed) {
+      if (!phase.transcribed && this.#options.cleanUp?.final && this.#cleanUp && this.#transcript) {
+        const { clock, send } = this.#options;
+        if (
+          Array.from(this.#transcript).length > maxPieceTextLength ||
+          clock.now() >= phase.deadline
+        )
+          this.#cleanUp.skip();
+        else {
+          this.#cleanUp.submit(
+            this.#transcript,
+            clock.now(),
+            phase.deadline,
+            () => clock.now(),
+            (revision) => {
+              if (this.#over()) return;
+              this.#replacement = revision;
+              this.#signal();
+            },
+          );
+          if (this.#cleanUp.pending) {
+            this.#cleaning = true;
+            send("dictation.cleaning", { dictation: this.id });
+          }
+        }
+      }
       phase.transcribed = true;
       if (this.#cleanUp?.pending && this.#options.clock.now() < phase.deadline) return false;
       this.#finished(phase.reason);
@@ -380,6 +421,8 @@ export class Recording {
       "message" in ending
         ? { dictation: this.id, cleanUp, reason: ending.reason, message: ending.message }
         : { dictation: this.id, cleanUp, reason: ending.reason, message: null };
+    if (this.#replacement && (ending.reason === "finished" || ending.reason === "limit"))
+      ended.replacement = this.#replacement;
     queueMicrotask(() => send("dictation.ended", ended));
   }
 

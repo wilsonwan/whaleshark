@@ -80,10 +80,23 @@ class VoicePagesTest : ShellFixture() {
     private lateinit var fake: FakeMachine
     private val microphone = TestMicrophone()
 
-    private suspend fun TestScope.open(page: String, state: JsonObject? = null) {
+    private suspend fun TestScope.open(
+        page: String,
+        state: JsonObject? = null,
+        writer: JsonObject? = null,
+    ) {
         shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
-        fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
+        fake =
+            FakeMachine(
+                backgroundScope,
+                listOfNotNull(
+                    FakeMachine.project(),
+                    writer?.let { FakeMachine.settings("dictationWriter" to it) },
+                ),
+            )
         fake.features = listOf("dictation", "dictation-engines", "checked-word-edits")
+        if (writer != null)
+            fake.features = fake.features + listOf("dictation-corrections", "short-text-writers")
         if (state != null) fake.dictation.state = JsonObject(fake.dictation.state + state)
         fake.answers("dictation.wordList") { params ->
             JsonObject(params + mapOf("terms" to JsonArray(terms), "limit" to JsonPrimitive(500)))
@@ -160,6 +173,40 @@ class VoicePagesTest : ShellFixture() {
     }
 
     private var terms = emptyList<JsonObject>()
+
+    @Test
+    fun disclosureNamesTheSelectedWriterAndTheNearbyText() = runTest {
+        open(
+            "dictation",
+            buildJsonObject {
+                put("cleanUpInstructions", "")
+                put("correctionPhrase", "instead")
+            },
+            buildJsonObject {
+                put("api", true)
+                put("model", "swift")
+            },
+        )
+        compose
+            .onNodeWithText(
+                "swift. This writer receives dictated text and nearby draft text, never audio, and may charge for usage.",
+                substring = true,
+            )
+            .assertExists()
+        compose.onNode(isToggleable() and hasText("Clean-up by model")).assertIsOff()
+    }
+
+    @Test
+    fun olderServersKeepTheSwitchAndTheirOriginalScope() = runTest {
+        open("dictation")
+        compose
+            .onNodeWithText(
+                "Follows Written by · Session agent. This writer receives dictated text, never audio",
+                substring = true,
+            )
+            .assertExists()
+        compose.onNodeWithText("Correction phrase").assertDoesNotExist()
+    }
 
     private fun term(id: String, term: String, vararg heardAs: String) = buildJsonObject {
         put("id", id)

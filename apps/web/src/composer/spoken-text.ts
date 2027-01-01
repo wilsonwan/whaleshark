@@ -143,6 +143,28 @@ export class SpokenText {
     return change;
   }
 
+  replaceAll(words: string, fits: (text: string) => boolean) {
+    const pieces = this.#ranges.filter((r) => r.piece !== undefined);
+    if (
+      !pieces.length ||
+      pieces.length !== this.#seen.size ||
+      pieces.some((r, i) => r.piece !== i || (i > 0 && pieces[i - 1].end !== r.start))
+    )
+      return;
+    const start = pieces[0].start;
+    const end = pieces.at(-1)!.end;
+    const before = this.text.slice(0, start);
+    const prefix = space(before, words);
+    const value = prefix + words;
+    if (!fits(before + value + this.text.slice(end))) return;
+    const restore = this.#displaced(start, end);
+    const change = { start, end, value, words, wordStart: start + prefix.length };
+    this.#replace(change, false);
+    this.#ranges.push({ start, end: start + value.length, restore });
+    this.#ranges.sort((a, b) => a.start - b.start);
+    return change;
+  }
+
   cancel() {
     const changes: Replacement[] = [];
     while (this.#ranges.length) {

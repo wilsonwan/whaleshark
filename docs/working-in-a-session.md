@@ -55,6 +55,12 @@ The writer uses your instructions for the first message of a new session and whe
 chose yourself. If the session’s agent can only name sessions on its own, choose a title writer
 under **Written by**. Until then, the first words of your message stay as the title.
 
+On desktop, **Git writing model** and **Clean-up model** follow **Written by** until you choose
+another agent or a model on the saved connection. The Git choice covers commits, pull requests
+and generated branch names. You can also choose it in **Git writing**. Use **Test** to send a
+short sample and see which model responds. **Follow Written by** restores the link to the default.
+Removing the connection or changing its kind or address resets choices that used it.
+
 ## Continue from the command line
 
 On **New session**, choose the computer where you started the conversation. On your phone, tap
@@ -179,10 +185,20 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
 - Bars above the box move with your voice. You can still type, paste, undo or move the cursor.
   The next words go at the cursor and replace any text you still have selected. The preview
   stays separate until the words are ready. If you correct a word, clean-up keeps your correction.
+- **Clean-up by model** in **Settings → Dictation** starts off. Turn it on to follow spoken
+  corrections across pauses. Say “Order four blue folders, no, I mean six blue folders” to get
+  “Order six blue folders.” This works with an empty word list. On desktop, open **Advanced**
+  to change the writer, save instructions or set a **Correction phrase** like “try again”.
+  **Use built-in instructions** and **Clear phrase** restore the defaults. Changes apply to the
+  next recording on the selected computer.
 - Press the red square to stop and check the text. You can keep typing while the last words
   arrive. **Send** waits for them and sends the whole message once. **Add** and **Save** also
   wait when you press them in a comment. If nothing was heard or dictation fails, the box
   explains what happened and nothing is sent.
+- Once all the words appear, **Skip** beside the spinner keeps them with your word-list changes.
+  It completes a **Send**, **Add** or **Save** you already requested. Otherwise the text stays
+  in the box. Clean-up takes up to 20 seconds. If the writer fails, the text stays as transcribed.
+  Recordings over 4,000 characters and words you edit stay as they are.
 - Press **Cancel dictation** or Escape to stop and take back this recording, even after pressing
   **Send**. Text you typed and corrections you made stay. Text replaced only by dictation comes
   back. In a comment, this first Escape leaves the comment open.

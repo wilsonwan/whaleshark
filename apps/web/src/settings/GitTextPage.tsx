@@ -1,4 +1,5 @@
 import { gitTextRulesSchema, type GitTextStyle } from "@whaleshark/protocol";
+import { ShortWriterRows } from "./TitleWriter";
 import { UpdateHere } from "../connection";
 import { machineSettingsError, ready } from "../sessions";
 import { cx, disabledLook, fieldLook } from "../ui/classes";
@@ -129,6 +130,7 @@ export function GitTextPage() {
           <p className="text-small text-muted">You can still change each text before it is used.</p>
         }
       >
+        <ShortWriterRows field="gitTextWriter" />
         <Style />
       </SettingsGroup>
       <SettingsGroup title="Pull requests">

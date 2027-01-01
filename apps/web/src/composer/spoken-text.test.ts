@@ -59,3 +59,30 @@ test("a selection through an emoji preserves both neighbouring characters", () =
   words.cancel();
   expect(words.text).toBe("🐋x🐋");
 });
+
+test("one final edit preserves spacing, the moved selection and what the speech displaced", () => {
+  const words = new SpokenText("Buy old today", at(4, 7));
+  words.write(0, "four", false, fits);
+  words.write(1, "no six", false, fits);
+  words.selection = at(0, 3);
+  expect(words.replaceAll("six", fits)).toBeDefined();
+  expect(words.text).toBe("Buy six today");
+  expect(words.selection).toEqual(at(0, 3));
+  expect(words.replaceAll("seven", fits)).toBeUndefined();
+  words.cancel();
+  expect(words.text).toBe("Buy old today");
+});
+
+test("separate insertions and corrections inside a piece cannot be replaced as one", () => {
+  const words = new SpokenText("and", at(0));
+  words.write(0, "four", false, fits);
+  words.selection = at(words.text.length);
+  words.write(1, "six", false, fits);
+  expect(words.replaceAll("six", fits)).toBeUndefined();
+  expect(words.text).toBe("four and six");
+  const edited = new SpokenText("", at(0));
+  edited.write(0, "four no six", false, fits);
+  edited.edit("four no seven", at(13));
+  expect(edited.replaceAll("six", fits)).toBeUndefined();
+  expect(edited.text).toBe("four no seven");
+});

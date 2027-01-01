@@ -737,6 +737,7 @@ class SessionExamplesTest {
                     p["address"]?.jsonPrimitive?.content,
                 )
             "dictation.audio" -> dictationAudio(p.str("dictation"), p.num("seq"), p.str("pcm"))
+            "dictation.skipCleanUp" -> skipDictationCleanUp(p.str("dictation"))
             "dictation.finish" -> finishDictation(p.str("dictation"))
             "dictation.cancel" -> cancelDictation(p.str("dictation"))
             "dictation.download" -> downloadDictation(p.str("model"))
@@ -1418,6 +1419,7 @@ class SessionExamplesTest {
                 "dictation.recommend",
                 "dictation.begin",
                 "dictation.audio",
+                "dictation.skipCleanUp",
                 "dictation.finish",
                 "dictation.cancel",
                 "dictation.download",

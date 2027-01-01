@@ -157,6 +157,18 @@ test.each(["branchName", "pullRequestText", "cleanUp"] as const)(
   },
 );
 
+test("final clean-up uses only the dictation instructions", async () => {
+  const h = await setup();
+  const cleanUpInstructions = "Keep spoken corrections.";
+  await h.adapter.cleanUp!({
+    ...h.options,
+    instructions: "Write a branch name",
+    cleanUpInstructions,
+  });
+  expect(h.reports()[3]).toMatchObject({ developerInstructions: cleanUpInstructions });
+  h.ended();
+});
+
 test.each([
   ["commitText", commitText],
   ["pullRequestText", pullRequest],

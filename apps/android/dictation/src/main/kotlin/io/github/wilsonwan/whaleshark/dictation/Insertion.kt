@@ -121,6 +121,21 @@ class Insertion(original: String, start: Int, end: Int) {
 
     fun insert(text: String): Edit = write(next++, text, null)
 
+    fun reviseAll(text: String): Edit? {
+        val pieces = ranges.filter { it.piece != null }
+        if (
+            pieces.isEmpty() ||
+                pieces.size.toLong() != next ||
+                pieces.withIndex().any { (i, p) ->
+                    p.piece != i.toLong() || i > 0 && pieces[i - 1].to != p.from
+                }
+        )
+            return null
+        val from = pieces.first().from
+        val to = pieces.last().to
+        return write(0L, text, Spoken(from, to, restore = displaced(from, to)))
+    }
+
     fun revise(piece: Long, text: String): Edit? {
         val old = ranges.find { it.piece == piece } ?: return null
         return write(piece, text, old)

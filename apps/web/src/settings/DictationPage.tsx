@@ -1,3 +1,5 @@
+import { useEveryTarget } from "./scope";
+import { ShortWriterRows, writerSummary } from "./TitleWriter";
 import { useCommandShortcut } from "../commands";
 import { dictationDevices, type DictationDevice, type DictationModel } from "@whaleshark/protocol";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -20,7 +22,7 @@ import { TryDictation } from "../dictation";
 import { inSentence } from "../machines/name";
 import type { Outcome } from "../sessions";
 import { Button } from "../ui/Button";
-import { cx } from "../ui/classes";
+import { cx, fieldLook } from "../ui/classes";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { KeyHint } from "../ui/KeyHint";
 import { SegmentedControl } from "../ui/SegmentedControl";
@@ -198,6 +200,11 @@ function DictationControls({
   const [news, setNews] = useState({ count: 0, text: "" });
   const actionButtons = useRef(new Map<string, HTMLButtonElement>());
   const firstModels = useRef(state.models);
+  const targets = useEveryTarget();
+  const selected = (places.choice.cloud ? places.cloud : places.model).machine;
+  const target =
+    targets.find((t) => t.machine === selected?.id) ??
+    (targets.length === 1 ? targets[0] : undefined);
 
   useEffect(() => {
     let before = firstModels.current;
@@ -292,8 +299,12 @@ function DictationControls({
           name="Clean-up by model"
           description={
             <span className="block whitespace-normal">
-              The model that writes titles puts words from your word list right. It gets the text
-              you dictate, and costs a little usage.
+              {target?.settings?.dictationWriter
+                ? "The selected writer"
+                : "The model that writes titles"}{" "}
+              can correct dictated words. It gets the text you dictate
+              {state.cleanUpInstructions !== undefined ? " and nearby draft text" : ""}, never
+              audio, and may charge for usage. {writerSummary(target, "dictationWriter")}
               {state.cleanUp === undefined && " The server is too old for this."}
             </span>
           }
@@ -317,6 +328,25 @@ function DictationControls({
           </p>
         )}
       </OptionsGroup>
+      {state.cleanUpInstructions !== undefined && (
+        <SettingsGroup title="Advanced">
+          <CleanUpText
+            key={"instructions" + state.cleanUpInstructions}
+            name="Instructions"
+            saved={state.cleanUpInstructions}
+            limit={2000}
+            save={(cleanUpInstructions) => source.configure({ cleanUpInstructions })}
+          />
+          {target && <ShortWriterRows target={target} field="dictationWriter" />}
+          <CleanUpText
+            key={"phrase" + state.correctionPhrase}
+            name="Correction phrase"
+            saved={state.correctionPhrase ?? ""}
+            limit={100}
+            save={(correctionPhrase) => source.configure({ correctionPhrase })}
+          />
+        </SettingsGroup>
+      )}
       <Dialog
         open={confirming}
         onOpenChange={setConfirming}
@@ -388,6 +418,66 @@ function ShortcutRow() {
             value={mode}
             onValueChange={setMode}
           />
+        </div>
+      )}
+    />
+  );
+}
+
+function CleanUpText({
+  name,
+  saved,
+  limit,
+  save,
+}: {
+  name: string;
+  saved: string;
+  limit: number;
+  save: (value: string) => Promise<Outcome<void>>;
+}) {
+  const [value, setValue] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  const long = Array.from(value).length > limit;
+  async function apply(next: string) {
+    setBusy(true);
+    const result = await save(next);
+    setBusy(false);
+    if (result.ok) setValue(next);
+    setFailure(result.ok ? "" : result.failure.message);
+  }
+  const instructions = name === "Instructions";
+  return (
+    <SettingsRow
+      name={name}
+      description={
+        instructions
+          ? saved
+            ? "Custom instructions"
+            : "Built-in · Follow spoken corrections and fix punctuation and capitalization. Keep the language and meaning."
+          : "An optional cue for a replacement, such as “make that”. Changes apply to the next recording."
+      }
+      control={() => null}
+      failure={long ? "Use at most " + limit + " characters." : failure || null}
+      below={(id) => (
+        <div className="flex flex-wrap gap-2">
+          <textarea
+            rows={instructions ? 3 : 1}
+            className={cx(fieldLook, "w-full px-3 py-2")}
+            aria-labelledby={id}
+            value={value}
+            disabled={busy}
+            onChange={(e) => setValue(e.target.value)}
+          />
+          <Button disabled={busy || long || saved === value} onClick={() => void apply(value)}>
+            Save
+          </Button>
+          <Button
+            disabled={busy || (!value && !saved)}
+            onClick={() => (saved ? void apply("") : setValue(""))}
+          >
+            {instructions ? "Use built-in instructions" : "Clear phrase"}
+          </Button>
         </div>
       )}
     />

@@ -65,6 +65,31 @@ describe("subscribing", () => {
     expect(source.state()).toMatchObject({ status: "available", engines: true });
   });
 
+  test("only offers draft context to a capable computer with clean-up enabled", async () => {
+    for (const supported of [false, true]) {
+      for (const cleanUp of [false, true]) {
+        const features = supported ? ["dictation", "dictation-corrections"] : ["dictation"];
+        const fake = fakeServer(connectedState(1, "0.0.0", features));
+        const source = createDictationServerSource(fake.server);
+        await flush();
+        fake.replyTo("dictation.subscribe", {
+          outcome: "result",
+          connection: 1,
+          result: machineState({ cleanUp, cleanUpInstructions: "custom" }),
+        });
+        await flush();
+        const state = source.state();
+        expect(state.status === "available" && state.state.cleanUpInstructions).toBe(
+          supported ? "custom" : undefined,
+        );
+        const options = { finalCleanUp: true as const, context: { before: "one", after: "three" } };
+        void source.begin(vi.fn(), options);
+        expect(fake.requests.at(-1)?.params).toEqual(supported && cleanUp ? options : {});
+        source.close();
+      }
+    }
+  });
+
   test("marks voice replies only for servers that support them", async () => {
     for (const supported of [false, true]) {
       const features = supported ? ["dictation", "voice-replies"] : ["dictation"];
