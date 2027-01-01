@@ -3,6 +3,16 @@ import { expect, test } from "vite-plus/test";
 import { resolveAddress } from "./web-address";
 
 test.each([
+  "site:github.com electron",
+  "2.5 inches in cm",
+  "1.5 cups to grams",
+  "3.12 python release notes",
+  "16:9 monitor sizes",
+  "12:30 pst to cet",
+  "next.js: how to",
+  "node:fs readFile",
+  "what does \\n mean",
+  "Failed to fetch https://api.example.com/x",
   "node.js streams",
   "asp.net core routing",
   "TypeError: x is not a function",
@@ -18,6 +28,12 @@ test.each([
 
 test.each([
   "https://bad host",
+  "ftp://host.example.com directory",
+  "custom://example.com file",
+  "192.168.0.1 private address",
+  "example.com:bad port",
+  "Failed to fetch https://user:pass@example.com/x",
+  "Failed to fetch https://example.com:99999/x",
   "javascript: alert(1)",
   "mailto:user@example.com hello",
   "//example.com/a b",

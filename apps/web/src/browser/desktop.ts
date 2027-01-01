@@ -267,6 +267,7 @@ interface Pane {
     bindings: unknown[] | undefined,
     listener: (view: View) => void,
     agent?: boolean,
+    onSnapshot?: () => void,
   ): () => void;
   website?(target: Target, connection: number, url: string): Promise<boolean>;
   load(
@@ -442,7 +443,7 @@ function readPane(
           : { action: "share", agent, ...(actions && { actions: true }) }),
       });
     },
-    watch(target, bindings, listener, agent = false) {
+    watch(target, bindings, listener, agent = false, onSnapshot) {
       let active = true;
       const latest = new Map<string | undefined, number>();
       const address = scope(target);
@@ -477,6 +478,7 @@ function readPane(
         if (agent && Array.isArray(value)) {
           for (const page of value) deliver(page, true);
         } else deliver(value, true);
+        if (active) onSnapshot?.();
       });
       return () => {
         active = false;

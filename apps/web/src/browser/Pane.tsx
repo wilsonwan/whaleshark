@@ -167,10 +167,13 @@ export function Pane({
   }
   const empty =
     websites && !onAgent && (!view || view.state === "empty") && !problem && !!connection;
+  const [statusReceived, setStatusReceived] = useState(false);
   const focusOnOpen = useEffectEvent(() => {
     if (empty && !overlayOpen()) focus();
   });
-  useLayoutEffect(() => focusOnOpen(), []);
+  useLayoutEffect(() => {
+    if (statusReceived) focusOnOpen();
+  }, [statusReceived]);
   useLayoutEffect(() => {
     setPages([]);
     if (!pane) return;
@@ -202,7 +205,9 @@ export function Pane({
         if (combo) nativeCommand(combo, body.current);
       }
     };
-    const off = pane.watch({ machine, session, route }, registered, receive);
+    const off = pane.watch({ machine, session, route }, registered, receive, false, () => {
+      if (pane.website) setStatusReceived(true);
+    });
     const offAgent = sample
       ? undefined
       : pane.watch({ machine, session, route }, undefined, receive, true);

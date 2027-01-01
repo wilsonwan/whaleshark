@@ -35,9 +35,10 @@ export function validTemplate(text: string) {
 
 function addressInPhrase(first: string) {
   if (/^(?:javascript|data|file|mailto|ftp|ws|wss):/i.test(first)) return true;
-  if (first.slice(1).includes("@") || /:./.test(first.replaceAll("::", ""))) return true;
+  if (first.slice(1).includes("@") || /^[a-z][\w+.-]*:\//i.test(first)) return true;
   const host = first.split(/[:/?#]/, 1)[0]!;
-  return host.includes(".") && (first !== host || /^[\d.]+$/.test(host));
+  if (/^\d+(?:\.\d+){3}$/.test(host)) return true;
+  return host.includes(".") && first !== host && first !== host + ":";
 }
 
 type Destination = { text: string; url?: never } | { url: string; text?: never };
@@ -54,15 +55,16 @@ export function resolveAddress(
   if (/^[+-]\d+$/.test(text)) return;
   if (local(text)) return { text };
   const explicit = /^https?:\/\//i.test(text);
-  const first = text.split(/\s/, 1)[0]!;
+  const words = text.split(/\s+/);
+  const first = words[0]!;
   if (explicit || first.startsWith("[") || (first === text && /^[^/?#]*\./.test(first))) {
     const url = websiteAddress(explicit ? text : "https://" + text);
     if (url) return { url: url.href };
     return;
   }
   if (
-    text.includes("\\") ||
-    text.includes("://") ||
+    first.includes("\\") ||
+    words.some((word) => word.includes("://") && !websiteAddress(word)) ||
     /^(?:localhost(?:[:/?#]|$)|https?\s*[:/]|\/\/)/i.test(text) ||
     (first === text ? /^[/?#]|[:@]/.test(first) : addressInPhrase(first))
   )

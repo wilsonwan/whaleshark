@@ -1731,11 +1731,12 @@ const site = {
   find: true,
 };
 
-async function browse() {
+async function browse(status?: Promise<typeof site | undefined>) {
   let notify!: (value: unknown) => void;
   const request = vi.fn(async ({ action }: { action: string }) => {
     if (action === "list") return { ...snapshot, ...views };
     if (action === "create") return row.id;
+    if (action === "status") return status;
     return action === "load" || action === "website";
   });
   const { user, openAgain } = await startPane(
@@ -1760,6 +1761,37 @@ async function browse() {
 }
 
 const visit = (url: string) => ({ ...views, action: "website", connection: 1, url });
+
+test("opening a loaded website leaves focus in the draft while its status arrives", async () => {
+  render(<input aria-label="Message draft" />);
+  const draft = screen.getByLabelText("Message draft");
+  draft.focus();
+  const status = deferred<typeof site>();
+  const { field } = await browse(status.promise);
+  expect(document.activeElement).toBe(draft);
+  await act(async () => status.resolve(site));
+  expect(field.value).toBe(site.address);
+  expect(document.activeElement).toBe(draft);
+});
+
+test("opening a pane waits for an empty status before focusing the address", async () => {
+  const status = deferred<undefined>();
+  const { field } = await browse(status.promise);
+  expect(document.activeElement).not.toBe(field);
+  await act(async () => status.resolve(undefined));
+  expect(document.activeElement).toBe(field);
+});
+
+test("a late empty status cannot move focus after a page arrives", async () => {
+  const status = deferred<undefined>();
+  const { emit } = await browse(status.promise);
+  render(<input aria-label="Message draft" />);
+  const draft = screen.getByLabelText("Message draft");
+  draft.focus();
+  emit(site);
+  await act(async () => status.resolve(undefined));
+  expect(document.activeElement).toBe(draft);
+});
 
 test("returning to an empty page leaves focus in the message draft", async () => {
   const { field, emit } = await browse();
