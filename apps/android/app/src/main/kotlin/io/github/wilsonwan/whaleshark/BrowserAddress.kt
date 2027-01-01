@@ -61,6 +61,18 @@ internal fun webAddress(text: String): WebAddress {
     }
 }
 
+internal fun requestedAddress(url: String): WebAddress {
+    val address = webAddress(url)
+    if (address is WebAddress.Web) {
+        val host = address.host
+        if ('%' in host) return WebAddress.Unreadable
+        val numeric = host.all { it.isDigit() || it == '.' }
+        if (host.endsWith(".localhost") || (numeric && (host.startsWith("127.") || '.' !in host)))
+            return WebAddress.Unreadable
+    }
+    return address
+}
+
 internal data class TerminalAddress(val url: String, val inSession: Boolean)
 
 internal fun terminalAddress(text: String, canForward: Boolean): TerminalAddress? {

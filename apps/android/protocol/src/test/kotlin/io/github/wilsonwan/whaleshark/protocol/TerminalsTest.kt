@@ -261,6 +261,58 @@ class TerminalsTest {
     }
 
     @Test
+    fun terminalPagesKeepTheirTransferAndAddress() {
+        val name = "terminals.openPage"
+        val data = events.objects(name).single()
+        fun read(row: JsonObject) = readTerminalPage(Event(name, row))
+        assertNull(readTerminalChange(Event(name, data)))
+        assertEquals(
+            TerminalPage("t-4f2a9c1e", 1, "http://localhost:4321/sign-in?from=terminal#continue"),
+            read(data),
+        )
+        for (url in
+            listOf(
+                "http://localhost:4321/?q=a|b",
+                "http://localhost:4321/#/x?y={z}",
+                "http://localhost:4321/#a#b",
+                "http://dev_box:3000/",
+                "http://%6cocalhost:4321/",
+                "https://münchen.de/",
+            )) assertEquals(url, read(data.with("url", url))?.url)
+        val prefix = "https://[::1]/"
+        val full = prefix + "🐋".repeat(2048 - prefix.length)
+        assertEquals(full, read(data.with("url", full))?.url)
+        val invalid =
+            listOf(
+                full + "a",
+                "file:///a",
+                "https://me@host",
+                "http://host:0",
+                "http://dev_box:abc/",
+                "https://münchen.de:65536/",
+                "http://[bad]/",
+                "http://bad|host/",
+                "http://bad%40host/",
+                "https://user@dev_box/",
+                "http://host:80:90/",
+                "https://host:65536",
+                "http://host:",
+                "http:///a",
+                "http://host/a b",
+                "http://host/\u0085",
+                "http://host/%GG",
+                "http://host/\\a",
+            )
+        for (url in invalid) assertThrows(JsonReadException::class.java) {
+            read(data.with("url", url))
+        }
+        assertThrows(JsonReadException::class.java) {
+            read(data.with("transfer", JsonPrimitive(0)))
+        }
+        assertThrows(JsonReadException::class.java) { read(data.with("terminal", "a/b")) }
+    }
+
+    @Test
     fun eventsTellWhatChanged() {
         for (data in events.objects("terminals.changed")) {
             val change = readTerminalChange(Event("terminals.changed", data))

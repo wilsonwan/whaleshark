@@ -349,3 +349,30 @@ test("a late close reply leaves a terminal created with the same id alone", asyn
   await close;
   expect(list.state.records).toEqual([replacement]);
 });
+
+test("page requests are scoped to the active connection, terminal and transfer", async () => {
+  const f = setup();
+  const open = vi.fn();
+  const attachment = f.port.attach(t.id, vi.fn(), open);
+  const url = "http://localhost:4321/";
+  const transfer = maxUploadTransfer + 1;
+  const send = (connection: number, terminal: string, number: number) =>
+    f.emit({
+      kind: "event",
+      connection,
+      name: "terminals.openPage",
+      data: { terminal, transfer: number, url },
+    });
+  f.replyTo("terminals.attach", result({ terminal: t, offset: 0, snapshotBytes: 0 }));
+  await attachment.reply;
+  send(2, t.id, transfer);
+  send(1, other.id, transfer);
+  send(1, t.id, transfer + 1);
+  expect(open).not.toHaveBeenCalled();
+  send(1, t.id, transfer);
+  const detached = attachment.detach();
+  send(1, t.id, transfer);
+  f.replyTo("terminals.detach", result({}));
+  await detached;
+  expect(open.mock.calls).toEqual([[url]]);
+});

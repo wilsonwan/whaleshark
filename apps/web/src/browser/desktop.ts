@@ -264,7 +264,12 @@ interface Pane {
     listener: (view: View) => void,
     agent?: boolean,
   ): () => void;
-  load(target: Target, connection: number, text: string): Promise<boolean>;
+  load(
+    target: Target,
+    connection: number,
+    text: string,
+    personalOnly?: boolean,
+  ): Promise<boolean | "limit_reached">;
   control(view: View, action: Control): void;
   place(view: View, rect: Rect | null): void;
 }
@@ -469,9 +474,16 @@ function readPane(
         if (!subscribers.size && callable(off)) off();
       };
     },
-    async load(target, connection, text) {
+    async load(target, connection, text, personalOnly) {
       if (!scope(target) || !positive(connection) || !validAddress(text)) return false;
-      return (await send({ ...scope(target), action: "load", connection, text })) === true;
+      const result = await send({
+        ...scope(target),
+        action: personalOnly ? "loadPersonal" : "load",
+        connection,
+        text,
+      });
+      if (personalOnly && result === "limit_reached") return "limit_reached";
+      return result === true;
     },
     control,
     place(v, rect) {

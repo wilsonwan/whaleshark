@@ -2250,3 +2250,24 @@ test("only the visible loaded page can be captured, and a point cannot follow a 
   wc.emit("did-navigate-in-page", {}, wc.url, true);
   expect(await pending).toBeUndefined();
 });
+
+test("a terminal request cannot navigate a shared view and does not restore stopped access", async () => {
+  const { b } = await shown(true);
+  const page = { ...load, action: "loadPersonal", text: origin + "/sign-in" };
+  const before = b.last();
+  expect(await b.request(page)).toBeUndefined();
+  expect(b.last()).toEqual(before);
+  await b.command("unshare");
+  expect(await b.request(page)).toBe(true);
+  expect(b.last().sharing).not.toBe("shared");
+});
+
+test("a terminal reports the page limit without displacing another session", async () => {
+  const b = setup();
+  for (const session of ["a", "b", "c", "d"]) await b.request({ ...load, session });
+  await tick();
+  expect(await b.request({ ...load, action: "loadPersonal" })).toBe("limit_reached");
+  expect(contents).toHaveLength(4);
+  expect(contents.every((page) => !page.dead)).toBe(true);
+  expect(await b.request({ ...load, session: "b", action: "loadPersonal" })).toBe(true);
+});

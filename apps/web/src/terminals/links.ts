@@ -12,13 +12,18 @@ export interface LinkActions {
   file(path: string, line?: number): void;
 }
 
+export function localPage(url: URL) {
+  if (!["localhost", "localhost.", "0.0.0.0", "[::]", "[::1]", "127.0.0.1"].includes(url.hostname))
+    return false;
+  if (url.hostname !== "[::1]" && url.hostname !== "127.0.0.1") url.hostname = "localhost";
+  return true;
+}
+
 function destination(text: string, actions: LinkActions) {
   if (!/^https?:\/\//i.test(text) || /[\s\p{Cc}\\]/u.test(text)) return;
   const url = URL.parse(text);
   if (!url || url.port === "0" || url.username || url.password) return;
-  if (!["localhost", "localhost.", "0.0.0.0", "[::]", "[::1]", "127.0.0.1"].includes(url.hostname))
-    return () => actions.external(url.href);
-  if (url.hostname !== "[::1]" && url.hostname !== "127.0.0.1") url.hostname = "localhost";
+  if (!localPage(url)) return () => actions.external(url.href);
   if (actions.local) return () => actions.local?.(url);
 }
 

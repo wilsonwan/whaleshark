@@ -1193,3 +1193,110 @@ test("a pending attachment opens with the latest theme", async () => {
   const terminal = opened.mock.contexts[0] as InstanceType<typeof Terminal>;
   expect(terminal.options.theme!.green).toBe("#5ccb83");
 });
+
+test("an explicit page request selects the personal Browser and forwards the whole address once", async () => {
+  const { createWorkspace, showView } = await import("../test/app");
+  const { readBrowser } = await import("../browser");
+  const workspace = createWorkspace({});
+  const target = { machine: "000000000001", route: 1, session: "s01" };
+  let available: boolean | "limit_reached" = true;
+  const request = vi.fn(async ({ action }: { action: string }) => {
+    if (action === "create") return 7;
+    if (action !== "list") return action === "loadPersonal" && available;
+    return {
+      ...target,
+      revision: 1,
+      name: "Studio",
+      windows: false,
+      connection: 1,
+      reason: null,
+      limit: null,
+      rows: [{ id: 7, local: 42001, remote: 4321, state: "open", reason: null, generation: 1 }],
+    };
+  });
+  const browser = readBrowser({ request, onChange: () => {}, onView: () => {} });
+  const mock = createMockTerminalSource(workspace.source, [
+    record({ target: { session: target.session } }),
+  ]);
+  let open: ((url: string) => void) | undefined;
+  const { user } = renderApp({ workspace, desktop: { browser, platform: "linux" } });
+  await waitFor(() => expect(workspace.source.getState()?.sessions.length).toBeGreaterThan(0));
+  workspace.tools.get(target.machine)!.terminals = (...args) => {
+    const port = mock(...args);
+    return {
+      ...port,
+      attach(id, receive, page) {
+        open = page;
+        return port.attach(id, receive);
+      },
+    };
+  };
+  act(() => showView({ kind: "session", id: target.machine + "/" + target.session }));
+  await user.click(toggle());
+  await ready();
+  act(() => open!("http://localhost:4321/sign-in?from=terminal#continue"));
+  await screen.findByRole("tab", { name: "Browser", selected: true });
+  expect(request).toHaveBeenCalledWith({
+    ...target,
+    action: "create",
+    connection: 1,
+    remote: 4321,
+  });
+  expect(request.mock.calls.filter(([value]) => value.action === "loadPersonal")).toEqual([
+    [
+      {
+        ...target,
+        action: "loadPersonal",
+        connection: 1,
+        text: "http://127.0.0.1:42001/sign-in?from=terminal#continue",
+      },
+    ],
+  ]);
+  expect(input()).toBeTruthy();
+  available = false;
+  const blocked = "http://localhost:4321/blocked";
+  act(() => open!(blocked));
+  await screen.findByText(/Could not open a personal page/);
+  const notice = within(screen.getByText(blocked).closest<HTMLElement>('[role="status"]')!);
+  expect(notice.queryByText("Open in browser")).toBeNull();
+  await user.click(notice.getByRole("button", { name: "Copy address" }));
+  expect(await navigator.clipboard.readText()).toBe(blocked);
+  available = "limit_reached";
+  const fifth = "http://localhost:4321/fifth";
+  act(() => open!(fifth));
+  await screen.findByText("Four Browser pages are already open. Close one and try again.");
+  await user.click(screen.getByRole("button", { name: "Copy address" }));
+  expect(await navigator.clipboard.readText()).toBe(fifth);
+});
+
+test("terminal output does not navigate and an external request waits for consent", async () => {
+  const f = await serverPane();
+  const url = "https://example.org/login?k=1";
+  const outside = vi.spyOn(window, "open").mockReturnValue(null);
+  await f.attach(url + "\r\n\x1b]0;" + url + "\x07");
+  expect(screen.queryByText("Open in browser")).toBeNull();
+  const send = (address: string) =>
+    f.emit({
+      kind: "event",
+      connection: 1,
+      name: "terminals.openPage",
+      data: { terminal: "t1", transfer: 2147483648, url: address },
+    });
+  act(() => send("http://localhost:4321"));
+  screen.getByText("This device cannot open the session’s page.");
+  screen.getByText("http://localhost:4321");
+  button("Copy address");
+  expect(screen.queryByText("Open in browser")).toBeNull();
+  act(() => send("http://127.0.0.2:4321"));
+  screen.getByText("http://127.0.0.2:4321");
+  expect(screen.queryByText("Open in browser")).toBeNull();
+  act(() => send(url));
+  within(button("Open in browser").closest<HTMLElement>('[role="status"]')!).getByText(url);
+  expect(outside).not.toHaveBeenCalled();
+  await f.user.click(button("Open in browser"));
+  expect(outside).toHaveBeenCalledWith(url, "_blank", "noopener,noreferrer");
+  await f.user.click(button("Dismiss"));
+  await f.change(0);
+  act(() => send(url));
+  expect(screen.queryByText("Open in browser")).toBeNull();
+});

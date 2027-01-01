@@ -85,6 +85,10 @@ internal class ShownTerminal(
     private var source: Connected? = null
     private var following: Job? = null
     private val agreed = ArrayDeque<TerminalPaste>()
+    private var pageTransfer: Long? = null
+
+    fun shows(connection: Connected, transfer: Long) =
+        source === connection && following?.isActive == true && pageTransfer == transfer
 
     fun attach(connection: Connected?) {
         if (connection === source) return
@@ -97,6 +101,7 @@ internal class ShownTerminal(
     }
 
     private fun startFollowing(connection: Connected) {
+        pageTransfer = null
         following?.cancel()
         ready = false
         following = machine.scope.launch(start = CoroutineStart.UNDISPATCHED) { follow(connection) }
@@ -239,6 +244,7 @@ internal class ShownTerminal(
                         failure = "The server returned a different terminal."
                     else {
                         val sizes = launch { wanted.collectLatest { settle(connection, it) } }
+                        pageTransfer = transfer
                         draw(reply.value, arrived, undrawn)
                         failure = INTERRUPTED
                         sizes.cancel()
@@ -246,6 +252,7 @@ internal class ShownTerminal(
             }
         } finally {
             ready = false
+            if (pageTransfer == transfer) pageTransfer = null
             reading.cancel()
             machine.scope.launch { calls.detach(connection, transfer) }
         }

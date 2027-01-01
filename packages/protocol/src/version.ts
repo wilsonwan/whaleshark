@@ -101,7 +101,7 @@ import {
   suggestNameFeature,
 } from "./sessions.ts";
 import { quickRepliesFeature, sideChatsFeature } from "./side-chats.ts";
-import { terminalReadFeature } from "./terminals.ts";
+import { terminalOpenPageFeature, terminalReadFeature } from "./terminals.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
 import { speechRecommendationFeature } from "./speech-recommendation.ts";
 
@@ -266,6 +266,7 @@ export const supportedFeatures: readonly string[] = [
   replaceSideChatFeature,
   sideChatKeysFeature,
   terminalReadFeature,
+  terminalOpenPageFeature,
   queueEditsFeature,
   queueRevisionsFeature,
   queueActionRevisionsFeature,
@@ -712,6 +713,7 @@ export const serverFeatures: readonly string[] = [
   replaceSideChatFeature,
   sideChatKeysFeature,
   terminalReadFeature,
+  terminalOpenPageFeature,
   devicesFeature,
   deviceInputFeature,
   devicePauseFeature,

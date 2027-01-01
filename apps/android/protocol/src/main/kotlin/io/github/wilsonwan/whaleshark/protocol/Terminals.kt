@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.protocol
 
+import java.net.URI
 import java.nio.ByteBuffer
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
@@ -167,6 +168,43 @@ sealed interface TerminalChange {
     data class Removed(val id: String) : TerminalChange
 }
 
+const val TERMINAL_OPEN_PAGE = "terminal-open-page"
+private const val OPEN_PAGE = "terminals.openPage"
+
+data class TerminalPage(val terminal: String, val transfer: Long, val url: String)
+
+private val pageOrigin =
+    Regex(
+        """^https?://(\[[0-9a-f:.]+]|[^/?#:@\[\]<>^|]+)(?::([0-9]+))?(?=[/?#]|$)""",
+        RegexOption.IGNORE_CASE,
+    )
+private val badPageEscape = Regex("""%(?![0-9a-fA-F]{2})|\p{Cs}""")
+
+private fun validPageUrl(url: String): Boolean {
+    if (
+        url.any { it.isWhitespace() || it.isISOControl() || it in "\\\ufeff" } ||
+            badPageEscape.containsMatchIn(url)
+    )
+        return false
+    val match = pageOrigin.find(url) ?: return false
+    val (host, port) = match.destructured
+    if (port.isNotEmpty() && port.toIntOrNull() !in 1..65535) return false
+    // URI rejects some browser paths and requires a DNS name for getHost().
+    if (host.startsWith('[')) return runCatching { URI("http://$host").host }.getOrNull() != null
+    if ('%' !in host) return true
+    val decoded = runCatching { URI("http://$host").authority }.getOrNull() ?: return false
+    return decoded.none { it.isWhitespace() || it.isISOControl() || it in "/:?#@\\[]<>^|%\ufffd" }
+}
+
+private fun readPage(f: Fields): TerminalPage {
+    val url = f.text("url", 2048)
+    if (!validPageUrl(url)) invalid(f.at("url"), "expected a web address without credentials")
+    return TerminalPage(f.terminalId("terminal"), f.transfer(), url)
+}
+
+fun readTerminalPage(event: Event): TerminalPage? =
+    if (event.name == OPEN_PAGE) readPage(Fields(event.data, "data")) else null
+
 internal const val TERMINAL_RESYNC = "terminals.resync"
 
 internal val terminalReaders =
@@ -181,6 +219,7 @@ internal val terminalReaders =
             {
                 KnownEvent.TerminalsChanged(TerminalChange.Removed(it.terminalId("terminal")))
             },
+        OPEN_PAGE to { KnownEvent.TerminalPageRequested(readPage(it)) },
         TERMINAL_RESYNC to
             {
                 it.count("offset")
@@ -192,7 +231,7 @@ internal val terminalReaders =
 
 /** What [event] says of the terminals, or null when it is about something else. */
 fun readTerminalChange(event: Event): TerminalChange? =
-    if (event.name == TERMINAL_RESYNC) null
+    if (event.name == TERMINAL_RESYNC || event.name == OPEN_PAGE) null
     else
         (terminalReaders[event.name]?.invoke(Fields(event.data, "data"))
                 as? KnownEvent.TerminalsChanged)
