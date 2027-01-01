@@ -66,6 +66,13 @@ describe("shortcuts", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  test("the appearance shortcut opens the theme choices in General", async () => {
+    const { user } = renderApp();
+    await user.keyboard("{Control>}{Alt>}a{/Alt}{/Control}");
+    expect(getOverlays()).toMatchObject({ settings: "general", setting: { name: "Light theme" } });
+    expect(await screen.findByRole("group", { name: "Light theme" })).toBeTruthy();
+  });
+
   test("settings supports the sidebar, palette and direct shortcuts", async () => {
     const { user } = renderApp();
     await user.keyboard(settings);

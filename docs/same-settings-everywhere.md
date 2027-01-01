@@ -63,13 +63,31 @@ Under **Message size** on the same **Appearance** page, try a size and read the 
 below it. The sample works offline and includes the text size you set on your phone. **Code size**
 and **Code font** have their own sample.
 
-On your computer, choose **Make your own** beside a theme. Give it a name and pick five colours. The preview shows
-any adjustments needed to keep text readable. Choose **Save theme**. Select a theme you made to
-edit, copy or delete it. To delete it, press **Delete**, then **Delete theme**. Each theme is shared separately, so choosing a theme on one computer
-keeps the ones you made offline on another.
+On a computer, open **Settings → General → Look** or press **Ctrl+Alt+A**. Choose
+**Make your own** to start from a built-in theme. For a custom theme, choose **Edit** or
+**Copy**. **Import theme** opens the same editor. You can move it by its header, resize it
+from the top left or collapse it while you work. Closing Settings leaves the editor open.
 
-If someone changes or deletes the theme while you edit it, **Save theme** keeps your edits open.
-Choose **Save theme** again to save a separate copy, or **Cancel** to discard your edits.
+- Choose **Simple** to set the background and accent. Changing the background here also
+  sets the surface, text and border. **Advanced** lets you filter the colours by name.
+- Click a swatch to adjust hue, saturation and brightness, or enter a six-digit hex colour.
+  The window previews the last valid value and tells you when it adjusts a colour for readability.
+- Choose **Inspect**, then point at the app. Click the open session in the sidebar to find
+  **Sidebar selection**. This changes the highlight without changing the sidebar itself.
+  Choose **Use automatic selection colour** to follow the background again.
+- Click a colour’s name to outline the places that use it. Click again or press **Escape**
+  to clear the outlines. **Escape** also closes the picker or stops inspection.
+
+Only this window previews your changes. **Save theme** selects the theme for its scheme
+and shares it, including the sidebar highlight, with your other devices. Changing a saved
+theme’s scheme creates a copy so the other scheme keeps its choice. **System**, **Light**
+and **Dark** stay as you set them. **Ctrl+Alt+Shift+A** cycles through Dark, System and
+Light. You can change both shortcuts under **Appearance** in the keyboard shortcut settings.
+
+If you close, cancel or replace a changed draft, choose **Save changes**, **Discard** or
+**Keep editing**. If another window changes or deletes the original, **Save theme** keeps
+your draft open. Save again to keep a separate copy. To remove a saved theme from the
+choices, select it and choose **Delete**, then **Delete theme**.
 
 **Export** saves a theme as a JSON file. **Import theme** opens one to review and save. You can
 also open a VS Code colour theme file with solid editor background and text colours. Only matching

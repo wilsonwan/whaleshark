@@ -32,6 +32,10 @@ export function themeExamples() {
   return Object.values(presets).flatMap((builtIns) => {
     const original = builtIns[0]!;
     const custom = [
+      ...["#000000", "#ffffff", "#5476ad", original.background].map((selection) => ({
+        ...original,
+        selection,
+      })),
       {
         ...original,
         background: "#777777",
@@ -51,7 +55,7 @@ export function themeExamples() {
       },
     ];
     return [...builtIns, ...custom].map((item: typeof original) => {
-      const { terminal, ...theme } = item;
+      const { terminal, selection, ...theme } = item;
       const { tokens, adjusted } =
         item === original ? { tokens: {}, adjusted: item } : derive(item);
       return {
@@ -60,6 +64,7 @@ export function themeExamples() {
         tokens,
         blueAndOrange: item === original ? undefined : derive(item, "blue-orange").tokens,
         terminal,
+        selection,
         palette: terminalColours(adjusted, adjusted.background),
       };
     });

@@ -1,9 +1,9 @@
 import { colourThemeSchema, savedSettings } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
-import { readSavedSetting, watchSavedSettings } from "../saved-settings/store";
+import { readSavedSetting, useSavedSetting, watchSavedSettings } from "../saved-settings/store";
 import type { DesktopZoom } from "../desktop";
 import { ownKept } from "../saved-settings";
-import { showsDark, systemDark } from "./scheme";
+import { showsDark, subscribeSystem, systemDark } from "./scheme";
 import {
   applyColours,
   chosen,
@@ -64,6 +64,9 @@ export function customThemes() {
     if (!theme.success) continue;
     const terminal = ownKept.get(key + "/terminal")?.value;
     const item: ColourTheme = theme.data;
+    const selection = ownKept.get(key + "/selection")?.value;
+    if (typeof selection === "string" && /^#[\da-f]{6}$/i.test(selection))
+      item.selection = selection;
     if (
       Array.isArray(terminal) &&
       terminal.length === 16 &&
@@ -80,7 +83,9 @@ export function customThemes() {
 
 export function saveCustomTheme(id: string, theme: ColourTheme | null) {
   const key = themePrefix + id;
-  const { terminal, ...base } = theme ?? {};
+  const { terminal, selection, ...base } = theme ?? {};
+  if (selection || ownKept.get(key + "/selection"))
+    ownKept.change(key + "/selection", selection ?? null);
   if (terminal || ownKept.get(key + "/terminal"))
     ownKept.change(key + "/terminal", terminal ?? null);
   ownKept.change(key, theme ? base : null);
@@ -116,12 +121,19 @@ function applyPanelMovement() {
   document.documentElement.style.setProperty("--motion-panel", `${duration}ms`);
 }
 
+let preview: ColourTheme | undefined;
+
 function selectedThemes() {
-  return {
+  const themes = {
     light: readSavedSetting("theme.light"),
     dark: readSavedSetting("theme.dark"),
     own: customThemes(),
   };
+  if (preview) {
+    themes[preview.scheme] = "/preview";
+    themes.own.set("/preview", preview);
+  }
+  return themes;
 }
 
 /** `colour` as a mark in it is drawn in the light and in the dark theme now chosen. */
@@ -143,9 +155,19 @@ let stopWatching: (() => void) | undefined;
 const listeners = new Set<() => void>();
 
 function refresh() {
+  zoomWindow(readSavedSetting("interfaceSize"));
+  display();
+}
+
+export function previewTheme(theme?: ColourTheme) {
+  preview = theme;
+  display();
+}
+
+function display() {
   current = readAppearance();
+  if (preview) current.mode = preview.scheme;
   themes = selectedThemes();
-  zoomWindow(current.zoom);
   applyAppearance(current);
   for (const listener of listeners) listener();
 }
@@ -196,4 +218,12 @@ export function subscribeAppearance(listener: () => void) {
 
 export function useAppearance(): Appearance {
   return useSyncExternalStore(subscribeAppearance, getAppearance, getAppearance);
+}
+
+/** Follows the colour scheme on screen, including changes of the system's scheme. */
+export function useShowsDark(): boolean {
+  useAppearance();
+  const [mode] = useSavedSetting("theme");
+  const systemIsDark = useSyncExternalStore(subscribeSystem, systemDark, () => false);
+  return showsDark(preview?.scheme ?? mode, systemIsDark);
 }

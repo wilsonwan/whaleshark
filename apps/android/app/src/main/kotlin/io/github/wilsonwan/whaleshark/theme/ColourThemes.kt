@@ -22,6 +22,7 @@ internal data class ColourTheme(
     val accent: Int,
     val border: Int,
     val terminal: List<Int?> = emptyList(),
+    val selection: Int? = null,
 ) {
     val colors by lazy { WhalesharkColors(dark, derive(this), terminal) }
     private val blueAndOrange by lazy {
@@ -45,7 +46,11 @@ private fun JsonElement?.hexColour() =
         ?.drop(1)
         ?.toInt(16)
 
-internal fun readTheme(value: JsonElement, terminal: JsonElement? = null): ColourTheme? {
+internal fun readTheme(
+    value: JsonElement,
+    terminal: JsonElement? = null,
+    selection: JsonElement? = null,
+): ColourTheme? {
     if (value !is JsonObject || value.size != 7) return null
     fun word(key: String) = (value[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
     val name = word("name")?.trim() ?: return null
@@ -65,6 +70,7 @@ internal fun readTheme(value: JsonElement, terminal: JsonElement? = null): Colou
         value["accent"].hexColour() ?: return null,
         value["border"].hexColour() ?: return null,
         (terminal as? JsonArray)?.takeIf { it.size == 16 }?.map { it.hexColour() }.orEmpty(),
+        selection.hexColour(),
     )
 }
 

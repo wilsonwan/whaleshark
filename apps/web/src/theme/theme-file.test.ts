@@ -74,3 +74,10 @@ test("editor terminal colours survive export with gaps for missing or translucen
   expect(theme.terminal![14]).toBe("#00ffff");
   expect(importTheme(exportTheme(theme))).toEqual(theme);
 });
+
+test("a sidebar selection survives export with or without terminal colours", () => {
+  const theme = { ...presets.light[1]!, selection: "#123456" };
+  const terminal = Array<string | null>(16).fill("#abcdef");
+  for (const item of [theme, { ...theme, terminal }])
+    expect(importTheme(exportTheme(item))).toEqual(item);
+});

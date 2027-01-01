@@ -578,3 +578,7 @@
   background-color: Highlight;
   color: HighlightText;
 }
+
+:root[data-inspect-theme] body :not([data-theme-editor], [data-theme-editor] *) {
+  cursor: crosshair !important;
+}

@@ -279,6 +279,22 @@ describe.each(["light", "dark"] as const)("derived %s themes", (scheme) => {
   test("linked pull request states and Ultracode stay readable on grey", () => {
     check({ ...presets[scheme][0]!, background: "#aaaaaa", surface: "#aaaaaa", accent: "#000000" });
   });
+  test("sidebar selections stand out without changing the window or hiding text", () => {
+    for (const theme of presets[scheme]) {
+      const normal = derive(theme).tokens["--bg-window"]!;
+      for (const selection of [normal, "#000000", "#ffffff", "#ff00ff", "#109a42"]) {
+        const { tokens, adjusted } = derive({ ...theme, selection });
+        expect(tokens["--bg-window"]).toBe(normal);
+        const chosen = hexChannels(tokens["--bg-window-chosen"]!);
+        expect(contrast(chosen, hexChannels(normal))).toBeGreaterThanOrEqual(1.15);
+        for (const key of ["--text-primary", "--text-muted", "--text-subtle", "--accent"])
+          expect(contrast(chosen, hexChannels(tokens[key]!))).toBeGreaterThanOrEqual(4.5);
+        expect(adjusted.selection).toBe(tokens["--bg-window-chosen"]);
+        expect(derive(adjusted).changed).toBe(false);
+      }
+    }
+  });
+
   test("five arbitrary colours work even when the two grounds are opposites", () => {
     let seed = 123;
     const next = () => {

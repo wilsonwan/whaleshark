@@ -113,6 +113,8 @@ const groups: readonly { name: string; names: Readonly<Record<string, string>> }
   {
     name: "Appearance",
     names: {
+      "appearance.themes": "Choose a colour theme",
+      "appearance.cycle": "Cycle dark, system and light modes",
       "appearance.switch": "Switch between light and dark",
       "appearance.light": "Light mode",
       "appearance.dark": "Dark mode",

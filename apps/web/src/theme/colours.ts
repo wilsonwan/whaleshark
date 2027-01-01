@@ -1,7 +1,7 @@
 import type { ColourTheme as SavedTheme, SavedSettingValue } from "@whaleshark/protocol";
 import css from "./tokens.css?raw";
 
-export type ColourTheme = SavedTheme & { terminal?: (string | null)[] };
+export type ColourTheme = SavedTheme & { terminal?: (string | null)[]; selection?: string };
 export type ChangeColours = SavedSettingValue<"changes.colours">;
 type Scheme = ColourTheme["scheme"];
 type Themes = Record<Scheme, string> & { own: Map<string, ColourTheme> };
@@ -78,6 +78,17 @@ function mix(from: string, to: string, amount: number) {
       )
       .join("")
   );
+}
+
+export function simpleBackground(theme: ColourTheme, background: string): ColourTheme {
+  const base = presets[theme.scheme][0]!;
+  return {
+    ...theme,
+    background,
+    surface: mix(background, base.surface, 0.6),
+    text: base.text,
+    border: mix(background, base.text, 0.18),
+  };
 }
 
 function readable(value: string, towards: string, ground: number, minimum = 4.5) {
@@ -177,12 +188,21 @@ export function derive(theme: ColourTheme, colours: ChangeColours = "red-green")
     controlsReadable(surface, ink, windowHover(value)),
   );
   const sidebar = windowHover(background);
+  function selectionColour() {
+    if (!theme.selection) return ground(readable(sidebar, ink, luminance(sidebar), 1.08));
+    const requested = ground(theme.selection);
+    const windowLevel = luminance(background);
+    const level = luminance(requested);
+    const contrast = (Math.max(windowLevel, level) + 0.05) / (Math.min(windowLevel, level) + 0.05);
+    return contrast >= 1.15 ? requested : ground(readable(requested, ink, windowLevel, 1.15));
+  }
+  const selection = selectionColour();
   const fills: Tokens = {
     "--bg-window": background,
     "--bg-sheet": surface,
     "--bg-float": surface,
     "--bg-window-hover": sidebar,
-    "--bg-window-chosen": ground(readable(sidebar, ink, luminance(sidebar), 1.08)),
+    "--bg-window-chosen": selection,
     "--bg-fill": fill(surface),
     "--bg-fill-strong": strong(surface),
   };
@@ -236,7 +256,10 @@ export function derive(theme: ColourTheme, colours: ChangeColours = "red-green")
     if (/^--look-\w+-soft$/.test(key)) tokens[key] = tint(0.15, base[key.slice(0, -5)]);
   }
   const adjusted = { ...theme, background, surface, text, accent };
-  return { tokens, adjusted, changed: fields.some((key) => adjusted[key] !== theme[key]) };
+  if (theme.selection) adjusted.selection = selection;
+  const changed =
+    adjusted.selection !== theme.selection || fields.some((key) => adjusted[key] !== theme[key]);
+  return { tokens, adjusted, changed };
 }
 
 const grounds = [
@@ -255,7 +278,7 @@ const groundLevels = new Map<string, number>();
 /** How light the ground is that a mark stands out from least, in one theme. */
 function groundLevel(theme: ColourTheme) {
   const { scheme, background, surface, text, accent, border } = theme;
-  const key = JSON.stringify([scheme, background, surface, text, accent, border]);
+  const key = JSON.stringify([scheme, background, surface, text, accent, border, theme.selection]);
   let level = groundLevels.get(key);
   if (level === undefined) {
     const tokens = theme === presets[scheme][0] ? originals[scheme] : derive(theme).tokens;
