@@ -2,6 +2,7 @@ import { CheckboxGroup } from "@base-ui/react/checkbox-group";
 import {
   errorCode,
   maxSecretBytes,
+  mcpSecretSchema,
   minSecretLength,
   sayInsteadFeature,
 } from "@whaleshark/protocol";
@@ -1016,6 +1017,12 @@ function clearSecret(input: HTMLInputElement) {
 function SecretAsk({ details, reply, parts, open }: AskedProps<SecretDetails> & { open: boolean }) {
   const field = useRef<HTMLInputElement>(null);
   const feedback = useId();
+  const validate = (value: string, notice = "") => {
+    const checked = checkSecret(value, notice);
+    return checked.ready && details.mcp && !mcpSecretSchema.safeParse(value).success
+      ? { ready: false, message: "Use a single line without control characters" }
+      : checked;
+  };
   const [check, setCheck] = useState(() => checkSecret(""));
   const [shown, setShown] = useState(false);
   const [fieldKey, setFieldKey] = useState(0);
@@ -1044,7 +1051,7 @@ function SecretAsk({ details, reply, parts, open }: AskedProps<SecretDetails> & 
     const line = text.slice(0, end);
     if (/[\r\n]/.test(line)) {
       setCheck({
-        ...checkSecret(input.value),
+        ...validate(input.value),
         message: "A secret of several lines cannot be given here",
       });
       return;
@@ -1053,14 +1060,14 @@ function SecretAsk({ details, reply, parts, open }: AskedProps<SecretDetails> & 
     input.value = input.value.slice(0, start) + line + input.value.slice(input.selectionEnd!);
     input.setSelectionRange(start + line.length, start + line.length);
     setCheck(
-      checkSecret(input.value, end < text.length ? "The line break at the end was left out" : ""),
+      validate(input.value, end < text.length ? "The line break at the end was left out" : ""),
     );
   }
 
   function submit(provide: boolean) {
     const input = field.current!;
     if (reply.busy || !reply.settled()) return;
-    if (provide && !checkSecret(input.value).ready) return;
+    if (provide && !validate(input.value).ready) return;
     const value = provide ? input.value : null;
     forget();
     reply.send(provide ? "provide" : "decline", { kind: "secret", value });
@@ -1069,7 +1076,11 @@ function SecretAsk({ details, reply, parts, open }: AskedProps<SecretDetails> & 
     <>
       <div className="flex flex-col gap-0.5 wrap-anywhere">
         <p>
-          <Revealed text={details.what} />
+          {details.mcp ? (
+            "This computer saves the key privately. The agent never receives it."
+          ) : (
+            <Revealed text={details.what} />
+          )}
         </p>
         {details.why ? (
           <p className="text-small text-muted">
@@ -1081,7 +1092,7 @@ function SecretAsk({ details, reply, parts, open }: AskedProps<SecretDetails> & 
         <Input
           key={fieldKey}
           type={shown ? "text" : "password"}
-          aria-label={details.what}
+          aria-label={details.mcp?.variable ?? details.what}
           ref={field}
           disabled={reply.busy}
           aria-describedby={feedback}
@@ -1089,7 +1100,7 @@ function SecretAsk({ details, reply, parts, open }: AskedProps<SecretDetails> & 
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="off"
-          onChange={(event) => setCheck(checkSecret(event.currentTarget.value))}
+          onChange={(event) => setCheck(validate(event.currentTarget.value))}
           onPaste={(event) => {
             event.preventDefault();
             insert(event.currentTarget, event.clipboardData.getData("text/plain"));
@@ -1129,7 +1140,7 @@ function SecretAsk({ details, reply, parts, open }: AskedProps<SecretDetails> & 
         disabled={!check.ready}
         onClick={() => submit(true)}
       >
-        Provide
+        {details.mcp ? "Save key" : "Provide"}
       </AnswerButton>
     </>,
   );

@@ -55,6 +55,7 @@ test("a server is one folded row with its state and the one button it needs, and
   await mount(sample(), true);
   const docs = within(screen.getByRole("group", { name: "docs" }));
   expect(docs.getByText("Needs a key")).toBeTruthy();
+  expect(docs.getByText(/Only in p1 · KEY not set/)).toBeTruthy();
   expect(docs.getAllByRole("button").map((one) => one.ariaLabel ?? "row")).toEqual([
     "row",
     "Add the key for docs",

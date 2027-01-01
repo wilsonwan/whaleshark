@@ -911,7 +911,10 @@ fun answerSecret(session: String, request: String, details: RequestDetails, valu
         SessionMethods.answer,
         buildJsonObject {
             require(details is RequestDetails.Secret && requestId.matches(request))
-            require(value == null || validSecret(value))
+            require(
+                value == null ||
+                    (validSecret(value) && (details.mcp == null || validSecretValue(value)))
+            )
             put("session", entityId(session))
             put("request", request)
             put(

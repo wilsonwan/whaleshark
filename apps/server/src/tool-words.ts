@@ -53,6 +53,7 @@ const wordsOfTools = new Map([
   ["schedule_run_now", "Running an automation"],
   ["settings_read", "Reading the settings"],
   ["settings_update", "Changing the settings"],
+  ["mcp_add_server", "Adding a local MCP server"],
 
   ["pull_request_list", "Reading the pull requests"],
   ["pull_request_read", "Reading a pull request"],

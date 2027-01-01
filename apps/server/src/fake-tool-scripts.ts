@@ -293,6 +293,21 @@ function launchSubagent(text: string, worktree?: boolean): ToolScript {
 }
 
 export const toolScripts: Record<string, ToolScript> = {
+  async "tools-add-notes"(player, tools) {
+    const name = "mcp_add_server";
+    const listed = await tools.untilListed(name);
+    await tools.call("find_tools", { query: name });
+    await listed.done;
+    const added = await tools.call(name, {
+      name: "local-notes",
+      scope: "project",
+      command: process.execPath,
+      args: [join(process.cwd(), "notes.mjs")],
+      secretEnv: "KEY",
+    });
+    await say(player, added.text);
+    await player.emit(done);
+  },
   async "tools-relay"(player, tools) {
     await say(player, (await tools.relayed()).join("\n"));
     await player.emit(done);

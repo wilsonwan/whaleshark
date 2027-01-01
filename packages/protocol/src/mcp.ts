@@ -12,6 +12,7 @@ export const appToolName = z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/);
 const domains = z.array(z.string().max(512)).max(64).optional();
 export const appCsp = z.object({ connectDomains: domains, resourceDomains: domains });
 export const mcpEditsFeature = "mcp-edits";
+export const mcpAgentAddFeature = "mcp-agent-add";
 export const mcpCommandStartupFeature = "mcp-command-startup";
 export const maxMcpServers = 50;
 export const maxMcpSwitches = 1000;
@@ -28,11 +29,12 @@ export const mcpSecretSchema = valueText
 /** A plain value of an environment variable or header: at most 4096 characters, without line breaks. */
 export const plainValueSchema = valueText.refine((value) => Array.from(value).length <= 4096);
 const plain = plainValueSchema;
-const name = z
+export const mcpNameSchema = z
   .string()
   .regex(/^[a-z][a-z0-9_-]{0,31}$/)
   .refine((value) => value !== "whaleshark");
 export const envNameSchema = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/);
+const name = mcpNameSchema;
 const envName = envNameSchema;
 const headerName = z.string().regex(/^[!#$%&'*+.^_`|~A-Za-z0-9-]{1,128}$/);
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
@@ -83,10 +85,12 @@ function distinct(values: string[]) {
   return new Set(values).size === values.length;
 }
 
+export const mcpCommandSchema = commandSchema("input");
+export const mcpArgumentSchema = text(4096);
 const program = z.object({
   kind: z.literal("command"),
   command: commandSchema("stored"),
-  args: z.array(text(4096)).max(64),
+  args: z.array(mcpArgumentSchema).max(64),
   env: fields(envName, 64),
   startWithSession: z.boolean().optional(),
 });
@@ -153,7 +157,7 @@ function definitionSchema(command: z.ZodString) {
 
 export const mcpDefinitionSchema = definitionSchema(program.shape.command);
 export type McpDefinition = z.output<typeof mcpDefinitionSchema>;
-export const mcpInputSchema = definitionSchema(commandSchema("input"));
+export const mcpInputSchema = definitionSchema(mcpCommandSchema);
 
 const listed = z.discriminatedUnion("kind", [
   program.extend({ secretEnv: z.array(z.object({ name: envName, set: z.boolean() })).max(32) }),

@@ -2,7 +2,7 @@ import { errorCode } from "@whaleshark/protocol";
 import { previewJson } from "../given-secrets.ts";
 import { characters, type ToolCall } from "./catalogue.ts";
 
-const maxPreview = 16_384;
+export const maxPermissionPreview = 16_384;
 
 export class ActionRefused extends Error {
   readonly code: typeof errorCode.notAllowed | typeof errorCode.tooLarge;
@@ -79,7 +79,7 @@ export function personPermission(
     async approve(waiting = active) {
       check();
       if (mode !== "ask" && mode !== "accept-edits") return false;
-      if (characters(preview) > maxPreview) throw new ActionRefused(errorCode.tooLarge);
+      if (characters(preview) > maxPermissionPreview) throw new ActionRefused(errorCode.tooLarge);
       const answer = await sessions.askForApproval(
         session,
         {

@@ -73,7 +73,8 @@ internal fun requestHeading(kind: String?) =
 internal fun RequestDetails.title(agent: String) =
     when (this) {
         is RequestDetails.Approval -> asks ?: title
-        is RequestDetails.Secret -> "$agent needs a secret"
+        is RequestDetails.Secret ->
+            mcp?.let { "Save ${it.variable} for ${it.name}?" } ?: "$agent needs a secret"
         is RequestDetails.Trust -> "Trust this folder?"
         is RequestDetails.Questions ->
             if (questions.size == 1) "$agent has a question"
@@ -494,7 +495,11 @@ internal fun RequestBody(
         is RequestDetails.Secret -> {
             ProvideTextStyle(requestTitle) { Revealed(details.label) }
             details.reason?.let { Explained(it) }
-            Explained("The agent gets the value. This app does not keep it.")
+            Explained(
+                if (details.mcp != null)
+                    "This computer saves the key privately. The agent never receives it."
+                else "The agent gets the value. This app does not keep it."
+            )
         }
         is RequestDetails.Approval if details.installsTools -> ToolsAsked(details, request)
         is RequestDetails.Approval if details.message != null -> MessageAsked(details)
@@ -577,7 +582,12 @@ internal fun RequestButtons(
                 AnswerButton("Decline", "decline-secret", enabled) {
                     request.secret(connection, details, dispatch, null)
                 }
-                AnswerButton("Give the secret", "give-secret", enabled, main = true) {
+                AnswerButton(
+                    if (details.mcp != null) "Enter key" else "Give the secret",
+                    "give-secret",
+                    enabled,
+                    main = true,
+                ) {
                     request.show(connection, details)
                 }
             }

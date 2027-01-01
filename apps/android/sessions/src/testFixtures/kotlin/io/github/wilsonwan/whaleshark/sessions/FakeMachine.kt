@@ -2313,7 +2313,12 @@ class FakeMachine(
         }
     }
 
-    private suspend fun ask(id: String, kind: String) {
+    suspend fun askMcpKey(id: String) {
+        running.add(id)
+        ask(id, "secret", true)
+    }
+
+    private suspend fun ask(id: String, kind: String, mcp: Boolean = false) {
         val request = "r-${seq(id)+1}"
         append(id, "request") {
             put("request", request)
@@ -2347,8 +2352,18 @@ class FakeMachine(
                             }
                         }
                     "secret" -> {
-                        put("label", "Registry token")
-                        put("reason", "Read a package")
+                        put("label", if (mcp) "Key for notes" else "Registry token")
+                        put(
+                            "reason",
+                            if (mcp) "The notes-reader program receives NOTES_KEY for this folder."
+                            else "Read a package",
+                        )
+                        if (mcp)
+                            putJsonObject("mcp") {
+                                put("name", "notes")
+                                put("scope", "project")
+                                put("variable", "NOTES_KEY")
+                            }
                     }
                     "trust" -> {
                         put("folder", "/demo")

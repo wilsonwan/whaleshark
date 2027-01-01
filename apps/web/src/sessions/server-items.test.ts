@@ -78,6 +78,31 @@ describe("the UI's items for the server's", () => {
     expect(timelineItem(declined!)).toMatchObject({ kind: "tool", status: "declined" });
   });
 
+  test("a failed private save retains the variable and destination", () => {
+    const mcp = { name: "notes", scope: "all", variable: "NOTES_KEY" };
+    const item = read({
+      ...itemExamples.map(read).find(secretRequest),
+      outcome: "cancelled",
+      details: {
+        kind: "secret",
+        label: "Key for notes",
+        reason: "For notes-reader",
+        mcp,
+        mcpSaveFailed: true,
+      },
+    });
+    expect(timelineItem(item)).toMatchObject({
+      outcome: "cancelled",
+      details: {
+        kind: "secret",
+        what: "Key for notes",
+        why: "For notes-reader",
+        mcp,
+        mcpSaveFailed: true,
+      },
+    });
+  });
+
   test("only a dismissed secret maps to declined, with its label and optional reason", () => {
     const seen = new Set<string>();
     for (const item of itemExamples.map(read)) {

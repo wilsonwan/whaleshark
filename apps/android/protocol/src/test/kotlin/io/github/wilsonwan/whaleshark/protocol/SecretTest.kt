@@ -46,6 +46,44 @@ class SecretTest {
     }
 
     @Test
+    fun privateProgramKeysKeepTheSameAnswerAndCheckBothLimits() {
+        val destination = McpDestination("notes", "project", "NOTES_KEY")
+        val key = secret.copy(mcp = destination)
+        val item = itemExamples.first {
+            it.str("kind") == "request" && it.obj("details").str("kind") == "secret"
+        }
+        val fields =
+            item
+                .obj("details")
+                .with(
+                    "mcp",
+                    buildJsonObject {
+                        put("name", destination.name)
+                        put("variable", destination.variable)
+                        put("scope", destination.scope)
+                    },
+                )
+        fun read(raw: JsonObject) =
+            (item.with("details", raw).item().content as ItemContent.Request).details
+                as RequestDetails.Secret
+        val pending = read(fields)
+        assertEquals(destination, pending.mcp)
+        assertNull(pending.mcpSaveFailed)
+        val details = read(fields.with("mcpSaveFailed", JsonPrimitive(true)))
+        assertEquals(destination, details.mcp)
+        assertEquals(true, details.mcpSaveFailed)
+        for (value in listOf(null, "abcd", "é".repeat(4096))) assertEquals(
+            answerSecret("s", "r", secret, value).params,
+            answerSecret("s", "r", key, value).params,
+        )
+        for (value in listOf("abc", "abc\u0001", "é".repeat(4097))) assertThrows(
+            IllegalArgumentException::class.java
+        ) {
+            answerSecret("s", "r", key, value)
+        }
+    }
+
+    @Test
     fun buildersAreDisjointAndTheLargestEscapedAnswerFits() {
         for (answer in
             listOf(

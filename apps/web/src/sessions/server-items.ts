@@ -164,7 +164,13 @@ export function requestDetails(server: ServerRequestDetails): RequestDetails | u
     case "trust":
       return server;
     case "secret":
-      return { kind: "secret", what: server.label, why: server.reason };
+      return {
+        kind: "secret",
+        what: server.label,
+        why: server.reason,
+        ...(server.mcp && { mcp: server.mcp }),
+        ...(server.mcpSaveFailed && { mcpSaveFailed: server.mcpSaveFailed }),
+      };
   }
 }
 

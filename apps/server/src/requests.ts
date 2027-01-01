@@ -5,6 +5,7 @@ import type {
   RequestDetails,
   RequestKind,
 } from "@whaleshark/protocol";
+import type { ToolOutcome } from "./tools/catalogue.ts";
 import type { RequestFiles } from "./files-together.ts";
 
 export const maxOpenRequests = 16;
@@ -144,7 +145,8 @@ export type TrustRequest = OpenRequestBase & {
 
 export type SecretRequest = OpenRequestBase & {
   kind: "secret";
-  settle: (value: string | null) => void;
+  saveMcp?: (value: string, commit: (write: () => void) => void) => ToolOutcome;
+  settle: (value: string | null, saved?: ToolOutcome) => void;
 };
 
 export type Closing =

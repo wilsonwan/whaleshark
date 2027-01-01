@@ -34,7 +34,7 @@ internal fun SecretSheet(
     val connection = state as? Connected
     val activity = checkNotNull(LocalActivity.current)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val field = remember(request) { SecretField(activity) }
+    val field = remember(request) { SecretField(activity, details.mcp != null) }
     val dispatch = remember(request) { SecretDispatch() }
     fun cancel() {
         dispatch.dispose()
@@ -82,7 +82,9 @@ internal fun SecretSheet(
                 Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Revealed(details.label)
+                Revealed(details.mcp?.variable ?: details.label)
+                if (details.mcp != null)
+                    Text("This computer saves the key privately. The agent never receives it.")
                 details.reason?.let { Revealed(it) }
                 Revealed(agent)
                 Revealed(project)
@@ -91,7 +93,8 @@ internal fun SecretSheet(
                     factory = { field },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     update = {
-                        it.contentDescription = revealHidden(details.label).text
+                        it.contentDescription =
+                            revealHidden(details.mcp?.variable ?: details.label).text
                         it.setTextColor(color)
                         it.isEnabled = request.able
                         it.submit = ::provide
@@ -115,12 +118,19 @@ internal fun SecretSheet(
                 if (request.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 PausedNote(request.pause)
                 Action(
-                    "Provide",
+                    if (details.mcp != null) "Save key" else "Provide",
                     "provide-secret",
                     enabled = ready && field.valid,
                     look = Look.FILLED,
                     onClick = ::provide,
                 )
+                if (details.mcp != null)
+                    Action("Decline", "decline-key", enabled = ready) {
+                        if (connection != null && ready) {
+                            field.erase()
+                            request.secret(connection, details, dispatch, null)
+                        }
+                    }
                 Action("Cancel", "cancel-secret", onClick = ::cancel)
             }
         }

@@ -85,6 +85,7 @@ import {
 } from "./session-results.ts";
 
 export interface ConversationMethods {
+  mcpList?: () => import("../mcp/list.ts").McpList;
   schedules: Pick<
     NonNullable<Sessions["schedules"]>,
     "create" | "update" | "visible" | "delete" | "runNow"
