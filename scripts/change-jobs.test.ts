@@ -493,11 +493,11 @@ test("the independent Windows package job follows the package decision and uploa
   const workflow = readFileSync(".github/workflows/check.yml", "utf8").replaceAll("\r\n", "\n");
   const job = workflow.split("\n  package-windows:\n")[1]!.split(/\n  [\w-]+:/)[0]!;
   expect(job).toContain(
-    "    needs: changes\n    if: needs.changes.outputs.package == 'true'\n    runs-on: windows-latest\n    timeout-minutes: 20\n    env:\n      ELECTRON_BUILDER_COMPRESSION_LEVEL: \"3\"\n    steps:",
+    "    needs: [changes, package]\n    if: needs.changes.outputs.package == 'true'\n    runs-on: windows-latest\n    timeout-minutes: 20\n    env:\n      ELECTRON_BUILDER_COMPRESSION_LEVEL: \"3\"\n    steps:",
   );
   expect(job).toContain("persist-credentials: false\n      - uses: ./.github/actions/install");
   expect(job).toContain(
-    "run: node scripts/windows-build-id.ts\n      - run: pnpm package --build ${{ steps.installer.outputs.build }}\n      - run: pnpm check:package",
+    "run: node scripts/windows-build-id.ts\n      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: whaleshark-server-win32-x64\n          path: server\n      - run: pnpm package --build ${{ steps.installer.outputs.build }} --server server\n      - run: pnpm check:package",
   );
   expect(job).toContain(
     "name: whaleshark-windows-x64\n          path: apps/desktop/dist/package/${{ steps.installer.outputs.name }}\n          retention-days: 7\n          if-no-files-found: error",
@@ -551,6 +551,7 @@ test("every job has a fixed name, so a skipped job never shows an unfilled expre
   expect(names("release-build")).toEqual({
     version: "Version",
     "server-x64": "Server for x64",
+    "server-windows": "Server for Windows",
     "server-arm64": "Server for ARM",
     "guest-way": "Way for guests",
     "release-list": "Server list",

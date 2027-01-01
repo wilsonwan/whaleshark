@@ -1,5 +1,13 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, lstatSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  lstatSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -16,7 +24,15 @@ import {
   maxReleaseListBytes,
   releaseListFileName,
 } from "../packages/server-release/src/release.ts";
-import { bundleDir, bundleVersion, checkoutRoot } from "./server-bundle.ts";
+import { bundleDir, bundlePlatforms, bundleVersion, checkoutRoot } from "./server-bundle.ts";
+import { bundleProblem } from "./bundle-problems.ts";
+import { limits } from "./release-manifest.ts";
+import { windowsReleaseFileName } from "./windows-bundle.ts";
+import {
+  manifestFileName,
+  readManifest,
+  verifyBundle,
+} from "../apps/server/src/bundle/manifest.ts";
 import desktop from "../apps/desktop/package.json" with { type: "json" };
 
 const appDir = join(checkoutRoot, "apps/desktop");
@@ -39,7 +55,7 @@ export function installerName(version: string) {
   return `Whaleshark-Setup-${checkBundleVersion(version, "App version")}-x64.exe`;
 }
 
-export function checkInstaller(path: string, limit = 160 * 1024 * 1024) {
+export function checkInstaller(path: string, limit = limits.windows) {
   const file = lstatSync(windowsPath(path));
   if (!file.isFile() || !file.size || file.size > limit)
     throw Error("Invalid Windows installer size or type");
@@ -55,6 +71,52 @@ export function desktopRelease(path: string, version: string) {
   const release = parseServerRelease(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   if (release.version !== version) throw Error("The release version differs from the desktop app");
   return bytes;
+}
+
+const unpackMs = 5 * 60_000;
+
+/** Windows' own tar, which reads a drive letter as a drive; another system's tar elsewhere. */
+export function tarProgram(platform = process.platform, systemRoot = process.env.SystemRoot) {
+  if (platform !== "win32") return "tar";
+  if (!systemRoot) throw Error("Expected SystemRoot");
+  return windowsPath(join(systemRoot, "System32", "tar.exe"));
+}
+
+/**
+ * The folder of the server that the Windows app carries, after it was checked: the bundle for
+ * Windows x64 of the app's own version, whole. `from` is that folder, or a folder that holds its
+ * release file, which is unpacked into `into`. The bundle is built on Linux x64.
+ */
+export function carriedWindowsServer(
+  from: string,
+  version: string,
+  into: string,
+  unpack: (file: string, folder: string) => void = (file, folder) => {
+    execFileSync(tarProgram(), ["-xzf", file, "-C", folder], { timeout: unpackMs, shell: false });
+  },
+) {
+  const missing = Error(
+    `${from} holds no server for Windows. Build it on Linux x64 with "pnpm bundle:server --platform win32-x64", and name its folder, or the folder of its release file, with --server`,
+  );
+  if (!existsSync(from)) throw missing;
+  let folder = from;
+  if (!existsSync(join(from, manifestFileName))) {
+    const name = windowsReleaseFileName(version);
+    if (!existsSync(join(from, name))) throw missing;
+    unpack(join(from, name), into);
+    const names = readdirSync(into);
+    const top = name.slice(0, -".tar.gz".length);
+    if (names.length !== 1 || names[0] !== top)
+      throw Error(`${name} does not hold exactly the one folder ${top}`);
+    folder = join(into, top);
+  }
+  const manifest = readManifest(folder, "win32");
+  if (manifest.version !== version)
+    throw Error(`The server is version ${manifest.version}, and the app is ${version}`);
+  const problem =
+    verifyBundle(folder, manifest) ?? bundleProblem(folder, bundlePlatforms["win32-x64"]);
+  if (problem !== undefined) throw Error(`The server for Windows is not whole: ${problem}`);
+  return folder;
 }
 
 export function windowsBuild(
@@ -131,8 +193,10 @@ export function serverArgs(build: string | undefined, way: string | undefined): 
 export async function packageDesktop(args: string[], list = process.env.WHALESHARK_RELEASE_LIST) {
   const { values } = parseArgs({
     args,
-    options: { build: { type: "string" }, way: { type: "string" } },
+    options: { build: { type: "string" }, way: { type: "string" }, server: { type: "string" } },
   });
+  if (values.server !== undefined && process.platform !== "win32")
+    throw Error("Only the Windows app takes its server from --server");
   const build = values.build ?? ownBuild(list, process.env);
   if (build !== undefined && list !== undefined)
     throw Error("A release list cannot be used with --build");
@@ -150,10 +214,10 @@ export async function packageDesktop(args: string[], list = process.env.WHALESHA
     execFileSync("pnpm", ["build"], { stdio: "inherit" });
     execFileSync("pnpm", serverArgs(build, values.way), { stdio: "inherit" });
   }
-  await buildImage(version, list);
+  await buildImage(version, list, values.server);
 }
 
-export async function buildImage(version: string, list?: string) {
+export async function buildImage(version: string, list?: string, serverFrom?: string) {
   const windows = process.platform === "win32";
   const release = list !== undefined ? desktopRelease(list, version) : undefined;
   if (windows) process.env.CSC_IDENTITY_AUTO_DISCOVERY = "false";
@@ -161,6 +225,8 @@ export async function buildImage(version: string, list?: string) {
   const artifactName = windows ? installerName(version) : `Whaleshark-${version}-x86_64.AppImage`;
   const icon = join(appDir, "assets/icon.png");
   const projectDir = mkdtempSync(join(tmpdir(), "ws-desktop-"));
+  // Outside the project folder, all of which goes into the app's archive.
+  const unpacked = mkdtempSync(join(tmpdir(), "ws-server-"));
   try {
     const { name, productName, main } = desktop;
     writeFileSync(
@@ -179,6 +245,9 @@ export async function buildImage(version: string, list?: string) {
     ])
       cpSync(join(appDir, file), join(projectDir, file));
     if (windows) cpSync(icon, join(projectDir, "assets/icon.png"));
+    const server = windows
+      ? carriedWindowsServer(serverFrom ?? bundleDir("win32-x64"), version, unpacked)
+      : bundleDir("linux-x64");
     cpSync(join(checkoutRoot, "apps/web/dist"), join(projectDir, "web"), { recursive: true });
     await builder.build({
       projectDir,
@@ -202,10 +271,10 @@ export async function buildImage(version: string, list?: string) {
           const resources = join(appOutDir, "resources");
           rmSync(join(resources, "default_app.asar"), { force: true });
           writeDesktopRelease(resources, version, release);
+          // The extraResources filter drops node_modules, including the server's native packages.
+          cpSync(server, join(appOutDir, "resources/server"), { recursive: true });
           if (windows) return;
           cpSync(join(appDir, "AppRun"), join(appOutDir, "AppRun"));
-          // The extraResources filter drops node_modules, including the server's native packages.
-          cpSync(bundleDir("linux-x64"), join(appOutDir, "resources/server"), { recursive: true });
         },
         ...(windows
           ? windowsOptions(version, projectDir)
@@ -229,6 +298,7 @@ export async function buildImage(version: string, list?: string) {
     if (!windows) checkSize(bytes);
   } finally {
     rmSync(projectDir, { recursive: true, force: true });
+    rmSync(unpacked, { recursive: true, force: true });
   }
 }
 
