@@ -120,8 +120,8 @@ internal fun MessageBox(
     attachable: Boolean,
     open: Boolean,
     dictate: Connected?,
-    offerPhone: Boolean = false,
     modifier: Modifier = Modifier,
+    offerPhone: Boolean = false,
     shortPlaceholder: String = placeholder,
     busy: Boolean = false,
     focus: FocusRequester = remember { FocusRequester() },
@@ -152,7 +152,8 @@ internal fun MessageBox(
     Surface(
         modifier
             .then(
-                if (owner is ComposerState && enabled && !busy && !recording) pictureDrop(input)
+                if (owner is ComposerState && enabled && !busy && !recording)
+                    Modifier.pictureDrop(input)
                 else Modifier
             )
             .fillMaxWidth()
@@ -333,7 +334,8 @@ private fun Plus(
             prompts = true
         }
     }
-    val connection = input.machine.connection
+    // Read as state, so that what can be attached follows the connection.
+    val connection = input.machine.link.state.collectAsState().value as? Connected
     val loading = connection != null && input.machine.agents.current(connection) == null
     val target = input.attachmentTarget()
     if (busy) PlusButton("attach-off", enabled = false) {}

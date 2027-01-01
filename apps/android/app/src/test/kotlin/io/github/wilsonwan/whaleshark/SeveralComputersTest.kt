@@ -774,7 +774,7 @@ class SeveralComputersTest : ComputersFixture() {
         )
         assertTrue(app.toBring.isAlsoOn("shelf", connected = false))
         tell(all.getValue("laptop"), cloneOf(ADDRESS, cloneId(1)))
-        compose.onNodeWithText("When it is back").assertExists()
+        tag("clone-strip").assertExists()
     }
 
     @Test

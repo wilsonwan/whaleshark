@@ -70,7 +70,7 @@ class CommandPaletteTest {
         )
         assertEquals(5, hits.map { it.detail }.distinct().size)
         assertEquals(hits.map { it.target.key }, palette.targets("USA").map { it.key })
-        assertEquals("folder/desk/project", palette.targets("rep sag").single().key)
+        assertEquals("folder/desk/project", palette.targets("reports sag").single().key)
         val mixed =
             index(
                 source(

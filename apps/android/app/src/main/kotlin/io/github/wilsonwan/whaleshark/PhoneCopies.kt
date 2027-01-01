@@ -25,7 +25,9 @@ internal fun pictureBudget(sizes: List<Long>, remaining: Long, maximum: Int): Lo
     return maximum.toLong()
 }
 
-internal class PhoneCopies(private val folder: File) {
+internal class PhoneCopies(folder: () -> File) {
+    private val folder by lazy(folder)
+
     private val preparing = Semaphore(2)
 
     private fun capabilities(machine: String) =

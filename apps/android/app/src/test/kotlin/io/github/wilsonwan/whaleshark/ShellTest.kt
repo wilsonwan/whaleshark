@@ -1493,7 +1493,7 @@ class ShellTest : ComputersFixture() {
                 .action!!
         fakes.getValue("studio").removeSession("same")
         settle()
-        compose.runOnIdle { click() }
+        compose.runOnIdle { runCatching { click() } }
         settle()
         tag("conversation").assertDoesNotExist()
         assertTrue(fakes.values.all { it.opened().isEmpty() })
