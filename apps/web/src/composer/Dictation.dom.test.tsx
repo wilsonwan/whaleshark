@@ -1767,7 +1767,7 @@ describe("sending a recording as it is", () => {
     },
   );
 
-  function fillAttachments(count = 10, size = 1) {
+  function fillAttachments(count = 100, size = 1) {
     const chips = uploaded(
       Array.from({ length: count }, (_, i) => ({
         id: String(i),
@@ -1786,7 +1786,7 @@ describe("sending a recording as it is", () => {
     fillAttachments();
     await click("Record");
     expect(start).not.toHaveBeenCalled();
-    expect(bar().textContent).toContain("A message takes at most 10 attachments.");
+    expect(bar().textContent).toContain("A message takes at most 100 attachments.");
   });
 
   test("a message with only 45 bytes free refuses recording before opening the microphone", async () => {
@@ -1795,7 +1795,7 @@ describe("sending a recording as it is", () => {
     fillAttachments(5, (maxMessageAttachmentBytes - 45) / 5);
     await click("Record");
     expect(start).not.toHaveBeenCalled();
-    expect(bar().textContent).toContain("The limit for a message is 50 MiB.");
+    expect(bar().textContent).toContain("The limit for a message is 100 MiB.");
   });
 
   const retry = () =>
@@ -1892,7 +1892,7 @@ describe("sending a recording as it is", () => {
     await click("Dismiss");
     await retry();
     expect(upload).not.toHaveBeenCalled();
-    expect(bar().textContent).toContain("A message takes at most 10 attachments.");
+    expect(bar().textContent).toContain("A message takes at most 100 attachments.");
     expect(chip().getAttribute("aria-label")).toMatch(/recording, failed$/);
     await click("Remove note0.txt");
     expect(upload).not.toHaveBeenCalled();
@@ -1959,7 +1959,7 @@ describe("sending a recording as it is", () => {
     await click("Record");
     await act(async () => chunk());
     await click("Send");
-    expect(bar().textContent).toContain("The limit for a message is 50 MiB.");
+    expect(bar().textContent).toContain("The limit for a message is 100 MiB.");
     expect(upload).not.toHaveBeenCalled();
     await click("Remove note0.txt");
     expect(upload).not.toHaveBeenCalled();

@@ -131,18 +131,18 @@ class PickedFileTest {
     }
 
     @Test
-    fun readsOnlyTheFirstTenEvenIfASelectionIsInvalid() {
-        val uris = (1..12).map { Uri.parse("content://picks/$it") }
-        assertTrue(read(uris.take(10)).second.isEmpty())
+    fun readsOnlyTheFirstHundredEvenIfASelectionIsInvalid() {
+        val uris = (1..102).map { Uri.parse("content://picks/$it") }
+        assertTrue(read(uris.take(100)).second.isEmpty())
         assertEquals(
-            listOf("Only the first 10 attachments were selected."),
-            read(uris.take(11)).second,
+            listOf("Only the first 100 attachments were selected."),
+            read(uris.take(101)).second,
         )
         provider.queries.clear()
         val result = read(listOf(Uri.EMPTY) + uris)
-        assertEquals(9, result.first.size)
+        assertEquals(99, result.first.size)
         assertEquals(2, result.second.size)
-        assertEquals(uris.take(9), provider.queries)
+        assertEquals(uris.take(99), provider.queries)
     }
 
     @Test

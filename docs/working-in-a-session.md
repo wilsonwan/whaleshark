@@ -155,7 +155,18 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   only saved prompts and agent commands in the `/` list on this device. Skills stay available
   through **+ → Skills** and `:`.
 - Press **+**, then **Attach files or images** to add a picture or a file.
-  On the web and desktop, you can choose up to ten files at once. Four upload at a time.
+  A message can have up to 100 attachments and 100 MiB in total. A file, including a video,
+  can be up to 50 MiB. A picture can be up to 10 MiB and a recording up to 5 MiB. Older
+  connections allow 10 attachments, 50 MiB together, 20 MiB per file and 5 MiB per picture.
+  Some agents take less. The app can shrink a still picture of up to 50 MiB to fit. It leaves
+  the original alone and keeps animations intact.
+- On Android, open an existing session and use **+ → Camera**, **Photos** or **Files** even
+  while disconnected. You can choose several photos or drag pictures from the adjacent window
+  in split screen. Wait for **Saved on this phone**, then send with or without words. The message
+  waits for the computer. You can edit it, remove it or undo removal. The app keeps private
+  copies and uploads up to two files at a time. Reopen the app after closing it to resume delivery.
+  A failed file stays in the box so you can retry it or remove it.
+- On the web and desktop, four files upload at a time.
   If you reopen the app after an upload failed or stopped, remove the failed attachment before
   sending. To include the file, attach it again.
   You can also drop files anywhere on the conversation: on its messages, in the empty space or on the

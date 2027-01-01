@@ -18,6 +18,7 @@ import { acpAdapter } from "./acp.ts";
 import { acpCommands, acpInput, checkedHooks } from "./acp-input.ts";
 import { AcpMapping } from "./acp-mapping.ts";
 import { modelOptions } from "./acp-models.ts";
+import { antigravity } from "./antigravity.ts";
 import { maxLineBytes, promptBytes } from "./acp-stream.ts";
 import { AgentModels, modelsCacheMs } from "./agent-models.ts";
 import { readExitCode } from "./agent-versions.ts";
@@ -313,6 +314,19 @@ function file(name: string, size: number, image = false): AdapterAttachment {
 const input = (text: string, attachments: AdapterAttachment[]) =>
   acpInput(hooks, { image: true }, "id", () => 10, text, attachments);
 
+test("agy acp receives a document and video as ordered stored file links", async () => {
+  const files = [file("paper.pdf", 31), file("clip.mp4", maxFileBytes)];
+  const result = await acpInput(antigravity, { image: true }, "id", () => 1, "", files);
+  expect(result.prompt).toEqual(
+    files.map(({ path, name, size }) => ({
+      type: "resource_link",
+      uri: pathToFileURL(path).href,
+      name,
+      size,
+    })),
+  );
+});
+
 test("mixed and attachment-only prompts preserve order, escaping, and exact sizes", async () => {
   const photo = file("pic", 2, true);
   const attachment = file("file #?%.txt", 3);
@@ -357,13 +371,13 @@ test("mixed and attachment-only prompts preserve order, escaping, and exact size
   const rest = file("rest", maxMessageAttachmentBytes - 2 * maxFileBytes);
   expect((await input("", [large, large, rest])).prompt).toHaveLength(3);
   await expect(input("", [large, large, rest, attachment])).rejects.toThrow();
-  const ten = Array<AdapterAttachment>(10).fill({ ...attachment, name: "🦈".repeat(255) });
-  expect((await input("", ten)).prompt).toHaveLength(10);
-  await expect(input("", [...ten, attachment])).rejects.toThrow();
+  const hundred = Array<AdapterAttachment>(100).fill({ ...attachment, name: "🦈".repeat(255) });
+  expect((await input("", hundred)).prompt).toHaveLength(100);
+  await expect(input("", [...hundred, attachment])).rejects.toThrow();
 });
 
 test("the actual UTF-8 envelope, id, escaping and newline fit exactly or nothing goes out", async () => {
-  const image = file("image", maxImageBytes, true);
+  const image = file("image", maxImageBytes / 2, true);
   const text = 'é"\\🦈';
   const base = promptBytes(10, {
     sessionId: "id",
@@ -372,17 +386,19 @@ test("the actual UTF-8 envelope, id, escaping and newline fit exactly or nothing
       ...Array(3).fill({ type: "image", mimeType: "image/png", data: "" }),
     ],
   });
-  const room = maxLineBytes - base - 8 * Math.ceil(maxImageBytes / 3);
+  const room = maxLineBytes - base - 8 * Math.ceil(image.size / 3);
   const rest = file("last", Math.floor(room / 4) * 3, true);
   const exact = text + "x".repeat(room % 4);
   const images = [image, image, rest];
-  const params = await input(exact, images);
+  const forAgent = (words: string) =>
+    acpInput(antigravity, { image: true }, "id", () => 10, words, images);
+  const params = await forAgent(exact);
   expect(
     Buffer.byteLength(
       JSON.stringify({ jsonrpc: "2.0", id: 10, method: "session/prompt", params }) + "\n",
     ),
   ).toBe(maxLineBytes);
-  await expect(input(exact + "x", images)).rejects.toThrow(/too large/);
+  await expect(forAgent(exact + "x")).rejects.toThrow(/too large/);
   await expect(
     input("", [image, image, { ...rest, path: "/missing", size: 2 * 1024 * 1024 }]),
   ).rejects.toThrow(/too large/);

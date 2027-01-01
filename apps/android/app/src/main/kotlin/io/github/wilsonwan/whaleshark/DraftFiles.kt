@@ -30,7 +30,14 @@ internal data class SavedFile(
     val since: Long,
     val again: Boolean = false,
     val pasted: String? = null,
-)
+    val local: String? = null,
+) {
+    val onPhone
+        get() = local != null && since < 0
+
+    fun pending() =
+        copy(attachment = attachment.copy(id = "phone-" + local?.takeLast(36)), since = -1)
+}
 
 internal data class InterruptedFile(val name: String, val kind: AttachmentKind, val size: Long)
 
@@ -54,7 +61,8 @@ internal data class SavedText(
     fun draft(queued: Boolean = false): Draft {
         val chips =
             files.map {
-                if (queued) UploadChip(it.copy(since = System.currentTimeMillis()))
+                if (queued && it.local == null)
+                    UploadChip(it.copy(since = System.currentTimeMillis()))
                 else UploadChip(it)
             } + pending.map(::UploadChip) + interrupted.map(::UploadChip)
         val added =
@@ -147,6 +155,8 @@ internal fun File.draftFiles() =
 /** The unsent messages on this phone, one file for each. */
 internal class DraftFiles(folder: () -> File) {
     private val folder by lazy { folder().resolve("drafts") }
+
+    val copies by lazy { PhoneCopies(folder.resolve("attachments")) }
 
     fun proofs(machine: String) =
         folder.resolve("proofs").resolve(draftFileName(DraftKey(machine, null)))
@@ -364,7 +374,7 @@ private fun encodeExcerpts(excerpts: List<Excerpt>) = buildJsonArray {
 }
 
 private fun encodeFiles(files: List<SavedFile>) = buildJsonArray {
-    for ((attachment, since, again, pasted) in files) addJsonObject {
+    for ((attachment, since, again, pasted, local) in files) addJsonObject {
         put("id", attachment.id)
         put("kind", attachment.kind.name)
         put("name", attachment.name)
@@ -374,6 +384,7 @@ private fun encodeFiles(files: List<SavedFile>) = buildJsonArray {
         put("since", since)
         put("again", again)
         pasted?.let { put("pasted", it) }
+        local?.let { put("local", it) }
     }
 }
 
@@ -398,6 +409,7 @@ private fun files(row: JsonObject) =
             file.needed("since").toLong(),
             file["again"]?.jsonPrimitive?.booleanOrNull == true,
             file.text("pasted"),
+            file.text("local"),
         )
     }
 

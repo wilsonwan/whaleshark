@@ -79,7 +79,7 @@ export interface FileInfo {
 }
 
 export const goneAttachmentText =
-  "The server no longer has this attachment. The message goes without it.";
+  "The server no longer has this attachment. Reattach or remove it before sending.";
 export const archivedText = "This session was archived, so the message was not sent.";
 export const hiddenKeyText = "A key in this message was not kept. Add it again before you send it.";
 

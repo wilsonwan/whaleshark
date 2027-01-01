@@ -1,7 +1,7 @@
 import {
   errorCode,
   isLeftOutOfLibrary,
-  maxFileBytes,
+  legacyAttachmentLimits,
   mediaTypeFor,
   missionLibraryPathSchema,
   missionLimits,
@@ -29,7 +29,7 @@ export const mockLibraryLimits: Result<"missions.library">["limits"] = {
   files: missionLimits.library,
   folders: missionLimits.libraryFolders,
   bytes: missionLimits.libraryBytes,
-  fileBytes: maxFileBytes,
+  fileBytes: legacyAttachmentLimits.fileBytes,
 };
 
 class Refused extends Error {

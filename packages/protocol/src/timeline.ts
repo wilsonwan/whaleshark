@@ -4,7 +4,7 @@ import { agentIdSchema, agentText } from "./agent-identity.ts";
 import { z } from "zod";
 import {
   attachmentIdSchema,
-  maxMessageAttachments,
+  legacyAttachmentLimits,
   messageAttachmentsSchema,
 } from "./attachments.ts";
 import { maxAwaySessionLength } from "./away-sessions.ts";
@@ -390,7 +390,7 @@ const answerWords = z.object({
 });
 
 export const questionAnswerSchema = answerWords.extend({
-  attachments: z.array(attachmentIdSchema).min(1).max(maxMessageAttachments).optional(),
+  attachments: z.array(attachmentIdSchema).min(1).max(legacyAttachmentLimits.count).optional(),
 });
 
 export type QuestionAnswer = z.output<typeof questionAnswerSchema>;

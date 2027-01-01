@@ -49,6 +49,7 @@ import io.github.wilsonwan.whaleshark.protocol.answerRequest
 import io.github.wilsonwan.whaleshark.protocol.answerSecret
 import io.github.wilsonwan.whaleshark.protocol.archiveSession
 import io.github.wilsonwan.whaleshark.protocol.archivedSessions
+import io.github.wilsonwan.whaleshark.protocol.attachmentLimits
 import io.github.wilsonwan.whaleshark.protocol.cancelWorktreeSetup as cancelSetupCall
 import io.github.wilsonwan.whaleshark.protocol.changeSettings as settingsCall
 import io.github.wilsonwan.whaleshark.protocol.checkTitleApi
@@ -286,6 +287,9 @@ class SessionActions(
         withContext(dispatcher) {
             if (client.online !== connection) return@withContext client.disconnected()
             try {
+                val limits = attachmentLimits(if (asFile) emptyList() else connection.features)
+                if (size !in 0L..limits.file.toLong())
+                    return@withContext Failure("$name exceeds ${limits.file / 1048576} MiB.")
                 client.upload(connection, Upload(name, size, open, asFile, progress))
             } catch (e: UploadRefused) {
                 e.failure
@@ -722,7 +726,7 @@ class SessionActions(
         withContext(dispatcher) {
             if (!validMessage(text, attachments.isNotEmpty()))
                 return@withContext StartResult.Refused(invalidText)
-            if (!validAttachments(attachments))
+            if (!validAttachments(attachments, attachmentLimits(connection?.features.orEmpty())))
                 return@withContext StartResult.Refused(Failure("Check the message attachments."))
             if (!starting.compareAndSet(false, true))
                 return@withContext StartResult.Refused(Failure("A session is already starting."))
@@ -864,7 +868,8 @@ class SessionActions(
             quotes: List<QuoteLink> = emptyList(),
         ): SessionResult<Unit> {
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
-            if (!validAttachments(attachments)) return Failure("Check the message attachments.")
+            if (!validAttachments(attachments, attachmentLimits(connection.features)))
+                return Failure("Check the message attachments.")
             val ids = attachments.takeIf { it.isNotEmpty() }?.map { it.id }
             val sending = client.measure(AppOperation.SEND, session)
             return client
@@ -897,7 +902,8 @@ class SessionActions(
             revision: Long? = null,
         ): SessionResult<Unit> {
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
-            if (!validAttachments(attachments)) return Failure("Check the message attachments.")
+            if (!validAttachments(attachments, attachmentLimits(connection.features)))
+                return Failure("Check the message attachments.")
             return client.call(
                 editQueuedMessage(
                     session,

@@ -239,12 +239,13 @@ internal class WaitingFiles(private val input: MessageInput) {
         if (files.isEmpty()) return
         val target = input.attachmentTarget() ?: return
         val chips = target.draft.chips.toMutableList()
+        val limits = input.machine.lastAttachmentLimits
         val (fitting, later) =
             files.partition { file ->
                 if (!target.agent.takes(file.kind)) return@partition false
                 val chip = UploadChip(file)
-                if (chip.rejection(chips, target.agent) == null) chips.add(chip)
-                else chip.rejection(emptyList(), target.agent) != null
+                if (chip.rejection(chips, target.agent, limits) == null) chips.add(chip)
+                else chip.rejection(emptyList(), target.agent, limits) != null
             }
         if (fitting.isEmpty()) return
         files = later

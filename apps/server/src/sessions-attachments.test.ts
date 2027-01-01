@@ -214,14 +214,14 @@ describe("attachments on messages", () => {
       'The message names the attachment "00000000-0000-4000-8000-000000000001" twice',
     ],
     [
-      "attachments of more than 50 MiB together",
+      "attachments of more than 100 MiB together",
       (context) => [
-        context.pending("file", 20 * mebibyte).id,
-        context.pending("file", 20 * mebibyte).id,
+        context.pending("file", 45 * mebibyte).id,
+        context.pending("file", 45 * mebibyte).id,
         context.pending("file", 10 * mebibyte + 1).id,
       ],
       "invalid_params",
-      "The attachments of a message are at most 50 MiB together",
+      "The attachments of a message are at most 100 MiB together",
     ],
   ];
 
@@ -238,9 +238,9 @@ describe("attachments on messages", () => {
     expect(context.opened).toEqual([]);
   });
 
-  test("attachments of exactly 50 MiB together are sent", async () => {
+  test("attachments of exactly 100 MiB together are sent", async () => {
     const context = attached();
-    const ids = [20, 20, 10].map((size) => context.pending("file", size * mebibyte).id);
+    const ids = [45, 45, 10].map((size) => context.pending("file", size * mebibyte).id);
     const { id } = context.sessions.start({ project: projectId, agent: "test" }).session;
     context.sessions.send({ session: id, text: "x", attachments: ids });
     await tick();

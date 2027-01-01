@@ -1,5 +1,5 @@
 import { ReviewReply } from "../sessions";
-import { hideKeys, maxMessageAttachments } from "@whaleshark/protocol";
+import { hideKeys, legacyAttachmentLimits } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { activeRecording, Draft, proofDrafts } from "../composer";
 import type { ProofNote } from "./notes";
@@ -15,7 +15,7 @@ export interface Note extends Mark {
   words: Draft;
 }
 
-export const maxNotes = maxMessageAttachments;
+export const maxNotes = legacyAttachmentLimits.count;
 
 const textOf = (note: Note) => note.words.read().text.trim();
 

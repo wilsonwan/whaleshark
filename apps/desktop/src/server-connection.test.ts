@@ -680,8 +680,21 @@ describe("uploads", () => {
     expect(await reply).toMatchObject({ outcome: "result" });
   });
 
-  test("the largest allowed file travels in order on the transfer named in the request", async () => {
+  test("the bridge refuses a file over the older limit before reading it", async () => {
     const { connection, socket } = await start();
+    const size = 20 * 1024 * 1024 + 1;
+    const result = await connection.upload(
+      { ...params, size },
+      () => Promise.reject(new Error("Unexpected read")),
+      1,
+      "local",
+    );
+    expect(result).toMatchObject({ outcome: "error", code: "invalid_params" });
+    expect(socket.requests()).toHaveLength(0);
+  });
+
+  test("the largest allowed file travels in order on the transfer named in the request", async () => {
+    const { connection, socket } = await start(["large-attachments"]);
     const bytes = new Uint8Array(maxFileBytes);
     bytes[0] = 1;
     bytes[maxFileBytes - 1] = 2;

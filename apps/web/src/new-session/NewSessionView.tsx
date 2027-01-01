@@ -335,7 +335,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     offline ??
     (unable ? `${chosenAgent.name} cannot make automations` : undefined) ??
     unpermitted ??
-    blockedBy(chips, chosenAgent && { ...chosenAgent.capabilities, audio: hears });
+    blockedBy(chips, chosenAgent && { ...chosenAgent.capabilities, audio: hears }, source);
   const deafChip = hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
   const tree = useWorktreeChoice(
     withoutFolder ? null : project,

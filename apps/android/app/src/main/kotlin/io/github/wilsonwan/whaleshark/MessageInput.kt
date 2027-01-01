@@ -30,6 +30,7 @@ internal class MessageInput(
     val go: ((AnswerPlace) -> Unit)? = null,
     private val local: Dictated? = null,
     val limit: Int = ProtocolLimits.MAX_MESSAGE_LENGTH,
+    private val offlineTarget: (() -> SuggestionTarget?)? = null,
     private val target: (Connected) -> SuggestionTarget?,
 ) {
     val draft
@@ -131,9 +132,14 @@ internal class MessageInput(
                 machine.drafts.sending(key)
         )
             return null
-        val connection = machine.connection ?: return null
-        val location = target(connection) ?: return null
-        val agent = machine.agents.agent(connection, location.agent ?: return null) ?: return null
+        val connection = machine.connection
+        val location =
+            if (connection != null) target(connection) ?: return null
+            else offlineTarget?.invoke() ?: return null
+        val id = location.agent ?: return null
+        val agent =
+            if (connection != null) machine.agents.agent(connection, id) ?: return null
+            else machine.agents.last(id) ?: return null
         if (!agent.files && !agent.images) return null
         return AttachmentTarget(this, connection, location, agent, draft, revision)
     }
@@ -150,6 +156,11 @@ internal class MessageInput(
             return false
         }
         invalidatePicker()
+        if (shown.connection == null && machine.drafts.copies == null) {
+            files.forEach { it.release() }
+            report("Could not save attachments on this phone.")
+            return false
+        }
         if (machine.closing()) {
             files.forEach { it.release() }
             attachmentErrors = listOf(CLOSING)
@@ -157,16 +168,30 @@ internal class MessageInput(
         }
         val accepted = draft.chips.toMutableList()
         val messages = errors.toMutableList()
+        val limits = machine.lastAttachmentLimits
+        val prepare =
+            machine.drafts.copies != null && (offlineTarget != null || key.session == null)
+        val pictures = mutableListOf<UploadChip>()
+        var remaining = limits.total - accepted.sumOf { it.reservedBytes }
         for (file in files) {
             val chip = UploadChip(file)
             if (chip.pasted != null) chip.pasteRange = value.selection
-            val reason = chip.rejection(accepted, shown.agent)
-            if (reason == null) accepted.add(chip)
-            else {
+            val resize = prepare && file.image
+            val reason =
+                chip.rejection(accepted, shown.agent, limits, prepare)
+                    ?: if ((if (resize) 1L else file.size) + pictures.size > remaining)
+                        "Attachments are limited to ${limits.total / 1048576} MiB altogether."
+                    else null
+            if (reason == null) {
+                accepted.add(chip)
+                if (resize) pictures.add(chip) else remaining -= file.size
+            } else {
                 messages.add(cutMessage("$reason ${chip.name}"))
                 chip.discard()
             }
         }
+        val budget = pictureBudget(pictures.map { it.size }, remaining, limits.image)
+        for (picture in pictures) picture.budget = minOf(budget, picture.size)
         val added = accepted.drop(draft.chips.size)
         if (added.isNotEmpty()) {
             dismiss()
@@ -174,12 +199,14 @@ internal class MessageInput(
             machine.drafts[key] = updated
             if (draft === updated)
                 added.forEach { chip ->
-                    chip.upload(
-                        machine,
-                        shown.connection,
-                        { chip.pasteRange?.let { putIn(chip, it) } },
-                        uploadAgent,
-                    )
+                    if (prepare && chip.pasted == null) chip.prepare(machine, key, uploadAgent)
+                    else
+                        chip.upload(
+                            machine,
+                            checkNotNull(shown.connection),
+                            { chip.pasteRange?.let { putIn(chip, it) } },
+                            uploadAgent,
+                        )
                 }
             else {
                 added.forEach(UploadChip::discard)
@@ -191,15 +218,20 @@ internal class MessageInput(
     }
 
     fun retry(shown: AttachmentTarget, chip: UploadChip) {
-        if (!current(shown) || chip !in draft.chips || chip.state !is ChipState.Failed) return
+        if (!current(shown) || chip !in draft.chips) return
+        if (chip.state !is ChipState.Failed && chip.state != ChipState.Local) return
         if (machine.closing()) {
             attachmentErrors = listOf(CLOSING)
             return
         }
-        val problem = chip.rejection(draft.chips - chip, shown.agent)
+        val prepare = chip.saved == null && machine.drafts.copies != null && chip.pasted == null
+        val problem =
+            chip.rejection(draft.chips - chip, shown.agent, machine.lastAttachmentLimits, prepare)
         attachmentErrors =
             if (problem == null) emptyList() else listOf(cutMessage("$problem ${chip.name}"))
-        if (problem == null) chip.upload(machine, shown.connection, agent = uploadAgent)
+        if (problem != null) return
+        if (prepare) chip.prepare(machine, key, uploadAgent)
+        else shown.connection?.let { chip.upload(machine, it, agent = uploadAgent) }
     }
 
     fun remove(shown: Draft, chip: UploadChip) {
@@ -475,14 +507,18 @@ internal class MessageInput(
     private fun attachPaste(text: String): Boolean {
         if (text.length < 80) return false
         val shown = attachmentTarget() ?: return false
-        if (!shown.agent.files || machine.closing()) return false
+        if (shown.connection == null || !shown.agent.files || machine.closing()) return false
         if (
             text.codePointCount(0, text.length) <= 5000 &&
                 text.lineSequence().take(81).count() <= 80
         )
             return false
         val file = pastedFile(text)
-        if (UploadChip(file).rejection(draft.chips, shown.agent) != null) return false
+        if (
+            UploadChip(file).rejection(draft.chips, shown.agent, machine.lastAttachmentLimits) !=
+                null
+        )
+            return false
         attach(shown, listOf(file), emptyList())
         return draft.chips.size > shown.draft.chips.size
     }

@@ -51,6 +51,8 @@ import {
   maxHoldReasonLength,
   maxNoticeLength,
   maxMessageAttachmentBytes,
+  largeAttachmentLimits,
+  legacyAttachmentLimits,
   maxMessageAttachments,
   startsWithCommand,
   maxMessageLength,
@@ -1938,6 +1940,7 @@ export class Sessions implements ToolSessions {
       [deferredDenial]?: true;
       [refusalAnswer]?: StoredClosing;
     },
+    limits = largeAttachmentLimits,
   ): TurnStart {
     const watch = params[watchDelivery];
     watch?.check();
@@ -1954,6 +1957,15 @@ export class Sessions implements ToolSessions {
     const live = this.#get(params.session);
     if (params[refusalAnswer] && !refusalRequest(live)) throw requestClosed();
     if (params.key !== undefined && this.#hasMessage(live, params.key)) return {};
+    if (params.attachments) this.#options.attachments.checkLimits(params.attachments, limits);
+    if (params.replaces !== undefined && limits.count < maxMessageAttachments) {
+      const previous = this.#store.item(params.session, params.replaces);
+      if (previous) {
+        const item = JSON.parse(previous.body) as { attachments?: unknown[] };
+        if (item.attachments && item.attachments.length > limits.count)
+          throw new MethodError(errorCode.notAllowed, "Update the app to edit all attachments.");
+      }
+    }
     this.#refuseSource(live);
     const source = activeSender(params);
     const isReport = source?.push !== undefined || job !== undefined;
@@ -2269,7 +2281,10 @@ export class Sessions implements ToolSessions {
     return { quotes: links, reused };
   }
 
-  unqueue(params: ParsedParams<"sessions.unqueue">): Result<"sessions.unqueue"> {
+  unqueue(
+    params: ParsedParams<"sessions.unqueue">,
+    limits = largeAttachmentLimits,
+  ): Result<"sessions.unqueue"> {
     this.checkComputerMove(params.session);
     const live = this.#get(params.session);
     const source = activeSender(params);
@@ -2277,6 +2292,8 @@ export class Sessions implements ToolSessions {
     if (source && entry.origin?.session !== source.session)
       throw new ActionError(errorCode.notAllowed, "You may remove only messages you queued");
     this.#refuseHanded(entry, "removed from the queue");
+    if (this.#entryAttachments(live, entry).length > limits.count)
+      throw new MethodError(errorCode.notAllowed, "Update the app to manage all attachments.");
     this.#checkRevision(entry, params.revision);
     const now = this.#clock.now();
     const removed = {
@@ -2295,13 +2312,18 @@ export class Sessions implements ToolSessions {
     return {};
   }
 
-  editQueued(params: ParsedParams<"sessions.editQueued">): Result<"sessions.editQueued"> {
+  editQueued(
+    params: ParsedParams<"sessions.editQueued">,
+    limits = largeAttachmentLimits,
+  ): Result<"sessions.editQueued"> {
     this.checkComputerMove(params.session);
     const live = this.#get(params.session);
     const entry = this.#queued(live, params.entry);
     if (entry.origin && !entry.forwarded)
       throw new MethodError(errorCode.notAllowed, "You may change only messages you queued");
     this.#refuseHanded(entry, "changed");
+    this.#options.attachments.checkLimits(ids(this.#entryAttachments(live, entry)), limits);
+    this.#options.attachments.checkLimits(params.attachments ?? [], limits);
     const revision = entry.revision ?? 0;
     this.#checkRevision(entry, params.revision);
     const adapter = this.adapter(live.record.agent);
@@ -3960,6 +3982,7 @@ export class Sessions implements ToolSessions {
           );
         seen.add(id);
       }
+      this.#options.attachments.checkLimits(attachments, legacyAttachmentLimits);
       const files = this.#options.attachments.check(attachments, adapter.id, {
         ...adapter.capabilities,
         audio: false,

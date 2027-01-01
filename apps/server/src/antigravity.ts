@@ -34,6 +34,7 @@ export const antigravity: AcpHooks = {
     if (typeof server === "string" && typeof tool === "string") return { server, tool };
   },
   images: true,
+  files: true,
   models: true,
   inspectLevels: true,
   forget: {

@@ -10,7 +10,6 @@ import io.github.wilsonwan.whaleshark.connection.NotConnectedException
 import io.github.wilsonwan.whaleshark.connection.PageProblem
 import io.github.wilsonwan.whaleshark.protocol.PORT_FAMILY
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
-import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.protocol.SessionPort
@@ -35,7 +34,7 @@ private fun Bitmap.encoded(): Pair<ByteArray, String> {
     fun encode(format: Bitmap.CompressFormat, quality: Int) =
         ByteArrayOutputStream().also { compress(format, quality, it) }.toByteArray()
     val png = encode(Bitmap.CompressFormat.PNG, 100)
-    return if (png.size <= ProtocolLimits.MAX_IMAGE_BYTES) png to "png"
+    return if (png.size <= 5 * 1024 * 1024) png to "png"
     else encode(Bitmap.CompressFormat.JPEG, JPEG_QUALITY) to "jpg"
 }
 

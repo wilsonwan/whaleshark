@@ -120,12 +120,12 @@ object ProtocolLimits {
     const val MAX_UPLOAD_TRANSFER = 2_147_483_647
     const val MAX_ATTACHMENT_ID_LENGTH = 64
     const val MAX_ATTACHMENT_NAME_LENGTH = 255
-    const val MAX_MESSAGE_ATTACHMENTS = 10
-    const val MAX_IMAGE_BYTES = 5 * 1024 * 1024
+    const val MAX_MESSAGE_ATTACHMENTS = 100
+    const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
     const val MAX_IMAGE_PAGE_BYTES = 256 * 1024
     const val MAX_READ_IMAGE_BYTES = 10 * 1024 * 1024
-    const val MAX_FILE_BYTES = 20 * 1024 * 1024
-    const val MAX_MESSAGE_ATTACHMENT_BYTES = 50 * 1024 * 1024
+    const val MAX_FILE_BYTES = 50 * 1024 * 1024
+    const val MAX_MESSAGE_ATTACHMENT_BYTES = 100 * 1024 * 1024
     const val MAX_COMMANDS = 500
     const val MAX_COMMAND_NAME_LENGTH = 100
     const val MAX_COMMAND_HINT_LENGTH = 200

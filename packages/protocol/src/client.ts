@@ -1,3 +1,4 @@
+import { uploadLimit } from "./attachment-limits.ts";
 import { browserPreviewFeature } from "./browser-preview.ts";
 import { browserEndFilm, browserFilmFeature } from "./browser-film.ts";
 import {
@@ -445,6 +446,15 @@ export class ClientConnection {
     };
     if (!this.#opened || this.#end || options.signal?.aborted) {
       return this.call("attachments.upload", params, options);
+    }
+    if (size > uploadLimit(file, this.#features)) {
+      return Promise.reject(
+        new CallError({
+          kind: "error",
+          code: "invalid_params",
+          message: "This upload exceeds the connection's file size limit.",
+        }),
+      );
     }
     this.#uploads.add(transfer);
     let settled = false;

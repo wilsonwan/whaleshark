@@ -6,6 +6,7 @@ import {
   CallError,
   ClientConnection,
   attachmentsUploadParamsSchema,
+  uploadLimit,
   byeReason,
   browserPreviewFeature,
   BrowserReadError,
@@ -879,6 +880,7 @@ export class ServerConnection {
     const parsed = uploadParams.safeParse(params);
     if (
       !parsed.success ||
+      parsed.data.size > uploadLimit(parsed.data, attempt.client.features) ||
       (!read && (!isArrayBuffer(bytes) || bytes.byteLength !== parsed.data.size)) ||
       typeof id !== "number" ||
       !Number.isSafeInteger(id) ||

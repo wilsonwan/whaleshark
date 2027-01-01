@@ -250,7 +250,7 @@ export function Composer({
   const reason =
     blocked ??
     (resume && offline ? "Reconnect before resuming." : undefined) ??
-    (!retryTurn ? blockedBy(sending ? [] : chips, capabilities) : undefined) ??
+    (!retryTurn ? blockedBy(sending ? [] : chips, capabilities, source) : undefined) ??
     (answers?.isBusy && !taking ? "An answer is on its way" : undefined) ??
     (!retryTurn && !speaking && !message && !commented && !usableChips(chips).length
       ? "Write a message"
@@ -460,7 +460,11 @@ export function Composer({
     const { text, command, chips, spans, excerpts, replaces } = draft.read();
     const current = messageText(text);
     const isEmpty = !current && !hasComment(excerpts) && !usableChips(chips).length;
-    if (!canSend(delivery === "start" && !replaces) || isEmpty || blockedBy(chips, capabilities))
+    if (
+      !canSend(delivery === "start" && !replaces) ||
+      isEmpty ||
+      blockedBy(chips, capabilities, source)
+    )
       return;
     const files = readyFiles(chips);
     const failure = tooLong(current, withNotes(excerpts, files), command);
@@ -486,7 +490,7 @@ export function Composer({
     const { text, chips, excerpts } = draft.read();
     const current = messageText(text);
     const isEmpty = !current && !hasComment(excerpts) && !usableChips(chips).length;
-    if (!canSend() || isEmpty || blockedBy(chips, capabilities)) return;
+    if (!canSend() || isEmpty || blockedBy(chips, capabilities, source)) return;
     if (!to.takes(chips)) {
       draft.update({ failure: "This recording cannot go with an answer." });
       return;
@@ -513,7 +517,7 @@ export function Composer({
       if (recovering.attempt.kind !== "draft" || !recovering.attempt.original()) return;
       to = null;
     }
-    if (blockedBy(current.chips, capabilities)) return;
+    if (blockedBy(current.chips, capabilities, source)) return;
     if (isBusyReason(current.failure)) draft.update({ failure: null });
     if (current.dictation && !micBusy(current.dictation) && (current.text || current.chips.length))
       draft.update({ dictation: undefined });

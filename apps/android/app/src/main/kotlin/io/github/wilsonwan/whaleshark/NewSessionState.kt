@@ -44,7 +44,9 @@ internal data class StartChoices(
     val copilotAgent: String? = null,
 ) {
     val attachmentProblem
-        get() = draft.attachmentProblem(agent)
+        get() =
+            draft.attachmentProblem(agent)
+                ?: "Upload the saved files first.".takeIf { draft.chips.any { it.ready == null } }
 
     val modeProblem
         get() =
@@ -755,6 +757,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             val read = agents.current(connection) as? SessionResult.Success ?: return false
             return machine.connection === connection &&
                 sent.draft === machine.drafts[key] &&
+                sent.draft.chips.all { it.ready != null } &&
                 sent.draft.attachmentProblem(agents.agent(connection, agent.id)) == null &&
                 projectId == project &&
                 matches(snapshot) &&

@@ -233,7 +233,9 @@ private fun HeldRow(
     val removing = held.removing(message)
     val status =
         when (message.state) {
-            UnsentState.WAITING,
+            UnsentState.WAITING ->
+                controls.machine.drafts.outbox.progress[message.key]
+                    ?: "Waiting for the computer".takeIf { message.localFiles }
             UnsentState.TAKEN -> null
             UnsentState.TRIED -> "Sending…"
             UnsentState.UNSURE -> "May not have arrived"

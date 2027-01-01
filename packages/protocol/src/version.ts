@@ -223,6 +223,7 @@ export const supportedFeatures: readonly string[] = [
   voiceRepliesFeature,
   questionFieldStartFeature,
   "audio-attachments",
+  "large-attachments",
   "favorites",
   "read-aloud",
   "automation-notifications",
@@ -437,7 +438,8 @@ export const androidAppName = "whaleshark-android";
  * `voice-replies`: `dictation.begin` takes `voiceReply` for short spoken answers.
  * `dictation-engines`: `dictation.begin` takes `engine` and `terms`. `audio-attachments`: it stores
  * recordings, attachments of the kind `audio`, and answers `attachments.read`; without the flag in
- * use, it shows a recording to the client as a `file`. `favorites`: it keeps
+ * use, it shows a recording to the client as a `file`. `large-attachments` raises the negotiated
+ * limits on count, file, image and total bytes for session messages. `favorites`: it keeps
  * the starred models, with the `favorites.*` methods and the directory entity of that kind.
  * `read-aloud`: it reads text aloud with the `readAloud.*` methods. `automation-notifications`: it
  * also notifies when an automation's run fails, with a notification that names the automation in
@@ -691,6 +693,7 @@ export const serverFeatures: readonly string[] = [
   voiceRepliesFeature,
   questionFieldStartFeature,
   "audio-attachments",
+  "large-attachments",
   "favorites",
   "read-aloud",
   "automation-notifications",

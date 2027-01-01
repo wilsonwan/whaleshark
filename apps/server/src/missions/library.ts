@@ -6,7 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
   isLeftOutOfLibrary,
-  maxFileBytes,
+  legacyAttachmentLimits,
   mediaTypeFor,
   missionLibraryPathSchema,
   missionLimits,
@@ -46,7 +46,7 @@ export const libraryLimits: LibraryLimits = {
   files: missionLimits.library,
   folders: missionLimits.libraryFolders,
   bytes: missionLimits.libraryBytes,
-  fileBytes: maxFileBytes,
+  fileBytes: legacyAttachmentLimits.fileBytes,
   hiddenBytes: 4 * 1024 * mebibyte,
 };
 

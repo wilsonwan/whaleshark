@@ -60,9 +60,15 @@ internal fun Composer(
     val holds = controls.stopHolds(session, children)
     val agents = controls.machine.agents
     val agent = connection?.let { agents.listed(it) }?.find { it.id == session.agent }
-    val known = agents.cached.find { it.id == session.agent }
+    val known = agents.last(session.agent)
     val problem =
         if (draft.overfull) "This is too long with the words you added. Remove some of them."
+        else if (
+            controls.editing != null &&
+                !controls.held.changes &&
+                draft.chips.any { it.availableOnPhone && it.ready == null }
+        )
+            "Upload the saved files before changing the queued message."
         else draft.attachmentProblem(agent ?: known.takeIf { connection == null })
     val reserved = controls.reserved
     var confirm by remember(controls, holds, connection, session.running) { mutableStateOf(false) }
@@ -355,11 +361,6 @@ internal fun Composer(
                     enabled = !reserved,
                     shortPlaceholder = "Message",
                     attachable = known?.files == true || known?.images == true,
-                    unattachable =
-                        "Files can be attached when $name is connected."
-                            .takeIf {
-                                connection == null
-                            },
                     folder = workingFolder(controls.id, controls.machine),
                     open = open,
                     share = expansion.value,

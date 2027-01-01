@@ -15,6 +15,10 @@ internal fun Agent?.takes(kind: AttachmentKind) =
     if (kind == AttachmentKind.IMAGE) this?.images == true else this?.files == true
 
 internal sealed interface ChipState {
+    data object Preparing : ChipState
+
+    data object Local : ChipState
+
     data object Waiting : ChipState
 
     class Uploading(val bytes: Long) : ChipState
@@ -25,7 +29,6 @@ internal sealed interface ChipState {
     class Ready(val attachment: Attachment, val since: Long = System.currentTimeMillis()) :
         ChipState
 
-    /** The server no longer has the file, and the message goes without it. */
     class Gone(val attachment: Attachment) : ChipState
 }
 
@@ -36,6 +39,7 @@ private constructor(
     /** Whether an earlier message holds the file, which therefore stays on the server. */
     val again: Boolean = false,
     val pasted: String? = source?.pasted,
+    private var copy: SavedFile? = null,
     private val local: InterruptedFile? = source?.let {
         InterruptedFile(it.name, it.kind, it.size)
     },
@@ -59,11 +63,13 @@ private constructor(
         saved: SavedFile
     ) : this(
         null,
-        if (saved.again || System.currentTimeMillis() - saved.since < KEPT_BY_SERVER_MS)
+        if (saved.onPhone) ChipState.Local
+        else if (saved.again || System.currentTimeMillis() - saved.since < KEPT_BY_SERVER_MS)
             ChipState.Ready(saved.attachment, saved.since)
-        else ChipState.Gone(saved.attachment),
+        else if (saved.local != null) ChipState.Local else ChipState.Gone(saved.attachment),
         saved.again,
         saved.pasted,
+        saved.takeIf { it.local != null }?.pending(),
     )
 
     var state by mutableStateOf(initial)
@@ -73,7 +79,7 @@ private constructor(
         get() = if (saved == null && pasted == null) local else null
 
     val canRetry
-        get() = source != null || pasted != null
+        get() = source != null || pasted != null || copy != null
 
     private var expired: SavedFile? = null
 
@@ -98,9 +104,10 @@ private constructor(
     val saved
         get() =
             when (val state = state) {
-                is ChipState.Ready -> SavedFile(state.attachment, state.since, again, pasted)
+                is ChipState.Ready ->
+                    SavedFile(state.attachment, state.since, again, pasted, copy?.local)
                 is ChipState.Gone -> SavedFile(state.attachment, 0)
-                else -> expired
+                else -> copy ?: expired
             }
 
     private val stored
@@ -115,26 +122,81 @@ private constructor(
     val kind
         get() = stored?.kind ?: checkNotNull(local).kind
 
-    fun lose() {
-        val attachment = ready ?: return
-        if (pasted != null) losePaste(attachment) else state = ChipState.Gone(attachment)
+    fun failed(reason: String) {
+        state = ChipState.Failed(reason)
     }
 
-    fun rejection(all: List<UploadChip>, agent: Agent?): String? {
+    fun lose() {
+        val attachment = ready ?: return
+        if (copy != null) state = ChipState.Local
+        else if (pasted != null) losePaste(attachment) else state = ChipState.Gone(attachment)
+    }
+
+    var budget: Long? = null
+
+    fun rejection(
+        all: List<UploadChip>,
+        agent: Agent?,
+        limits: AttachmentLimits = legacyAttachments,
+        prepare: Boolean = false,
+    ): String? {
         val others = all.filterNot { it.gone }
         return when {
-            others.size >= Limits.MAX_MESSAGE_ATTACHMENTS -> "Only 10 attachments fit in a message."
+            others.size >= limits.count -> "Only ${limits.count} attachments fit in a message."
             name.codePointCount(0, name.length) !in 1..Limits.MAX_ATTACHMENT_NAME_LENGTH ->
                 "Choose a name of 1 to 255 characters."
             size < 0 -> "The size is unknown."
             !agent.takes(kind) -> INCOMPATIBLE
-            kind == AttachmentKind.IMAGE && size > Limits.MAX_IMAGE_BYTES ->
-                "Images are limited to 5 MiB."
-            size > Limits.MAX_FILE_BYTES -> "Files are limited to 20 MiB."
-            others.sumOf { it.size } + size > Limits.MAX_MESSAGE_ATTACHMENT_BYTES ->
-                "Attachments are limited to 50 MiB altogether."
+            kind == AttachmentKind.IMAGE && prepare && size > Limits.MAX_FILE_BYTES ->
+                "Pictures are limited to 50 MiB before resizing."
+            kind == AttachmentKind.IMAGE && !prepare && size > limits.image ->
+                "Images are limited to ${limits.image / 1048576} MiB."
+            kind != AttachmentKind.IMAGE && size > limits.file ->
+                "Files are limited to ${limits.file / 1048576} MiB."
+            !prepare && others.sumOf { it.reservedBytes } + size > limits.total ->
+                "Attachments are limited to ${limits.total / 1048576} MiB altogether."
             else -> null
         }
+    }
+
+    val availableOnPhone
+        get() = state !is ChipState.Failed && copy != null
+
+    val reservedBytes
+        get() = if (saved == null) budget ?: size else size
+
+    fun prepare(machine: MachineSessions, key: DraftKey, agent: () -> String?) {
+        val file = source ?: return
+        val copies = machine.drafts.copies ?: return
+        if (job != null) return
+        state = ChipState.Preparing
+        job =
+            machine.scope.launch {
+                machine.uploads++
+                try {
+                    copy = copies.prepare(machine, key, file, budget ?: file.size)
+                    source = null
+                    file.release()
+                    state = ChipState.Local
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    val reason =
+                        if (error is PictureRefused) error.message
+                        else "Could not save on this phone. Check free space and try again."
+                    state = ChipState.Failed("$name · $reason")
+                } finally {
+                    machine.uploads--
+                    job = null
+                }
+                val connection = machine.connection
+                if (
+                    connection != null &&
+                        state == ChipState.Local &&
+                        machine.agents.agent(connection, agent().orEmpty()).takes(kind)
+                )
+                    upload(machine, connection, agent = agent)
+            }
     }
 
     fun followEdit(before: String, text: String, replaced: TextRange?) {
@@ -162,8 +224,17 @@ private constructor(
         refused: () -> Unit = {},
         agent: () -> String?,
     ) {
-        val file = source ?: pasted?.let(::pastedFile) ?: return
+        val file =
+            copy?.let { machine.drafts.copies?.source(it) }
+                ?: source
+                ?: pasted?.let(::pastedFile)
+                ?: return
         if (job != null) return
+        val limits = attachmentLimits(connection.features)
+        if (file.size > (if (file.image) limits.image else limits.file)) {
+            state = ChipState.Failed("$name is too large for this computer.")
+            return
+        }
         val retry = state is ChipState.Failed
         state = ChipState.Waiting
         job =
@@ -192,7 +263,10 @@ private constructor(
                             source = null
                         }
                         is SessionResult.Failure -> {
-                            state = ChipState.Failed(result.message)
+                            state =
+                                if (copy != null && machine.connection !== connection)
+                                    ChipState.Local
+                                else ChipState.Failed(result.message)
                             refused()
                         }
                     }
@@ -208,17 +282,18 @@ private constructor(
 
     fun discard() {
         job?.cancel()
+        if (state == ChipState.Preparing) state = ChipState.Failed("Preparation stopped.")
         source?.release()
         source = null
     }
 }
 
 /** The server keeps an attachment that is on no message for an hour. */
-private const val KEPT_BY_SERVER_MS = 60 * 60_000L
+internal const val KEPT_BY_SERVER_MS = 60 * 60_000L
 
 internal data class AttachmentTarget(
     val input: MessageInput,
-    val connection: Connected,
+    val connection: Connected?,
     val location: SuggestionTarget,
     val agent: Agent,
     val draft: Draft,
