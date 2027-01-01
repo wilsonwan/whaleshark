@@ -400,7 +400,6 @@ export interface SessionsProjects {
     | {
         withoutFolder?: boolean;
         name?: string;
-        withoutFolder?: true;
         path: string;
         trust: ProjectTrust;
         choices?: { startMode?: PermissionMode; commands?: FolderCommand[] };

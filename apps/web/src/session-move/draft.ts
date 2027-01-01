@@ -132,12 +132,16 @@ export function followDraft(source: SessionSource, row: Session, next: Session) 
   const waiting = comments.waiting();
   const marks = pendingMarks(row.id);
   const notes: Excerpt[] = marks.map(({ mark, text }) => {
-    const { role, selector, text: label } = mark.element;
+    const picked = mark.elements.map(({ role, selector, text: label }) => ({
+      role,
+      selector,
+      text: label,
+    }));
     const address = new URL(mark.address);
     return {
       kind: "cited",
       source: hideKeys(address.origin + address.pathname),
-      text: hideKeys(JSON.stringify({ role, selector, text: label })),
+      text: hideKeys(JSON.stringify(picked.length === 1 ? picked[0] : picked)),
       comment: text,
     };
   });

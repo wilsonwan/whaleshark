@@ -5,13 +5,11 @@ import { join } from "node:path";
 import { errorCode, type Terminal } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { goOnAfterMs } from "./cut-off.ts";
-import { git } from "./git-test-support.ts";
 import { MethodError } from "./method-error.ts";
 import { deliverPrompt, scheduleDelivery } from "./schedules/delivery.ts";
 import {
   env,
   open,
-  env,
   root,
   hook,
   remoteWithClone,
