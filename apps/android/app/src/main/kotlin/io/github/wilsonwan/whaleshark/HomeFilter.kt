@@ -212,37 +212,66 @@ internal fun ConnectionChip(
         open = true
     }
     if (open)
-        Sheet("Connection", { open = false }) {
-            LazyColumn(
-                Modifier.weight(1f, fill = false),
-                contentPadding = PaddingValues(vertical = 8.dp),
-            ) {
-                if (automatic != null)
-                    item {
-                        Option("Automatic", "connection-automatic", current == null) {
-                            open = false
-                            automatic()
-                        }
+        ConnectionChoices(
+            machines,
+            { open = false },
+            current,
+            automatic,
+            all,
+            showUse,
+            choose = choose,
+        )
+}
+
+@Composable
+internal fun ConnectionChoices(
+    machines: List<Machine>,
+    dismiss: () -> Unit,
+    current: Machine? = null,
+    automatic: (() -> Unit)? = null,
+    all: (() -> Unit)? = null,
+    showUse: Boolean = false,
+    unavailable: (String) -> String? = { null },
+    detail: (String) -> String? = { null },
+    choose: (String) -> Unit,
+) {
+    Sheet("Connection", dismiss) {
+        LazyColumn(
+            Modifier.weight(1f, fill = false),
+            contentPadding = PaddingValues(vertical = 8.dp),
+        ) {
+            if (automatic != null)
+                item {
+                    Option("Automatic", "connection-automatic", current == null) {
+                        dismiss()
+                        automatic()
                     }
-                if (all != null)
-                    item {
-                        Option("All computers", "connection-all", current == null) {
-                            open = false
-                            all()
-                        }
-                    }
-                items(machines, { it.entry.id }) { machine ->
-                    Option(
-                        machine.name,
-                        "connection-${machine.entry.id}",
-                        machine.entry.id == current?.entry?.id,
-                        detail = trouble(machine.name, machine.state())?.let { "Not connected" },
-                    ) {
-                        open = false
-                        choose(machine.entry.id)
-                    }
-                    if (showUse) UseWarning(machine)
                 }
+            if (all != null)
+                item {
+                    Option("All computers", "connection-all", current == null) {
+                        dismiss()
+                        all()
+                    }
+                }
+            items(machines, { it.entry.id }) { machine ->
+                val id = machine.entry.id
+                val problem = unavailable(id)
+                Option(
+                    machine.name,
+                    "connection-$id",
+                    id == current?.entry?.id,
+                    enabled = problem == null,
+                    detail =
+                        problem
+                            ?: detail(id)
+                            ?: trouble(machine.name, machine.state())?.let { "Not connected" },
+                ) {
+                    dismiss()
+                    choose(id)
+                }
+                if (showUse) UseWarning(machine)
             }
         }
+    }
 }

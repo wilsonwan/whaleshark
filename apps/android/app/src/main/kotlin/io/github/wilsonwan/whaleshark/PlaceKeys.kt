@@ -19,7 +19,7 @@ internal const val NUMBERS_AFTER = 300L
 
 private val ctrlKeys = setOf(KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT)
 
-/** Ctrl and a number on a hardware keyboard, which go to a row of the list of sessions. */
+/** Window shortcuts for the session list and its command palette. */
 internal class PlaceKeys {
     /** Whether Ctrl is down, and nothing but numbers was pressed with it. */
     var held by mutableStateOf(false)
@@ -27,6 +27,8 @@ internal class PlaceKeys {
 
     /** Gets the number of a row, counted from 1. */
     var go: (Int) -> Unit = {}
+
+    var palette: (() -> Boolean)? = null
 
     private val taken = mutableSetOf<Int>()
 
@@ -43,6 +45,11 @@ internal class PlaceKeys {
         if (code in ctrlKeys) {
             if (event.repeatCount == 0) held = isCtrlAlone
             return false
+        }
+        if (code == KeyEvent.KEYCODE_K && isCtrlAlone && event.isCtrlPressed) {
+            held = false
+            if (event.repeatCount == 0 && palette?.invoke() == true) taken += code
+            return code in taken
         }
         val place = placeOf(code)
         if (place == null || !isCtrlAlone || !event.isCtrlPressed) {
@@ -82,7 +89,7 @@ internal class KeysFirst(
         below.onPointerCaptureChanged(hasCapture)
 }
 
-private fun placeOf(code: Int) =
+internal fun placeOf(code: Int) =
     when (code) {
         in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> code - KeyEvent.KEYCODE_0
         in KeyEvent.KEYCODE_NUMPAD_1..KeyEvent.KEYCODE_NUMPAD_9 -> code - KeyEvent.KEYCODE_NUMPAD_0

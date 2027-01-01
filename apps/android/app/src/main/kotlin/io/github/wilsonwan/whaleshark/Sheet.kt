@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
@@ -23,6 +24,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -180,10 +182,17 @@ internal fun SheetSearch(
     tag: String,
     hint: String = label,
     focusWithoutKeyboard: Boolean = false,
+    focusOnOpen: Boolean = focusWithoutKeyboard,
+    hintSize: TextAutoSize? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val focus = remember { FocusRequester() }
-    if (focusWithoutKeyboard) LaunchedEffect(focus) { focus.requestFocus() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    if (focusOnOpen)
+        LaunchedEffect(focus) {
+            focus.requestFocus()
+            if (!focusWithoutKeyboard) keyboard?.show()
+        }
     Surface(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         CircleShape,
@@ -225,6 +234,7 @@ internal fun SheetSearch(
                             Text(
                                 hint,
                                 color = colors.onSurfaceVariant,
+                                autoSize = hintSize,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodyLarge,

@@ -351,6 +351,65 @@ class HomePaneTest : ShellFixture() {
     }
 
     @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    fun paletteFocusClearingAndDismissalLeaveTheFilteredListWhereItWas() {
+        val rows =
+            (1..30).map { "s$it" to session(SessionState.DONE, it.toLong(), title = "Plan $it") }
+        filter.value = HomeFilter("studio")
+        show(
+            source("studio", project, *rows.toTypedArray()),
+            source("desk", project, "extra" to session(SessionState.DONE, title = "Zephyr")),
+        )
+        tag("sessions").performScrollToKey("studio/s15")
+        val before = tag("session-s15").getUnclippedBoundsInRoot().top
+        compose
+            .onNodeWithContentDescription("Search and run commands")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .performClick()
+        val field = tag("palette-search").assertIsFocused()
+        tag("palette-command/ADD_FOLDER").assertIsSelected()
+        field.performTextInput("zep")
+        tag("palette-session/desk/extra")
+            .assertIsSelected()
+            .assertHeightIsAtLeast(48.dp)
+            .assertTextContains("app · desk")
+        field.performTextReplacement("no-such-thing")
+        compose.onNodeWithText("No matches.").assertIsDisplayed()
+        tap("palette-search-clear")
+        tag("palette-command/START").assertIsDisplayed()
+        field.performTextInput("the")
+        tag("palette-setting/appearance").assertIsDisplayed()
+        dialogBack()
+        field.assertDoesNotExist()
+        assertEquals(before, tag("session-s15").getUnclippedBoundsInRoot().top)
+        assertEquals(HomeFilter("studio"), filter.value)
+        assertTrue(events.isEmpty())
+        tap("command-palette")
+        field.assertIsFocused()
+        assertEquals("", field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        dismissSheet("Search and run commands")
+        tag("search").assertIsDisplayed()
+        tag("session-filters").assertIsDisplayed()
+    }
+
+    @Test
+    fun aPaletteQueryDoesNotReplaceTheConversationSearch() {
+        show(source("desk", project, "s" to session(SessionState.DONE, title = "Plan")))
+        tap("search")
+        tag("session-search").performTextInput("pla")
+        tag("session-s").assertIsDisplayed()
+        tap("command-palette")
+        tag("palette-search").assertIsFocused().performTextInput("xyzzy")
+        dismissSheet()
+        tag("session-search").assertTextContains("pla")
+        tag("session-s").assertIsDisplayed()
+        tag("filter-all").assertIsSelected()
+        tap("session-search-close")
+        tag("search").assertIsDisplayed()
+    }
+
+    @Test
     fun archiveFiveAcrossAScrollAndBringThemBackWithOneUndo() = runTest {
         val now = System.currentTimeMillis()
         val sessions =

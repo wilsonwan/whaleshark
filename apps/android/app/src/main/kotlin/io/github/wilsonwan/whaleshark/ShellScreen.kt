@@ -1170,6 +1170,30 @@ internal fun ShellScreen(shell: Shell) {
                             homeRefresh.start(all) { connect(it.entry) }
                         }
                     var creating by remember { mutableStateOf<AutomationStart?>(null) }
+                    fun openArchive() {
+                        split.hidden = false
+                        go(Place.SESSIONS)
+                        sources
+                            .filter { it.sessions != null }
+                            .maxByOrNull { it.directory.archivedCount() ?: 0 }
+                            ?.sessions
+                            ?.archives
+                            ?.open()
+                    }
+                    fun openSetting(next: String) {
+                        refusal = null
+                        when (next) {
+                            "projects" -> {
+                                for (one in all) one.sessions?.projects?.leaveAlone()
+                                show(next)
+                            }
+                            "archived" -> {
+                                pages = emptyList()
+                                openArchive()
+                            }
+                            else -> show("settings", next)
+                        }
+                    }
                     val home: @Composable (Frame) -> Unit = { homeFrame ->
                         val showing = archived
                         val closingLine = @Composable { ClosingLine { show(WHY_CLOSED) } }
@@ -1254,6 +1278,27 @@ internal fun ShellScreen(shell: Shell) {
                                         if (wide && opened != null && starter != null)
                                             ({ starter.toggle(true) })
                                         else null,
+                                    palette =
+                                        PaletteActions(
+                                            onList = {
+                                                place == Place.SESSIONS &&
+                                                    pages.isEmpty() &&
+                                                    over == null &&
+                                                    if (wide) !split.hidden else session == null
+                                            },
+                                            current = { id ->
+                                                shell.machines.value
+                                                    ?.find { it.entry.id == id }
+                                                    ?.sessions
+                                            },
+                                            starting = starting?.entry?.id,
+                                            start = { starter?.toggle(true) },
+                                            addConnection = { show("choose-add") },
+                                            settings = { show("settings") },
+                                            setting = ::openSetting,
+                                            machine = about,
+                                            machines = all,
+                                        ),
                                     refresh = refreshAll,
                                     openMission = { id, mission, page ->
                                         find(id)?.let {
@@ -1606,16 +1651,6 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     }
                     val inSettings = pages.firstOrNull() == SETTINGS_LIST
-                    fun openArchive() {
-                        split.hidden = false
-                        go(Place.SESSIONS)
-                        sources
-                            .filter { it.sessions != null }
-                            .maxByOrNull { it.directory.archivedCount() ?: 0 }
-                            ?.sessions
-                            ?.archives
-                            ?.open()
-                    }
                     val settingsList: @Composable () -> Unit = {
                         SettingsScreen(
                             pages.getOrNull(1),
@@ -1623,20 +1658,8 @@ internal fun ShellScreen(shell: Shell) {
                             all,
                             activity?.notifications?.allowed,
                             { pages = emptyList() },
-                        ) { next ->
-                            refusal = null
-                            when (next) {
-                                "projects" -> {
-                                    for (one in all) one.sessions?.projects?.leaveAlone()
-                                    show(next)
-                                }
-                                "archived" -> {
-                                    pages = emptyList()
-                                    openArchive()
-                                }
-                                else -> show("settings", next)
-                            }
-                        }
+                            ::openSetting,
+                        )
                     }
                     val starts = place == Place.MISSIONS && missions.starts
                     val listOutside = wide && (place == Place.SESSIONS || starts || inSettings)

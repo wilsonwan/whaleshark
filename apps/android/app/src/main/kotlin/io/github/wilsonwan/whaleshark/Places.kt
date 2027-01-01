@@ -143,7 +143,7 @@ private fun RunDot(run: RunState, modifier: Modifier) =
 
 /** The places the person shows, and those where something waits, which nothing else says. */
 @Composable
-private fun Frame.places(): List<Place> {
+internal fun Frame.places(): List<Place> {
     val places = LocalReading.current.places
     return places +
         listOfNotNull(
