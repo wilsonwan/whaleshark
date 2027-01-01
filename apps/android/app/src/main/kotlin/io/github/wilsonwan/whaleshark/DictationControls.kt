@@ -78,7 +78,7 @@ internal fun Modifier.dictationKeys(owner: Dictated) = onPreviewKeyEvent { event
 @Composable
 internal fun Dictate(
     owner: Dictated,
-    connection: Connected,
+    connection: Connected?,
     activate: (() -> Unit)? = null,
     focus: FocusRequester? = null,
 ) {
@@ -101,7 +101,7 @@ internal fun Dictate(
             lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
             power.isInteractive
     if (!covered())
-        DisposableEffect(owner, connection, lifecycle) {
+        DisposableEffect(owner, lifecycle) {
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_STOP) controller.leave(owner)
             }
@@ -141,12 +141,15 @@ internal fun Dictate(
         }
         if (!owner.dictating && !access.given()) return
         controller.dropWish()
-        controller.toggle(
-            owner,
-            connection,
-            owner.machine.microphone ?: AndroidMicrophone(context.applicationContext),
-            ::visible,
-        )
+        if (owner.conversation == null && phone.dictateOnPhone)
+            controller.togglePhone(owner, phone.recognition, ::visible)
+        else if (connection != null)
+            controller.toggle(
+                owner,
+                connection,
+                owner.machine.microphone ?: AndroidMicrophone(context.applicationContext),
+                ::visible,
+            )
     }
     WhenReady(owner, conversation = false, ::press)
     val lock = LocalAppLock.current
@@ -172,7 +175,7 @@ internal fun Dictate(
                     enabled
                 }
             }
-            .pointerInput(owner, connection) {
+            .pointerInput(owner) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
@@ -215,7 +218,7 @@ internal fun Dictate(
 
 /** Whether the app may listen, and the question about it. */
 @Stable
-internal class MicrophoneAccess(private val allowed: () -> Boolean, private val ask: () -> Unit) {
+internal class MicrophoneAccess(val allowed: () -> Boolean, private val ask: () -> Unit) {
     var asking by mutableStateOf(false)
         private set
 
@@ -400,6 +403,10 @@ internal fun DictationNotes(owner: Dictated) {
         ?.let { problem ->
             SpeechRecovery(problem, owner.machine.dictationEngine()) { owner.failure = null }
         }
+    if (controller.phoneFailure != null && controller.phoneFailure == owner.failure) {
+        val open = LocalOpenSettings.current
+        Action("Change dictation", "change-dictation") { open("dictation") }
+    }
     attempt?.notice?.let { MessageLine(it) }
     attempt?.moved?.let {
         val open = LocalOpenSettings.current

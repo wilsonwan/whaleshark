@@ -90,6 +90,8 @@ open class WhalesharkApp : Application() {
         )
     }
 
+    internal open fun createRecognition(): PhoneRecognition = AndroidRecognition(this)
+
     internal open fun createReadAloudPlayer() =
         ReadAloudPlayer(scope, ::Speakers, PhoneSound(this)) { readAloudSettings.choice.speed }
 
@@ -300,7 +302,7 @@ open class WhalesharkApp : Application() {
         val videos = scope.async(Dispatchers.IO) { emptyFolder(cacheDir, "proof-videos") }
         proofVideos = ProofVideos { videos.await() }
         shared = sharedSettings(scope, this)
-        phone = PhoneSettings(scope, this, shared = shared)
+        phone = PhoneSettings(scope, this, shared = shared, recognition = createRecognition())
         scope.launch { recentModels.load() }
         scope.launch { keptChoices.load() }
         scope.launch { comments.load() }

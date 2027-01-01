@@ -120,6 +120,7 @@ internal fun MessageBox(
     attachable: Boolean,
     open: Boolean,
     dictate: Connected?,
+    offerPhone: Boolean = false,
     modifier: Modifier = Modifier,
     shortPlaceholder: String = placeholder,
     busy: Boolean = false,
@@ -193,7 +194,7 @@ internal fun MessageBox(
                         words,
                         (recording && owner.conversation != null) ||
                             (launcher && busy) ||
-                            (owner is ComposerState && owner.savingDraft),
+                            (owner is ComposerState && owner.savingDraft && !offerPhone),
                         focus,
                         left,
                         prediction.takeUnless { recording },
@@ -224,7 +225,7 @@ internal fun MessageBox(
                         Arrangement.End,
                         Alignment.CenterVertically,
                     ) {
-                        if (dictate != null) Dictate(owner, dictate, activate, focus)
+                        if (offerPhone || dictate != null) Dictate(owner, dictate, activate, focus)
                         actions()
                     }
                 }) { (field, start, model, end), constraints ->

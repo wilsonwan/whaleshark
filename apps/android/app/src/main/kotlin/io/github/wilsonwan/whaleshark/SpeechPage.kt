@@ -44,7 +44,8 @@ internal fun SpeechPage(
     val summaries =
         mapOf(
             "dictation" to
-                if (able.dictationEngines(voice).size > 1) "Varies by computer"
+                if (LocalPhoneSettings.current.dictateOnPhone) "This phone"
+                else if (able.dictationEngines(voice).size > 1) "Varies by computer"
                 else if (engine == LOCAL_ENGINE) "Model on ${computer(voice.computer(false))}"
                 else
                     "${providerNames[engine] ?: "Cloud service"} through ${computer(voice.computer(true))}",

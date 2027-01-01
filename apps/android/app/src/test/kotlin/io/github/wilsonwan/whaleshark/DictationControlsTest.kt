@@ -73,9 +73,157 @@ class DictationControlsTest : ConversationFixture() {
         button.assertDoesNotExist()
     }
 
+    private val phoneSpeech = TestRecognition()
+    private val phoneSettings =
+        PhoneSettings(recognition = phoneSpeech).apply { dictateOnPhone(true) }
+
+    private suspend fun TestScope.offlinePhone(
+        granted: Boolean = true
+    ): io.github.wilsonwan.whaleshark.sessions.FakeMachine {
+        val app = shadowOf(compose.activity.application)
+        if (granted) app.grantPermissions(permission) else app.denyPermissions(permission)
+        around = { content ->
+            CompositionLocalProvider(LocalPhoneSettings provides phoneSettings) { content() }
+        }
+        val fake = open(0)
+        sessions.microphone = mic
+        fake.drop()
+        settle()
+        await(hasTestTag("dictate"))
+        return fake
+    }
+
     @Test
-    fun denialOffersSettingsAndGrantRequiresAnotherPress() = runTest {
-        val fake = show(false)
+    fun offlinePhoneShortcutsCancelAPendingSendAndKeepTypingAvailable() = runTest {
+        val fake = offlinePhone()
+        val field = compose.onNodeWithTag("message")
+        button.assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        field.performClick()
+        field.pressDictate()
+        settle()
+        val first = phoneSpeech.last
+        compose.runOnIdle { first.words.preview("possible words") }
+        text("Live text possible words").assertExists()
+        compose
+            .onNodeWithTag("dictation-status")
+            .assertContentDescriptionContains("Listening… 0:00 This phone", substring = true)
+        field.performTextInput("typed")
+        compose.onNodeWithTag("send").performClick()
+        settle()
+        assertEquals(1, first.stops)
+        compose.onNodeWithTag("send").assertIsNotEnabled()
+        field.performKeyInput { pressKey(Key.Escape) }
+        settle()
+        assertEquals(1, first.releases)
+        compose.runOnIdle { first.words.result("late") }
+        field.assertIsFocused().assertTextContains("typed")
+        compose.onNodeWithTag("live-text").assertDoesNotExist()
+        fake.connect()
+        settle()
+        assertTrue(fake.params("sessions.send").isEmpty())
+        assertTrue(fake.calls.none { it.method.startsWith("dictation.") })
+        assertEquals(0, mic.starts)
+    }
+
+    @Test
+    fun holdingThePhoneMicrophoneThroughReconnectFinishesAndLeavesAnEditableDraft() = runTest {
+        val fake = offlinePhone()
+        button.performTouchInput { down(center) }
+        settle()
+        val first = phoneSpeech.last
+        fake.features += "dictation"
+        fake.connect()
+        settle()
+        assertEquals(0, first.releases)
+        compose.runOnIdle {
+            first.words.finishing()
+            first.words.result("Check")
+        }
+        settle()
+        val second = phoneSpeech.last
+        assertNotSame(first, second)
+        button.assertIsEnabled()
+        compose.runOnIdle { second.words.preview("this") }
+        text("Live text Check this").assertExists()
+        button.performTouchInput {
+            advanceEventTime(300)
+            up()
+        }
+        settle()
+        assertEquals(1, second.stops)
+        compose.runOnIdle { second.words.result("this") }
+        settle()
+        val field = compose.onNodeWithTag("message")
+        field.assertIsFocused().assertTextContains("Check this").performTextInput(" again")
+        fake.drop()
+        settle()
+        button.performClick()
+        settle()
+        compose.onNodeWithTag("send").performClick()
+        settle()
+        compose.runOnIdle { phoneSpeech.last.words.result("today") }
+        settle()
+        field.assertIsFocused()
+        assertTrue(checkNotNull(sessions.composer).draft.empty)
+        fake.connect()
+        settle()
+        assertEquals(
+            "Check this again today",
+            fake.params("sessions.send").single().getValue("text").jsonPrimitive.content,
+        )
+        assertTrue(fake.calls.none { it.method.startsWith("dictation.") })
+        assertEquals(0, mic.starts)
+    }
+
+    @Test
+    fun cancellingDisablingAndLeavingReleaseThePhoneWithoutRestarting() = runTest {
+        offlinePhone()
+        for (exit in listOf("cancel", "disabled", "screen", "leave")) {
+            button.performClick()
+            settle()
+            val listening = phoneSpeech.last
+            when (exit) {
+                "cancel" -> compose.onNodeWithTag("cancel-dictation").performClick()
+                "disabled" -> compose.runOnIdle { sessions.dictation.enable(false) }
+                "screen" -> compose.activity.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+                "leave" -> compose.runOnIdle { visible.value = false }
+            }
+            settle()
+            assertEquals(exit, 1, listening.releases)
+            compose.runOnIdle {
+                listening.words.result("late")
+                sessions.dictation.enable(true)
+                visible.value = true
+            }
+            settle()
+            assertTrue(checkNotNull(sessions.composer).draft.empty)
+            assertFalse(sessions.dictation.busy)
+        }
+        assertEquals(4, phoneSpeech.attempts.size)
+    }
+
+    @Test
+    fun unavailablePhoneSpeechOffersAnotherChoiceWithoutStartingRemoteDictation() = runTest {
+        val fake = offlinePhone()
+        fake.features += "dictation"
+        fake.connect()
+        settle()
+        phoneSpeech.installed = false
+        button.performClick()
+        settle()
+        text(NO_RECOGNITION).assertExists()
+        compose.onNodeWithTag("change-dictation").assertIsEnabled()
+        assertTrue(fake.calls.none { it.method.startsWith("dictation.") })
+        assertEquals(0, mic.starts)
+    }
+
+    @Test fun denialOffersSettingsAndGrantRequiresAnotherPress() = permissionRequest(false)
+
+    @Test
+    fun offlinePhoneDenialOffersSettingsAndGrantRequiresAnotherPress() = permissionRequest(true)
+
+    private fun permissionRequest(onPhone: Boolean) = runTest {
+        val fake = if (onPhone) offlinePhone(false) else show(false)
         val activity = compose.activity
         var request: Int? = null
         val registry =
@@ -97,9 +245,13 @@ class DictationControlsTest : ConversationFixture() {
         compose.runOnUiThread {
             activity.setContent {
                 WhalesharkTheme {
-                    CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
+                    CompositionLocalProvider(
+                        LocalActivityResultRegistryOwner provides registry,
+                        LocalPhoneSettings provides
+                            if (onPhone) phoneSettings else LocalPhoneSettings.current,
+                    ) {
                         val owner = checkNotNull(sessions.composer)
-                        Dictate(owner, checkNotNull(sessions.connection))
+                        Dictate(owner, sessions.connection)
                         if (owner.dictating) CancelDictation(owner)
                         DictationNotes(owner)
                     }
@@ -122,6 +274,7 @@ class DictationControlsTest : ConversationFixture() {
             }
             settle()
             assertEquals(0, mic.starts)
+            assertTrue(phoneSpeech.attempts.isEmpty())
             assertTrue(fake.params("dictation.begin").isEmpty())
             if (!grant) {
                 text("Whaleshark needs the microphone to dictate.").assertExists()
@@ -131,11 +284,16 @@ class DictationControlsTest : ConversationFixture() {
         }
         button.performClick()
         settle()
-        assertEquals(1, mic.starts)
+        assertEquals(if (onPhone) 0 else 1, mic.starts)
         compose.onNodeWithTag("cancel-dictation").performClick()
         settle()
-        assertEquals(1, mic.releases)
-        assertEquals(1, fake.params("dictation.cancel").size)
+        if (onPhone) {
+            assertEquals(1, phoneSpeech.attempts.single().releases)
+            assertTrue(fake.calls.none { it.method.startsWith("dictation.") })
+        } else {
+            assertEquals(1, mic.releases)
+            assertEquals(1, fake.params("dictation.cancel").size)
+        }
     }
 
     @Test

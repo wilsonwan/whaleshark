@@ -117,6 +117,85 @@ class VoicePagesTest : ShellFixture() {
         flush()
     }
 
+    @Test
+    fun thisPhoneWorksWithNoComputersAndKeepsBothRemoteDestinations() = runTest {
+        shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        app.recognition.installed = true
+        app.voice.chooseComputer(false, "desk")
+        app.voice.chooseCloud("groq")
+        app.voice.chooseComputer(true, "studio")
+        openSettings("dictation")
+        flush()
+        press("dictate-with")
+        press("dictate-with-phone")
+        tag("dictate-with").assertTextContains("This phone")
+        tag("phone-recognition").assertTextEquals(app.recognition.readiness)
+        tag("service").assertDoesNotExist()
+        tag("dictation-computer").assertDoesNotExist()
+        tag("fallback-computer").assertDoesNotExist()
+        tag("speech-model").assertDoesNotExist()
+        tag("try-dictation").assertDoesNotExist()
+        assertEquals("cloud", app.shared[Settings.dictationWith])
+        assertEquals("groq", app.shared[Settings.dictationService])
+        assertEquals("desk", app.voice.computer(false))
+        assertEquals("studio", app.voice.computer(true))
+        systemBack()
+        flush()
+        tag("speech-dictation").assertTextContains("This phone").performClick()
+        flush()
+        press("dictate-with")
+        press("dictate-with-cloud")
+        assertFalse(app.phone.dictateOnPhone)
+        tag("service").assertTextContains("Groq")
+        assertEquals("studio", app.voice.computer(true))
+        press("dictate-with")
+        press("dictate-with-phone")
+        press("dictate-with")
+        press("dictate-with-model")
+        assertEquals("desk", app.voice.computer(false))
+        assertEquals("groq", app.voice.service)
+        assertFalse(app.phone.dictateOnPhone)
+    }
+
+    @Test
+    fun phoneRecognitionCanBeUnavailableWithoutHidingTheChoice() = runTest {
+        app.phone.dictateOnPhone(true)
+        openSettings("dictation")
+        flush()
+        tag("phone-recognition").assertTextEquals(NO_RECOGNITION)
+        tag("dictate-with").assertTextContains("This phone")
+        press("dictate-with")
+        tag("dictate-with-phone").assertIsSelected()
+        press("dictate-with-model")
+        tag("phone-recognition").assertDoesNotExist()
+        assertFalse(app.phone.dictateOnPhone)
+    }
+
+    @Test
+    fun checkingThePhoneDoesNotAskAConnectedComputerToDictate() = runTest {
+        app.recognition.installed = true
+        app.recognition.readiness = "The phone’s speech language is not installed for offline use."
+        app.phone.dictateOnPhone(true)
+        open("dictation")
+        tag("phone-recognition").assertTextEquals(app.recognition.readiness)
+        tag("try-dictation").assertDoesNotExist()
+        tag("clean-up-m").assertDoesNotExist()
+        assertTrue(fake.calls.none { it.method.startsWith("dictation.") })
+        assertTrue(app.recognition.attempts.isEmpty())
+    }
+
+    @Test
+    fun phoneSettingsOfferTheMicrophoneBeforeListening() = runTest {
+        shadowOf(app).denyPermissions(android.Manifest.permission.RECORD_AUDIO)
+        app.recognition.installed = true
+        app.phone.dictateOnPhone(true)
+        openSettings("dictation")
+        flush()
+        tag("allow-microphone").assertIsEnabled().performClick()
+        awaitPermission(android.Manifest.permission.RECORD_AUDIO)
+        assertTrue(app.recognition.attempts.isEmpty())
+    }
+
     @Config(
         qualifiers = "w400dp-h900dp-notnight-mdpi",
         shadows = [ShadowNativeHardwareRenderer::class],

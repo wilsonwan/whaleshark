@@ -1,5 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
@@ -255,6 +257,7 @@ class UnsentMessagesTest {
         files: DraftFiles? = null,
         loaded: Outbox? = null,
         selected: String = "s",
+        last: KeptList? = null,
     ) {
         app?.cancel()
         val scope = CoroutineScope(backgroundScope.coroutineContext + Job())
@@ -274,6 +277,7 @@ class UnsentMessagesTest {
                         )
                         .also { if (files != null) it.load() },
             )
+        owner.last = last
         owner.selected.value = selected
         rest()
     }
@@ -1143,6 +1147,55 @@ class UnsentMessagesTest {
         assertEquals("keep me", controls.draft.text)
         back()
         assertTrue(sends.isEmpty())
+    }
+
+    @Test
+    fun offlineDictationWaitsForSendAndSurvivesRestartInTheIntendedSession() = runTest {
+        open()
+        val last = KeptList("test", KeptLists { phone.root }, owner.shownDirectory().forTheList())
+        away()
+        machine =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.session("s"), FakeMachine.session("o")),
+            )
+        machine.features = listOf(MESSAGE_KEYS)
+        follow(last = last)
+        assertNull(controls.epoch)
+        val speech = TestRecognition()
+        val dictation = owner.dictation
+        dictation.togglePhone(controls, speech) { true }
+        speech.last.words.preview("discarded preview")
+        dictation.stop(controls)
+        speech.last.words.result("Check the list")
+        rest()
+        assertTrue(held.isEmpty())
+        controls.input.change(TextFieldValue("Check the new list", TextRange(18)))
+        dictation.togglePhone(controls, speech) { true }
+        speech.last.words.preview("more preview")
+        dictation.finishAndSend(controls) { controls.sendWritten(SendAction.SEND) { 0 } }
+        rest()
+        assertTrue(held.isEmpty())
+        speech.last.words.result("today")
+        speech.last.words.result("twice")
+        rest()
+        val text = "Check the new list today"
+        assertEquals(text, held.single().text)
+        assertEquals(UnsentState.WAITING, held.single().state)
+        assertTrue(controls.draft.empty)
+        assertFalse(kept().single().contains("preview"))
+        val key = held.single().key
+        follow(selected = "o", last = last)
+        assertEquals(text, held.single().text)
+        assertTrue(sends.isEmpty())
+        back()
+        away()
+        back()
+        assertEquals(listOf(key), keys())
+        assertEquals("s", sends.single().getValue("session").jsonPrimitive.content)
+        assertEquals(listOf(key to text), arrived())
+        assertTrue(held.isEmpty())
+        assertTrue(machine.calls.none { it.method.startsWith("dictation.") })
     }
 
     @Test

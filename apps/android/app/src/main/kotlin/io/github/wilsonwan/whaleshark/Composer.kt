@@ -83,7 +83,8 @@ internal fun Composer(
         rests && (it.offersResume || draft.empty && !editing && controls.replacing == null)
     }
     val available = if (editing) SendAction.SAVE else controls.nextAction(session, agent)
-    val action = available?.preferred(connection, LocalPhoneSettings.current.waitForEnd)
+    val phone = LocalPhoneSettings.current
+    val action = available?.preferred(connection, phone.waitForEnd)
     val something =
         draft.text.isNotBlank() ||
             draft.chips.isNotEmpty() ||
@@ -123,9 +124,9 @@ internal fun Composer(
     }
     val choices = controls.agentChoices(session, connection)
     val talk = rememberTalk(controls)
-    val speech = connection?.takeIf {
-        !rests && controls.machine.dictation.available(it) && session.archivedAt == null
-    }
+    val writable = !rests && session.archivedAt == null
+    val speech = connection?.takeIf { writable && controls.machine.dictation.available(it) }
+    val onPhone = writable && phone.dictationEnabled && phone.dictateOnPhone
     val talking = controls.conversation != null
     val listening = controls.dictating && !talking
     val openNext = LocalAfterSend.current
@@ -389,6 +390,7 @@ internal fun Composer(
                             { ReplacesLine(!sending, controls::cancelReplacing) }
                         },
                     dictate = speech,
+                    offerPhone = onPhone,
                     busy = sending || reserved,
                     prediction = prediction,
                     projectFolder = projectFolder,
