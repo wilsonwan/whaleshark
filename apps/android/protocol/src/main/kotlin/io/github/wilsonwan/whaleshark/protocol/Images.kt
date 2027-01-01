@@ -47,6 +47,7 @@ sealed interface ImageSource {
         val side: GitSide,
         val end: ChangeEnd,
         val commit: String? = null,
+        val comparison: GitComparison? = null,
     ) : ImageSource
 
     /** A [picture] of the proof [item]. */
@@ -108,6 +109,8 @@ fun readImage(
                         put("kind", "change")
                         put("path", source.path)
                         put("side", source.side.wire)
+                        require(source.comparison == null || source.side == GitSide.BASE)
+                        putComparison(source.comparison)
                         if (source.commit != null) put("commit", source.commit)
                         put("end", source.end.wire)
                     }

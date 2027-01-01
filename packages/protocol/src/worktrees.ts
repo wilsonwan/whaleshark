@@ -1,3 +1,5 @@
+import { isBranchName } from "./branch-name.ts";
+export { isRefName, isBranchName } from "./branch-name.ts";
 import { z } from "zod";
 import { folderCommandSchema } from "./folder-commands.ts";
 import { terminalIdSchema } from "./terminals.ts";
@@ -31,31 +33,6 @@ function bytesBetween(min: number, max: number) {
     const bytes = byteLength(text);
     return bytes >= min && bytes <= max;
   }, `expected ${min} to ${max} bytes`);
-}
-
-// Git's rules for a ref's full name, as `git check-ref-format` gives them.
-const forbiddenInRef = /[ ~^:?*[\\]/;
-
-function hasAsciiControl(name: string): boolean {
-  for (let index = 0; index < name.length; index++) {
-    const code = name.charCodeAt(index);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
-
-export function isRefName(name: string): boolean {
-  if (forbiddenInRef.test(name) || hasAsciiControl(name)) return false;
-  if (name.includes("..") || name.includes("@{")) return false;
-  if (name === "@" || name.endsWith(".")) return false;
-  return name
-    .split("/")
-    .every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".lock"));
-}
-
-/** A name `git check-ref-format --branch` and `git branch` take as a new branch's. */
-export function isBranchName(name: string): boolean {
-  return !name.startsWith("-") && name !== "HEAD" && isRefName(`refs/heads/${name}`);
 }
 
 /** Whether every branch name formed as the prefix followed by a slug is valid. */

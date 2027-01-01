@@ -58,6 +58,7 @@ import io.github.wilsonwan.whaleshark.protocol.GITHUB_REVERT
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
 import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_STAGE
+import io.github.wilsonwan.whaleshark.protocol.GIT_BRANCH_REVIEW
 import io.github.wilsonwan.whaleshark.protocol.GIT_COMMITS
 import io.github.wilsonwan.whaleshark.protocol.GIT_COMMIT_CHECKOUT
 import io.github.wilsonwan.whaleshark.protocol.GIT_COMMIT_INDEX
@@ -235,6 +236,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         GIT_CREATE_BRANCH,
         SESSION_LINKS,
         GIT_COMMITS,
+        GIT_BRANCH_REVIEW,
         GIT_AUTO_STAGE,
         PULL_PUBLISH_EXPECTED,
         "git-stop",

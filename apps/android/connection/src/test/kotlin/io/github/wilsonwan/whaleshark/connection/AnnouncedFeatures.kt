@@ -17,6 +17,7 @@ internal val announcedFeatures =
         "git-create-branch",
         "session-links",
         "git-commits",
+        "git-branch-review",
         "git-auto-stage",
         "pull-publish-expected",
         "git-stop",

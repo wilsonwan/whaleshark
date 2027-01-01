@@ -144,6 +144,7 @@ export const gitPushHooksFeature = "git-push-hooks";
 export const gitPushCheckoutFeature = "git-push-checkout";
 export const gitPushExpectedFeature = "git-push-expected";
 export const gitCommitsFeature = "git-commits";
+export const gitBranchReviewFeature = "git-branch-review";
 export const gitWhitespaceOnlyFeature = "git-whitespace-only";
 export const gitSwitchFeature = "git-switch";
 export const gitCreateBranchFeature = "git-create-branch";
@@ -223,6 +224,7 @@ export const supportedFeatures: readonly string[] = [
   gitCreateBranchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
+  gitBranchReviewFeature,
   gitWhitespaceOnlyFeature,
   "git-auto-stage",
   "pull-publish-expected",
@@ -426,6 +428,7 @@ export const androidAppName = "whaleshark-android";
  * `git-push-checkout`: an ordinary push checks the displayed checkout.
  * `git-push-expected`: it checks the repository, branch and commit before a push.
  * `git-commits`: it lists branch commits and reads their changes.
+ * `git-branch-review`: it compares exact branches and reads commit details and history.
  * `git-whitespace-only`: it names the files with only whitespace changes with `git.whitespaceOnly`.
  * `git-create-branch`: it creates and switches to an exact local name with `git.createBranch`.
  * `git-switch`: it lists and switches branches with `git.branches` and `git.switchBranch`.
@@ -658,6 +661,7 @@ export const serverFeatures: readonly string[] = [
   gitCreateBranchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
+  gitBranchReviewFeature,
   gitWhitespaceOnlyFeature,
   "git-auto-stage",
   "pull-publish-expected",

@@ -592,6 +592,15 @@ class SessionExamplesTest {
     private fun params(name: String, p: JsonObject): SessionCall<*>? {
         if (name.startsWith("forge.")) return forgeParams(name, p)
         fun session() = p.str("session")
+        fun comparison(fields: JsonObject = p) =
+            fields["comparison"]?.let {
+                if (it == JsonPrimitive("auto")) GitComparison()
+                else
+                    GitComparison(
+                        it.jsonObject.str("name"),
+                        it.jsonObject["remote"]?.jsonPrimitive?.contentOrNull,
+                    )
+            }
         fun size() = TerminalSize(p.num("cols").toInt(), p.num("rows").toInt())
         fun target() =
             p.obj("target").let {
@@ -1054,6 +1063,7 @@ class SessionExamplesTest {
                                 source.str("path"),
                                 GitSide.entries.single { it.wire == source.str("side") },
                                 ChangeEnd.entries.single { it.wire == source.str("end") },
+                                comparison = comparison(source),
                             )
                     },
                     p["after"]?.jsonObject?.str("version"),
@@ -1170,8 +1180,15 @@ class SessionExamplesTest {
             "sessions.setMode" -> setMode(session(), mode())
             "sessions.switchAgent" -> switchAgent(session(), p.str("agent"))
             "sessions.restartAgent" -> restartAgent(session())
-            "git.commits" -> gitCommits(p.obj("target").str("session"), p.num("offset").toInt())
-            "git.baseFiles" -> gitBranchChanges(p.obj("target").str("session"))
+            "git.commits" ->
+                gitCommits(p.obj("target").str("session"), p.num("offset").toInt(), comparison())
+            "git.baseFiles" ->
+                gitBranchChanges(
+                    p.obj("target").str("session"),
+                    p["commit"]?.jsonPrimitive?.content,
+                    comparison(),
+                    "details" in p,
+                )
             "git.stage" -> gitStage(target(), paths())
             "git.unstage" -> gitUnstage(target(), paths())
             "git.commit" -> gitCommit(target(), p.str("message"))
@@ -1179,7 +1196,7 @@ class SessionExamplesTest {
             "git.fetch" -> gitFetch(target(), p["run"]?.jsonPrimitive?.content)
             "git.pull" -> gitPull(target(), p["run"]?.jsonPrimitive?.content)
             "git.push" -> gitPush(target(), p["run"]?.jsonPrimitive?.content)
-            "git.branches" -> gitBranches(target())
+            "git.branches" -> gitBranches(target(), "forComparison" in p)
             "git.createBranch" -> gitCreateBranch(target(), p.str("name"))
             "git.switchBranch" ->
                 gitSwitchBranch(target(), p.str("name"), p["remote"]?.jsonPrimitive?.contentOrNull)
@@ -1216,6 +1233,7 @@ class SessionExamplesTest {
                         GitSide.entries.single { it.wire == p.str("side") },
                         p["oldPath"]?.jsonPrimitive?.content,
                         p["commit"]?.jsonPrimitive?.content,
+                        comparison(),
                     )
             }
             "usage.report" ->

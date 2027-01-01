@@ -454,7 +454,7 @@ export class GitWriter {
 
   branches(params: ParsedParams<"git.branches">): Promise<Result<"git.branches">> {
     return this.#write("git.branches", params.target, async (scene) => ({
-      branches: await branchChoices(scene, true),
+      branches: await branchChoices(scene, true, params.forComparison),
     }));
   }
 
@@ -912,7 +912,7 @@ async function overwrittenPaths(
   return [...files];
 }
 
-async function branchChoices(scene: Scene, sorted: boolean) {
+async function branchChoices(scene: Scene, sorted: boolean, forComparison = false) {
   const refs = await git(scene, [
     "for-each-ref",
     "--sort=-committerdate",
@@ -960,7 +960,8 @@ async function branchChoices(scene: Scene, sorted: boolean) {
     const remote = remotes.find((value) => ref.startsWith(value + "/"));
     if (!remote) continue;
     const name = ref.slice(remote.length + 1);
-    if (!names.has(name) && isBranchName(name)) local.push({ name, remote, inUse: false });
+    if ((forComparison || !names.has(name)) && isBranchName(name))
+      local.push({ name, remote, inUse: false });
   }
   return local;
 }
