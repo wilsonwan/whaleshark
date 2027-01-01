@@ -48,27 +48,48 @@ internal class HalfAnswers {
         val questions: Int,
         val responses: List<Response>,
         var restored: Boolean = false,
+        val prefilled: Boolean = false,
     )
 
     private val entries = LinkedHashMap<AnswerKey, Entry>()
 
+    private fun RequestDetails.Questions.signature(): Int {
+        if (questions.any { it.piDialog != null }) return toString().hashCode()
+        return questions
+            .joinToString(prefix = "Questions(questions=[", postfix = "])") {
+                it.toString().removeSuffix(", piDialog=null)") + ")"
+            }
+            .hashCode()
+    }
+
     fun keep(key: AnswerKey, asked: RequestDetails.Questions, responses: List<Response>) {
         entries.remove(key)
-        if (responses.all { it.selected.isEmpty() && it.written.empty }) return
-        entries[key] = Entry(asked.toString().hashCode(), responses)
+        val editor = asked.questions.singleOrNull()?.takeIf { it.piDialog?.method == "editor" }
+        val prefilled = editor != null && responses.singleOrNull()?.written?.text == editor.body
+        if (prefilled && responses.single().written.chips.isEmpty()) return
+        if (editor == null && responses.all { it.selected.isEmpty() && it.written.empty }) return
+        entries[key] = Entry(asked.signature(), responses, prefilled = prefilled)
         if (entries.size > MOST_REQUESTS) discard(entries.keys.first())
     }
 
-    /** The answers to [asked] so far, which are empty when the questions are not the same. */
+    /** Restores matching answers, starting a new editor with its supplied text. */
     fun of(key: AnswerKey, asked: RequestDetails.Questions): List<Response> {
         val entry = entries[key]
-        val size = asked.questions.size
-        val same = entry?.questions == asked.toString().hashCode() && entry.responses.size == size
-        return if (entry != null && same) entry.responses else List(size) { Response() }
+        if (
+            entry != null &&
+                entry.questions == asked.signature() &&
+                entry.responses.size == asked.questions.size
+        )
+            return entry.responses
+        return asked.questions.map { question ->
+            if (question.piDialog?.method == "editor") Response(written = Draft(question.body))
+            else Response()
+        }
     }
 
     /** What the person wrote for [key], without the options they chose. */
-    fun written(key: AnswerKey) = entries[key]?.responses.orEmpty().map { it.written.text }
+    fun written(key: AnswerKey) =
+        entries[key]?.takeUnless { it.prefilled }?.responses.orEmpty().map { it.written.text }
 
     fun writtenCount(machine: String) = entries.count { (key, entry) ->
         key.machine == machine && entry.responses.any { !it.written.empty }
@@ -111,6 +132,7 @@ internal class HalfAnswers {
         val (key, entry) = saved
         key.writeTo(this)
         put("questions", entry.questions)
+        if (entry.prefilled) put("prefilled", true)
         putJsonArray("responses") {
             for (response in entry.responses) addJsonObject {
                 putJsonArray("selected") { response.selected.forEach { add(it) } }
@@ -138,7 +160,13 @@ internal class HalfAnswers {
                     )
                 }
             if (key !in entries)
-                entries[key] = Entry(row.needed("questions").toInt(), responses, restored = true)
+                entries[key] =
+                    Entry(
+                        row.needed("questions").toInt(),
+                        responses,
+                        restored = true,
+                        prefilled = row["prefilled"] == JsonPrimitive(true),
+                    )
         }
     }
 }

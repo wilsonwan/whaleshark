@@ -286,6 +286,13 @@ export const questionSchema = z
     text: boundedText(maxQuestionTextLength),
     /** UTF-16 offset of the field after a form message. */
     fieldStart: z.int().positive().optional(),
+    piDialog: z
+      .object({
+        method: z.enum(["confirm", "select", "input", "editor"]),
+        titleLength: z.int().positive(),
+        placeholder: boundedText(maxQuestionTextLength).optional(),
+      })
+      .optional(),
     header: boundedText(maxQuestionHeaderLength).nullable(),
     options: z.array(questionOptionSchema).max(maxOptions),
     multiple: z.boolean(),
@@ -294,7 +301,13 @@ export const questionSchema = z
     written: z.boolean(),
   })
   .superRefine((question, context) => {
-    const { fieldStart, text } = question;
+    const { fieldStart, text, piDialog } = question;
+    if (piDialog && piDialog.titleLength !== text.length && text[piDialog.titleLength] !== "\n")
+      context.addIssue({
+        code: "custom",
+        path: ["piDialog", "titleLength"],
+        message: "expected the end of the title",
+      });
     if (fieldStart !== undefined && (fieldStart >= text.length || text[fieldStart - 1] !== "\n")) {
       context.addIssue({
         code: "custom",

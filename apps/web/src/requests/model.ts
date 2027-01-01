@@ -1,4 +1,9 @@
-import type { Attachment, ChoiceReach, RequestDetails as WireDetails } from "@whaleshark/protocol";
+import type {
+  Attachment,
+  ChoiceReach,
+  Question as WireQuestion,
+  RequestDetails as WireDetails,
+} from "@whaleshark/protocol";
 import { placed, type Hunk, type FileChange } from "../diff";
 import { lineChanges } from "../git/line-diff";
 import { count } from "../ui/count";
@@ -89,6 +94,7 @@ export interface QuestionOption {
 /** A question with no options takes a written answer only. */
 export type Question = {
   text: string;
+  piDialog?: WireQuestion["piDialog"];
   fieldStart?: number | undefined;
   header: string | null;
   multiple: boolean;
@@ -98,6 +104,11 @@ export type Question = {
   | { options: readonly [QuestionOption, ...QuestionOption[]]; written: boolean }
   | { options: readonly []; written: true }
 );
+
+export const questionTitle = (question: Question) =>
+  question.text.slice(0, question.piDialog?.titleLength);
+export const questionBody = (question: Question) =>
+  question.piDialog ? question.text.slice(question.piDialog.titleLength + 1) : "";
 
 export interface QuestionDetails {
   kind: "question";
@@ -275,7 +286,7 @@ export function requestGist(details: RequestDetails): string | null {
       return subject.changes.map((change) => change.path).join(", ");
     }
     case "question":
-      return details.questions.length === 1 ? details.questions[0].text : null;
+      return details.questions.length === 1 ? questionTitle(details.questions[0]) : null;
     case "secret":
       return details.what;
     case "trust":

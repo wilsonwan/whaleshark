@@ -17,6 +17,46 @@ function storedModel(db: DatabaseSync, id: string) {
 }
 
 describe("choosing a model", () => {
+  test("Pi status leaves the rest of the session unchanged and clears on exit", async () => {
+    const { sessions, directory, report, items } = setup({ agent: "pi" });
+    const { id } = sessions.start({ agent: "pi", project: projectId }).session;
+    sessions.send({ session: id, text: "Hello" });
+    await tick();
+    report({ type: "turn-ended", outcome: "done" });
+    const data = () => directory.get("session", id)?.data;
+    const before = data();
+    const history = items(id);
+    report({ type: "pi-status", entries: ["Reading", "Waiting"] });
+    expect(data()).toEqual({ ...before, piStatus: ["Reading", "Waiting"] });
+    expect(items(id)).toEqual(history);
+    report({ type: "exited", code: 0, signal: null });
+    expect(data()).toEqual(before);
+  });
+  test("Pi keeps speed on effort changes and reopening, then clears it for an unsupported model", async () => {
+    const agent = "pi";
+    const first = setup({ agent });
+    first.listing.models = first.listing.models.map((m) => ({ ...m, fast: m.id === "large" }));
+    const { id } = first.sessions.start({
+      agent,
+      project: projectId,
+      model: "large",
+      fast: true,
+    }).session;
+    await first.sessions.setModel({ session: id, model: "large", thinkingLevel: null });
+    expect(first.directory.get("session", id)?.data.fast).toBe(true);
+    first.sessions.send({ session: id, text: "Hello" });
+    await tick();
+    first.report({ type: "reference", reference: "ref" });
+    first.report({ type: "turn-ended", outcome: "done" });
+    await first.sessions.close();
+    const next = setup({ agent, db: first.db });
+    next.sessions.send({ session: id, text: "Continue" });
+    await tick();
+    expect(next.opened[0]?.options).toMatchObject({ reference: "ref", fast: true });
+    next.report({ type: "turn-ended", outcome: "done" });
+    await next.sessions.setModel({ session: id, model: "small", thinkingLevel: null });
+    expect(next.directory.get("session", id)?.data.fast).toBeUndefined();
+  });
   test("Codex keeps Fast mode across a restart before its first prompt", async () => {
     const agent = "codex";
     const first = setup({ agent });

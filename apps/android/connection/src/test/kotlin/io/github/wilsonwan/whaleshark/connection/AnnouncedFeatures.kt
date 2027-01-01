@@ -113,6 +113,8 @@ internal val announcedFeatures =
         "schedule-delivery",
         "git-text-rules",
         "session-title-instructions",
+        "pi-extension-ui",
+        "pi-fast",
         "github-sign-in",
         "github-tool",
         "forge-confirmation",

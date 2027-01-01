@@ -173,7 +173,9 @@ private fun ModelSettings(choices: AgentChoices, running: Running, permissions: 
     val agent = choices.agent?.id
     val thinks = model != null && running.levels.isNotEmpty() || running.level != null
     val speed =
-        choices.speed && model?.fast == true && (choices.starting || agent == SWITCHES_SPEED)
+        choices.speed &&
+            model?.fast == true &&
+            (choices.starting || agent == SWITCHES_SPEED || agent == "pi")
     val ultracode = choices.ultracode && agent == ULTRACODE_AGENT
     val mode = choices.mode.takeIf { choices.offers.isNotEmpty() }
     if (!thinks && !speed && !ultracode && mode == null && !choices.modeMissing) return

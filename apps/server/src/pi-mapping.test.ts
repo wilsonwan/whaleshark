@@ -1,3 +1,6 @@
+import { Duplex } from "node:stream";
+import { speedControl } from "./pi-grant.ts";
+import { TestClock } from "./test-sessions.ts";
 import { plainText } from "./clean-text.ts";
 import { mkdirSync, symlinkSync, mkdtempSync, truncateSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,6 +20,49 @@ import { jsonBytes } from "./item-size.ts";
 
 const model = { provider: "p", id: "x/y", reasoning: true, name: "" };
 const state = { model, thinkingLevel: "high" };
+
+test("speed changes need an acknowledgement for each tier and stop on timeout", async () => {
+  const clock = new TestClock();
+  const sent: number[] = [];
+  const pipe = new Duplex({
+    read() {},
+    write(chunk: Buffer, _, done) {
+      sent.push(...chunk);
+      done();
+    },
+  });
+  const change = speedControl(pipe, clock);
+  const fast = change(true);
+  expect(sent).toEqual([1]);
+  pipe.emit("data", Buffer.from([1]));
+  expect(await fast).toBe(true);
+  const normal = change(false);
+  expect(sent).toEqual([1, 0]);
+  pipe.emit("data", Buffer.from([0]));
+  expect(await normal).toBe(false);
+  const again = change(false);
+  clock.advance(3000);
+  expect(await again).toBe(false);
+  expect(pipe.destroyed).toBe(true);
+  expect(clock.pending).toBe(0);
+});
+
+test("only verified Pi provider APIs expose Fast independently of effort", () => {
+  const rows = [
+    { ...model, provider: "openai", api: "openai-responses", reasoning: false },
+    { ...model, provider: "openai-codex", api: "openai-codex-responses" },
+    { ...model, provider: "other", api: "openai-responses" },
+    { ...model, provider: "openai", api: "other" },
+    { ...model, provider: "openai", id: "fast" },
+  ];
+  expect(piModels(rows, state, [], plainText).map((m) => !!m.fast)).toEqual([
+    true,
+    true,
+    false,
+    false,
+    false,
+  ]);
+});
 
 test("the starting model uses Pi's levels, others use their own definitions", () => {
   expect(modelParts("p/x/y")).toEqual({ provider: "p", modelId: "x/y" });

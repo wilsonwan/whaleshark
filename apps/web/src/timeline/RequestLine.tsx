@@ -9,6 +9,7 @@ import {
   type QuestionAnswer,
   type RequestRecord,
   requestTitle,
+  questionTitle,
 } from "../requests";
 import { SentFiles } from "../pictures";
 import { OriginLine, useOrigin } from "../sessions";
@@ -44,7 +45,7 @@ function Answers({
     <dl className="mt-1 flex flex-col gap-2 rounded-card bg-fill px-3 py-2">
       {record.details.questions.map((question, index) => (
         <div key={index} className="flex min-w-0 flex-col gap-0.5">
-          <dt className="text-small text-muted wrap-anywhere">{question.text}</dt>
+          <dt className="text-small text-muted wrap-anywhere">{questionTitle(question)}</dt>
           <dd className="whitespace-pre-wrap wrap-anywhere">
             {answerText(answers[index])}
             {answers[index]?.attachments && (
@@ -104,6 +105,10 @@ export function RequestLine({ item }: { item: RequestItem }) {
   if (item.outcome === "open")
     return <RequestButton id={item.request} title={requestTitle(item.details, agent)} />;
   const answer = "answers" in item ? item.answers.map(answerText).filter(Boolean).join(" · ") : "";
+  const dialog =
+    item.details.kind === "question" && item.details.questions[0].piDialog
+      ? questionTitle(item.details.questions[0])
+      : null;
   const words = joined.length ? endedTogetherWords(joined) : endedWords(item);
   const state = mark(item);
   const Mark = state === "answered" ? Check : CircleMinus;
@@ -115,7 +120,9 @@ export function RequestLine({ item }: { item: RequestItem }) {
         title={words}
       >
         <Revealed
-          text={joined.length ? endedWords(item) : answer ? words + " · " + answer : words}
+          text={
+            joined.length ? endedWords(item) : answer ? (dialog ?? words) + " · " + answer : words
+          }
         />
       </span>
     </>

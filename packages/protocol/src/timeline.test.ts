@@ -531,6 +531,17 @@ describe("question limits", () => {
     expect(accepts(requestDetailsSchema, questions(question(), question()))).toBe(true);
   });
 
+  test("a Pi title ends at the UTF-16 boundary before the message or at the end", () => {
+    const text = "🐋\nColour";
+    const accepted = (titleLength: number) =>
+      valid({ text, piDialog: { method: "confirm", titleLength } });
+    expect(accepted(2)).toBe(true);
+    expect(accepted(1)).toBe(false);
+    expect(accepted(3)).toBe(false);
+    expect(accepted(text.length)).toBe(true);
+    expect(accepted(text.length + 1)).toBe(false);
+  });
+
   test("a form field starts after a newline within the question", () => {
     const text = "🐋\nColour";
     expect(valid({ text, fieldStart: 3 })).toBe(true);

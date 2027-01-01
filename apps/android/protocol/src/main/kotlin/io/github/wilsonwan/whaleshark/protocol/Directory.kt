@@ -142,6 +142,7 @@ sealed interface EntityData {
         val hasRunningSubagents: Boolean = false,
         val unconfirmedCommands: Boolean = false,
         val worktreeCleaned: Boolean = false,
+        val piStatus: List<String>? = null,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -632,6 +633,7 @@ internal fun readSession(data: Fields): EntityData.Session {
                 readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
             },
         unread = "unread" in data.json && data.boolean("unread"),
+        piStatus = if ("piStatus" in data.json) data.texts("piStatus", 8, 160) else null,
         fast = "fast" in data.json && data.boolean("fast"),
         ultracode = "ultracode" in data.json && data.boolean("ultracode"),
         worktree = worktree,

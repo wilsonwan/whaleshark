@@ -339,6 +339,8 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         SCHEDULE_DELIVERY,
         GIT_TEXT_RULES,
         SESSION_TITLE_INSTRUCTIONS,
+        "pi-extension-ui",
+        "pi-fast",
         GITHUB_SIGN_IN,
         GITHUB_TOOL,
         "forge-confirmation",

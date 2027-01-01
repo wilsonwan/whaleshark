@@ -252,6 +252,7 @@ function sessionOf(
     model: data.model ?? null,
     thinkingLevel: data.thinkingLevel ?? null,
     ...(data.fast && { fast: true }),
+    ...(data.piStatus?.length && { piStatus: data.piStatus }),
     ...(data.ultracode && { ultracode: true }),
     context: data.context ?? null,
     ...(data.plan && { plan: data.plan.map(planStep) }),

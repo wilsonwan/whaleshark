@@ -837,7 +837,7 @@ private fun QuestionBox(
     modifier: Modifier = Modifier,
     answers: @Composable () -> Unit,
 ) {
-    val title = remember(question) { revealHidden(question.text) }
+    val title = remember(question) { revealHidden(question.title) }
     Column(
         Modifier.fillMaxWidth()
             .testTag("question-$index")
@@ -854,6 +854,8 @@ private fun QuestionBox(
             inlineContent = marks,
             style = requestTitle,
         )
+        if (question.piDialog?.method == "confirm" && question.body.isNotEmpty())
+            Revealed(question.body)
         answers()
     }
 }
@@ -964,9 +966,11 @@ internal fun WrittenPart(
     if (box.dictating) Box(Modifier.fillMaxWidth(), Alignment.Center) { RecordingLevel(box) }
     WrittenAnswer(
         input.value,
-        if (question.options.isEmpty()) "Your answer" else "Something else",
+        question.piDialog?.placeholder
+            ?: if (question.options.isEmpty() || question.piDialog != null) "Your answer"
+            else "Something else",
         "written-$index",
-        remember(question) { revealHidden(question.text) }.text,
+        remember(question) { revealHidden(question.title) }.text,
         enabled,
         modifier.dictationKeys(box).focusRequester(focus).onFocusChanged {
             input.focus(it.isFocused)

@@ -16,12 +16,15 @@ type Choice = { value: string } | { confirmed: boolean };
 interface Pending {
   id: string;
   choices: Map<string, Choice>;
+  written: boolean;
   timer?: unknown;
   expires?: number;
 }
 
 function parse(record: Fields, clean: TextCleaner, log: (line: string) => void) {
   const { method, title, message, prefill, placeholder, options } = record;
+  if (method !== "select" && method !== "confirm" && method !== "editor" && method !== "input")
+    return;
   if (typeof title !== "string" || !title) return;
   if (method === "input" && placeholder !== undefined && typeof placeholder !== "string") return;
   const extra = method === "confirm" ? message : method === "editor" ? prefill : undefined;
@@ -41,14 +44,32 @@ function parse(record: Fields, clean: TextCleaner, log: (line: string) => void) 
     choices.set("Yes", { confirmed: true });
     choices.set("No", { confirmed: false });
   }
+  if (method === "input") choices.set("Send empty answer", { value: "" });
   const full = extra ? title + "\n" + extra : title;
-  if (!fitsText(clean.whole(full), maxQuestionTextLength)) log("Shortened a Pi extension question");
+  const cleaned = clean.whole(full);
+  if (!fitsText(cleaned, maxQuestionTextLength)) {
+    if (method === "editor") return "too-long" as const;
+    log("Shortened a Pi extension question");
+  }
+  const heading = clean.lines(title, maxQuestionTextLength);
+  const titleEnd = heading.length;
+  const text =
+    method === "editor" && extra && cleaned[titleEnd] === "\n"
+      ? heading + cleaned.slice(titleEnd)
+      : clean.lines(full, maxQuestionTextLength);
   const question: Question = {
-    text: clean.lines(full, maxQuestionTextLength),
+    text,
+    piDialog: {
+      method,
+      titleLength: text[titleEnd] === "\n" ? titleEnd : text.length,
+      ...(method === "input" &&
+        typeof placeholder === "string" &&
+        placeholder && { placeholder: clean.line(placeholder, maxQuestionTextLength) }),
+    },
     header: null,
     options: Array.from(choices.keys(), (label) => ({ label, description: null })),
     multiple: false,
-    written: !choices.size,
+    written: method === "input" || method === "editor",
   };
   return { question, choices };
 }
@@ -84,14 +105,14 @@ export class PiDialogs {
       allowed &&
       this.#open.size < maxOpenRequests &&
       parse(record, this.#output.clean, this.#output.log);
-    if (!parsed) {
+    if (!parsed || parsed === "too-long") {
       this.#rpc.cancel(id, expires);
       this.#output.log("Cancelled a Pi extension question");
-      return "cancelled";
+      return parsed === "too-long" ? parsed : "cancelled";
     }
     const { question, choices } = parsed;
     const key = "dialog/" + ++this.#next;
-    const pending: Pending = { id, choices, expires };
+    const pending: Pending = { id, choices, expires, written: question.written };
     if (!this.#open.size) this.#rpc.pauseReplies();
     this.#open.set(key, pending);
     if (timed) {
@@ -138,7 +159,11 @@ export class PiDialogs {
     }
     const given = answer.answers[0];
     if (!given) return;
-    const response = choices.size ? choices.get(given.chosen[0]!) : { value: given.written! };
+    const response = given.chosen.length
+      ? choices.get(given.chosen[0]!)
+      : pending.written && given.written
+        ? { value: given.written }
+        : undefined;
     if (!response) return;
     this.#take(key);
     this.#rpc.respond(id, response, expires);

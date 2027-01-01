@@ -18,6 +18,7 @@ export {
   choiceLabel,
   endedWords,
   questionAsked,
+  questionTitle,
   type Question,
   type QuestionAnswer,
   type Request,

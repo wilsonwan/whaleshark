@@ -740,7 +740,7 @@ internal fun RequestDetails.brief() =
                 }
             is RequestDetails.Trust -> folder
             is RequestDetails.Secret -> mcp?.variable ?: label
-            is RequestDetails.Questions -> questions.first().text
+            is RequestDetails.Questions -> questions.first().title
         }
         .trim()
         .oneLine()
@@ -783,6 +783,13 @@ private fun RequestRecord(record: ItemContent.Request, open: () -> Unit) {
     val line =
         remember(record, result) {
             val about = record.instead?.let { "“${it.oneLine()}”" } ?: record.details.brief()
+            val pi =
+                (record.details as? RequestDetails.Questions)?.questions?.singleOrNull()?.takeIf {
+                    it.piDialog != null
+                }
+            val answer = record.answers?.singleOrNull()
+            if (pi != null && answer != null)
+                return@remember "${pi.title} · ${answer.written ?: answer.chosen.joinToString()}"
             record.choice?.takeIf { record.details.installsTools }?.let { toolsAnswer(it.allows) }
                 ?: record.messageAnswer()
                 ?: "$result · $about"

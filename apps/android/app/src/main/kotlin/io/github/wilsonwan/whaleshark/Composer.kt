@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -306,6 +308,33 @@ internal fun Composer(
         controls.conversation?.let { ConversationBar(it) }
         if (!asking)
             controls.machine.cards.chat?.takeIf { it.chat == controls.id }?.let { FolderAsks(it) }
+        val piStatus = session.piStatus.orEmpty()
+        if (!asking && bar == null && piStatus.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).semantics {
+                    liveRegion = LiveRegionMode.Polite
+                },
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val color = MaterialTheme.colorScheme.onSurfaceVariant
+                Text(
+                    "Pi",
+                    Modifier.padding(vertical = 4.dp),
+                    color = color,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Column(
+                    Modifier.weight(1f).heightIn(max = 120.dp).verticalScroll(rememberScrollState())
+                ) {
+                    for (status in piStatus) Text(
+                        status,
+                        Modifier.heightIn(min = 24.dp).padding(vertical = 4.dp),
+                        color = color,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
         val growth =
             rememberGrowth(ask?.request to asking, if (asking) PANEL_TIME else COLLAPSE_TIME)
         Box(Modifier.grows(growth)) {
