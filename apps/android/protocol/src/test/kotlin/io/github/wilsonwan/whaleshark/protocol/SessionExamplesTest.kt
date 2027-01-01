@@ -1286,6 +1286,7 @@ class SessionExamplesTest {
             "usage.spendReset" ->
                 spendReset(p.str("agent"), p.str("accountKey"), p.str("resetId"), null)
             "usage.sources" -> usageSources()
+            "usage.customLimits" -> customLimits(p["refresh"]?.jsonPrimitive?.boolean == true)
             "usage.limits" -> usageLimits(p["refresh"]?.jsonPrimitive?.boolean == true)
             "computer.use" -> computerUse()
             "computer.processes" -> computerProcesses()
@@ -1625,6 +1626,7 @@ class SessionExamplesTest {
                 "git.startBranch",
                 "git.writeMessage",
                 "usage.report",
+                "usage.customLimits",
                 "usage.limits",
                 "usage.sources",
                 "usage.spendReset",
@@ -2029,6 +2031,7 @@ class SessionExamplesTest {
                         assertEquals(raw.str("agent"), result.agent)
                         assertEquals(raw.obj("limits").num("banked"), result.limits?.banked)
                     }
+                    is CustomLimits -> compareFields(raw, result)
                     is UsageReport -> {
                         compareFigures(raw.obj("totals"), result.totals)
                         val rows = raw.objects("rows")

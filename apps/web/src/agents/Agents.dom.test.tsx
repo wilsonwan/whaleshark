@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { maxModels, type Entity, type SetupRun, type SetupStep } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { deferred } from "../test/agents";
 import { fakeTurn } from "../test/fake-turn";
 import { setupUser, useFastClock } from "../test/fast-clock";
 import {
@@ -1648,6 +1649,7 @@ describe("the agents of several computers", () => {
   async function start({
     away = false,
     remoteFirst = false,
+    limits = false,
     custom = false,
     updates = false,
     both = false,
@@ -1661,7 +1663,11 @@ describe("the agents of several computers", () => {
       connectedState(
         1,
         "1",
-        both ? ["agent-updates", "quick-replies", "changed-quick-replies"] : ["custom-acp"],
+        both
+          ? ["agent-updates", "quick-replies", "changed-quick-replies"]
+          : limits
+            ? ["custom-limits"]
+            : ["custom-acp"],
       ),
       {
         name: "desk",
@@ -1745,6 +1751,28 @@ describe("the agents of several computers", () => {
     message: null,
     capabilities: { ...noCapabilities, models: true },
   };
+
+  test("custom limits wait for one supported computer and leave the older one alone", async () => {
+    const { user, a, b, listed } = await start({ limits: true });
+    await listed([capable]);
+    expect(screen.queryByRole("button", { name: "Add source" })).toBeNull();
+    expect(a.waiting()).not.toContain("usage.limitSource");
+    await user.click(screen.getByRole("combobox", { name: "Custom limits computer" }));
+    await user.click(await screen.findByRole("option", { name: /desk/i }));
+    await waitFor(() => expect(a.waiting()).toContain("usage.limitSource"));
+    await act(async () =>
+      a.replyTo(
+        "usage.limitSource",
+        result({ address: null, name: null, enabled: false, keySet: false }),
+      ),
+    );
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Custom limits" }));
+    await user.type(dialog.getByLabelText("Address"), "https://example.org{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Custom limits" })).toBeNull();
+    expect(a.waiting()).not.toContain("usage.setLimitSource");
+    expect(b.waiting()).not.toContain("usage.limitSource");
+  });
 
   test("a name is saved on every computer that keeps it, and the older one is named", async () => {
     const { user, a, b, listed } = await start({
@@ -2938,4 +2966,47 @@ test.each(["ready", "signed-out"] as const)("custom command and removal when %s"
   await user.click(button("Remove"));
   await user.click(button("Remove agent"));
   expect(change).toHaveBeenCalledWith({ action: "remove", id: "future" });
+});
+
+test("custom limits check before saving, keep a failed form and never fill the saved key", async () => {
+  const source = manyAgents();
+  const pending = deferred<Outcome<void>>();
+  const save = vi.spyOn(source, "setLimitSource").mockReturnValueOnce(pending.promise);
+  const { user } = renderApp({ source });
+  act(() => openSettings("agents"));
+  const section = within(await screen.findByRole("region", { name: "Custom limits" }));
+  await user.click(await section.findByRole("button", { name: "Add source" }));
+  const dialog = () => within(screen.getByRole("dialog", { name: "Custom limits" }));
+  const address = dialog().getByLabelText("Address");
+  await waitFor(() => expect(document.activeElement).toBe(address));
+  await user.type(address, "http://localhost:8000/count");
+  const key = dialog().getByLabelText(/Bearer key/);
+  expect(key).toHaveProperty("type", "password");
+  await user.type(key, "sample-token{Enter}");
+  const checking = dialog().getByRole("button", { name: "Checking…" });
+  expect(checking).toHaveProperty("disabled", true);
+  fireEvent.submit(checking.closest("form")!);
+  expect(save).toHaveBeenCalledTimes(1);
+  await act(async () => pending.resolve(failed("Expected a JSON object containing accounts.")));
+  expect((await dialog().findByRole("alert")).textContent).toContain("object containing accounts");
+  expect(key).toHaveProperty("value", "sample-token");
+  expect(address).toHaveProperty("value", "http://localhost:8000/count");
+  await user.click(dialog().getByRole("button", { name: "Check and save" }));
+  expect(await section.findByText("localhost:8000")).toBeTruthy();
+  await user.click(section.getByRole("button", { name: "Edit" }));
+  expect(dialog().getByLabelText(/Bearer key/)).toHaveProperty("value", "");
+  await user.type(dialog().getByLabelText(/Display name/), "Team{Enter}");
+  expect(save).toHaveBeenLastCalledWith({ address: "http://localhost:8000/count", name: "Team" });
+  const toggle = await section.findByRole("switch", { name: "Team" });
+  await user.click(toggle);
+  await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
+  await user.click(section.getByRole("button", { name: "Disconnect" }));
+  expect(await source.limitSource()).toEqual(
+    ok({
+      name: "Team",
+      address: "http://localhost:8000/count",
+      keySet: false,
+      enabled: false,
+    }),
+  );
 });

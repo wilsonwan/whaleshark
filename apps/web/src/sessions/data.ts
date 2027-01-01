@@ -955,6 +955,15 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Result<"usage.report">>>;
   /** Only for a server whose settings have `usageSources`. */
   usageSources: (...args: T) => Promise<Outcome<readonly UsageSource[]>>;
+  limitSource: (...args: T) => Promise<Outcome<Result<"usage.limitSource">>>;
+  setLimitSource: (
+    ...args: [...T, params: Params<"usage.setLimitSource">]
+  ) => Promise<Outcome<void>>;
+  enableLimitSource: (...args: [...T, enabled: boolean]) => Promise<Outcome<void>>;
+  disconnectLimitSource: (...args: T) => Promise<Outcome<void>>;
+  customLimits: (
+    ...args: [...T, params: Params<"usage.customLimits">]
+  ) => Promise<Outcome<Result<"usage.customLimits">>>;
   usageLimits: (
     ...args: [...T, params: Params<"usage.limits">]
   ) => Promise<Outcome<Result<"usage.limits">>>;

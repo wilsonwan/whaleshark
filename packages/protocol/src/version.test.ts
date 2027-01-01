@@ -206,6 +206,7 @@ describe("compatibility", () => {
       "reset-id",
       "cli-conversations",
       "usage-choice",
+      "custom-limits",
       "schedule-delivery",
       "git-text-rules",
       "session-title-instructions",

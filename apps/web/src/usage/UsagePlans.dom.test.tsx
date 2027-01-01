@@ -1,4 +1,6 @@
-import type { AgentLimits } from "@whaleshark/protocol";
+import { setupUser } from "../test/fast-clock";
+import { connectedState } from "../test/server";
+import type { AgentLimits, CustomReading } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { writeSavedSetting } from "../saved-settings";
@@ -231,4 +233,103 @@ test("a no in a limits answer retires earlier figures before the settings arrive
   expect(screen.queryByText("Before")).toBeNull();
   await act(async () => fresh.resolve(ok(summary("After"))));
   expect(screen.getByText("After")).toBeTruthy();
+});
+
+function custom(): CustomReading {
+  return {
+    name: "Company",
+    accounts: [
+      {
+        id: "eng",
+        label: "Engineering",
+        windows: [
+          { id: "week", label: "Allowance", percentUsed: 34.5, resetsAt: null },
+          { id: "day", label: "Daily", percentUsed: 90, resetsAt: Date.now() + 10 * minute },
+        ],
+      },
+    ],
+    readAt: Date.now() - 5 * minute,
+    state: "ok",
+    message: null,
+  };
+}
+
+test("custom cards load independently alongside agent bars and follow the two filters", async () => {
+  writeSavedSetting("usage.figures", "Limits");
+  const settings = {
+    ...sampleSettings,
+    usageSources: { ...sampleSettings.usageSources, "sample-careful": false },
+  };
+  const bay = createMockSource({ projects: [], sessions: [], settings });
+  const coast = createMockSource({ projects: [], sessions: [], settings });
+  const held = deferred<Outcome<{ source: CustomReading | null }>>();
+  vi.spyOn(bay, "customLimits").mockReturnValue(held.promise);
+  vi.spyOn(coast, "customLimits").mockResolvedValue(ok({ source: custom() }));
+  const { source } = together({ Bay: bay, Coast: coast });
+  const user = setupUser();
+  openUsage(source);
+  const heading = "Company · Engineering";
+  const card = (await screen.findByText(heading)).closest("article")!;
+  expect(card.textContent).toContain("Coast");
+  expect(card.textContent).toContain("65.5% left");
+  expect(card.querySelector<HTMLElement>("[style*='width']")?.style.width).toBe("65.5%");
+  expect(card.querySelector(".text-appr-badge-fg")?.textContent).toBe("10% left");
+  expect(card.textContent).toContain("↻");
+  expect(await screen.findAllByRole("button", { name: /57.5% left/ })).toHaveLength(2);
+  expect(screen.getByText("Reading plan limits on Bay…")).toBeTruthy();
+  await act(async () => held.resolve(ok({ source: custom() })));
+  expect(screen.queryByText(/Reading plan limits/)).toBeNull();
+  expect(screen.getAllByText(heading)).toHaveLength(2);
+  await user.click(screen.getByRole("combobox", { name: "Usage connection" }));
+  await user.click(await screen.findByRole("option", { name: "Bay" }));
+  expect(screen.getByText(heading).closest("article")?.textContent).toContain("Bay");
+  await user.click(screen.getByRole("combobox", { name: "Usage agent" }));
+  await user.click(await screen.findByRole("option", { name: "Codex" }));
+  expect(screen.queryByText(heading)).toBeNull();
+});
+
+test("custom figures alone survive refresh and a failed reading until recovery", async () => {
+  writeSavedSetting("usage.figures", "Limits");
+  const source = computer();
+  vi.spyOn(source, "usageLimits").mockResolvedValue(ok({ agents: [] }));
+  const held = deferred<Outcome<{ source: CustomReading | null }>>();
+  const data = custom();
+  const read = vi
+    .spyOn(source, "customLimits")
+    .mockResolvedValueOnce(ok({ source: data }))
+    .mockReturnValueOnce(held.promise)
+    .mockResolvedValue(ok({ source: data }));
+  openUsage(source);
+  await screen.findByText("65.5% left");
+  fireEvent.click(button("Refresh usage"));
+  expect(read).toHaveBeenLastCalledWith({ refresh: true });
+  expect(screen.getByText("65.5% left")).toBeTruthy();
+  const stale = { ...data, state: "failed" as const, message: "Outage." };
+  await act(async () => held.resolve(ok({ source: stale })));
+  expect(screen.getByRole("alert").textContent).toMatch(/Outage.*Last read .* ago/);
+  expect(screen.queryByText("No plan limits reported")).toBeNull();
+  fireEvent.click(button("Refresh usage"));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  read.mockResolvedValue(ok({ source: { ...stale, accounts: [], readAt: null } }));
+  fireEvent.click(button("Refresh usage"));
+  expect((await screen.findByRole("alert")).textContent).toContain("Outage.");
+  expect(screen.queryByText("65.5% left")).toBeNull();
+  expect(screen.queryByText("No plan limits reported")).toBeNull();
+});
+
+test("an older server only receives the built-in limits call", async () => {
+  writeSavedSetting("usage.figures", "Limits");
+  const source = computer();
+  vi.spyOn(source, "getConnection").mockReturnValue({
+    source: "server",
+    state: connectedState(1),
+    live: true,
+    tooOld: false,
+    machine: "Office",
+  });
+  const read = vi.spyOn(source, "customLimits");
+  const builtIn = vi.spyOn(source, "usageLimits");
+  openUsage(source);
+  await waitFor(() => expect(builtIn).toHaveBeenCalled());
+  expect(read).not.toHaveBeenCalled();
 });

@@ -3392,6 +3392,56 @@ conversations, and `limits` that its installed program can report plan limits. A
 agent with neither is left out, and so is one that is turned off and was not
 answered. The call opens no conversation and asks no agent for its limits.
 
+### Custom limits
+
+With `custom-limits` negotiated, a person can set one address per computer in **Settings →
+Agents → Custom limits** on desktop. These methods are independent of agent history consent
+and `usage.limits`. Older connections use only the existing plan limits.
+
+- `usage.limitSource` takes `{}` and returns `{ address, name, keySet, enabled }`. The first two
+  are null before setup. The booleans start false.
+- `usage.setLimitSource` takes `address`, optional `name` (1–100 nonblank characters, default
+  host including port) and optional `key`. Omitting the key retains it only at the unchanged
+  address. Null clears it. The server checks the entire response before saving and enabling
+  the source. A failed check leaves the old settings and reading intact.
+- `usage.enableLimitSource` takes a boolean `enabled`. When off, the server stops fetching.
+- `usage.disconnectLimitSource` takes `{}`, disables the source and clears the key. The name
+  and address remain. All three changes return `{}` on success.
+- `usage.customLimits` takes optional boolean `refresh`. It returns `{ source: null }` when
+  inactive. Otherwise `source` contains `name`, `state` (`ok`, `waiting` or `failed`), `accounts`,
+  `readAt` (last success in Unix milliseconds) and `message` (failure reason or null).
+  The initial check supplies the first reading. Concurrent reads share a request. On failure
+  the last good accounts and time remain, or an empty array and null before a successful read.
+
+The selected server keeps the key in its own private file and never sends it to clients or
+other computers. It makes a GET to the exact HTTPS or loopback HTTP service address, without
+redirects, cookies or session data. The only optional credential is `Authorization: Bearer …`.
+The response must be successful JSON within 10 seconds and 256 KiB.
+
+```json
+{
+  "accounts": [
+    {
+      "id": "engineering",
+      "label": "Engineering",
+      "windows": [
+        {
+          "id": "week",
+          "label": "Weekly allowance",
+          "percentUsed": 34.5,
+          "resetsAt": 1800230400000
+        }
+      ]
+    }
+  ]
+}
+```
+
+Return 1–16 accounts, each with 1–16 windows. Both use stable IDs of 1–64 printable ASCII
+characters unique among siblings and nonblank labels of at most 100 characters. The percentage
+used is a number from 0 to 100 with at most one decimal place. Reset times are Unix milliseconds
+or null. Any invalid field invalidates the whole reading.
+
 ### Plan limits
 
 `usage.limits` takes an optional boolean `refresh`. Its `agents` follow

@@ -53,6 +53,7 @@ import io.github.wilsonwan.whaleshark.protocol.checkTitleApi
 import io.github.wilsonwan.whaleshark.protocol.compactSession
 import io.github.wilsonwan.whaleshark.protocol.computerProcesses
 import io.github.wilsonwan.whaleshark.protocol.computerUse
+import io.github.wilsonwan.whaleshark.protocol.customLimits as customLimitsCall
 import io.github.wilsonwan.whaleshark.protocol.diagnosticsReport
 import io.github.wilsonwan.whaleshark.protocol.editQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.exportRecord as exportCall
@@ -466,6 +467,9 @@ class SessionActions(
                 writeOn = connection,
             )
         }
+
+    suspend fun customLimits(connection: Connected, refresh: Boolean) =
+        withContext(dispatcher) { client.call(customLimitsCall(refresh), writeOn = connection) }
 
     suspend fun usageLimits(connection: Connected, refresh: Boolean) =
         withContext(dispatcher) {

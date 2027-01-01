@@ -1,3 +1,4 @@
+import { useCustomReadings } from "./custom";
 import { lazy, memo, Suspense, useMemo, useState } from "react";
 import { UpdateHere } from "../connection";
 import { useSource } from "../sessions";
@@ -62,6 +63,7 @@ export const UsagePanel = memo(function UsagePanel({
     .flatMap((part) => part.readings ?? [])
     .filter((r) => !agent || r.entry.agent === agent);
   const plans = accounts(readings, nameOf);
+  const custom = useCustomReadings(machines, limits && !agent, refresh);
   const failures = readings.filter((r) => r.entry.state === "failed");
   const waitingPlans = readings.filter((r) => r.entry.state === "waiting");
   const errors = parts.filter((part) => part.error || part.truncated);
@@ -69,17 +71,21 @@ export const UsagePanel = memo(function UsagePanel({
     (part) =>
       stale ||
       part.pending ||
+      custom.pending.has(part.machine.id) ||
       part.report?.scanning ||
       expired.has(part) ||
       waitingPlans.some((r) => r.machine === part.machine.id),
   );
   const waiting = held || waitingFor.length > 0;
   const filled =
-    !held && (limits ? plans.length > 0 : parts.some((p) => p.report?.totals.turns || p.keepGrid));
+    custom.entries.length > 0 ||
+    (!held &&
+      (limits ? plans.length > 0 : parts.some((p) => p.report?.totals.turns || p.keepGrid)));
   const missing = !machines.length || selected > machines.length;
   const unread = missing || failures.length > 0 || errors.length > 0;
   const empty =
     !filled &&
+    custom.pending.size === 0 &&
     !held &&
     !unread &&
     !asking &&
@@ -136,7 +142,8 @@ export const UsagePanel = memo(function UsagePanel({
           {limits ? (
             <Suspense fallback={<AccountPlansPending />}>
               <AccountPlans
-                plans={plans}
+                plans={held ? [] : plans}
+                custom={custom.entries}
                 onSpend={async (plan, handle) => {
                   const machine = machines.find((m) => m.id === plan.reading.machine);
                   const accountKey = plan.limits.account?.key;

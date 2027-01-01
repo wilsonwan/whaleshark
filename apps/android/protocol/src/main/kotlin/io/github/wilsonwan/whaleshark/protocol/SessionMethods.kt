@@ -267,6 +267,7 @@ object SessionMethods {
     val stopPort = SessionMethod("ports.stop") { Unit }
     val usageReport = SessionMethod("usage.report", ::readUsageReport)
     val spendReset = SessionMethod("usage.spendReset", ::readAgentLimits)
+    val customLimits = SessionMethod("usage.customLimits", ::readCustomLimits)
     val usageLimits = SessionMethod("usage.limits", ::readUsageLimits)
     val usageSources = SessionMethod("usage.sources", ::readUsageSources)
     val computerProcesses = SessionMethod("computer.processes", ::readComputerProcesses)
@@ -599,6 +600,7 @@ object SessionMethods {
                 listPorts,
                 stopPort,
                 usageReport,
+                customLimits,
                 usageLimits,
                 usageSources,
                 spendReset,

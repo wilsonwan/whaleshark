@@ -15,6 +15,7 @@ const val CHANGED_QUICK_REPLIES = "changed-quick-replies"
 
 /** A server that announces it asks which agents it may read for the usage outside Whaleshark. */
 const val USAGE_CHOICE = "usage-choice"
+const val CUSTOM_LIMITS = "custom-limits"
 
 /** A server that announces it takes [ScheduleDelivery] in the target of an automation. */
 const val SCHEDULE_DELIVERY = "schedule-delivery"
