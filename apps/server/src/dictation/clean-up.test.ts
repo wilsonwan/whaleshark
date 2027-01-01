@@ -430,6 +430,7 @@ test("only the complete corrected piece reaches the operation, using both origin
     "env",
     "folder",
     "processes",
+    "refreshCatalogue",
     "signal",
     "text",
   ]);

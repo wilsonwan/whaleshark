@@ -235,6 +235,7 @@ internal fun settingsMatches(
     sharesSettings: Boolean = false,
     titleInstructions: Boolean = true,
     windowsShell: Boolean = false,
+    aliases: Map<String, String> = emptyMap(),
 ): List<SettingsEntry> {
     val terms = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
     if (terms.isEmpty()) return settingsEntries.filter { !it.place && it.parent == null }
@@ -246,9 +247,33 @@ internal fun settingsMatches(
     }
     return settingsEntries.filter { entry ->
         val extra = if (entry.id == "new-sessions") sessionWords else ""
-        val text = "${entry.group} ${entry.title} ${entry.words}$extra".lowercase()
+        val text =
+            "${entry.group} ${entry.title} ${entry.words}$extra ${aliases[entry.id].orEmpty()}"
+                .lowercase()
         terms.all { it in text }
     }
+}
+
+internal data class SettingsKeywords(
+    val sharesSettings: Boolean = false,
+    val titleInstructions: Boolean = false,
+    val windowsShell: Boolean = false,
+) {
+    fun matches(query: String, aliases: Map<String, String> = emptyMap()) =
+        settingsMatches(query, sharesSettings, titleInstructions, windowsShell, aliases)
+}
+
+@Composable
+internal fun settingsKeywords(machine: Machine?, machines: List<Machine>): SettingsKeywords {
+    val connected = connectedTargets(machines)
+    val targets =
+        if (machines.size > 1 && connected.offersAll()) connected
+        else listOfNotNull(machine?.settingsTarget())
+    return SettingsKeywords(
+        targets.any { it.sharesSettings },
+        targets.any { SESSION_TITLE_INSTRUCTIONS in it.sessions.connection?.features.orEmpty() },
+        targets.any { WINDOWS_SHELL in it.sessions.connection?.features.orEmpty() },
+    )
 }
 
 @Composable
@@ -279,21 +304,7 @@ internal fun SettingsScreen(
                 }
             },
     ) {
-        val connected = connectedTargets(machines)
-        val targets =
-            if (machines.size > 1 && connected.offersAll()) connected
-            else listOfNotNull(machine?.settingsTarget())
-        val shown =
-            settingsMatches(
-                query.orEmpty(),
-                sharesSettings = targets.any { it.sharesSettings },
-                windowsShell =
-                    targets.any { WINDOWS_SHELL in it.sessions.connection?.features.orEmpty() },
-                titleInstructions =
-                    targets.any {
-                        SESSION_TITLE_INSTRUCTIONS in it.sessions.connection?.features.orEmpty()
-                    },
-            )
+        val shown = settingsKeywords(machine, machines).matches(query.orEmpty())
         LazyColumn(
             Modifier.weight(1f).testTag("settings-list"),
             contentPadding = PaddingValues(vertical = 12.dp),

@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -124,6 +125,7 @@ internal class HomeActions(
     val openDraft: (connection: String) -> Unit = {},
     val newSession: (() -> Unit)? = null,
     val refresh: Refresh? = null,
+    val palette: PaletteActions = PaletteActions(),
     /** Opens a project, at a page of it when that is given. */
     val openMission: (connection: String, id: String, page: String?) -> Unit = { _, _, _ -> },
 )
@@ -321,8 +323,6 @@ internal fun HomePane(
             ?: sections.groups.firstOrNull()?.folder?.id
             ?: list.all.firstOrNull()?.key,
     )
-    fun headerActions(vararg buttons: HeaderAction?) =
-        if (selecting) emptyList() else buttons.filterNotNull()
     val menu = actions.menu
     val swipes = rememberSwipes(view.listState)
     var filtering by rememberSaveable { mutableStateOf(false) }
@@ -331,9 +331,12 @@ internal fun HomePane(
             actions.filter(it)
             view.toTop()
         }
+    val palette = paletteButton(frame, sources, view, actions)
     TabPage(
         frame,
-        headerActions(
+        sessionActions(
+            selecting,
+            palette,
             if (!composing) selection.headerAction() else null,
             actions.newSession?.let {
                 HeaderAction(LineIcons.plus, "New session", "new-session", onClick = it)
@@ -364,6 +367,7 @@ internal fun HomePane(
                             view.listState.requestScrollToItem(0)
                         },
                         chips = {
+                            palette.button(CircleShape)
                             selection.SearchAction()
                             SearchChips(sources, filter) {
                                 actions.filter(it)
