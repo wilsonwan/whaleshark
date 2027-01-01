@@ -1,5 +1,6 @@
 import { linkedRoute } from "../hub";
 import {
+  sharedProjectsFeature,
   addressKey,
   readAddress,
   sessionMoveFeature,
@@ -69,11 +70,20 @@ export function destination(
     if (link.state !== "open" || to.closed)
       return { reason: to.closed || "Link unavailable", action: "link" as const };
   }
+  const clone =
+    !folders.length &&
+    project.address &&
+    readAddress(project.address) &&
+    hasFeature(machine.connection, sharedProjectsFeature)
+      ? project.address
+      : undefined;
   if (!folders.length && compareHistory && hasFeature(machine.connection, moveHistoryFeature)) {
     const candidates = projects.filter((p) => p.machine === machine.id && !p.withoutFolder);
-    if (candidates.length) return { folders: candidates, manual: true };
+    if (candidates.length) return { folders: candidates, manual: true, clone };
   }
-  if (!folders.length) return { reason: "Folder missing", action: "folder" as const };
+  if (clone) return { folders, clone };
+  if (!folders.length)
+    return { reason: "Cloning unavailable. Add the folder manually.", action: "folder" as const };
   return { folders };
 }
 
@@ -90,6 +100,7 @@ export async function beginMove(
   params: Params<"sessions.expectMove">,
   ticket: string,
   compareHistory = false,
+  proposal?: string,
 ) {
   const failedHere = (why: string) => why + " The session is still here.";
   const target = splitId(params.project);
@@ -109,6 +120,7 @@ export async function beginMove(
     computer,
     ticket,
     ...(compareHistory && { compareHistory }),
+    ...(proposal && { proposal }),
     code: params.code,
   });
   if (result.ok) return;

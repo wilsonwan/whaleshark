@@ -4303,6 +4303,17 @@ const moveExamples = {
       }).map(([reason, message]) => ({ state: "refused", reason, message })),
     ],
   },
+  "sessions.decideMove": {
+    params: [
+      {
+        ...moveSession,
+        id: "ae2f90ac-1772-4d05-839c-b6208e9c2442",
+        decision: "accept",
+        computer: lampId,
+      },
+    ],
+    result: [{}],
+  },
   "sessions.startMove": {
     params: [true, false].map((code) => ({
       ...moveSession,

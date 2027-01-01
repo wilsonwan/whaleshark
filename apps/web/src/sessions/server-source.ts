@@ -78,6 +78,7 @@ import {
   startAnewFeature,
   modelComparisonFeature,
   restartAgentFeature,
+  moveProposalsFeature,
   sessionMoveFeature,
   sessionServersFeature,
   sessionMoveMethods,
@@ -237,6 +238,7 @@ function sessionOf(
     id,
     machine: server.machine ?? "local",
     project: data.project,
+    ...(data.moveProposal && { moveProposal: data.moveProposal }),
     ...(data.move && { move: data.move }),
     ...(data.parent !== undefined && { parent: data.parent }),
     ...(data.limitWait && { limitWait: data.limitWait }),
@@ -1705,6 +1707,13 @@ export function createServerSource(
       !announces(agentLaunchFeature)
     )
       return failed("Update the server to change launch settings.", errorCode.unsupported);
+    if (
+      (method === "sessions.decideMove" ||
+        (method === "sessions.expectMove" && "resume" in params) ||
+        (method === "sessions.startMove" && "proposal" in params)) &&
+      !announces(moveProposalsFeature)
+    )
+      return failed("Update both computers to continue automatically.", errorCode.unsupported);
     if (Object.hasOwn(sessionMoveMethods, method) && !announces(sessionMoveFeature))
       return failed("Update Whaleshark to move a session.", errorCode.unsupported);
     const outcome = await ask(method, params, timeoutMs === undefined ? undefined : { timeoutMs });
@@ -2257,6 +2266,7 @@ export function createServerSource(
     archive: (session) => call("sessions.archive", { session, archived: true }, done),
     inspectMove: (session) => call("sessions.inspectMove", { session }, (result) => result),
     expectMove: (params) => call("sessions.expectMove", params, (result) => result),
+    decideMove: (params) => call("sessions.decideMove", params, done),
     startMove: (params) => call("sessions.startMove", params, done),
     stopMove: (session) => call("sessions.stopMove", { session }, done),
     reclaimMove: (session) => call("sessions.reclaimMove", { session }, done),

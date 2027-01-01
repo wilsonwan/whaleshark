@@ -140,6 +140,7 @@ describe("messages", () => {
     if (hello?.type !== "hello") throw new Error("Expected hello");
     expect(hello.features).not.toContain("session-move");
     expect(hello.features).not.toContain("session-move-history");
+    expect(hello.features).not.toContain("session-move-proposals");
     for (const feature of ["agent-desktops", "desktop-control", "desktop-paste"])
       expect(hello.features.includes(feature)).toBe(process.platform === "linux");
   });

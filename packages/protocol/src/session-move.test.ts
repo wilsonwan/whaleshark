@@ -10,6 +10,7 @@ import {
   methodExamples,
   methods,
   moveDestinationRefusals,
+  moveProposalSchema,
   moveSourceRefusals,
   serverFeatures,
   sessionMoveFeature,
@@ -217,4 +218,21 @@ test("only a manual move asks the source to compare histories", () => {
   expect(move).not.toHaveProperty("compareHistory");
   expect(serverFeatures).toContain("session-move-history");
   expect(supportedFeatures).toContain("session-move-history");
+});
+
+test("proposals require a current id and explicit destination while manual moves keep their wire shape", () => {
+  const id = "3b2d4796-6d79-4440-9dd2-1e63f0400528";
+  const accept = { session: move.session, id, decision: "accept" };
+  const decide = methods["sessions.decideMove"].params;
+  expect(decide.safeParse(accept).success).toBe(false);
+  expect(decide.parse({ ...accept, computer: move.computer }).id).toBe(id);
+  expect(
+    moveProposalSchema.parse({ id, reason: "Continue there", state: "offered" }).computer,
+  ).toBeUndefined();
+  expect(start.params.parse({ ...move, proposal: id }).proposal).toBe(id);
+  expect(receive.params.parse({ ...request, resume: true }).resume).toBe(true);
+  expect(request.resume).toBeUndefined();
+  expect(move.proposal).toBeUndefined();
+  for (const features of [serverFeatures, supportedFeatures])
+    expect(features).toContain("session-move-proposals");
 });

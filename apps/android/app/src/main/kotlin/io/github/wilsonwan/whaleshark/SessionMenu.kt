@@ -592,8 +592,7 @@ private fun ColumnScope.Main(
             if (
                 target != null &&
                     section != Section.ARCHIVED &&
-                    target.machine.moving.supports(target.connection) &&
-                    LocalServers.current.otherMachines(target.machine).isNotEmpty()
+                    target.machine.moving.supports(target.connection)
             )
                 MenuRow(MOVE_LABEL, LineIcons.arrowRight, "menu-move", enabled, choose = move)
             if (inside != null) {

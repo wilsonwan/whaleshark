@@ -143,6 +143,7 @@ sealed interface EntityData {
         val wentBack: WentBack? = null,
         val move: SessionMove? = null,
         val comparison: ModelComparison? = null,
+        val moveProposal: MoveProposal? = null,
         /** The steps that its agent wants to do, in their order. */
         val plan: List<PlanStep> = emptyList(),
         /** When its snooze last ended by the clock. Null otherwise, and from older servers. */
@@ -752,6 +753,8 @@ internal fun readSession(data: Fields): EntityData.Session {
             },
         comparison =
             data.optional("comparison") { _, _ -> readComparison(data.fields("comparison")) },
+        moveProposal =
+            data.optional("moveProposal") { _, _ -> readMoveProposal(data.fields("moveProposal")) },
         move = data.optional("move") { _, _ -> readSessionMove(data.fields("move")) },
         wentBack =
             data.nullable("wentBack") { _, _ ->

@@ -37,6 +37,8 @@ import {
   type AgentModel,
   errorCode,
   type FolderCommand,
+  type MoveProposal,
+  moveProposalSchema,
   type SessionMove,
   type SessionMoveItem,
   sessionMoveItemSchema,
@@ -396,6 +398,7 @@ export interface SessionsProjects {
   commands?(project: string): FolderCommand[];
   get(id: string):
     | {
+        withoutFolder?: boolean;
         name?: string;
         withoutFolder?: true;
         path: string;
@@ -821,6 +824,31 @@ export class Sessions implements ToolSessions {
       isFromForge: (id: string) => this.#store.hasForgeItem(id),
       listWorktrees: (project: string, before?: ArchivedPlace) =>
         this.#store.listWorktrees(project, before),
+      proposeMove: (
+        session: string,
+        reason: string,
+        computer: string | undefined,
+        signal: AbortSignal,
+      ) => {
+        activeSender({ [sender]: { session, signal } });
+        const live = this.#get(session);
+        if (!live.turn || live.turn.stop || this.#closed || this.#proposals.has(session))
+          throw changeInProgress();
+        const refusal = this.moveRefusal(session);
+        if (refusal && refusal.reason !== "turn")
+          throw new ActionError(errorCode.notAllowed, refusal.message);
+        const proposal = moveProposalSchema.safeParse({
+          id: randomUUID(),
+          reason,
+          computer,
+          state: "offered",
+        });
+        if (!proposal.success)
+          throw new ActionError("invalid_input", "Give a reason up to 500 characters");
+        this.#proposals.set(session, proposal.data);
+        this.#put(live);
+        return { pending: true };
+      },
       requestMove: (
         params: ParsedParams<"sessions.moveToWorktree">,
         signal: AbortSignal,
@@ -2159,7 +2187,7 @@ export class Sessions implements ToolSessions {
         undefined,
         cut,
       );
-      if (asks === "person") this.#options.personWrote?.(params.session);
+      if (asks === "person") this.#personWrote(live);
       if (source) source.delivery = { delivery: "started" };
       source?.accepted?.();
       if (naming) this.#writeTitle(live, text);
@@ -2216,7 +2244,7 @@ export class Sessions implements ToolSessions {
       return archived ? this.#schedules?.unarchive([live.record.id]) : undefined;
     });
     publishSchedules?.();
-    if (asks === "person") this.#options.personWrote?.(params.session);
+    if (asks === "person") this.#personWrote(live);
     const cancelled = live.record.continueAt !== null;
     this.#changeQueue(live, written);
     if (cancelled) this.#continues.schedule();
@@ -2871,6 +2899,7 @@ export class Sessions implements ToolSessions {
     publish?.();
     const closing = new Map<Live, Promise<void>>();
     const secrets = new Map<Live, (text: string) => string>();
+    this.#proposals.delete(params.session);
     if (!archived) this.#computerMoves.delete(params.session);
     for (const live of affected) {
       live.record = { ...live.record, ...change };
@@ -5628,6 +5657,53 @@ export class Sessions implements ToolSessions {
     if (this.#schedules?.hasDelivery(id)) throw changeInProgress();
   }
 
+  #personWrote(live: Live) {
+    const { id } = live.record;
+    if (this.#proposals.delete(id)) {
+      this.#put(live);
+      this.addNotice(id, "Your new message cancelled the move. This session stays here.");
+    }
+    this.#options.personWrote?.(id);
+  }
+
+  readonly #proposals = new Map<string, MoveProposal>();
+
+  hasMoveProposal(id: string) {
+    return this.#proposals.has(id);
+  }
+
+  decideMove({ session, id, decision, computer }: ParsedParams<"sessions.decideMove">) {
+    const proposal = this.#proposals.get(session);
+    if (
+      !proposal ||
+      proposal.id !== id ||
+      (proposal.state === "accepted") !== (decision === "cancel") ||
+      (decision === "accept" && !computer)
+    )
+      throw new MethodError(errorCode.sessionBusy, "This move proposal has changed.");
+    const live = this.#get(session);
+    if (decision === "accept")
+      this.#proposals.set(session, { ...proposal, state: "accepted", computer });
+    else this.#proposals.delete(session);
+    this.#put(live);
+    if (decision !== "accept" && !live.turn) this.#drain(live);
+    return {};
+  }
+
+  async resumeMove(session: string) {
+    try {
+      await this.send({
+        session,
+        text: "Continue the work requested in the conversation on this computer, starting from the last completed answer. Keep the existing permission limits.",
+      }).pending;
+    } catch {
+      this.addNotice(
+        session,
+        "The agent couldn’t continue after the move. Send a message here to continue.",
+      );
+    }
+  }
+
   readonly #computerMoves = new Map<string, SessionMove>();
 
   checkComputerMove(id: string) {
@@ -5642,7 +5718,8 @@ export class Sessions implements ToolSessions {
       if (!claimed) this.#refusePendingChange(id);
       this.#refuseSource(live);
       this.#refuseProjectRemoval(live.record.project);
-      if (!claimed) this.#checkSwitch(id, "move");
+      if (!claimed && !(packing && live.turn && this.#proposals.has(id)))
+        this.#checkSwitch(id, "move");
     } catch (error) {
       if (!(error instanceof MethodError)) throw error;
       changing = true;
@@ -5661,6 +5738,12 @@ export class Sessions implements ToolSessions {
   ): Extract<Result<"sessions.inspectMove">, { state: "refused" }> | undefined {
     const live = this.#get(id);
     const { parent, startedBy } = live.record;
+    if (this.#options.projects.get(live.record.project)?.withoutFolder)
+      return {
+        state: "refused",
+        reason: "changing",
+        message: "Choose a folder for this workspace before moving.",
+      };
     if (parent)
       return {
         state: "refused",
@@ -5749,9 +5832,16 @@ export class Sessions implements ToolSessions {
     return { ...choice, model: null, thinkingLevel: null };
   }
 
-  claimComputerMove(id: string) {
+  claimComputerMove(id: string, proposal?: string, computer?: string) {
+    const current = this.#proposals.get(id);
+    if (
+      proposal &&
+      (current?.id !== proposal || current.state !== "accepted" || current.computer !== computer)
+    )
+      throw new MethodError(errorCode.sessionBusy, "This move is no longer approved.");
     const { project, mode } = this.#get(id).record;
     const release = this.#claimTreeMove([...this.#tree(id)], true);
+    this.#proposals.delete(id);
     return { release, project, mode };
   }
 
@@ -8137,6 +8227,7 @@ export class Sessions implements ToolSessions {
       live.beside.requests.set(refusal.id, refusal);
       this.#options.log(`Opened the question ${refusal.id} in session ${next.id}`);
     }
+    if (outcome.kind !== "done" || this.#stopping.has(next.id)) this.#proposals.delete(next.id);
     live.record = next;
     if (returned.length > 0 || hasPassing || retry) this.#changeQueue(live);
     this.#endDrops(live);
@@ -8939,6 +9030,7 @@ export class Sessions implements ToolSessions {
 
   #drainNow(live: Live) {
     if (
+      this.#proposals.get(live.record.id)?.state === "accepted" ||
       !live.queue.some((entry) => entry.kind === "follow-up") ||
       this.#cutOff.instead(live.record.id) !== undefined ||
       this.#stopping.has(live.record.id) ||
@@ -9638,6 +9730,8 @@ export class Sessions implements ToolSessions {
     );
     const move = this.#moveState(live.record);
     if (move) data.move = move;
+    const proposal = this.#proposals.get(live.record.id);
+    if (proposal) data.moveProposal = proposal;
     if (live.turn && live.turn.askedAt === undefined) data.workingSince = live.turn.workingSince;
     const shared = this.#options.shared?.(live.record.id);
     if (shared) data.shared = shared;

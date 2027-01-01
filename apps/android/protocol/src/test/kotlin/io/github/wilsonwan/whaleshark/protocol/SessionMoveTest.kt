@@ -14,6 +14,42 @@ class SessionMoveTest {
     private val ticket = offer.str("ticket")
 
     @Test
+    fun proposalsAreOptionalAndAcceptanceRequiresTheComputer() {
+        val id = "ae2f90ac-1772-4d05-839c-b6208e9c2442"
+        val wanted = MoveChoice("codex", null, null, PermissionMode.ASK)
+        assertEquals(
+            JsonPrimitive(id),
+            SessionMoves.decide(session, id, "accept", computer).params["id"],
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            SessionMoves.decide(session, id, "accept")
+        }
+        assertNull(SessionMoves.start(session, computer, ticket, true).params["proposal"])
+        assertEquals(
+            JsonPrimitive(id),
+            SessionMoves.start(session, computer, ticket, true, proposal = id).params["proposal"],
+        )
+        assertNull(SessionMoves.expect(computer, session, "p", wanted, true, 1).params["resume"])
+        assertEquals(
+            JsonPrimitive(true),
+            SessionMoves.expect(computer, session, "p", wanted, true, 1, resume = true)
+                .params["resume"],
+        )
+        val fields =
+            Fields(
+                kotlinx.serialization.json.JsonObject(
+                    mapOf(
+                        "reason" to JsonPrimitive("More space"),
+                        "id" to JsonPrimitive(id),
+                        "state" to JsonPrimitive("offered"),
+                    )
+                ),
+                "proposal",
+            )
+        assertEquals(MoveProposal(id, "More space", null, "offered"), readMoveProposal(fields))
+    }
+
+    @Test
     fun aTicketIsForOneComputerAndOneSession() {
         val choice = MoveChoice("codex", null, null, PermissionMode.ASK)
         fun ask(bytes: Long, wanted: MoveChoice = choice) =
@@ -53,6 +89,18 @@ class SessionMoveTest {
             SessionMoves.start(session, "bad", ticket, false)
         }
         assertThrows(IllegalArgumentException::class.java) { SessionMoves.reclaim("") }
+    }
+
+    @Test
+    fun inspectionDistinguishesMissingBranchesFromZero() {
+        val inspect = SessionMoves.inspect(session).method
+        val ready = methods.obj(inspect.name).objects("result").first { it.str("state") == "ready" }
+        assertNull((inspect.result(ready) as MovePreview).stays.branches)
+        for (count in listOf(0L, 2L)) {
+            val stays = ready.obj("stays").with("branches", JsonPrimitive(count))
+            val preview = inspect.result(ready.with("stays", stays)) as MovePreview
+            assertEquals(count, preview.stays.branches)
+        }
     }
 
     @Test

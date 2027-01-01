@@ -76,7 +76,17 @@ interface Options {
   links: Pick<ComputerLinks, "destination" | "source">;
   sessions: Pick<
     Sessions,
-    "moveRefusal" | "claimComputerMove" | "showMove" | "archive" | "publishMove" | "isArchived"
+    | "decideMove"
+    | "resumeMove"
+    | "resumeQueue"
+    | "addNotice"
+    | "hasMoveProposal"
+    | "moveRefusal"
+    | "claimComputerMove"
+    | "showMove"
+    | "archive"
+    | "publishMove"
+    | "isArchived"
   >;
   project: (id: string) => boolean;
   guest: (id: string) => boolean;
@@ -86,7 +96,7 @@ interface Options {
 const request = z.union([
   sessionMoveMethods["sessions.startMove"].params
     .omit({ computer: true })
-    .extend({ attempt: z.uuid(), mode: permissionModeSchema }),
+    .extend({ left: moveMessageSchema.optional(), attempt: z.uuid(), mode: permissionModeSchema }),
   z.object({ status: z.uuid() }),
 ]);
 const transferDelays = [0, 500, 2000];
@@ -98,6 +108,7 @@ const maxHave = 3500;
 const answer = z.union([
   z.object({
     id: z.uuid(),
+    resume: z.literal(true).optional(),
     familyDetails: z.boolean().optional(),
     quickReplies: z.boolean().optional(),
     have: z.array(z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)).max(maxHave),
@@ -409,6 +420,7 @@ export class ComputerMoves {
       (!ticket.attempt && ticket.expires <= clock.now()) ||
       ticket.offer.computer !== computer ||
       ticket.offer.session !== asked.session ||
+      !!ticket.offer.resume !== !!asked.proposal ||
       ticket.offer.code !== asked.code ||
       (ticket.attempt && ticket.attempt !== asked.attempt)
     )
@@ -450,7 +462,11 @@ export class ComputerMoves {
         move.refreshed,
       );
       if (!chosen) return await stream.send({ reason: "agent" });
-      if (!keepsMoveChoice(ticket.chosen, chosen)) return await stream.send({ reason: "ticket" });
+      if (
+        !keepsMoveChoice(ticket.chosen, chosen) ||
+        (offer.resume && chosen.mode !== ticket.chosen.mode)
+      )
+        return await stream.send({ reason: "ticket" });
       move.chosen = chosen;
       const have =
         move.code || asked.compareHistory
@@ -458,7 +474,9 @@ export class ComputerMoves {
               throw moveFailure(error, "repository", "The repository there could not be read.");
             })
           : [];
-      await stream.send(answer.parse({ id, ...moveFeatures, have: have.slice(0, maxHave) }));
+      await stream.send(
+        answer.parse({ id, resume: offer.resume, ...moveFeatures, have: have.slice(0, maxHave) }),
+      );
       move.bytes = await stream.read(moveBytesSchema);
       if (
         !(await packing.space(move.project, move.bytes, move.code).catch((error: unknown) => {
@@ -509,6 +527,8 @@ export class ComputerMoves {
       sessions.publishMove(session);
       db.prepare("UPDATE incoming_moves SET session=? WHERE id=?").run(session, id);
       requireDurableWrite(db);
+      if (asked.left) sessions.addNotice(session, asked.left);
+      if (offer.resume) void sessions.resumeMove(session);
       await this.#reply(stream, id, session);
     } catch (error) {
       if (!(error instanceof MoveProblem)) throw error;
@@ -547,7 +567,7 @@ export class ComputerMoves {
       session,
       code,
       name: peer.name,
-      ...sessions.claimComputerMove(session),
+      ...sessions.claimComputerMove(session, params.proposal, computer),
       span: moveSpan(),
       stop: new AbortController(),
     };
@@ -615,15 +635,25 @@ export class ComputerMoves {
 
   async #write(
     out: Outgoing,
-    { ticket, compareHistory }: Start,
+    { ticket, compareHistory, proposal }: Start,
     attempt: string,
     stream: MoveStream,
   ) {
     const { db, sessions, packing } = this.#options;
     const { computer, name, session, code, mode } = out;
-    await stream.send({ ticket, attempt, session, code, mode, compareHistory });
+    await stream.send({
+      ticket,
+      attempt,
+      session,
+      code,
+      mode,
+      compareHistory,
+      proposal,
+      left: packing.left?.(session),
+    });
     const accepted = await response(stream, answer);
     if ("reason" in accepted) throw new Refused(accepted.reason);
+    if (!!accepted.resume !== !!proposal) throw new Refused("ticket");
     const { id, have } = accepted;
     const target = { computer, name };
     sessions.showMove(session, { ...target, step: "packing", bytes: 0, total: 0 });
@@ -777,11 +807,17 @@ export class ComputerMoves {
     };
     out.span.end({ "error.type": `move_${error.detail}` });
     sessions.showMove(out.session, failed);
+    sessions.resumeQueue(out.session);
   }
 
   handlers: Pick<Handlers, keyof typeof sessionMoveMethods> = {
-    "sessions.inspectMove": ({ session }) =>
-      this.#refusal(session) ?? this.#options.packing.look(session),
+    "sessions.decideMove": (params) => this.#options.sessions.decideMove(params),
+    "sessions.inspectMove": ({ session }) => {
+      const refusal = this.#refusal(session);
+      if (refusal?.reason === "turn" && this.#options.sessions.hasMoveProposal(session))
+        return this.#options.packing.look(session, true);
+      return refusal ?? this.#options.packing.look(session);
+    },
     "sessions.expectMove": (offer) => this.#expect(offer),
     "sessions.startMove": (params) => this.#start(params),
     "sessions.stopMove": ({ session }) => {
@@ -813,6 +849,7 @@ function notOffered(): never {
 }
 
 export const noMoves: Pick<Handlers, keyof typeof sessionMoveMethods> = {
+  "sessions.decideMove": notOffered,
   "sessions.inspectMove": notOffered,
   "sessions.expectMove": notOffered,
   "sessions.startMove": notOffered,

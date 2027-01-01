@@ -46,6 +46,7 @@ const wordsOfTools = new Map([
   ["session_stop", "Stopping a session"],
   ["session_update", "Organising a session"],
   ["session_set_model", "Changing the model of a session"],
+  ["session_propose_move", "Suggesting another computer"],
   ["session_move_to_worktree", "Moving its work to a worktree"],
   ["subagent_start", "Starting a subagent"],
   ["subagent_stop", "Stopping a subagent"],

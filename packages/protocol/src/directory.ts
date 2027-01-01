@@ -1,7 +1,7 @@
 import { windowsShellSchema, windowsShellsSchema } from "./windows-shell.ts";
 import { entityIdSchema, linkWordSchema, maxEntityIdLength, missionIdSchema } from "./names.ts";
 import { maxAwaySessionLength } from "./away-sessions.ts";
-import { sessionMoveSchema } from "./session-move.ts";
+import { moveProposalSchema, sessionMoveSchema } from "./session-move.ts";
 import { mcpDirectorySchema } from "./mcp.ts";
 import { agentVariablesSchema } from "./agent-variables.ts";
 import { agentDetailsSchema } from "./agent-details.ts";
@@ -774,6 +774,7 @@ export const entityKinds = {
           .object({ id: z.uuid(), agent: agentIdSchema, model: modelIdSchema })
           .optional(),
         move: sessionMoveSchema.optional(),
+        moveProposal: moveProposalSchema.optional(),
         startedBy: entityIdSchema.nullable().optional(),
         /** The automation whose run started it. It stays after the automation was deleted. */
         schedule: scheduleIdSchema.optional(),

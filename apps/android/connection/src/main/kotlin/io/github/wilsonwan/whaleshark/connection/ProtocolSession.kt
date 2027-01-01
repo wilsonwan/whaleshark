@@ -162,6 +162,7 @@ import io.github.wilsonwan.whaleshark.protocol.SESSION_FOLDER_RECOVERY
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_HISTORY
+import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_PROPOSALS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SEARCH
@@ -359,6 +360,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         DELETE_SESSION,
         SESSION_MOVE,
         SESSION_MOVE_HISTORY,
+        SESSION_MOVE_PROPOSALS,
         SESSION_MOVE_SETTINGS,
         PRIVATE_FILES,
         DELETE_SESSION_WORKTREE,

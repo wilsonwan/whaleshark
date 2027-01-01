@@ -88,6 +88,7 @@ describe("the catalogue check", () => {
       "check_page",
       "show_proof",
     ]);
+    expect(catalogue.entries.has("session_propose_move")).toBe(true);
     expect(catalogue.entries.size).toBe(
       process.platform === "linux" && ["x64", "arm64"].includes(process.arch) ? 105 : 98,
     );

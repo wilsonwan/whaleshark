@@ -1,3 +1,6 @@
+import { prepareMove } from "./prepare";
+import { commentsOf } from "../changes";
+import { draftSummary, followDraft } from "./draft";
 import { connectedState } from "../test/server";
 import { idOf } from "../test/hub";
 import { forgeId, anvilId } from "../test/machines";
@@ -149,7 +152,7 @@ test("the receiving computer invites the original session and the draft follows 
   act(() => from.update({ text: "Follow up tomorrow" }));
   const panel = await dialog();
   expect(panel.getByText(/3 commits not pushed, 5 changed files/)).toBeTruthy();
-  expect(panel.getByText(/Draft text follows on this device. Attachments stay here/)).toBeTruthy();
+  expect(panel.getByText(/Draft text follows on this device/)).toBeTruthy();
   expect(panel.getByText("34 MB")).toBeTruthy();
   expect(panel.getByText("Not connected")).toBeTruthy();
   expect(panel.queryByRole("combobox")).toBeNull();
@@ -901,4 +904,204 @@ test("one unmatched clone still needs a choice and a history check", async () =>
   await waitFor(() =>
     expect(start).toHaveBeenCalledWith(expect.objectContaining({ compareHistory: true })),
   );
+});
+
+test("one computer still offers review and settings without approving", async () => {
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [
+      session("one", {
+        moveProposal: { state: "offered", id: crypto.randomUUID(), reason: "Run a longer build" },
+      }),
+    ],
+  });
+  const raw = source.getState;
+  const machines: SourceMachine[] = [
+    {
+      id: "local",
+      name: "Desk",
+      serverId: idOf(1),
+      kind: "local",
+      active: true,
+      connection: { source: "sample" },
+      settings: null,
+      archivedCount: null,
+    },
+  ];
+  let snapshot = { ...raw()!, machines };
+  source.subscribe(() => {
+    snapshot = { ...raw()!, machines };
+  });
+  vi.spyOn(source, "getState").mockImplementation(() => snapshot);
+  const decide = vi.spyOn(source, "decideMove");
+  const { user } = renderApp({ source });
+  await act(async () => showView({ kind: "session", id: "one" }));
+  expect(screen.getByText("Run a longer build")).toBeTruthy();
+  await user.click(button("Review"));
+  expect(button("Computer settings")).toBeTruthy();
+  expect(button("Move").hasAttribute("disabled")).toBe(true);
+  await user.click(button("Cancel"));
+  expect(decide).not.toHaveBeenCalled();
+  await user.click(button("Decline"));
+  expect(decide).toHaveBeenCalledWith(expect.objectContaining({ decision: "decline" }));
+});
+
+test.each(["success", "failure", "cancel"])("cloning before a move · %s", async (outcome) => {
+  const { user, source, remote, dialog, start, invite } = await setup();
+  const local = source.forMachine!("local");
+  const state = local.getState()!;
+  vi.spyOn(local, "getState").mockReturnValue({
+    ...state,
+    projects: state.projects.filter((p) => p.machine === "local"),
+  });
+  const result = deferred<Awaited<ReturnType<typeof remote.bringProject>>>();
+  const bring = vi.spyOn(remote, "bringProject").mockReturnValue(result.promise);
+  invite.mockImplementation(acceptMove);
+  const panel = await dialog();
+  await user.click(panel.getByRole("button", { name: "Clone and move" }));
+  expect(bring).toHaveBeenCalledWith({ address: expect.any(String) });
+  expect(await screen.findByText(/Cloning /)).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
+  if (outcome === "cancel") await user.click(button("Cancel"));
+  await act(async () =>
+    result.resolve(
+      outcome === "failure" ? failed("No space") : ok({ project: "000000000001/api-gateway" }),
+    ),
+  );
+  if (outcome === "failure") {
+    expect(await screen.findByText(/No space/)).toBeTruthy();
+    expect(button("Try again")).toBeTruthy();
+  }
+  expect(start).toHaveBeenCalledTimes(outcome === "success" ? 1 : 0);
+});
+
+test("ready files get destination ids and merge without sending", async () => {
+  const { source, remote } = await setup();
+  const row = source.getState()!.sessions.find((s) => s.id === id)!;
+  const next = session("000000000001/arrived", { machine: "000000000001" });
+  const from = draftFor(row.id, row.machine);
+  const to = draftFor(next.id, next.machine);
+  const file = {
+    id: "source-only",
+    name: "test.txt",
+    kind: "file" as const,
+    mediaType: null,
+    size: 2,
+  };
+  const sender = source.forMachine!("local");
+  vi.spyOn(sender, "readMedia").mockResolvedValue(
+    ok({ size: 2, version: file.id, bytes: new Uint8Array([12, 34]) }),
+  );
+  const upload = vi.spyOn(remote, "upload").mockResolvedValue(ok({ ...file, id: "destination" }));
+  await act(async () => {
+    from.update({ chips: uploaded([file]) });
+    to.update({ text: "Existing" });
+    followDraft(source, row, next);
+  });
+  expect(upload).toHaveBeenCalledOnce();
+  expect(to.read()).toMatchObject({ text: "Existing", chips: [{ file: { id: "destination" } }] });
+  expect(from.read().chips).toEqual([]);
+});
+
+test("waiting line comments become editable excerpts and the file limit is explicit", async () => {
+  const { source } = await setup();
+  const row = source.getState()!.sessions.find((s) => s.id === id)!;
+  const next = session("000000000001/arrived", { machine: "000000000001" });
+  const from = draftFor(row.id, row.machine);
+  const to = draftFor(next.id, next.machine);
+  const comments = commentsOf(id);
+  act(() => {
+    comments.open("demo.ts", { at: "0:2:4", side: "new", line: 5, code: "run()" });
+    comments.write("Use this");
+    comments.save();
+    from.update({
+      chips: uploaded(
+        ["one", "two", "three"].map((name) => ({
+          name,
+          id: name,
+          kind: "file" as const,
+          mediaType: null,
+          size: 20 * 1024 * 1024,
+        })),
+      ),
+    });
+  });
+  expect(draftSummary(from, id, true)).toContain("Files staying here · three");
+  await act(async () => {
+    from.update({ chips: [] });
+    followDraft(source, row, next);
+    followDraft(source, row, next);
+  });
+  expect(to.read().excerpts).toEqual([
+    { kind: "cited", source: "demo.ts, line 5", text: "run()", comment: "Use this" },
+  ]);
+  expect(comments.waiting()).toHaveLength(0);
+});
+
+test("an approved proposal waits for the answer and uses a fresh invitation to continue", async () => {
+  const { source, remote, start, invite } = await setup();
+  const state = source.getState()!;
+  const row = state.sessions.find((s) => s.id === id)!;
+  const computer = state.machines.find((machine) => machine.id === "000000000001")!.serverId!;
+  const origin = state.machines.find((machine) => machine.id === "local")!.serverId!;
+  const proposal = {
+    id: crypto.randomUUID(),
+    reason: "Use the larger disk",
+    state: "offered" as const,
+  };
+  if (row.state === "needs-you") throw new Error("Unexpected question");
+  const working = { ...row, state: "working" as const, moveProposal: proposal };
+  let latest = state;
+  const local = createMockSource({ projects: [project("p1")], sessions: [] });
+  const decide = vi.spyOn(local, "decideMove").mockImplementation(async () => {
+    latest = {
+      ...state,
+      sessions: [{ ...working, moveProposal: { ...proposal, state: "accepted", computer } }],
+    };
+    return ok(undefined);
+  });
+  const read = vi.spyOn(local, "getState").mockImplementation(() => latest);
+  local.forMachine = source.forMachine;
+  const inspect = vi.spyOn(local, "inspectMove").mockImplementation(() => source.inspectMove(id));
+  invite.mockImplementation(acceptMove);
+  const waiting = vi.fn();
+  const prepared = prepareMove(
+    local,
+    {
+      receiver: remote,
+      session: working,
+      computer,
+      offer: {
+        computer: origin,
+        project: "000000000001/api-gateway",
+        session: "s16",
+        code: true,
+        bytes: 1,
+        resume: true,
+        wanted: { agent: row.agent, model: null, thinkingLevel: null, mode: "ask" },
+      },
+    },
+    new AbortController().signal,
+    waiting,
+  );
+  await waitFor(() => expect(waiting).toHaveBeenCalledWith(expect.stringContaining("Waiting")));
+  expect(decide).toHaveBeenCalledWith({
+    id: proposal.id,
+    computer,
+    session: id,
+    decision: "accept",
+  });
+  expect(inspect).not.toHaveBeenCalled();
+  expect(invite).not.toHaveBeenCalled();
+  latest = {
+    ...state,
+    sessions: [{ ...row, moveProposal: { ...proposal, state: "accepted", computer } }],
+  };
+  local.put({});
+  const run = await prepared;
+  expect(invite).toHaveBeenCalledWith(expect.objectContaining({ resume: true, bytes: 2000000 }));
+  await run();
+  expect(start).toHaveBeenCalledWith(expect.objectContaining({ proposal: proposal.id }));
+  read.mockRestore();
+  local.close?.();
 });

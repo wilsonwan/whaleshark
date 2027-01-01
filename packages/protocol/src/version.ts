@@ -2,7 +2,12 @@ import { gitTextRulesFeature } from "./git-text.ts";
 import { sessionTitleInstructionsFeature } from "./title-instructions.ts";
 import { hubDevicesFeature } from "./hub-devices.ts";
 import { phoneSignOutFeature } from "./phones.ts";
-import { moveSettingsFeature, moveHistoryFeature, sessionMoveFeature } from "./session-move.ts";
+import {
+  moveSettingsFeature,
+  moveHistoryFeature,
+  moveProposalsFeature,
+  sessionMoveFeature,
+} from "./session-move.ts";
 import { webhooksFeature, webhookDeliveriesFeature } from "./webhooks.ts";
 import { computerUseFeature, computerProcessesFeature } from "./computer-use.ts";
 import { mediaFeature } from "./media.ts";
@@ -384,6 +389,7 @@ export const supportedFeatures: readonly string[] = [
   deleteSessionWorktreeFeature,
   sessionMoveFeature,
   moveHistoryFeature,
+  moveProposalsFeature,
   moveSettingsFeature,
   missionsFeature,
   missionEditsFeature,
@@ -615,6 +621,7 @@ export const androidAppName = "whaleshark-android";
  * `start-anew`: `sessions.switchAgent` takes `giveSummary` to start the same agent anew.
  * `restart-agent`: `sessions.restartAgent` closes the idle agent and keeps its conversation.
  * `session-move-settings`: it can negotiate Fast mode and Ultracode on moves.
+ * `session-move-proposals`: it can confirm a proposal and continue on the receiving computer.
  * `session-move-history`: it can compare Git histories for a manually selected project.
  * `session-move`: it can send and receive sessions over a computer link.
  * `delete-session-files`: apps can check the size of a private folder and ask to delete its files.
@@ -867,6 +874,7 @@ export const serverFeatures: readonly string[] = [
   suggestNameFeature,
   sessionMoveFeature,
   moveHistoryFeature,
+  moveProposalsFeature,
   moveSettingsFeature,
   deleteSessionFeature,
   privateFilesFeature,

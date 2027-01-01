@@ -98,6 +98,13 @@ export function routed(
     inspectMove: (id) => entity(id, (s, key) => s.inspectMove(key)),
     expectMove: (params) =>
       entity(params.project, (s, project) => s.expectMove({ ...params, project })),
+    decideMove: async (params) => {
+      const result = await entity(params.session, (s, session) =>
+        s.decideMove({ ...params, session }),
+      );
+      flush();
+      return result;
+    },
     startMove: async (params) => {
       const result = await entity(params.session, (s, session) =>
         s.startMove({ ...params, session }),

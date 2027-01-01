@@ -32,6 +32,7 @@ private data class MoveDestination(
     val connection: Connected?,
     val folders: List<Project>,
     val manual: Boolean,
+    val clone: String?,
     val obstacle: String?,
     val link: Boolean,
 )
@@ -43,6 +44,7 @@ private fun destination(
     folder: EntityData.Project,
     links: LinkedPicture,
     compareHistory: Boolean,
+    proposed: Boolean,
 ): MoveDestination {
     val connection = machine.state() as? Connected
     val id = machine.serverId
@@ -55,6 +57,13 @@ private fun destination(
             connection != null &&
             SESSION_MOVE_HISTORY in connection.features
     val folders = if (manual) projects else matches
+    val clone =
+        folder.address?.takeIf {
+            matches.isEmpty() &&
+                addressKey(it) != null &&
+                connection != null &&
+                SHARED_PROJECTS in connection.features
+        }
     val issue = id?.let { links.moveObstacle(source, it) }
     val obstacle =
         when {
@@ -63,7 +72,9 @@ private fun destination(
                 "Update the server"
             issue != null -> issue
             directory.cursor == null -> "Reading folders…"
-            folders.isEmpty() -> "Folder not found"
+            proposed && SESSION_MOVE_PROPOSALS !in connection.features ->
+                "Update the server to continue automatically"
+            folders.isEmpty() && clone == null -> "Folder not found"
             else -> null
         }
     return MoveDestination(
@@ -71,6 +82,7 @@ private fun destination(
         connection,
         folders,
         manual,
+        clone,
         obstacle,
         issue != null &&
             obstacle == issue &&
@@ -89,15 +101,9 @@ internal fun MoveSheet(row: SessionRow, target: RowTarget?, dismiss: () -> Unit)
         return
     }
     val source = target.machine
-    val here = machines.find { it.sessions === source }
-    val id = here?.serverId
-    val folder = source.shownDirectory().project(row.session.project)
-    if (id == null || folder == null) {
-        Text("Connect to this computer to move the session.")
-        return
-    }
-    if (row.session.move.blocksWriting || row.session.archivedAt != null) {
-        Text(row.session.move?.statusWords() ?: "The session is archived.")
+    val session = row.session
+    if (session.move.blocksWriting || session.archivedAt != null) {
+        Text(session.move?.statusWords() ?: "The session is archived.")
         return
     }
     val connection = target.connection
@@ -105,11 +111,52 @@ internal fun MoveSheet(row: SessionRow, target: RowTarget?, dismiss: () -> Unit)
         Text("Update the server to move this session.")
         return
     }
+    val proposal = session.moveProposal
+    val opening = rememberSaveable { proposal?.id.orEmpty() }
+    if (opening != proposal?.id.orEmpty()) {
+        Text("The move proposal changed. Close this review.")
+        return
+    }
+    val settings = LocalOpenSettings.current
+    if (machines.otherMachines(source).isEmpty()) {
+        Text("Add another computer before moving this session.")
+        Action("Computer settings", "move-settings") {
+            dismiss()
+            settings("hub-computers")
+        }
+        Action("Move", "confirm-move", enabled = false) {}
+        return
+    }
+    val here = machines.find { it.sessions === source }
+    val id = here?.serverId
+    val folder = source.shownDirectory().project(session.project)
+    if (id == null || folder == null) {
+        Text("Connect to this computer to move the session.")
+        return
+    }
     val picture = LocalHub.current?.linked?.picture?.collectAsState()?.value ?: LinkedPicture()
     var retry by remember { mutableIntStateOf(0) }
     val holder = rememberSaveableStateHolder()
     val inspection by
-        key(source, connection, row.id, row.session, retry) {
+        key(
+            source,
+            connection,
+            row.id,
+            session.project,
+            session.agent,
+            session.mode,
+            session.model,
+            session.thinkingLevel,
+            session.fast,
+            session.ultracode,
+            session.worktree,
+            proposal?.id,
+            session.running,
+            session.request != null,
+            session.hold != null,
+            session.hasRunningSubagents,
+            retry,
+        ) {
             produceState<SessionResult<MoveInspection>?>(null) {
                 value = source.moving.ask(connection, SessionMoves.inspect(row.id))
             }
@@ -123,18 +170,17 @@ internal fun MoveSheet(row: SessionRow, target: RowTarget?, dismiss: () -> Unit)
     val others =
         machines.otherMachines(source).map {
             key(it.entry.id) {
-                destination(it, id, folder, picture, compareHistory)
+                destination(it, id, folder, picture, compareHistory, proposal != null)
             }
         }
-    val settings = LocalOpenSettings.current
     val doors = LocalProjectDoors.current
     val previous = source.moving.previous(row.id)
-    var picked by rememberSaveable { mutableStateOf(previous?.computer) }
+    var picked by rememberSaveable { mutableStateOf(proposal?.computer ?: previous?.computer) }
     val available = others.filter { it.obstacle == null }
     val selected =
         if (picked != null) available.find { it.machine.computer == picked }
         else
-            available.find { it.machine.computer == row.session.move?.computer?.computer }
+            available.find { it.machine.computer == session.move?.computer?.computer }
                 ?: available.firstOrNull()
     if (picked == null && selected != null) SideEffect { picked = selected.machine.computer }
     SheetGroup(Modifier.selectableGroup()) {
@@ -144,16 +190,25 @@ internal fun MoveSheet(row: SessionRow, target: RowTarget?, dismiss: () -> Unit)
             SheetRow(
                 machine.name,
                 "move-to-${machine.entry.id}",
-                chooses(chosen, place.obstacle == null) { picked = machine.computer },
+                chooses(
+                    chosen,
+                    place.obstacle == null &&
+                        (proposal?.state != "accepted" || proposal.computer == machine.computer),
+                ) {
+                    picked = machine.computer
+                },
                 selected = chosen,
-                detail = place.obstacle,
+                detail =
+                    if (place.obstacle == "Folder not found")
+                        "Cloning unavailable. Add the folder manually."
+                    else place.obstacle,
             )
             if (place.link)
                 Action("Link them", "move-link-${machine.entry.id}") {
                     dismiss()
                     settings("hub-computers")
                 }
-            else if (place.obstacle == "Folder not found")
+            else if (place.obstacle == "Folder not found" || place.clone != null)
                 Action("Add the folder there", "move-add-${machine.entry.id}") {
                     dismiss()
                     doors?.addFolder?.invoke(machine.entry.id)
@@ -206,22 +261,41 @@ private fun MoveOptions(
     var folder by
         rememberSaveable(place.manual) {
             val onlyMatch = if (place.manual) null else place.folders.singleOrNull()?.id
-            mutableStateOf(previous?.folder ?: onlyMatch)
+            mutableStateOf(
+                previous?.folder?.takeIf { id -> place.folders.any { it.id == id } } ?: onlyMatch
+            )
         }
     val project = place.folders.find { it.id == folder }
-    if (place.manual) Text("We’ll compare Git histories first.")
-    if (place.manual || place.folders.size > 1 || project == null) {
+    var chooseClone by rememberSaveable { mutableStateOf(place.folders.isEmpty()) }
+    val clone = place.clone?.takeIf { project == null && chooseClone }
+    if (place.clone != null) {
+        SheetRow(
+            "Clone " + place.clone + " on " + machine.name,
+            "move-clone",
+            chooses(clone != null) {
+                folder = null
+                chooseClone = true
+            },
+            selected = clone != null,
+        )
+    }
+    if (place.manual && place.folders.isNotEmpty()) Text("We’ll compare Git histories first.")
+    if (place.folders.isNotEmpty() && (place.manual || place.folders.size > 1 || project == null)) {
         Text("Choose the folder on ${machine.name}")
         SheetGroup(Modifier.selectableGroup()) {
             for (item in place.folders) SheetRow(
                 item.data.path,
                 "move-folder-${item.id}",
-                chooses(item == project) { folder = item.id },
+                chooses(item == project) {
+                    folder = item.id
+                    chooseClone = false
+                },
                 selected = item == project,
             )
         }
     }
-    if (project == null) return
+    if (project == null && clone == null) return
+    val proposal = row.session.moveProposal
     val repo = preview.repository
     var include by rememberSaveable { mutableStateOf(previous?.code ?: true) }
     val code = include && repo != null && repo.problem == null
@@ -242,12 +316,14 @@ private fun MoveOptions(
     val unsent =
         listOfNotNull(
                 "Waiting messages move on hold.".takeIf { (row.session.queue?.count ?: 0) > 0 },
-                "Draft text follows on this phone. Attachments stay here."
-                    .takeUnless { draft.empty },
+                draft.moveSummary(
+                    SESSION_MOVE_PROPOSALS in connection.features &&
+                        SESSION_MOVE_PROPOSALS in target.connection.features
+                ),
             )
             .joinToString(" ")
     if (unsent.isNotEmpty()) Text(unsent)
-    MoveDetails("Staying here", preview.leftBehind())
+    MoveDetails("Staying here", preview.leftBehind(proposal != null))
     if (preview.bytes > MAX_SESSION_MOVE_BYTES) {
         Text("The conversation is too large to move. The limit is 1 GB.")
         return
@@ -317,7 +393,44 @@ private fun MoveOptions(
         Text("Choose a permission mode here before moving.")
         return
     }
-    key(connection, here, row.id, project.id, wanted, code, bytes, preview.children) {
+    val children = if (settings) preview.children else emptyList()
+    val moving = target.machine.moving
+    if (clone != null) {
+        MoveDetails(
+            "On " + machine.name,
+            listOf(
+                    agent.displayName,
+                    wanted.model ?: "Default model",
+                    wanted.thinkingLevel ?: "Default thinking",
+                    wanted.mode.wire.modeName(),
+                    "You’ll review any changes after cloning.",
+                )
+                .joinToString("\n"),
+        )
+        Action(
+            "Clone and move",
+            "confirm-move",
+            enabled = !moving.busy(row.id) && row.id !in moving.preparing,
+            look = Look.FILLED,
+        ) {
+            moving.prepare(
+                MovePreparation(
+                    target,
+                    remote,
+                    connection,
+                    here,
+                    MoveSelection(there, "", agent.id, code),
+                    wanted,
+                    children,
+                    address = clone,
+                )
+            )
+            dismiss()
+        }
+        return
+    }
+    if (project == null) return
+    key(connection, here, row.id, project.id, wanted, code, bytes, preview.children, proposal?.id) {
         val offer by
             produceState<SessionResult<MoveOffer>?>(null) {
                 val call =
@@ -328,7 +441,8 @@ private fun MoveOptions(
                         wanted,
                         code,
                         bytes,
-                        if (settings) preview.children else emptyList(),
+                        children,
+                        resume = proposal != null,
                     )
                 while (true) {
                     val result = remote.moving.ask(connection, call)
@@ -405,12 +519,11 @@ private fun MoveOptions(
                             )
                             .joinToString("\n"),
                     )
-                    val moving = target.machine.moving
                     Action(
                         "Move",
                         "confirm-move",
                         Modifier.fillMaxWidth(),
-                        enabled = !moving.busy(row.id),
+                        enabled = !moving.busy(row.id) && row.id !in moving.preparing,
                         look = Look.FILLED,
                     ) {
                         val directory = target.machine.link.directory.snapshot.value
@@ -421,13 +534,28 @@ private fun MoveOptions(
                                 directory.session(row.id)?.data == row.session &&
                                 System.currentTimeMillis() + connection.clockAhead < reply.expires
                         ) {
-                            moving.start(
-                                target.connection,
-                                row.id,
-                                MoveSelection(there, project.id, agent.id, code),
-                                reply,
-                                place.manual,
-                            )
+                            if (proposal != null)
+                                moving.prepare(
+                                    MovePreparation(
+                                        target,
+                                        remote,
+                                        connection,
+                                        here,
+                                        MoveSelection(there, project.id, agent.id, code),
+                                        wanted,
+                                        children,
+                                        reply,
+                                        manual = place.manual,
+                                    )
+                                )
+                            else
+                                moving.start(
+                                    target.connection,
+                                    row.id,
+                                    MoveSelection(there, project.id, agent.id, code),
+                                    reply,
+                                    place.manual,
+                                )
                             dismiss()
                         } else retry()
                     }

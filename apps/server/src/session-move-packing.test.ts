@@ -1604,3 +1604,30 @@ test("Windows checkout rollback keeps a checkout with an unknown reparse point f
     ),
   ).toBe(false);
 });
+
+test("a moved message retains the complete excerpt and keeps comments and page context in the handover", async () => {
+  const text = [
+    "main.ts, line 24",
+    "> old",
+    "Fix the label",
+    "From Terminal 1:\n\n```\n" + "output\n".repeat(1000) + "```",
+    "Keep this detail",
+    "https://example.org/cart · button.pay",
+    "x".repeat(3500),
+  ].join("\n\n");
+  a.db.prepare("UPDATE timeline_items SET body=json_set(body,'$.text',?) WHERE id='msg'").run(text);
+  const record = await roundTrip(false);
+  const store = new SessionStore(b.db);
+  expect(store.firstMessage(record.id)?.text).toBe(text);
+  const summary = store.handover(record.id, record.pendingHandover!, "fake");
+  for (const detail of [
+    "main.ts, line 24",
+    "Fix the label",
+    "Terminal 1",
+    "output",
+    "Keep this detail",
+    "https://example.org/cart",
+    "button.pay",
+  ])
+    expect(summary).toContain(detail);
+});

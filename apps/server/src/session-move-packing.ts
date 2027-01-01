@@ -116,9 +116,32 @@ export class SessionMovePacking implements MovePacking {
     return this.#pending.size + this.#sending.size >= maxSessionMoves;
   }
 
-  async look(id: string): Promise<MoveLook> {
-    if (this.#sending.has(id)) return refused("changing");
+  left(id: string) {
     const found = family(this.#options, id);
+    if (found.state === "refused") throw new MoveProblem(found.message);
+    const left = stays(this.#options, found.records);
+    const labels = {
+      terminals: "live terminals",
+      previews: "previews",
+      branches: "independent child branches",
+      sideChats: "side chats",
+      background: "background tasks",
+      guestLinks: "guest links",
+      automations: "automations",
+    };
+    const list = Object.entries(left).flatMap(([key, value]) =>
+      value ? [labels[key as keyof typeof labels] + " (" + value + ")"] : [],
+    );
+    return list.length
+      ? "Left on the original computer · " +
+          list.join(", ") +
+          ". Open the moved-from link to go back."
+      : undefined;
+  }
+
+  async look(id: string, preview = false): Promise<MoveLook> {
+    if (this.#sending.has(id)) return refused("changing");
+    const found = family(this.#options, id, preview);
     if (found.state === "refused") return found;
     if (this.#busy()) return refused("busy");
     const { records, root } = found;

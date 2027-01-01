@@ -671,6 +671,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   expectMove: (
     params: Params<"sessions.expectMove">,
   ) => Promise<Outcome<Result<"sessions.expectMove">>>;
+  decideMove: (params: Params<"sessions.decideMove">) => Promise<Outcome<void>>;
   startMove: (params: Params<"sessions.startMove">) => Promise<Outcome<void>>;
   stopMove: (session: string) => Promise<Outcome<void>>;
   reclaimMove: (session: string) => Promise<Outcome<void>>;

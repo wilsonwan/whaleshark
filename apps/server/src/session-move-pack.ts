@@ -137,8 +137,9 @@ export const moveFeatures = { familyDetails: true, quickReplies: true };
 export interface MovePacking {
   /** Run before accepting moves at startup. Removes abandoned transfers. */
   recover(): Promise<void>;
+  left?(session: string): string | undefined;
   /** Inspect without taking a claim. Repository bytes estimate the extra transfer before the other computer reports its commits. */
-  look(session: string): Promise<MoveLook>;
+  look(session: string, preview?: boolean): Promise<MoveLook>;
   /** Up to 3,500 commits, roots and branch tips before recent commits. */
   have(project: string): Promise<string[]>;
   /** Call under the session claim. Consume once or call close even if sending never starts. */

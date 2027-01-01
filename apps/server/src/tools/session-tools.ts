@@ -1,4 +1,5 @@
 import {
+  serverIdSchema,
   agentIdSchema,
   deliveries,
   maxMachineNameLength,
@@ -1266,6 +1267,23 @@ export const sessionTools = [
         ...action(server, caller, session, signal),
       });
       return { outcome: answers === null ? "dismissed" : "answered" };
+    },
+  }),
+  tool({
+    name: "session_propose_move",
+    title: "Suggest another computer",
+    description:
+      "Suggest moving this session to another computer. Optionally give an id from computer_list. Only the user can choose the destination and approve a move. Finish your answer normally without waiting for a decision.",
+    needsTurn: true,
+    choosesComputer: true,
+    input: z.strictObject({
+      computer: serverIdSchema.max(36).optional(),
+      reason: textInput(500).regex(/\S/u),
+    }),
+    run(server, caller, { computer, reason }, signal) {
+      if (computer && !server.computers?.nameOf?.(computer))
+        throw new ActionError("invalid_input", "Choose a computer id from computer_list");
+      return server.proposeMove(caller, server.scrub(caller, reason.trim()), computer, signal);
     },
   }),
   tool({

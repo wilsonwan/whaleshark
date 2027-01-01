@@ -10,7 +10,7 @@ import { families } from "./subagents";
 
 type Actions = Pick<
   SessionSource,
-  "inspectMove" | "expectMove" | "startMove" | "stopMove" | "reclaimMove"
+  "decideMove" | "inspectMove" | "expectMove" | "startMove" | "stopMove" | "reclaimMove"
 >;
 export function mockMoves(
   { network, id, name }: MockComputer,
@@ -38,7 +38,7 @@ export function mockMoves(
       };
     if (row.state === "needs-you")
       return { state: "refused", reason: "question", message: "Answer the open question first." };
-    if (row.state === "working" || row.hold)
+    if ((row.state === "working" && !row.moveProposal) || row.hold)
       return { state: "refused", reason: "turn", message: "Wait for the turn to finish." };
     if (moving(row))
       return { state: "refused", reason: "changing", message: "This session is moving." };
@@ -101,12 +101,38 @@ export function mockMoves(
       network.tickets.set(ticket, { params: { ...params, wanted: chosen }, to: here, expires });
       return ok({ state: "ready", ticket, expires, chosen });
     },
-    startMove: async ({ session, computer, ticket, code }) => {
+    decideMove: async ({ session, id, decision, computer }) => {
+      const row = find(session);
+      const offer = row?.moveProposal;
+      if (
+        !row ||
+        !offer ||
+        offer.id !== id ||
+        (decision === "cancel") !== (offer.state === "accepted") ||
+        (decision === "accept" && !computer)
+      )
+        return failed("This move is no longer available.");
+      here.put([
+        {
+          ...row,
+          moveProposal:
+            decision === "accept" ? { ...offer, state: "accepted", computer } : undefined,
+        },
+      ]);
+      return ok(undefined);
+    },
+    startMove: async ({ session, computer, ticket, code, proposal }) => {
       const row = find(session);
       const entry = network.tickets.get(ticket);
       if (
         !row ||
+        row.state === "working" ||
+        (proposal &&
+          (row.moveProposal?.id !== proposal ||
+            row.moveProposal.state !== "accepted" ||
+            row.moveProposal.computer !== computer)) ||
         !entry ||
+        !!entry.params.resume !== !!proposal ||
         entry.to.id !== computer ||
         entry.params.session !== session ||
         entry.params.computer !== id ||
@@ -137,7 +163,7 @@ export function mockMoves(
       } = entry;
       const total = check.bytes + (code ? (check.repository?.bytes ?? 0) : 0);
       const target = { computer, name: to.name };
-      update(row, { ...target, step: "packing", bytes: 0, total });
+      update({ ...row, moveProposal: undefined }, { ...target, step: "packing", bytes: 0, total });
       let tick = 0;
       timers.set(
         session,
