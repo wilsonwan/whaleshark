@@ -44,7 +44,8 @@ export interface ChosenLine {
 
 /** Lets the person comment on single lines, and draws what stands below one of them. */
 export interface LineComments {
-  choose: (line: ChosenLine) => void;
+  choose: (line: ChosenLine, extend: boolean) => void;
+  selected?: (hunk: number, row: number) => boolean;
   below: (hunk: number, row: number) => ReactNode;
 }
 
@@ -286,12 +287,19 @@ function CommentGutter({
 }) {
   const side = row.kind === "removed" ? "old" : "new";
   const line = row.number ?? null;
+  const pick = (extend: boolean) =>
+    choose({ hunk, row: row.at, side, line, code: row.text }, extend);
   const name = line === null ? "this line" : `${side === "old" ? "removed " : ""}line ${line}`;
   return (
     <button
       type="button"
       aria-label={`Comment on ${name}`}
-      onClick={() => choose({ hunk, row: row.at, side, line, code: row.text })}
+      onClick={(event) => pick(event.shiftKey)}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        if (!event.repeat && !event.nativeEvent.isComposing) pick(event.shiftKey);
+      }}
       className={commentLook}
     >
       <span className={cx("box-content pr-2 pl-3 text-right text-subtle", gutter)}>{line}</span>
@@ -435,7 +443,14 @@ const DiffBlock = memo(function DiffBlock({
       {block.rows.map((row, index) => {
         return (
           <Fragment key={index}>
-            <div data-line={row.kind} className={cx("group/line flex", rowBackground[row.kind])}>
+            <div
+              data-line={row.kind}
+              data-selected={comments?.selected?.(block.hunkIndex, row.at) || undefined}
+              className={cx(
+                "group/line flex data-selected:bg-accent-soft",
+                rowBackground[row.kind],
+              )}
+            >
               <span
                 className={cx("sticky left-0 flex shrink-0 select-none", rowBackground[row.kind])}
               >
@@ -515,7 +530,11 @@ function SplitSide({
     <div
       data-line={row.kind}
       aria-hidden={repeated || undefined}
-      className={cx("group/line flex min-w-0", rowBackground[row.kind])}
+      data-selected={comments?.selected?.(hunk, row.at) || undefined}
+      className={cx(
+        "group/line flex min-w-0 data-selected:bg-accent-soft",
+        rowBackground[row.kind],
+      )}
     >
       <span className={cx("flex shrink-0 select-none", rowBackground[row.kind])}>
         {comments && !repeated ? (

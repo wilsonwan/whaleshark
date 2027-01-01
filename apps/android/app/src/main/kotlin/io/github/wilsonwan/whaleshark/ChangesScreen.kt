@@ -69,16 +69,18 @@ internal fun ChangesPage(
     val list = rememberLazyListState()
     val commits = rememberLazyListState()
     var jumping by remember(changes, changes.reads) { mutableStateOf(false) }
+    val comments = changes.comments
     val history = changes.history
     val selected = changes.selected
     val back = {
         when {
+            comments.selection != null -> comments.clearSelection()
             selected != null -> changes.browse()
             history -> changes.leaveHistory()
             else -> close(null)
         }
     }
-    BackHandler(history, onBack = back)
+    BackHandler(history || comments.selection != null, onBack = back)
     LaunchedEffect(selected, changes.againstBase, changes.comparison) {
         if (selected != null || changes.againstBase) list.scrollToItem(0)
     }
@@ -102,8 +104,6 @@ internal fun ChangesPage(
         snapshotFlow { list.isScrollInProgress }.first { it }
         changes.returning = null
     }
-    val comments = changes.comments
-    val draft = comments.open?.takeIf { it.changes == null }
     val page = rememberCoroutineScope()
     val done = { if (page.isActive) close(null) }
     ForgetsRemoved(comments)
@@ -151,23 +151,21 @@ internal fun ChangesPage(
                 )
         },
         bottom =
-            if (comments.open != null || history && selected == null && !comments.unsaved) null
+            if (history && selected == null && !comments.unsaved && comments.open == null) null
             else
                 ({ room ->
                     Column {
-                        CommentPanel(comments, done)
-                        if (!history && comments.waiting.isEmpty())
+                        ReviewPanel(comments, room, done, changes::matches)
+                        if (
+                            !history &&
+                                comments.waiting.isEmpty() &&
+                                comments.selection == null &&
+                                comments.open == null
+                        )
                             GitPanel(machine, changes, room, openLinks, close)
                     }
                 }),
     ) {
-        if (
-            draft != null &&
-                changes.files[draft.path]?.items.orEmpty().none {
-                    it is ReviewLine && it.place == draft.place
-                }
-        )
-            CommentField(comments, draft)
         if (history && selected == null && changes.offersReview) ReviewBase(machine, changes)
         if (history) CommitList(changes, commits, list) else ChangesList(machine, changes, list)
     }
@@ -359,7 +357,10 @@ private fun ColumnScope.ChangesList(
                 AgentWorking(machine, changes.session)
             }
             Quiet(LineIcons.circleCheck, "No changes")
-            LostComments(changes.comments, changes.comments.waiting)
+            LostComments(
+                changes.comments,
+                changes.comments.waiting.filter { it.place.origin == null },
+            )
             Refresh(changes)
         }
         else ->

@@ -11,13 +11,19 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.retain
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -180,16 +186,34 @@ internal fun FilesScreen(
     val book = files.book
     val browser = rememberLazyListState()
     val results = rememberLazyListState()
-    val back = { if (!files.back()) close() }
+    val comments = changes?.comments
+    if (comments != null) ForgetsRemoved(comments)
+    val back = {
+        if (comments?.selection != null) comments.clearSelection() else if (!files.back()) close()
+    }
     BackHandler(book != null || files.returning != null || files.searching) { back() }
     val context = LocalContext.current
     val contents = book?.let { key(it) { rememberContentsCopy(files, it) } }
-    val hasBar = book != null && !book.fitsInMemory && showsLines(files, book)
+    val numbered = book != null && showsLines(files, book)
+    val hasBar = book != null && !book.fitsInMemory && numbered
     val opened = book?.path ?: (files.returning ?: files.first)?.path
     Page(
         opened?.let { fileLabel(it.substringAfterLast('/')).text } ?: "Files",
         back,
         Modifier.testTag("files"),
+        bottom =
+            if (comments == null) null
+            else
+                { room ->
+                    ReviewPanel(comments, room, close) { path, place ->
+                        when {
+                            place.origin != "file" || book == null || book.path != path -> null
+                            book.changed -> false
+                            files.loading || files.failure != null || !book.canReview -> null
+                            else -> book.passage(place.first, place.line) == place
+                        }
+                    }
+                },
         actions =
             listOfNotNull(
                 book?.let {
@@ -252,7 +276,7 @@ internal fun FilesScreen(
                     Modifier.padding(8.dp).testTag("files-loading"),
                 )
             when {
-                book != null -> key(book) { FileLines(files, book, thread != null) }
+                book != null -> key(book) { FileLines(files, book, thread != null, comments) }
                 opened != null -> Unit
                 files.searching -> FileResults(files, results, changes)
                 else -> FileBrowser(files, browser, changes)
@@ -286,7 +310,12 @@ private fun showsLines(files: SessionFiles, book: FileBook) =
         offeredView(files, book)?.let { book.isRaw(it) } != false
 
 @Composable
-private fun FileLines(files: SessionFiles, book: FileBook, tries: Boolean) {
+private fun FileLines(
+    files: SessionFiles,
+    book: FileBook,
+    tries: Boolean,
+    comments: ReviewComments?,
+) {
     val state = rememberLazyListState()
     val store = files.pictures
     val connection = store.connection
@@ -361,7 +390,7 @@ private fun FileLines(files: SessionFiles, book: FileBook, tries: Boolean) {
         }
         return
     }
-    FileText(files, book, state) { if (!book.fitsInMemory) LoadBar(files, book, state) }
+    FileText(files, book, state, comments) { if (!book.fitsInMemory) LoadBar(files, book, state) }
 }
 
 /**
@@ -373,6 +402,7 @@ internal fun FileText(
     files: FileReading,
     book: FileBook,
     state: LazyListState,
+    comments: ReviewComments? = null,
     rest: @Composable () -> Unit,
 ) {
     LaunchedEffect(book) { book.colours.follow(files.machine.worker) }
@@ -396,30 +426,59 @@ internal fun FileText(
     val revision = book.revision
     val palette = LocalWhalesharkColors.current
     val digits = if (book.fitsInMemory) book.lines.toString().length else LARGE_FILE_DIGITS
-    val complete = book.quotable && !files.loading && files.failure == null
+    val complete = book.canReview && !files.loading && files.failure == null
+    val review = comments?.takeIf { complete }
+    if (review != null)
+        Caption(
+            "Tap a number to comment. Hold to select a range.",
+            Modifier.padding(vertical = 4.dp),
+        )
+    var width by remember { mutableIntStateOf(0) }
+    val minimumWidth = with(LocalDensity.current) { width.toDp() }
+    val selection = review?.selection?.takeIf { it.path == book.path }
+    val editing = review?.open?.takeIf { it.path == book.path }
+    val selectedPlace =
+        (selection?.place ?: editing?.place)?.takeIf {
+            it.origin == "file" && book.passage(it.first, it.line) == it
+        }
     val content: @Composable () -> Unit = {
         LazyColumn(
             Modifier.fillMaxSize()
                 .nestedScroll(remember(book) { ScrollWatch(book::scrolled) })
                 .testTag("file-lines")
+                .onSizeChanged { width = it.width }
                 .horizontalScroll(rememberScrollState()),
             state,
         ) {
             items(book.lines) { index ->
                 val number = index + 1L
+                val marked =
+                    selectedPlace != null && number in selectedPlace.first..selectedPlace.line
                 val highlighted = book.mark && book.target == number
                 val row =
-                    if (highlighted)
+                    if (marked)
+                        Modifier.widthIn(min = minimumWidth)
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                    else if (highlighted)
                         Modifier.background(MaterialTheme.colorScheme.secondaryContainer)
                     else Modifier
-                Row(row.testTag("line-$number")) {
+                Row(row.testTag("line-$number"), verticalAlignment = Alignment.CenterVertically) {
                     val label: @Composable () -> Unit = {
                         Text(
                             "${number.toString().padStart(digits)}  ",
                             fontFamily = FontFamily.Monospace,
                         )
                     }
-                    if (complete) DisableSelection(label) else label()
+                    if (comments != null && book.fitsInMemory)
+                        FileNumber(
+                            review,
+                            book,
+                            number,
+                            marked,
+                            selection?.choosingEnd == true,
+                            label,
+                        )
+                    else if (complete) DisableSelection(label) else label()
                     val inked = book.colours.lines.getOrNull(index).orEmpty()
                     Text(
                         remember(index, revision, inked, palette) {
@@ -445,8 +504,54 @@ internal fun FileText(
             }
         }
     }
-    if (complete) Selectable(source = { fileSource(book.path, it) }, content = content)
+    if (complete && book.quotable)
+        Selectable(source = { fileSource(book.path, it) }, content = content)
     else SelectionContainer(content = content)
+}
+
+@Composable
+private fun FileNumber(
+    comments: ReviewComments?,
+    book: FileBook,
+    number: Long,
+    marked: Boolean,
+    choosing: Boolean,
+    label: @Composable () -> Unit,
+) {
+    val size = Modifier.sizeIn(minWidth = touchTarget, minHeight = touchTarget)
+    if (comments == null) {
+        Box(size, contentAlignment = Alignment.CenterEnd) { label() }
+        return
+    }
+    fun choose() {
+        val place = book.passage(number, number) ?: return
+        comments.choose(book.path, place) { anchor ->
+            if (book.passage(anchor.line, anchor.line) != anchor) null
+            else book.passage(anchor.line, number)?.let { ReviewSelection(book.path, it, false) }
+        }
+    }
+    DisableSelection {
+        Box(
+            size
+                .testTag("line-number-$number")
+                .combinedClickable(
+                    enabled = !comments.busy,
+                    onClickLabel = if (choosing) "End range" else "Comment",
+                    onLongClickLabel = "Start range",
+                    onLongClick = {
+                        book.passage(number, number)?.let { comments.hold(book.path, it) }
+                    },
+                    onClick = ::choose,
+                )
+                .semantics {
+                    contentDescription = "Line $number"
+                    selected = marked
+                },
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            label()
+        }
+    }
 }
 
 /** Room for the numbers of all lines that fit, so that the lines stay where they are. */
@@ -471,11 +576,12 @@ private fun MissingLine(book: FileBook) {
 
 internal val FileBook.quotable
     get() =
-        next == null &&
-            !changed &&
-            !clipped &&
-            revision > 0 &&
+        canReview &&
             path.substringAfterLast('.', "").lowercase() in setOf("md", "markdown", "mdown", "mkd")
+
+private val FileBook.canReview
+    get() =
+        next == null && !changed && !clipped && revision > 0 && whole && kind == ContentKind.TEXT
 
 internal fun fileSource(path: String, texts: List<AnnotatedString>): String? {
     val lines =

@@ -44,7 +44,11 @@ export const commentOf = (excerpt: Excerpt) =>
   (canHaveComment(excerpt) && excerpt.comment) || undefined;
 
 export const hasComment = (excerpts: readonly Excerpt[]) =>
-  excerpts.some((excerpt) => commentOf(excerpt) !== undefined);
+  excerpts.some(
+    (excerpt) =>
+      commentOf(excerpt) !== undefined ||
+      (excerpt.kind === "comments" && excerpt.text.trim() !== ""),
+  );
 
 /** The words with that comment in place of the one they had. */
 export function withComment({ comment: _, ...words }: Excerpt, comment: string): Excerpt {

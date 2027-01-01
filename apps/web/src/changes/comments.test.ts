@@ -1,5 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { fullText } from "../composer";
+import { diffRange } from "./passages";
 import type { Hunk } from "../diff";
 import { commentsMessage, placeComments, type LineComment } from "./comments";
 
@@ -62,4 +63,56 @@ test("a picked command keeps a comment starting with a path together below its c
   expect(message).toBe(
     "/review\n\nsrc/checkout.ts, line 8\n> return 0;\n\n/api should return 404\n\nCheck this",
   );
+});
+
+test("ranges quote every line in source order and limit each by code point", () => {
+  const long = "🛒".repeat(400);
+  expect(
+    commentsMessage([
+      comment({ line: 6, code: "unchanged", text: "Single" }),
+      comment({
+        origin: "file",
+        startLine: 5,
+        line: 8,
+        code: `  first\n\n${long}!\n${long}!`,
+        text: "Round it.",
+      }),
+      comment({ startLine: 2, line: 3, side: "old", code: "one\ntwo", text: "Keep both." }),
+    ]),
+  ).toBe(
+    [
+      "src/checkout.ts, removed lines 2–3\n> one\n> two\n\nKeep both.",
+      `src/checkout.ts, lines 5–8\n>   first\n> \n> ${long}…\n> ${long}…\n\nRound it.`,
+      "src/checkout.ts, line 6\n> unchanged\n\nSingle",
+    ].join("\n\n"),
+  );
+});
+
+test("an old-side passage includes context but skips additions and checks every line", () => {
+  const diff = hunk(5, "-old", "+new", "+more", " ", " last");
+  const old = comment({ side: "old", line: 7, startLine: 5, code: "old\n\nlast", at: "0:0:4" });
+  const file = { ...old, origin: "file" as const };
+  expect([...placeComments([old, file], [[diff]])]).toEqual([["0:0:4", [old]]]);
+  expect(placeComments([old], [[hunk(5, "-old", " other", " last")]]).size).toBe(0);
+  expect(placeComments([old], [[hunk(5, "-old"), hunk(6, " ", " last")]]).size).toBe(0);
+});
+
+test("extending backwards from context follows the removed side within a hunk", () => {
+  const changes = [[hunk(5, "-old", "+new", "+more", " ", " last"), hunk(8, "+other")]];
+  const context = comment({ line: 8, at: "0:0:4", code: "last" });
+  const removed = comment({ side: "old", line: 5, code: "old" });
+  expect(diffRange(changes, context, removed)).toMatchObject({
+    side: "old",
+    startLine: 5,
+    line: 7,
+    at: "0:0:4",
+    code: "old\n\nlast",
+  });
+  expect(diffRange(changes, context, context)).toMatchObject({
+    line: 8,
+    startLine: undefined,
+    code: "last",
+  });
+  expect(diffRange(changes, context, comment({ at: "0:1:0", code: "other" }))).toBeNull();
+  expect(diffRange(changes, context, { ...removed, line: null })).toBeNull();
 });

@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -30,7 +31,7 @@ class FilesScreenTest : ShellFixture() {
         compose.waitForIdle()
     }
 
-    /** Markdown is read on another thread, which takes real time. */
+    /** Markdown reads and draft writes run off the test scheduler. */
     private fun TestScope.waitForText(text: String, substring: Boolean = false) =
         compose.waitUntil(10_000) {
             testScheduler.runCurrent()
@@ -65,6 +66,128 @@ class FilesScreenTest : ShellFixture() {
         fake.change(FakeMachine.session("s1", "second"))
         flush()
         tag("entry-0").assertTextContains("after.txt")
+    }
+
+    @Test
+    fun unchangedCodeUsesTheNumberGutterForRangesAndQuotes() = runTest {
+        val fake = openList()
+        fake.files.list = { fake.files.listing("", listOf("fee.ts")) }
+        fake.files.read = { fake.files.page("1\n2\n3\n4\nfee\nrate", size = 16) }
+        enter()
+        tap("entry-0")
+        repeat(3) { settle() }
+        tag("file-lines").performScrollToIndex(4)
+        tag("line-number-5")
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        tag("line-number-5").assertIsSelected()
+        compose.onNodeWithText("Line 5 · Tap the other end").assertExists()
+        tap("back")
+        tag("range-clear").assertDoesNotExist()
+        tag("line-number-6").performTouchInput { longClick() }
+        tap("line-number-5")
+        compose.onNodeWithText("Lines 5–6 · 2 lines").assertExists()
+        tap("range-comment")
+        settle()
+        tag("comment-add").assertIsNotEnabled()
+        tag("comment-field").performTextInput("Use cents")
+        tap("comment-add")
+        settle()
+        tap("comments-list")
+        tap("waiting-1")
+        settle()
+        tag("comment-field").assert(hasText("Use cents"))
+        compose.onNodeWithText("5  fee\n6  rate").assertExists()
+        tap("comment-cancel")
+        tag("line-number-5").performSemanticsAction(SemanticsActions.OnLongClick)
+        tap("line-number-6")
+        tap("range-quote")
+        val quote = "fee.ts:5-6 · fee rate"
+        waitForText(quote)
+        tag("excerpt-0").assertTextEquals(quote)
+    }
+
+    @Test
+    fun checkingAnOpenFileOnResumeOnlyWarnsAfterAConfirmedChange() = runTest {
+        val fake = openList()
+        fake.files.list = { fake.files.listing("", listOf("fee.ts")) }
+        fake.files.read = { params ->
+            if ("known" in params) fake.files.page(null, kind = "unchanged", size = 8)
+            else fake.files.page("fee\nrate", size = 8)
+        }
+        enter()
+        tap("entry-0")
+        repeat(3) { settle() }
+        tap("line-number-2")
+        settle()
+        tag("comment-field").performTextInput("Check the rate")
+        tap("comment-add")
+        settle()
+        val warning = compose.onNodeWithText("Original lines unavailable", substring = true)
+        warning.assertDoesNotExist()
+
+        fun resume() {
+            compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+            settle()
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            repeat(3) { settle() }
+        }
+
+        val held = fake.hold("files.read")
+        resume()
+        tag("files-loading").assertExists()
+        tag("comments-list").assertExists()
+        warning.assertDoesNotExist()
+        held.complete(Unit)
+        repeat(3) { settle() }
+        tag("line-number-2").assertExists()
+        warning.assertDoesNotExist()
+
+        tag("line-number-1").performSemanticsAction(SemanticsActions.OnLongClick)
+        tap("line-number-2")
+        fake.failNext("files.read", "files_busy", "Busy")
+        resume()
+        tag("files-retry").assertExists()
+        warning.assertDoesNotExist()
+        tag("range-quote").assertExists()
+        tap("range-comment")
+        settle()
+        tag("range-quote").assertExists()
+        warning.assertDoesNotExist()
+        tap("comment-cancel")
+        settle()
+        fake.files.read = { fake.files.page("fee\ncost", version = "new", size = 8) }
+        tap("files-retry")
+        repeat(3) { settle() }
+        warning.assertExists()
+        tap("comments-list")
+        tap("waiting-1")
+        settle()
+        compose.onNodeWithText("2  rate").assertExists()
+        tag("comment-field").assert(hasText("Check the rate"))
+    }
+
+    @Test
+    fun anIncompleteReadCannotStartARange() = runTest {
+        val fake = openList()
+        fake.files.list = { fake.files.listing("", listOf("fee.ts")) }
+        lateinit var held: kotlinx.coroutines.CompletableDeferred<Unit>
+        fake.files.read = { params ->
+            if ("offset" in params) fake.files.page("rate", start = 4, size = 8)
+            else {
+                held = fake.hold("files.read")
+                fake.files.page("fee\n", next = 4, size = 8)
+            }
+        }
+        enter()
+        tap("entry-0")
+        repeat(3) { settle() }
+        tag("line-1").assertExists()
+        tag("line-number-1").assertDoesNotExist()
+        held.complete(Unit)
+        repeat(3) { settle() }
+        tag("line-number-1").assertExists()
     }
 
     @Test
@@ -208,6 +331,7 @@ class FilesScreenTest : ShellFixture() {
     fun clippedMarkdownOffersNeitherAction() = runTest {
         markMarkdown("River path\nRiver path\n".padEnd(4 * 1024 * 1024 + 1, 'x'))
         compose.onNodeWithText("Large file: 4 MB. Only the first 4 MB are shown.").assertExists()
+        tag("line-number-1").assertDoesNotExist()
         tag("ask-selection").assertDoesNotExist()
         tag("ask-aside").assertDoesNotExist()
     }

@@ -127,7 +127,11 @@ internal class Draft(
                 chips.all { it.ready != null || it.availableOnPhone } &&
                 validMessage(
                     text,
-                    chips.isNotEmpty() || excerpts.any { it.comment != null },
+                    chips.isNotEmpty() ||
+                        excerpts.any {
+                            it.comment != null ||
+                                it.kind == ExcerptKind.COMMENTS && it.text.isNotBlank()
+                        },
                 ) &&
                 validAttachments(chips.mapNotNull { it.saved?.attachment })
 

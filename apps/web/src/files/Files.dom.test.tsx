@@ -1010,3 +1010,70 @@ test("a clipped Markdown file offers neither action", async () => {
   expect(screen.queryByRole("button", { name: "Ask about this" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Ask in side chat" })).toBeNull();
 });
+
+test("an unchanged source file offers a cited range, a saved comment and its original code after refresh", async () => {
+  const data = { "cart.ts": { text: "a\nb\nc\nd\n  cost\n  tax" } };
+  const { user, source } = await start(data);
+  const send = vi.spyOn(source, "send");
+  await click(item(/^cart.ts,/));
+  const button = (name: string) => screen.getByRole("button", { name });
+  fireEvent.keyDown(button("Select line 6"), { key: "Enter" });
+  fireEvent.keyDown(button("Select line 5"), { key: " ", shiftKey: true });
+  expect(viewer("cart.ts").querySelectorAll("[data-selected]")).toHaveLength(2);
+  await user.click(button("Quote"));
+  screen.getByRole("group", { name: "Words from cart.ts:5-6" });
+  await user.click(button("Select line 5"));
+  fireEvent.click(button("Select line 6"), { shiftKey: true });
+  await user.click(button("Comment"));
+  expect((button("Add") as HTMLButtonElement).disabled).toBe(true);
+  await user.keyboard("Round it{Enter}");
+  data["cart.ts"] = { text: "a\nb\nc\nd\n  changed\n  tax" };
+  await focusWindow();
+  screen.getByText(/Some original lines/);
+  await user.click(button("Reload"));
+  await user.click(button("Show the comments"));
+  const list = await screen.findByRole("dialog", { name: "Comments" });
+  within(list).getByText(/Original lines unavailable/);
+  expect(list.querySelector("pre")?.textContent).toBe("5    cost\n6    tax");
+  await user.click(within(list).getByRole("button", { name: "Remove the comment" }));
+  await user.click(button("Undo"));
+  await user.click(button("Send 1 comment"));
+  expect(send.mock.lastCall?.[1]).toBe("cart.ts, lines 5–6\n>   cost\n>   tax\n\nRound it");
+});
+
+test("a pending file check leaves a saved passage available without a change warning", async () => {
+  const { files, user } = await start({ "cart.ts": { text: "cost" } });
+  files.read.mockResolvedValueOnce(ok(page("cost")));
+  await click(item(/^cart.ts,/));
+  const button = (name: string) => screen.getByRole("button", { name });
+  await user.click(button("Select line 1"));
+  await user.click(button("Comment"));
+  await user.keyboard("Round it{Enter}");
+  const held = deferred<Outcome<FilesReadResult>>();
+  files.read.mockReturnValueOnce(held.promise);
+  await focusWindow();
+  expect(screen.queryByRole("button", { name: "Select line 1" })).toBeNull();
+  expect(screen.queryByText(/Some original lines/)).toBeNull();
+  await user.click(button("Show the comments"));
+  await user.click(await screen.findByRole("button", { name: "Edit comment: Round it" }));
+  expect(screen.queryByText(/Original lines unavailable/)).toBeNull();
+  expect(button("Quote").hasAttribute("disabled")).toBe(false);
+  await act(async () => held.resolve(ok(page("", { content: { kind: "unchanged" }, size: 4 }))));
+  button("Select line 1");
+  expect(screen.queryByText(/Original lines unavailable/)).toBeNull();
+});
+
+test("a partial source file has no gutter actions until reading finishes", async () => {
+  const held = deferred<Outcome<FilesReadResult>>();
+  const { files, user } = await start({ "code.js": { text: "a\nb" } });
+  files.read
+    .mockResolvedValueOnce(ok(page("a\n", { next: 2, size: 3 })))
+    .mockReturnValueOnce(held.promise);
+  await click(item(/^code.js,/));
+  expect(screen.queryByRole("button", { name: "Select line 1" })).toBeNull();
+  await act(async () => held.resolve(ok(page("b", { start: 2, size: 3 }))));
+  await user.click(screen.getByRole("button", { name: "Select line 1" }));
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("button", { name: "Quote" })).toBeNull();
+  viewer("code.js");
+});

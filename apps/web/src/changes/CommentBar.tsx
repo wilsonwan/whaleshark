@@ -2,28 +2,37 @@ import { useFollowUpDelivery } from "../delivery";
 import { maxMessageLength, messageKeysFeature } from "@whaleshark/protocol";
 import { List, X } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { focusComposer, sessionDraft, worktreeBlock } from "../composer";
+import { focusComposer, sessionDraft, worktreeBlock, tooLong, joinExcerpts } from "../composer";
 import { PathText } from "../git";
 import { useCapabilities } from "../new-session";
 import { agentRunning, hasFeature, useConnection, useSource, type Session } from "../sessions";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Popover } from "../ui/Popover";
-import { Editor } from "./LineNotes";
-import { commentsMessage, placeName, type LineComment, type SessionComments } from "./comments";
+import { Editor, Passage, useFinishComment } from "./LineNotes";
+import {
+  commentsMessage,
+  commentsOf,
+  placeName,
+  type LineComment,
+  type SessionComments,
+} from "./comments";
 
 /** How long Undo stays after a comment is removed. */
 export const undoTime = 8000;
 
 function CommentList({
   waiting,
+  missing,
   comments,
   show,
 }: {
   waiting: readonly LineComment[];
+  missing: (comment: LineComment) => boolean;
   comments: SessionComments;
   show: ((comment: LineComment) => void) | undefined;
 }) {
+  const finish = useFinishComment(comments);
   const [shown, setShown] = useState(false);
   return (
     <Popover
@@ -40,17 +49,29 @@ function CommentList({
             <div className="min-w-0 flex-1">
               <button
                 type="button"
-                title="Go to the file"
-                disabled={!show}
+                title={comment.origin || !show ? "Edit comment" : "Go to the file"}
                 className="block max-w-full truncate text-left text-small text-muted enabled:hover:text-primary enabled:hover:underline"
                 onClick={() => {
                   setShown(false);
-                  show?.(comment);
+                  if (!comment.origin && show) show(comment);
+                  else finish(() => comments.edit(comment));
                 }}
               >
                 <PathText text={placeName(comment)} />
               </button>
-              <p className="break-words whitespace-pre-wrap">{comment.text}</p>
+              {missing(comment) && <p>Original lines unavailable or changed.</p>}
+              <Passage comment={comment} />
+              <button
+                type="button"
+                className="text-left break-words whitespace-pre-wrap hover:underline"
+                aria-label={`Edit comment: ${comment.text}`}
+                onClick={() => {
+                  setShown(false);
+                  finish(() => comments.edit(comment));
+                }}
+              >
+                {comment.text}
+              </button>
             </div>
             <IconButton
               label="Remove the comment"
@@ -64,13 +85,23 @@ function CommentList({
   );
 }
 
+export function useFileReview(session: string) {
+  const comments = commentsOf(session);
+  const finish = useFinishComment(comments);
+  return { comments, finish, CommentBar };
+}
+
+export type FileReview = ReturnType<typeof useFileReview>;
+
 /** Sends every waiting comment to the session in one message. */
 export function CommentBar({
   session,
   comments,
+  fileMatches,
   show,
 }: {
   session: Session;
+  fileMatches?: (comment: LineComment) => boolean | undefined;
   comments: SessionComments;
   /** Goes to the file of a comment. Absent while no files are shown. */
   show?: (comment: LineComment) => void;
@@ -84,6 +115,26 @@ export function CommentBar({
   const detached = useSyncExternalStore(comments.subscribe, comments.detached, comments.detached);
   const saved = useSyncExternalStore(comments.subscribe, comments.saved, comments.saved);
   const removed = useSyncExternalStore(comments.subscribe, comments.removed, comments.removed);
+  const mismatches = useSyncExternalStore(comments.subscribe, comments.missing, comments.missing);
+  const problem = useSyncExternalStore(comments.subscribe, comments.problem, comments.problem);
+  const missing = (comment: LineComment) =>
+    comment.origin ? fileMatches?.(comment) === false : mismatches.has(comment);
+  useEffect(() => {
+    if (!editing) return;
+    function escape(event: KeyboardEvent) {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        (event.target instanceof Element && event.target.closest("textarea, input, [role=dialog]"))
+      )
+        return;
+      event.preventDefault();
+      comments.close();
+    }
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [comments, editing]);
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   useEffect(() => {
@@ -91,7 +142,7 @@ export function CommentBar({
     const timer = setTimeout(() => comments.forgetRemoved(), undoTime);
     return () => clearTimeout(timer);
   }, [removed, comments]);
-  if (waiting.length === 0 && !removed && saved && !detached) return null;
+  if (waiting.length === 0 && !removed && saved && !detached && !problem) return null;
   const blocked = editing
     ? "Finish or cancel the comment first"
     : connection.source === "server" && !connection.live
@@ -110,6 +161,12 @@ export function CommentBar({
       source: count,
       text: commentsMessage(written),
     };
+    const { text, excerpts, command } = draft.read();
+    const limit = tooLong(text, joinExcerpts(excerpts, [excerpt]), command);
+    if (limit) {
+      setFailure(limit);
+      return;
+    }
     if (!draft.saveExcerpt(excerpt)) {
       setFailure("Could not save the message on this device.");
       return;
@@ -140,15 +197,26 @@ export function CommentBar({
     else setFailure(outcome.failure.message);
   };
   return (
-    <div className="flex shrink-0 flex-col gap-1.5 px-3 py-2">
+    <div className="flex max-h-[60%] shrink-0 flex-col gap-1.5 overflow-auto px-3 py-2">
       {detached && (
         <div className="@container">
-          <Editor key={detached.id} open={detached} comments={comments} detached />
+          <Editor
+            key={detached.id}
+            open={detached}
+            comments={comments}
+            detached
+            missing={missing(detached)}
+          />
         </div>
       )}
       <div role="alert" className="text-small text-error empty:hidden">
-        {failure}
+        {problem ?? failure}
       </div>
+      {waiting.some(missing) && (
+        <p role="status" className="text-small text-muted">
+          Some original lines are no longer in view. Review saved passages in the comments list.
+        </p>
+      )}
       {!saved && (
         <div role="alert" className="flex items-center gap-2 text-small text-error">
           Could not save comment changes on this device.
@@ -157,7 +225,7 @@ export function CommentBar({
           </Button>
         </div>
       )}
-      <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
         {waiting.length ? (
           <>
             <Button
@@ -176,7 +244,7 @@ export function CommentBar({
             >
               Add to message
             </Button>
-            <CommentList waiting={waiting} comments={comments} show={show} />
+            <CommentList missing={missing} waiting={waiting} comments={comments} show={show} />
           </>
         ) : null}
         {removed ? (
