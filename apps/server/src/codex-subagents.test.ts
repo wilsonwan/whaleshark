@@ -629,7 +629,12 @@ test("activity binds each child once and tolerates either announcement order", (
   activity(h, "one", "other");
   activity(h, undefined, "completed");
   expect(h.drops).toHaveLength(2);
-  expect(h.revisions().map((e) => e.content.status)).toEqual(["running", "running", "failed"]);
+  expect(h.revisions().map((e) => [e.content.status, e.content.task])).toEqual([
+    ["running", "Explore"],
+    ["running", undefined],
+    ["running", "Explore"],
+    ["failed", "Explore"],
+  ]);
   h.end("one", "interrupted");
   expect(h.latest().key).toBe(h.revisions()[0]!.key);
   expect(h.latest().content.status).toBe("stopped");
@@ -819,7 +824,7 @@ test("early answers and activity fields are cleaned and bounded before pairing",
     status: "done",
     name: "… " + "z".repeat(97) + "…",
     description: "… " + "y".repeat(997) + "…",
-    result: "… " + "x".repeat(15997) + "…",
+    result: "…\n" + "x".repeat(15997) + "…",
     resultCut: true,
   });
 });
@@ -1029,4 +1034,42 @@ test("activity excludes malformed, parent, lookup, invalid, ambiguous and foreig
   h.next("later");
   activity(h, "sibling", "completed", {}, "later");
   expect(h.revisions()).toEqual(before);
+});
+
+test("child steps retain their start order through a wait, a parent reply and late completion", () => {
+  const h = setup();
+  h.start("worker");
+  function command(phase: string, id: string, path: string, status = "inProgress") {
+    h.notify("item/" + phase, {
+      threadId: "worker",
+      turnId: "run",
+      item: {
+        id,
+        type: "commandExecution",
+        status,
+        command: "private input",
+        commandActions: [{ type: "read", path }],
+        aggregatedOutput: "private output",
+      },
+    });
+  }
+  command("started", "first-call", "first.ts");
+  h.call("spawn", ["worker"], { prompt: "Review both files" });
+  h.call("pause", ["worker"], { tool: "wait" }, "parent", "turn", true);
+  expect(h.latest().content.awaited).toBe(true);
+  command("started", "other-call", "other.ts");
+  command("completed", "other-call", "other.ts", "failed");
+  h.finish();
+  expect(h.latest().content.awaited).toBeUndefined();
+  h.end("worker");
+  expect(h.latest().content.steps).toEqual([
+    { label: "Read first.ts", status: "stopped" },
+    { label: "Read other.ts", status: "failed" },
+  ]);
+  command("completed", "first-call", "first.ts", "completed");
+  expect(h.latest().content.steps?.[0]?.status).toBe("done");
+  expect(JSON.stringify(h.revisions())).not.toMatch(/private|first-call|other-call/);
+  h.start("worker", "again");
+  expect(h.latest().content.steps).toBeUndefined();
+  h.end("worker", "completed", "again");
 });

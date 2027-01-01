@@ -91,6 +91,30 @@ test("the SDK delivers nested task events and a tool result after a terminal pat
   ]);
 });
 
+test("native steps and a late report survive reconnect without child tool rows", async () => {
+  const { client, session } = await setup(claudeCodeId);
+  expect(await turn(client, session, "task-steps")).toBe("done");
+  const saved = await timeline(await connect(), session);
+  expect(saved.map((item) => item.kind)).toEqual(["user", "subagent", "subagent"]);
+  expect(saved.slice(1)).toMatchObject([
+    {
+      task: "Check the guide",
+      steps: [
+        { label: "List folder docs", status: "done" },
+        { label: "Read docs/guide.md", status: "done" },
+      ],
+      status: "done",
+      result: "**Passed**\n\nKeep <em>this</em>.",
+    },
+    {
+      task: "Check examples",
+      steps: [{ label: "Read examples.txt", status: "stopped" }],
+      status: "stopped",
+    },
+  ]);
+  expect(JSON.stringify(saved)).not.toMatch(/private|guide-task|other-task|toolu/);
+});
+
 test("Claude Code pairs each report with its run", async () => {
   const pairings = {
     "task-reuse": ["First report", "Second report"],

@@ -13,6 +13,7 @@ import { validThread } from "./codex-requests.ts";
 import { isFields, type Fields } from "./codex-rpc.ts";
 import { codexCounts } from "./codex-usage.ts";
 import { maxSubagents, omittedSubagents, SubagentProgress } from "./subagent-progress.ts";
+import { readableReport, stepLabel, SubagentSteps } from "./subagent-steps.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 
 type End = Exclude<Subagent["status"], "running">;
@@ -25,6 +26,7 @@ interface Spawn {
   turn: string;
   receivers: string[];
   description: string;
+  task?: string;
   show?: Show;
   matched: boolean;
 }
@@ -33,6 +35,7 @@ interface Run {
   turn: string;
   start: number;
   tools: Set<string>;
+  steps?: SubagentSteps;
   lastTool?: string;
   tokens?: number;
   baseline?: number;
@@ -75,18 +78,25 @@ function receivers(item: Fields, sender: string, main: string) {
   return [...ids];
 }
 
-function toolName(item: Fields) {
+function toolName(item: Fields, started: boolean) {
   switch (item.type) {
     case "commandExecution":
     case "fileChange":
-      if (item.status === "completed" || item.status === "failed" || item.status === "declined")
+      if (
+        started ||
+        item.status === "completed" ||
+        item.status === "failed" ||
+        item.status === "declined" ||
+        item.status === "interrupted"
+      )
         return item.type;
       break;
     case "dynamicToolCall":
     case "mcpToolCall":
     case "collabAgentToolCall":
       if (
-        (item.status === "completed" ||
+        (started ||
+          item.status === "completed" ||
           item.status === "failed" ||
           (item.type === "collabAgentToolCall" && item.status === "interrupted")) &&
         typeof item.tool === "string"
@@ -98,6 +108,11 @@ function toolName(item: Fields) {
     case "imageGeneration":
       return item.type;
   }
+}
+
+function stepStatus(item: Fields) {
+  if (item.status === "interrupted" || item.status === "declined") return "stopped";
+  return item.status === "failed" ? "failed" : "done";
 }
 
 function childStatus(status: unknown): End | undefined {
@@ -129,6 +144,7 @@ export class CodexSubagents {
   #extraReceivers = new Map<string, { key: string; sender: string }>();
   #invalid = new Set<string>();
   #calls = new Set<string>();
+  #waits = new Map<string, Map<string, string>>();
   #targets = new Map<string, Map<string, string>>();
   #seen = new Set<string>();
   #omitted = new Set<string>();
@@ -165,7 +181,29 @@ export class CodexSubagents {
     this.#turn = turn;
   }
 
+  resumed() {
+    if (!this.#waits.size) return;
+    this.#waits.clear();
+    this.#refreshWaits();
+  }
+
+  #awaited(id: string, run: Run) {
+    for (const targets of this.#waits.values()) if (targets.get(id) === run.turn) return true;
+    return false;
+  }
+
+  #refreshWaits() {
+    for (const [id, child] of this.#children) {
+      const awaited = !child.run.end && this.#awaited(id, child.run);
+      if (awaited === !!child.content.awaited) continue;
+      const { awaited: _previous, ...content } = child.content;
+      child.content = awaited ? { ...content, awaited } : content;
+      this.#change(child);
+    }
+  }
+
   finish() {
+    this.resumed();
     for (const child of this.#children.values())
       if (child.activity && child.parentTurn === this.#turn && !child.run.turn && !child.run.end)
         this.#end(child.run, "stopped", child);
@@ -180,6 +218,7 @@ export class CodexSubagents {
     this.#omitted.clear();
     this.#calls.clear();
     this.#targets.clear();
+    this.#waits.clear();
     this.#spawns.clear();
     this.#waiting.clear();
     this.#extraStarts.clear();
@@ -228,6 +267,8 @@ export class CodexSubagents {
       const text = this.#sink.scrubChild?.(clean) ?? clean;
       return text.replace(/[A-Za-z0-9_-]+/gu, (word) =>
         word === this.#main ||
+        word === this.#turn ||
+        word === item.id ||
         word === item.senderThreadId ||
         receivers.has(word) ||
         this.#children.has(word) ||
@@ -260,7 +301,9 @@ export class CodexSubagents {
 
   #report(message: string, scrub: (text: string) => string) {
     if (message === "") return;
-    const text = this.#text(message, limits.result + 1, scrub);
+    const text = this.clean
+      .lines(scrub(readableReport(message)), limits.result + 1)
+      .replace(/\p{Cs}/gu, " ");
     const result = this.#sink.clean.cut(text, limits.result);
     return { result, resultCut: result !== text };
   }
@@ -372,6 +415,7 @@ export class CodexSubagents {
       typeof model === "string"
         ? this.#text(model, limits.description, scrub)
         : (child?.content.description ?? "");
+    const modelLabel = typeof model === "string" && this.#text(model, limits.lastTool, scrub);
     if (child) {
       child.activity = true;
       if (child.run.turn && !child.run.end) this.#authorise(id, child.run.turn);
@@ -380,7 +424,12 @@ export class CodexSubagents {
         child.content.name !== name ||
         child.content.description !== description
       ) {
-        child.content = { ...child.content, name, description };
+        child.content = {
+          ...child.content,
+          name,
+          description,
+          ...(modelLabel && { model: modelLabel }),
+        };
         this.#change(child);
       }
       return;
@@ -402,7 +451,13 @@ export class CodexSubagents {
       id,
       run,
       this.#main,
-      { name, description, depth: 1 },
+      {
+        name,
+        description,
+        depth: 1,
+        task: waiting?.spawn.task,
+        ...(modelLabel && { model: modelLabel }),
+      },
       undefined,
       waiting?.report ?? (report?.sender === this.#main ? report.value : undefined) ?? run.final,
     );
@@ -572,7 +627,20 @@ export class CodexSubagents {
     const run = child?.run ?? this.#candidates.get(threadId)?.run;
     if (method === "turn/completed" && isFields(turn))
       return this.#turnCompleted(threadId, turn, run, child);
-    if (!run || run.end) return;
+    if (!run) return;
+    if (run.end) {
+      if (
+        method === "item/completed" &&
+        turnId === run.turn &&
+        isFields(item) &&
+        validId(item.id) &&
+        toolName(item, false) &&
+        run.steps?.finish(item.id, stepStatus(item)) &&
+        child
+      )
+        this.#change(child);
+      return;
+    }
     if (method === "thread/closed") return this.#end(run, "stopped", child);
     if (turnId !== run.turn) return;
     if (method === "thread/tokenUsage/updated" && isFields(params.tokenUsage)) {
@@ -589,16 +657,30 @@ export class CodexSubagents {
     ) {
       if (item.type === "collabAgentToolCall")
         this.call(threadId, turnId, item, method === "item/completed");
-      if (method !== "item/completed" || run.tools.size >= maxOpenItems || run.tools.has(item.id))
-        return;
-      const tool = toolName(item);
+      if (run.tools.has(item.id)) return;
+      const started = method === "item/started";
+      const tool = toolName(item, started);
       if (!tool) return;
-      run.tools.add(structuredClone(item.id));
-      run.lastTool = this.#text(
-        tool,
-        limits.lastTool,
-        this.#scrubber({ senderThreadId: threadId }),
-      );
+      const scrub = this.#scrubber({
+        senderThreadId: threadId,
+        receiverThreadIds: [item.id, turnId],
+      });
+      const label = this.#text(stepLabel(tool, item), limits.lastTool, scrub);
+      const steps = (run.steps ??= new SubagentSteps());
+      const added = steps.start(structuredClone(item.id), label);
+      if (started) {
+        if (added && child) child.updates.update(() => this.#change(child));
+        return;
+      }
+      steps.finish(item.id, stepStatus(item));
+      if (run.tools.size < maxOpenItems) {
+        run.tools.add(structuredClone(item.id));
+        run.lastTool = this.#text(
+          tool,
+          limits.lastTool,
+          this.#scrubber({ senderThreadId: threadId }),
+        );
+      }
     } else return;
     if (child) child.updates.update(() => this.#change(child));
   }
@@ -643,8 +725,10 @@ export class CodexSubagents {
       if (!room || !ids || ids.length > maxSubagents || item.status !== "inProgress") return false;
       spawn.show = show;
       spawn.receivers = ids;
-      if (typeof item.prompt === "string")
+      if (typeof item.prompt === "string") {
         spawn.description = this.#text(item.prompt, limits.description, scrub);
+        spawn.task = this.clean.lines(scrub(item.prompt), limits.task).replace(/\p{Cs}/gu, " ");
+      }
       this.#spawns.set(key, spawn);
       return true;
     }
@@ -664,15 +748,22 @@ export class CodexSubagents {
       spawn.show();
       return true;
     }
-    if (typeof item.prompt === "string")
+    if (typeof item.prompt === "string") {
       spawn.description = this.#text(item.prompt, limits.description, scrub);
+      spawn.task = this.clean.lines(scrub(item.prompt), limits.task).replace(/\p{Cs}/gu, " ");
+    }
     spawn.receivers = [];
     if (room) this.#spawns.set(key, spawn);
     const verified = this.#starter(spawn);
     for (const id of ids) {
       const existing = this.#children.get(id);
-      if (existing?.activity && existing.parentTurn === turn && existing.parent === sender)
+      if (existing?.activity && existing.parentTurn === turn && existing.parent === sender) {
         this.#matched(spawn);
+        if (!existing.content.task && spawn.task) {
+          existing.content = { ...existing.content, task: spawn.task };
+          this.#change(existing);
+        }
+      }
       if (
         id === this.#lookup ||
         this.#children.has(id) ||
@@ -727,11 +818,16 @@ export class CodexSubagents {
           if (early) runs.set(id, early.turn);
         }
         this.#targets.set(key, runs);
+        if (item.tool === "wait" && sender === this.#main) {
+          this.#waits.set(key, runs);
+          this.#refreshWaits();
+        }
       }
       return;
     }
     const runs = this.#targets.get(key);
     this.#targets.delete(key);
+    if (this.#waits.delete(key)) this.#refreshWaits();
     this.#remember(this.#calls, key);
     if (item.status !== "completed") return;
     const scrub = this.#scrubber(item);
@@ -810,6 +906,7 @@ export class CodexSubagents {
       {
         name: name ?? null,
         description: this.#scrubber({ senderThreadId: id })(spawn.description),
+        task: spawn.task && this.#scrubber({ senderThreadId: id })(spawn.task),
         depth: Math.min(limits.depth, (starter?.content.depth ?? 0) + 1),
       },
       undefined,
@@ -832,7 +929,7 @@ export class CodexSubagents {
     id: string,
     run: Run,
     parent: string,
-    details: Pick<Subagent, "name" | "description" | "depth">,
+    details: Pick<Subagent, "name" | "description" | "depth" | "task" | "model">,
     old?: Child,
     report?: Report,
     parentTurn = this.#turn,
@@ -854,6 +951,9 @@ export class CodexSubagents {
         kind: "subagent",
         name: details.name,
         description: details.description,
+        ...(details.model && { model: details.model }),
+        ...(details.task && !old && { task: details.task }),
+        ...(this.#awaited(id, run) && { awaited: true }),
         depth: details.depth,
         status: "running",
         duration: null,
@@ -873,7 +973,7 @@ export class CodexSubagents {
         ...(old && { replacesSubagent: old.key }),
       });
     } else this.#change(child);
-    if (run.end || figures(run)) child.updates.update(() => this.#change(child));
+    if (run.end || run.steps || figures(run)) child.updates.update(() => this.#change(child));
   }
 
   #makeRoom() {
@@ -898,8 +998,11 @@ export class CodexSubagents {
   #change(child: Child) {
     const { run, content } = child;
     if (child.activity && run.final) child.report ??= run.final;
+    const { awaited, ...rest } = content;
     child.content = {
-      ...content,
+      ...rest,
+      ...(!run.end && awaited && { awaited }),
+      ...run.steps?.snapshot(!!run.end, this.#scrubber({})),
       progress: figures(run),
       ...run.end,
       ...(run.end && child.report),

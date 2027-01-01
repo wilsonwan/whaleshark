@@ -346,6 +346,7 @@ export const savedSettings = {
 
   /** The computers of the person's list that this device does not show. */
   "computers.hidden": onDevice(computers()),
+  "subagents.hidden": onDevice(orderOf([], 16_384, 8192)),
 
   "theme.light": everywhere(text("Original")),
   "theme.dark": everywhere(text("Original")),

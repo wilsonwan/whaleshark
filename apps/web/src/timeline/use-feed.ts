@@ -106,6 +106,7 @@ export function useSubagentStop({ id, agent }: Session, feed: Feed | undefined, 
           feed.getView().reloads !== reloads ||
           latest?.kind !== "subagent" ||
           latest.status !== "running" ||
+          (item.awaited && !latest.awaited) ||
           latest.seq !== item.seq
         )
           return;

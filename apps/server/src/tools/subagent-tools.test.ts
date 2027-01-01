@@ -106,6 +106,23 @@ test("only reading is pre-allowed and all four strict bounded tools load on dema
   }
 });
 
+test("a pending session wait marks only the child runs it names and clears on timeout", async () => {
+  const h = scene();
+  const first = await h.child();
+  await h.child();
+  const states = () =>
+    h
+      .items()
+      .filter((item) => item.kind === "subagent")
+      .map((item) => item.awaited);
+  const waiting = h.result("session_wait", { sessions: [first], timeoutMs: 1000 });
+  await tick();
+  expect(states()).toEqual([true, undefined]);
+  h.clock.advance(1000);
+  await waiting;
+  expect(states()).toEqual([undefined, undefined]);
+});
+
 test("the time of a subagent leaves out what it waited for an answer", async () => {
   const h = scene();
   const child = await h.child();

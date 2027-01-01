@@ -92,7 +92,17 @@ export function closed(content: ItemContent, duration: number | null): ItemConte
     return content.streaming ? { ...content, streaming: false } : content;
   }
   if (content.kind === "subagent" && content.status === "running") {
-    return { ...content, status: "stopped", duration };
+    const { awaited: _awaited, ...item } = content;
+    return {
+      ...item,
+      status: "stopped",
+      duration,
+      ...(item.steps && {
+        steps: item.steps.map((step) =>
+          step.status === "running" ? { ...step, status: "stopped" as const } : step,
+        ),
+      }),
+    };
   }
   if (content.kind === "tool" && content.status === "running") {
     return { ...content, status: "cancelled", duration: content.duration ?? duration };

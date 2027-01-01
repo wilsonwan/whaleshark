@@ -637,6 +637,7 @@ export class Sessions implements ToolSessions {
   #goOnHolds = new Map<string, Live["hold"]>();
   readonly usage: UsageHistory;
   #waiting = new Set<(id: string) => void>();
+  #childWaits = new Map<string, number>();
   #starts = new Map<string, number[]>();
   #failures = new Map<string, number>();
   #starting = new Set<ChildStart>();
@@ -845,6 +846,7 @@ export class Sessions implements ToolSessions {
         return tree?.state === "ready" ? tree.folder : undefined;
       },
       waiting: this.#waiting,
+      waitForChildren: (caller: string, ids: string[]) => this.#waitForChildren(caller, ids),
       fail: this.#escalate,
       session: (id: string) => {
         const live = this.#get(id);
@@ -8081,6 +8083,29 @@ export class Sessions implements ToolSessions {
 
   #childTitle(live: Live, parent: Live, title = live.record.title) {
     return oneLine(this.#cleanPair(live, parent, title), subagentLimits.name);
+  }
+
+  #waitForChildren(caller: string, ids: string[]) {
+    const parent = this.#get(caller);
+    const targets = ids.flatMap((id) => {
+      const child = this.#get(id);
+      const run = child.turn?.run;
+      return child.record.parent === caller && run ? [{ child, run }] : [];
+    });
+    const change = (delta: number) => {
+      for (const { child, run } of targets) {
+        const before = this.#childWaits.get(run.id) ?? 0;
+        const count = before + delta;
+        if (count) this.#childWaits.set(run.id, count);
+        else this.#childWaits.delete(run.id);
+        if (!!before === !!count || child.turn?.run !== run) continue;
+        const content = this.#childItem(child, parent);
+        if (count) content.awaited = true;
+        parent.timeline.commit(() => parent.timeline.rewrite(run, content, this.#clock.now()));
+      }
+    };
+    change(1);
+    return () => change(-1);
   }
 
   #childItem(live: Live, parent: Live, title?: string): Subagent {

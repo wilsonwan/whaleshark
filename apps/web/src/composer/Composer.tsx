@@ -92,6 +92,7 @@ import {
   useStartConversation,
 } from "../conversation";
 import { Revealed } from "../ui/Revealed";
+import { SubagentWait } from "../subagents";
 import { WaitingMessages } from "./WaitingMessages";
 import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
 
@@ -797,6 +798,9 @@ export function Composer({
             ))}
           </ul>
         </div>
+      )}
+      {!answer && !archived && (session.state === "working" || session.state === "done") && (
+        <SubagentWait key={session.id} session={session} />
       )}
       <MessageField
         key={machine}

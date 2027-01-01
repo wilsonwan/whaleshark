@@ -125,6 +125,126 @@ class SubagentsSheetTest : ConversationFixture() {
         tag("stop-i1").assertDoesNotExist()
     }
 
+    @Test
+    fun nativeStepsAreReadOnlyAndHidingLeavesTheConversationAlone() = runTest {
+        val machine =
+            open(
+                2,
+                {
+                    if (it == 1)
+                        subagent(1, done) {
+                            put("task", "Read the guide and examples")
+                            put("stepsCut", true)
+                            putJsonArray("steps") {
+                                addJsonObject {
+                                    put("label", "List folder docs")
+                                    put("status", "done")
+                                }
+                                addJsonObject {
+                                    put("label", "Read docs/guide.md")
+                                    put("status", "failed")
+                                }
+                            }
+                        }
+                    else
+                        row(2).changed {
+                            put("kind", "agent")
+                            put("author", "Guide")
+                            put("model", JsonNull)
+                            put("streaming", false)
+                            put("text", "Parent answer")
+                        }
+                },
+            )
+        settle()
+        openMenuList()
+        press("subagent-i1")
+        text("Read-only subagent").assertExists()
+        tag("open-subagent").assertDoesNotExist()
+        text("Read the guide and examples").assertDoesNotExist()
+        press("subagent-assignment")
+        text("Read the guide and examples").assertExists()
+        press("subagent-steps")
+        text("List folder docs").assertExists()
+        text("Read docs/guide.md").assertExists()
+        text("Earlier steps omitted").assertExists()
+        press("subagent-back")
+        tag("subagent-i1").performSemanticsAction(SemanticsActions.OnLongClick)
+        press("cancel-hide")
+        press("more-i1")
+        text("Hide from list").performClick()
+        press("confirm-hide")
+        settle()
+        tag("subagent-i1").assertDoesNotExist()
+        press("close-subagents")
+        await(hasText("Parent answer"))
+        tag("subagents").assertExists()
+        compose.activityRule.scenario.recreate()
+        showConversation(machine)
+        settle()
+        openMenuList()
+        press("show-hidden")
+        press("restore-i1")
+        tag("subagent-i1").assertExists()
+        tag("subagent-i1").performSemanticsAction(SemanticsActions.OnLongClick)
+        machine.publish("s", subagent(1, running) { put("rev", 3) })
+        settle()
+        press("confirm-hide")
+        tag("subagent-i1").assertExists()
+        press("close-subagents")
+        await(hasText("Parent answer"))
+    }
+
+    @Test
+    fun detailsAndStopFollowOnlyTheThreeDelegatedRuns() = runTest {
+        fun taskAt(index: Int) =
+            subagent(index, running) {
+                put("name", "Guide $index")
+                if (index != 4) put("awaited", true)
+            }
+        val machine =
+            open(4, ::taskAt) {
+                capabilities("stopSubagent")
+                val parent = FakeMachine.session("s")
+                change(
+                    parent.changed {
+                        put(
+                            "data",
+                            parent.getValue("data").jsonObject.changed { put("state", "working") },
+                        )
+                    }
+                )
+            }
+        settle()
+        compose.onNodeWithText("3 subagents running", substring = true).assertExists()
+        press("wait-details")
+        press("subagent-i3")
+        text("No individual steps reported").assertExists()
+        press("subagent-back")
+        press("close-subagents")
+        machine.publish("s", subagent(1, done) { put("rev", 5) })
+        settle()
+        compose.onNodeWithText("2 subagents running", substring = true).assertExists()
+        machine.failNext("sessions.stopSubagent", "timed_out", "Still busy")
+        press("wait-stop")
+        settle()
+        text("Still busy").assertExists()
+        compose.onNodeWithText("1 subagent running", substring = true).assertExists()
+        assertEquals(
+            setOf("i2", "i3"),
+            machine
+                .params("sessions.stopSubagent")
+                .map { it.getValue("item").jsonPrimitive.content }
+                .toSet(),
+        )
+        press("wait-stop")
+        settle()
+        tag("subagent-wait").assertDoesNotExist()
+        assertFalse(machine.calls.any { it.method == "sessions.stop" })
+        openMenuList()
+        tag("stop-i4").assertExists()
+    }
+
     private suspend fun TestScope.openReview(otherTitle: String?, kind: Int = done): FakeMachine {
         val machine =
             open(

@@ -1,8 +1,10 @@
 export type { Feed, FeedView } from "./feed";
 export type { ProofItem, SubagentItem, TimelineItem, TimelinePage } from "./model";
+export { Elapsed } from "./Jobs";
 export { resetKeptPlaces } from "./kept-place";
 export { SideConversation } from "./SideConversation";
 export { StopSubagent } from "./StopSubagent";
 export { useFeed, useSubagentStop } from "./use-feed";
+export { formatDuration } from "./tools";
 export { messageTime } from "./time";
 export type { TimelineHandle, WrittenMessages } from "./Timeline";

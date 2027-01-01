@@ -123,6 +123,34 @@ class SessionExamplesTest {
     }
 
     @Test
+    fun subagentStepsKeepUnicodeLabelsAndRejectExcess() {
+        val old = itemExamples.first { it.str("kind") == "subagent" && it.str("status") == "done" }
+        assertNull((old.item().content as ItemContent.Subagent).steps)
+        val label = "🐋".repeat(200)
+        val task = "🐋".repeat(4000)
+        val step = buildJsonObject {
+            put("label", label)
+            put("status", "done")
+        }
+        val full =
+            old.with("task", task)
+                .with("steps", JsonArray(List(64) { step }))
+                .with("stepsCut", JsonPrimitive(true))
+        val content = full.item().content as ItemContent.Subagent
+        assertEquals(task, content.task)
+        assertTrue(content.stepsCut)
+        assertEquals(List(64) { SubagentStep(label, SubagentStatus.DONE) }, content.steps)
+        for (bad in
+            listOf(
+                full.with("task", task + "x"),
+                full.with("steps", JsonArray(List(65) { step })),
+                full.with("steps", JsonArray(listOf(step.with("label", label + "x")))),
+                full.with("steps", JsonArray(listOf(step.with("status", "unknown")))),
+                full.with("stepsCut", JsonPrimitive(false)),
+            )) assertEquals(ItemContent.Unknown, bad.item().content)
+    }
+
+    @Test
     fun thePhoneReadsBothBrowserNoticesWithoutFollowingTheDesktopPage() {
         val notice = itemExamples.first { it.str("kind") == "notice" }
         val opened = "The agent opened a page on port 5050 in Browser."
@@ -469,6 +497,9 @@ class SessionExamplesTest {
                                 value is PullReading && it.name == "supportsWatch" ->
                                     JsonPrimitive("watch" in fields)
                                 value is WorktreeSetup && it.name == "waitForSetup" ->
+                                    fields[it.name] ?: JsonPrimitive(false)
+                                value is ItemContent.Subagent &&
+                                    it.name in listOf("stepsCut", "awaited") ->
                                     fields[it.name] ?: JsonPrimitive(false)
                                 value is FullWatch && it.name == "summary" -> fields
                                 field is ToolOutput ||

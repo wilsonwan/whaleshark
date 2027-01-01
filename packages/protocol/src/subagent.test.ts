@@ -15,7 +15,7 @@ const max = Number.MAX_SAFE_INTEGER;
 const envelope = { id: "\0".repeat(100), seq: max, rev: max, time: max };
 const escaped = (n: number) => "\0".repeat(n);
 const progress = { tokens: max, toolUses: max, lastTool: escaped(200), summary: escaped(400) };
-const item = {
+const oldItem = {
   ...envelope,
   kind: "subagent",
   status: "failed",
@@ -29,12 +29,21 @@ const item = {
   result: escaped(16_000),
   resultCut: true,
 };
+const step = { label: escaped(200), status: "stopped" };
+const item = {
+  ...oldItem,
+  task: escaped(4000),
+  model: escaped(200),
+  steps: Array.from({ length: 64 }, () => step),
+  stepsCut: true,
+};
 const valid = (fields: Record<string, unknown>) =>
   itemContentSchema.safeParse({ ...item, ...fields }).success;
 
 test("every subagent status has an example, and the largest escaped report and page fit", () => {
   const rows = (itemExamples as KnownItem[]).filter((entry) => entry.kind === "subagent");
   expect(rows.map((row) => row.status)).toEqual(["running", "done", "failed", "stopped"]);
+  expect(timelineItemSchema.parse(oldItem)).toEqual(oldItem);
   expect(timelineItemSchema.parse(item)).toEqual(item);
   expect(new TextEncoder().encode(JSON.stringify(item)).length).toBeLessThan(maxItemBytes);
   const page = { items: Array(50).fill(item), older: true };
@@ -94,4 +103,18 @@ test("running and terminal fields, depth and non-negative safe integers", () => 
     { ...running, resultCut: true },
   ])
     expect(valid(fields)).toBe(false);
+});
+
+test("assignments and steps are bounded by Unicode code points and start count", () => {
+  const task = "🐋".repeat(4000);
+  const label = "🐋".repeat(200);
+  expect(valid({ task, steps: [{ ...step, label }] })).toBe(true);
+  for (const bad of [
+    { task: task + "x" },
+    { steps: [{ ...step, label: label + "x" }] },
+    { steps: [{ ...step, status: "pending" }] },
+    { steps: [...item.steps, step] },
+    { stepsCut: false },
+  ])
+    expect(valid(bad)).toBe(false);
 });
