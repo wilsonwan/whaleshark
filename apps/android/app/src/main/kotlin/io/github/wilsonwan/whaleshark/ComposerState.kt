@@ -683,6 +683,9 @@ internal class ComposerState(
                     choice.level,
                     choice.fast.takeIf { it != kept },
                     choice.ultracode.takeIf { it != shown.ultracode },
+                    choice.contextTier.takeIf {
+                        it != shown.contextTier || choice.model != shown.model
+                    },
                 )
             }
         if (!accepted) settled?.invoke(null)

@@ -81,6 +81,8 @@ export interface SessionRecord {
   /** Grows by one at every change of the session's queue. */
   queueVersion: number;
   fast?: boolean;
+  contextTier?: string;
+  copilotAgent?: string;
   ultracode?: boolean;
   model: string | null;
   /** Null whenever `model` is. */
@@ -345,14 +347,14 @@ const sessionAndWorktreeColumns = `${sessionColumns
   .map((column) => `s.${column}`)
   .join(
     ", ",
-  )}, compared.batch AS comparison_id, compared.agent AS comparison_agent,compared.model AS comparison_model, choices.fast, choices.ultracode, woken.at AS woke_at, CASE WHEN s.state = 'error' THEN
+  )}, compared.batch AS comparison_id, compared.agent AS comparison_agent,compared.model AS comparison_model, copilot.tier, copilot.agent_id, choices.fast, choices.ultracode, woken.at AS woke_at, CASE WHEN s.state = 'error' THEN
     (SELECT json_extract(body, '$.limit') FROM timeline_items WHERE session_id = s.id
       AND json_extract(body, '$.kind') IN ('turn-end','agent-switch') ORDER BY seq DESC LIMIT 1)
     END AS last_limit, ${linkColumns}, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state,
     (SELECT cleaned FROM worktree_restore WHERE worktree_id = w.id) AS worktree_cleaned, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository, w.session_id AS worktree_owner`;
 
 const sessionsAndWorktrees =
-  "sessions s LEFT JOIN model_comparisons compared ON compared.session = s.id LEFT JOIN session_model_choices choices ON choices.session_id = s.id LEFT JOIN session_wakes woken ON woken.session_id = s.id LEFT JOIN worktrees w ON w.id = s.worktree_id";
+  "sessions s LEFT JOIN model_comparisons compared ON compared.session = s.id LEFT JOIN session_copilot_options copilot ON copilot.session_id = s.id LEFT JOIN session_model_choices choices ON choices.session_id = s.id LEFT JOIN session_wakes woken ON woken.session_id = s.id LEFT JOIN worktrees w ON w.id = s.worktree_id";
 
 const worktreeColumns =
   "id, project_id, session_id, repository, folder, session_folder, branch, base, base_commit, state, created, removed, last_turn_end";
@@ -421,6 +423,9 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     mode: storedMode(row.mode),
     queueVersion: Number(row.queue_version),
     ...(row.fast === 1 && { fast: true }),
+    ...(row.agent === "copilot" && typeof row.tier === "string" && { contextTier: row.tier }),
+    ...(row.agent === "copilot" &&
+      typeof row.agent_id === "string" && { copilotAgent: row.agent_id }),
     ...(row.ultracode === 1 && { ultracode: true }),
     model: typeof row.model === "string" ? row.model : null,
     thinkingLevel:
@@ -590,6 +595,17 @@ export class SessionStore {
     ) STRICT, WITHOUT ROWID`);
     db.exec(`CREATE INDEX IF NOT EXISTS timeline_commands ON timeline_items (session_id, seq)
       WHERE ${ranCommand}`);
+    db.exec(`CREATE TABLE IF NOT EXISTS session_copilot_options (
+      session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+      tier TEXT,
+      agent_id TEXT
+    ) STRICT`);
+    if (
+      db.prepare("PRAGMA foreign_key_list(session_copilot_options)").get()?.on_delete ===
+      "NO ACTION"
+    )
+      db.exec(`CREATE TRIGGER IF NOT EXISTS remove_copilot_options BEFORE DELETE ON sessions
+        BEGIN DELETE FROM session_copilot_options WHERE session_id = OLD.id; END`);
     db.exec(`CREATE TABLE IF NOT EXISTS session_model_choices (
       session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
       fast INTEGER NOT NULL,
@@ -851,6 +867,7 @@ export class SessionStore {
       session.parent ?? null,
       session.schedule ?? null,
     );
+    this.#saveCopilot(session);
     if (session.fast || session.ultracode) this.#setChoices(session.id, session);
   }
 
@@ -1105,6 +1122,14 @@ export class SessionStore {
     this.#setMode.run(mode, sessionId);
   }
 
+  #saveCopilot(record: Pick<SessionRecord, "id" | "agent" | "contextTier" | "copilotAgent">) {
+    if (record.agent !== "copilot") return;
+    this.db
+      .prepare(
+        "INSERT INTO session_copilot_options(session_id,tier,agent_id) VALUES(?,?,?) ON CONFLICT(session_id) DO UPDATE SET tier=excluded.tier,agent_id=excluded.agent_id",
+      )
+      .run(record.id, record.contextTier ?? null, record.copilotAgent ?? null);
+  }
   #setChoices(id: string, { fast, ultracode }: Pick<SessionRecord, "fast" | "ultracode">) {
     if (!fast && !ultracode) {
       this.db.prepare("DELETE FROM session_model_choices WHERE session_id = ?").run(id);
@@ -1131,6 +1156,7 @@ export class SessionStore {
     if (!inherited)
       this.db.prepare("DELETE FROM cli_model_choices WHERE session_id = ?").run(record.id);
     this.#setModel.run(record.model, record.thinkingLevel, record.id);
+    this.#saveCopilot(record);
     this.#setChoices(record.id, record);
   }
 
@@ -1472,6 +1498,8 @@ export class SessionStore {
       thinkingLevel,
       fast,
       ultracode,
+      contextTier,
+      copilotAgent,
       pendingHandover,
       mode,
       seq,
@@ -1483,6 +1511,8 @@ export class SessionStore {
       | "thinkingLevel"
       | "fast"
       | "ultracode"
+      | "contextTier"
+      | "copilotAgent"
       | "pendingHandover"
       | "mode"
       | "seq"
@@ -1490,6 +1520,7 @@ export class SessionStore {
   ) {
     this.#retainUsageReference.run(session);
     this.#setChoices(session, { fast, ultracode });
+    this.#saveCopilot({ id: session, agent, contextTier, copilotAgent });
     this.db
       .prepare(`UPDATE sessions SET agent = ?, earlier_agents = ?, mode = ?, pending_handover = ?, seq = ?,
       agent_reference = NULL, model = ?, thinking_level = ?, context_used = NULL,

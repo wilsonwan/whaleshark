@@ -138,6 +138,8 @@ interface SessionFields {
   model: string | null;
   /** The chosen thinking level's id, or null for the model's default. */
   thinkingLevel: string | null;
+  contextTier?: string | null;
+  copilotAgent?: string | null;
   ultracode?: boolean;
   fast?: boolean;
   piStatus?: readonly string[];

@@ -121,6 +121,7 @@ import { speechRecommendationFeature } from "./speech-recommendation.ts";
 export const protocolMajor = 1;
 export const worktreeRestoreFeature = "worktree-restore";
 export const worktreeArchiveCommandFeature = "worktree-archive-command";
+export const copilotOptionsFeature = "copilot-options";
 export const worktreeSetupFeature = "worktree-setup";
 export const worktreeSetupWaitFeature = "worktree-setup-wait";
 export const agentUpdatesFeature = "agent-updates";
@@ -338,6 +339,7 @@ export const supportedFeatures: readonly string[] = [
   repositoryDefaultsFeature,
   commandPagesFeature,
   worktreeRestoreFeature,
+  copilotOptionsFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
   worktreeArchiveCommandFeature,
@@ -796,6 +798,7 @@ export const serverFeatures: readonly string[] = [
   repositoryDefaultsFeature,
   commandPagesFeature,
   worktreeRestoreFeature,
+  copilotOptionsFeature,
   worktreeSetupFeature,
   worktreeSetupWaitFeature,
   worktreeArchiveCommandFeature,

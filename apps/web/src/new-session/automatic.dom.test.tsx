@@ -9,7 +9,7 @@ import { createMockDictationSource } from "../test/app";
 import { writeSavedSetting } from "../saved-settings";
 import { deferred } from "../test/agents";
 import { chooseMode, closePicker, shownMode } from "../test/composer-picker";
-import type { Computer } from "../test/hub";
+import { hubFeatures, type Computer } from "../test/hub";
 import { openApp } from "../test/hub-app";
 import { agent, flush, machine, sessionEntity } from "../test/server";
 import { resetNewSession } from "./memory";
@@ -50,10 +50,12 @@ async function setArchived(computer: Computer, id: string, archived: boolean) {
 async function start(
   shares = true,
   dictation = createMockDictationSource({ ticker: () => () => {} }),
+  copilot = false,
 ) {
   let choose = (): Choice | Promise<Choice> => ({ state: "none", message: "Not set" });
   const { user, computers, workspace } = openApp(["Kiln", "Lamp"], (all) => {
     for (const [index, one] of all.entries()) {
+      if (copilot && index === 0) one.connect([...hubFeatures, "copilot-options"]);
       const entities = [machine(one.name, 1), atlas(`p${index + 1}`)];
       if (index === 1)
         entities.push({
@@ -68,11 +70,28 @@ async function start(
         "agents.list": () => ({
           agents: [
             {
-              ...agent("fake", "Fake"),
+              ...(copilot ? agent("copilot", "Copilot") : agent("fake", "Fake")),
+              ...(copilot && { capabilities: { models: true } }),
               permissionModes: [
                 { mode: "ask", enforcedBy: "agent" },
                 { mode: "full-access", enforcedBy: "agent" },
               ],
+            },
+          ],
+        }),
+        "agents.models": () => ({
+          models: [
+            {
+              id: "alpha",
+              name: "Alpha",
+              description: null,
+              default: true,
+              thinkingLevels: [],
+              contextTiers: [
+                { id: "small", tokens: 200000, extraCost: false },
+                { id: "large", tokens: 1000000, extraCost: false },
+              ],
+              defaultContextTier: "small",
             },
           ],
         }),
@@ -128,6 +147,39 @@ test("a new session begins with Automatic and starts on the chosen computer", as
   expect(h.kiln.of("computerLinks.choose")).toEqual([
     expect.objectContaining({ project: "p1", agent: "fake", among: [h.kiln.id, h.lamp.id] }),
   ]);
+});
+
+test("Automatic can choose an older computer when Copilot suggests a window", async () => {
+  const h = await start(true, undefined, true);
+  await screen.findByRole("button", { name: /Context window 1M/ });
+  expect(h.connection.textContent).toContain("Automatic");
+  h.answers(() => ({ state: "chosen", computer: h.lamp.id }));
+  await h.send("Build it");
+  expect(h.kiln.of("computerLinks.choose")).toHaveLength(1);
+  await waitFor(() => expect(h.lamp.of("sessions.start")).toHaveLength(1));
+  const request = h.lamp.of("sessions.start")[0];
+  expect(request).toMatchObject({ project: "p2", agent: "copilot" });
+  expect(request).not.toHaveProperty("contextTier");
+  expect(request).not.toHaveProperty("model");
+});
+
+test("Automatic uses the suggested Copilot window when it chooses this computer", async () => {
+  const h = await start(true, undefined, true);
+  await screen.findByRole("button", { name: /Context window 1M/ });
+  h.answers(() => ({ state: "chosen", computer: h.kiln.id }));
+  await h.send("Build it");
+  expect(h.kiln.of("computerLinks.choose")).toHaveLength(1);
+  expect(h.kiln.of("sessions.start")[0]).toMatchObject({ model: "alpha", contextTier: "large" });
+});
+
+test("choosing a Copilot window explicitly keeps the session on this computer", async () => {
+  const h = await start(true, undefined, true);
+  await h.user.click(await screen.findByRole("button", { name: /Context window 1M/ }));
+  await h.user.click(await screen.findByRole("button", { name: /^Context window/ }));
+  await h.user.click(await screen.findByRole("button", { name: /200K tokens/ }));
+  await h.send("Build here");
+  expect(h.kiln.of("computerLinks.choose")).toHaveLength(0);
+  expect(h.kiln.of("sessions.start")[0]).toMatchObject({ model: "alpha", contextTier: "small" });
 });
 
 test("Automatic leaves out the archived copy of a shared folder", async () => {

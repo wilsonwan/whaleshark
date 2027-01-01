@@ -52,6 +52,7 @@ import {
   agentsListResultSchema,
   agentsModelsParamsSchema,
   agentsModelsResultSchema,
+  copilotAgentsResultSchema,
 } from "./agents.ts";
 import {
   attachmentsReadParamsSchema,
@@ -147,6 +148,7 @@ import {
   gitWriteMessageParamsSchema,
   gitWriteMessageResultSchema,
   gitWriteResultSchema,
+  gitTargetSchema,
 } from "./git.ts";
 import {
   pagesListParamsSchema,
@@ -350,6 +352,10 @@ export const methods = {
   ...deviceToolsMethods,
   /** Lists the agents the server offers, and whether each can start a session now. */
   "agents.list": { params: agentsListParamsSchema, result: agentsListResultSchema },
+  "copilot.agents": {
+    params: z.strictObject({ target: gitTargetSchema }),
+    result: copilotAgentsResultSchema,
+  },
   "agents.models": { params: agentsModelsParamsSchema, result: agentsModelsResultSchema },
   /**
    * Gives a snapshot of the directory, or what changed since the client's cursor, and starts

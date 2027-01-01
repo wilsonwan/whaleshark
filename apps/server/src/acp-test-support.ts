@@ -68,6 +68,7 @@ export interface OpenOptions {
   modelDefaultsFile?: string;
   mode?: "auto" | "accept-edits";
   model?: string;
+  contextTier?: string;
   thinkingLevel?: string;
   tools?: AdapterTools;
   reference?: string;
@@ -107,6 +108,7 @@ export async function openWith(
     folder,
     mode: options.mode ?? (hooks.opening ? "auto" : hooks.permissionOption ? "ask" : "full-access"),
     model: options.model ?? null,
+    contextTier: options.contextTier,
     thinkingLevel: options.thinkingLevel ?? null,
     trusted: options.trusted ?? true,
     tools: options.tools,

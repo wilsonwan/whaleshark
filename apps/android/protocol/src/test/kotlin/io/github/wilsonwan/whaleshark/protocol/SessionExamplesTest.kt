@@ -1121,6 +1121,7 @@ class SessionExamplesTest {
                         p["fast"]?.jsonPrimitive?.boolean == true,
                         ultracode = p["ultracode"]?.jsonPrimitive?.boolean == true,
                     )
+            "copilot.agents" -> listCopilotAgents(target())
             "agents.models" ->
                 listModels(
                     p.str("agent"),
@@ -1550,6 +1551,7 @@ class SessionExamplesTest {
                 "media.read",
                 "ports.list",
                 "ports.stop",
+                "copilot.agents",
                 "agents.models",
                 "projects.setTrust",
                 "projects.setSecret",
@@ -1702,6 +1704,7 @@ class SessionExamplesTest {
             for (raw in table.objects("result")) {
                 when (val result = method.result(raw.with("later", "field"))) {
                     is ComparisonResult -> compareFields(raw, result)
+                    is CopilotAgents -> compareFields(raw, result)
                     is AcpResult -> compareFields(raw, result)
                     is CliListing -> compareFields(raw, result)
                     is DeletionCheck -> compareFields(raw, result)
@@ -2345,6 +2348,7 @@ class SessionExamplesTest {
                 "files.search",
                 "files.find",
                 "files.locate",
+                "copilot.agents",
                 "agents.models",
                 "pages.list",
                 "pages.read",

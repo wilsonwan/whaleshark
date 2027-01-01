@@ -35,6 +35,8 @@ import androidx.compose.ui.util.lerp as lerpPixels
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentPreference
+import io.github.wilsonwan.whaleshark.protocol.COPILOT_OPTIONS
+import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -74,6 +76,9 @@ internal class AgentChoices(
     val preferences: Map<String, AgentPreference>? = null,
     val removedName: String? = null,
     val comparison: ComparisonState? = null,
+    val customTarget: FileTarget? = null,
+    val customId: String? = null,
+    val chooseCustom: ((String?) -> Unit)? = null,
 ) {
     /** The agents a picker lists: those not turned off, and the one in use. */
     val offered
@@ -93,6 +98,12 @@ internal class AgentChoices(
                 choice.model,
             )
 
+    val copilotOptions
+        get() =
+            agentId == "copilot" &&
+                connection?.features?.contains(COPILOT_OPTIONS) == true &&
+                (customTarget != null || chooseCustom != null)
+
     val offers
         get() = agent?.offers().orEmpty()
 }
@@ -108,6 +119,14 @@ internal class Running(choices: AgentChoices) {
                 ?.takeIf { choices.read == null }
                 ?.let(choices.lists::lastKnown)
                 ?.let(choice::running)
+    val tiers = if (choices.copilotOptions) model?.windows().orEmpty() else emptyList()
+    val tier =
+        when {
+            tiers.isEmpty() -> null
+            choice.contextTier != null -> tiers.find { it.id == choice.contextTier }
+            !choices.starting || (choices.customId != null && wanted == null) -> null
+            else -> model?.preferredTier()
+        }
     val levels = model?.thinkingLevels.orEmpty()
     val level = choice.level ?: model?.defaultThinkingLevel
     val listed = levels.find { it.id == level }
@@ -161,6 +180,7 @@ internal fun ModelButton(
                                 AGENT_DEFAULT.takeIf { share == 0f && name == agent?.displayName },
                                 revealHidden(name).text,
                                 running.levelName?.let { revealHidden(it).text },
+                                running.tier?.let { it.sizeLabel() + " tokens" },
                                 "fast mode".takeIf { fast },
                                 "Ultracode".takeIf { choices.choice.ultracode },
                                 "busy".takeIf { choices.busy },
@@ -212,6 +232,7 @@ internal fun ModelButton(
                         )
                     }
             }
+            running.tier?.let { Text(it.sizeLabel(), style = MaterialTheme.typography.labelMedium) }
             if (fast) Icon(LineIcons.zap, contentDescription = null, Modifier.size(14.dp))
             if (choices.busy) RunningMark(size = 14.dp)
         }

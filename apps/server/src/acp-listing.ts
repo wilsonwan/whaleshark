@@ -1,5 +1,10 @@
 import type { ProgramTree } from "./program-tree.ts";
-import { conversationHeldText, errorCode, maxMessageAttachments } from "@whaleshark/protocol";
+import {
+  type AgentModel,
+  conversationHeldText,
+  errorCode,
+  maxMessageAttachments,
+} from "@whaleshark/protocol";
 import { conversationHeld } from "./failure-words.ts";
 import { MethodError } from "./method-error.ts";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -77,6 +82,45 @@ export async function inspectLevels(
       throw new Error(listingFailure);
     model.thinkingLevels = selected.current.thinkingLevels;
     model.defaultThinkingLevel = selected.current.defaultThinkingLevel;
+  }
+}
+
+export async function inspectModelLevels(
+  { answer, sessionId, ask }: Pick<TemporarySession, "answer" | "sessionId" | "ask">,
+  options: Pick<CheckOptions, "clean" | "addedModelIds">,
+  models: AgentModel[],
+  inspect: ReadonlySet<string>,
+) {
+  const state = modelOptions(answer, options.clean);
+  if (!state?.modelId) return;
+  for (const entry of state.models) {
+    if (!inspect.has(entry.id)) continue;
+    const selected: ReturnType<typeof modelOptions> = entry.default
+      ? state
+      : modelOptions(
+          await ask("session/set_config_option", {
+            sessionId,
+            configId: state.modelId,
+            value: entry.id,
+          }),
+          options.clean,
+        );
+    if (
+      !selected ||
+      selected.modelId !== state.modelId ||
+      selected.current?.id !== entry.id ||
+      selected.ambiguous
+    )
+      continue;
+    const current = selected.current;
+    const model = models.find((m) => m.id === entry.id);
+    if (model) {
+      if (current.thinkingLevels.length) {
+        model.thinkingLevels = current.thinkingLevels;
+        model.defaultThinkingLevel = current.defaultThinkingLevel;
+      }
+    } else if (options.addedModelIds?.includes(entry.id))
+      models.push({ ...current, default: false, added: true });
   }
 }
 

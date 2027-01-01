@@ -683,6 +683,13 @@ private fun ModelSettingRow(
                         style = MaterialTheme.typography.labelMedium,
                     )
             }
+            model.notes()?.let {
+                Text(
+                    it,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             if (model.id != model.name)
                 Text(
                     model.id,

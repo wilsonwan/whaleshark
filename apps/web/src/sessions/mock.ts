@@ -1593,6 +1593,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     level: string | null,
     ultracode?: boolean,
     fast?: boolean,
+    contextTier?: string | null,
   ): Promise<Outcome<void>> {
     const entry = find(session);
     if (!entry) return noSuchSession(session);
@@ -1604,6 +1605,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           ...entry,
           model,
           thinkingLevel: level,
+          contextTier:
+            contextTier === undefined && model === entry.model ? entry.contextTier : contextTier,
           ultracode: ultracode ?? entry.ultracode,
           fast: fast ?? (entry.model === model && entry.fast),
         },
@@ -1705,6 +1708,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     model,
     thinkingLevel,
     ultracode,
+    contextTier,
+    copilotAgent,
     fast,
     worktree,
   }: StartRequest): Promise<StartOutcome> {
@@ -1761,6 +1766,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           queue: { count: 0, version: 0 },
           model,
           thinkingLevel,
+          ...(contextTier && { contextTier }),
+          ...(copilotAgent && { copilotAgent }),
           ...(ultracode && { ultracode }),
           ...(fast && (agentId === "claudecode" || agentId === "pi") && { fast }),
           context: null,
@@ -2230,6 +2237,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return () => {};
     },
     listCommands,
+    listCopilotAgents: async () => ok({ agents: [] }),
     listSkills,
     readSkill,
     findFiles,

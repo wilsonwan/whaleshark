@@ -25,6 +25,7 @@ import {
 import { defaultModel, findModel, keptLevel } from "../agent-line/choices";
 import { ComposerPicker } from "./ComposerPicker";
 import { MachineChoice } from "../machines/MachineChoice";
+import { preferredContextTier, copilotOptionsFeature } from "@whaleshark/protocol";
 import { ConnectionNotice } from "../connection";
 import { inSentence } from "../machines/name";
 import { openCli, openAddProject } from "../shell";
@@ -131,6 +132,9 @@ function useRetryInputs(
   level: string | null,
   fast: boolean,
   ultracode: boolean,
+  contextTier: string | undefined,
+  selectedTier: string | undefined,
+  copilotAgent: string | undefined,
   tree: ReturnType<typeof useWorktreeChoice>,
   chips: ReturnType<typeof useDraft>["chips"],
 ) {
@@ -145,6 +149,9 @@ function useRetryInputs(
         level,
         fast,
         ultracode,
+        contextTier,
+        selectedTier,
+        copilotAgent,
         tree.fetchBeforeWorktree,
         tree.choice,
         tree.connection,
@@ -160,6 +167,9 @@ function useRetryInputs(
       level,
       fast,
       ultracode,
+      contextTier,
+      selectedTier,
+      copilotAgent,
       tree.fetchBeforeWorktree,
       tree.choice,
       tree.connection,
@@ -335,6 +345,23 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   );
   const fast = !!(choice?.fast && modelEntry?.fast);
   const ultracode = agent === "claudecode" && !!prepared.ultracode;
+  const [custom, setCustom] = useState<{ scope: string; id?: string }>();
+  const [windowChoice, setWindowChoice] = useState<{ scope: string; model: string; id: string }>();
+  const scope = JSON.stringify([machine, project]);
+  const options = agent === "copilot" && hasFeature(connection, copilotOptionsFeature);
+  const copilotAgent = options && custom?.scope === scope ? custom.id : undefined;
+  const windowModel = options && (!copilotAgent || model !== null) ? running : undefined;
+  const windows =
+    windowModel?.contextTiers && new Set(windowModel.contextTiers.map((t) => t.tokens)).size > 1
+      ? windowModel
+      : undefined;
+  const selectedTier = windows?.contextTiers?.find(
+    (t) =>
+      windowChoice?.scope === scope &&
+      t.id === windowChoice.id &&
+      windowChoice.model === windows.id,
+  )?.id;
+  const contextTier = selectedTier ?? (windows && preferredContextTier(windows)?.id);
   const retryInputs = useRetryInputs(
     withExcerpts(excerpts, draft),
     project,
@@ -344,6 +371,9 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     level,
     fast,
     ultracode,
+    contextTier,
+    selectedTier,
+    copilotAgent,
     tree,
     chips,
   );
@@ -443,6 +473,8 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       model,
       thinkingLevel: level,
       ...(fast && { fast }),
+      ...(selectedTier && { contextTier: selectedTier }),
+      ...(copilotAgent && { copilotAgent }),
       ...(ultracode && { ultracode }),
     };
     if (selected) {
@@ -486,7 +518,10 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       inputs.update({ failure: seat });
       return seat;
     }
-    const { request } = seat;
+    const request =
+      !again && contextTier && windows && seat.source.machineId === source.machineId
+        ? { ...seat.request, model: windows.id, contextTier }
+        : seat.request;
     if (archivedDestination(source, project, connection)) return archivedFolderText;
     if (inBackground) {
       const computer = machineOf(seat.source.getConnection());
@@ -659,6 +694,25 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                     level={level}
                     mode={mode}
                     fast={fast}
+                    copilot={
+                      options
+                        ? {
+                            tier: contextTier,
+                            agent: copilotAgent,
+                            project: withoutFolder ? undefined : (project ?? undefined),
+                            chooseAgent: (id) => setCustom({ scope, id }),
+                            chooseTier: (id, selected) => {
+                              setWindowChoice({ scope, model: selected, id });
+                              if (model !== selected)
+                                pickModel(
+                                  { agent: "copilot", model: selected, level, fast: false },
+                                  state?.settings,
+                                  chosenProject,
+                                );
+                            },
+                          }
+                        : undefined
+                    }
                     draftModels={prepared.models}
                     onPick={({ agent: id, ...next }) => {
                       const name =

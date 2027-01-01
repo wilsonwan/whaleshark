@@ -40,6 +40,8 @@ import type {
   FolderMark,
   GitFolders,
   GitTarget,
+  CopilotAgents,
+  ContextTier,
   SessionsCommandsResult,
   SkillsListResult,
   SkillsReadResult,
@@ -454,6 +456,10 @@ export interface ThinkingLevel {
 }
 
 export interface Model {
+  contextTiers?: ContextTier[];
+  defaultContextTier?: string;
+  retirementDate?: string;
+  retentionNote?: string;
   id: string;
   name: string;
   description: string | null;
@@ -470,6 +476,8 @@ export interface Model {
 }
 
 export interface StartRequest {
+  contextTier?: string;
+  copilotAgent?: string;
   ultracode?: boolean;
   fast?: boolean;
   worktree?: { base: Base; branch?: string };
@@ -677,6 +685,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   restartAgent: (session: string) => Promise<Outcome<void>>;
   listCommands: (session: string) => Promise<Outcome<SessionsCommandsResult>>;
   /** The skills of the person and of the project, also before the agent has started. */
+  listCopilotAgents: (target: GitTarget) => Promise<Outcome<CopilotAgents>>;
   listSkills: (agent: string, target: GitTarget) => Promise<Outcome<SkillsListResult>>;
   readSkill: (agent: string, target: GitTarget, name: string) => Promise<Outcome<SkillsReadResult>>;
   findFiles: (target: GitTarget, query: string) => Promise<Outcome<FilesFindResult>>;
@@ -778,6 +787,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     level: string | null,
     ultracode?: boolean,
     fast?: boolean,
+    contextTier?: string | null,
   ) => Promise<Outcome<void>>;
   /** Starts a turn that compacts the session's conversation. Resolves once it has started. */
   compact: (session: string) => Promise<Outcome<void>>;

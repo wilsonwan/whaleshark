@@ -1,3 +1,5 @@
+import { copilotOptionsFeature } from "@whaleshark/protocol";
+import { CopilotAgentsMenu, WindowMenu, size, type CopilotChoice } from "./CopilotChoices";
 import { Popover } from "@base-ui/react/popover";
 import type { registerAgentPicker, PickerChoice } from "../agent-line";
 import { AgentMark } from "../agent-line/AgentMark";
@@ -38,6 +40,7 @@ import {
 import { ModeIcon, modeName, PermissionRow, type PermissionMode } from "../permissions";
 import {
   ready,
+  hasFeature,
   useConnection,
   useSource,
   useFromSource,
@@ -54,6 +57,7 @@ import {
 } from "../agents/preferences";
 import { choiceName } from "../ui";
 import { cx } from "../ui/classes";
+import { ModelNotes } from "../ui/ModelNotes";
 import { Revealed } from "../ui/Revealed";
 import { listAgents, useKnownAgent, type AgentList } from "./agents";
 import { openAgentSettings } from "../agents/open";
@@ -110,6 +114,7 @@ function showSelected(list: HTMLDivElement | null) {
 
 interface Props {
   comparison?: { rows: ModelRow[] | null; set: (rows: ModelRow[] | null) => void };
+  copilot?: CopilotChoice;
   register?: typeof registerAgentPicker;
   list: AgentList;
   agent: Agent | undefined;
@@ -125,7 +130,12 @@ interface Props {
     name: string;
     switchReason?: string;
     switchAgent: (id: string, model: string | null) => void;
-    changeModel: (model: string | null, level: string | null, fast?: boolean) => void;
+    changeModel: (
+      model: string | null,
+      level: string | null,
+      fast?: boolean,
+      contextTier?: string,
+    ) => void;
     /** The mode a switch that still runs goes to. */
     nextMode?: PermissionMode;
     /** Why the session may not use the mode, or undefined when it may. */
@@ -232,6 +242,7 @@ export function ComposerPicker({
   retryAgents,
   retryModels,
   sessionControls: controls,
+  copilot,
 }: Props) {
   const source = useSource();
   const canChangeSpeed =
@@ -501,8 +512,17 @@ export function ComposerPicker({
           }}
         >
           {stars && owner && <AgentMark agent={owner.id} />}
-          <span className="min-w-0 truncate">
-            <Revealed text={item.name} />
+          <span className="min-w-0">
+            <span className="block truncate">
+              <Revealed text={item.name} />
+            </span>
+            <ModelNotes
+              model={
+                item.model
+                  ? findModel(item.agent === agentId ? models : modelsOf(item.agent), item.model)
+                  : undefined
+              }
+            />
           </span>{" "}
           <span className="flex min-w-0 flex-1 gap-2 text-meta text-muted">
             {withProvider && item.provider && (
@@ -538,7 +558,14 @@ export function ComposerPicker({
   const speed = canChangeSpeed && !!current?.fast;
   const ultra = agent?.id === "claudecode" && toggleUltracode;
   const levels = current ? levelItems(current) : [];
-  const hasEffort = levels.length > 0 || speed;
+  const options =
+    agentId === "copilot" && hasFeature(connection, copilotOptionsFeature) ? copilot : undefined;
+  const windows =
+    options && current && new Set(current.contextTiers?.map((t) => t.tokens)).size > 1
+      ? current
+      : undefined;
+  const windowTier = windows?.contextTiers?.find((t) => t.id === options?.tier);
+  const hasEffort = levels.length > 0 || speed || !!windows;
   const hasPermissions = !!(agent && (mode || (onPickMode && agent.modes?.length)));
   const canSwitch = !!controls && !controls.switchReason;
   const session = controls?.session;
@@ -557,7 +584,11 @@ export function ComposerPicker({
       },
     });
   }, [register, disabled, source, session, canSwitch, hasEffort, hasPermissions]);
-  const effortName = levels.length ? (effort?.name ?? level ?? unsetLevel) : "Fast mode";
+  const effortName = levels.length
+    ? (effort?.name ?? level ?? unsetLevel)
+    : speed
+      ? "Fast mode"
+      : "Context window";
   const permission = mode === null ? "Not chosen yet" : modeName(mode);
   const next = controls?.nextMode;
   const triggerStyle = cx(
@@ -979,6 +1010,15 @@ export function ComposerPicker({
       )}
     >
       {modelPicker}
+      {options && (options.project || (session && options.agent)) && (
+        <CopilotAgentsMenu
+          key={session ?? options.project}
+          choice={options}
+          session={session}
+          style={triggerStyle}
+          disabled={disabled}
+        />
+      )}
       {!hasEffort && ultraButton}
       {hasEffort && (
         <Popover.Root
@@ -989,7 +1029,7 @@ export function ComposerPicker({
             data-picker="effort"
             disabled={disabled}
             onKeyDown={step}
-            aria-label={`Effort, ${effortName}${fast && levels.length ? ", Fast mode" : ""}`}
+            aria-label={`Effort, ${effortName}${windowTier ? ", Context window " + size(windowTier) : ""}${fast && levels.length ? ", Fast mode" : ""}`}
             title={effortName}
             className={cx(triggerStyle, "shrink-0 text-muted @max-[10.5rem]/pickers:px-1")}
           >
@@ -1006,6 +1046,7 @@ export function ComposerPicker({
             >
               {effortName}
             </span>
+            {windowTier && <span>{size(windowTier)}</span>}
           </Popover.Trigger>
           <Choices name="Effort" className="w-[min(14rem,var(--available-width))]">
             {levels.length > 0 && (
@@ -1047,6 +1088,17 @@ export function ComposerPicker({
             )}
             {speed && agent?.id === "pi" && (
               <p className="px-2 pb-1 text-small text-muted">Faster answers may cost more.</p>
+            )}
+            {windows && (
+              <WindowMenu
+                model={windows}
+                tier={windowTier}
+                choose={(id) => {
+                  if (controls) controls.changeModel(windows.id, level, undefined, id);
+                  else options?.chooseTier?.(id, windows.id);
+                  setActive(null);
+                }}
+              />
             )}
             {ultraButton}
           </Choices>

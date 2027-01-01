@@ -120,6 +120,8 @@ sealed interface EntityData {
         val search: SessionSearch? = null,
         val fast: Boolean = false,
         val ultracode: Boolean = false,
+        val contextTier: String? = null,
+        val copilotAgent: String? = null,
         val worktree: WorktreeState? = null,
         val suggestion: String? = null,
         val line: SessionLine? = null,
@@ -641,6 +643,8 @@ internal fun readSession(data: Fields): EntityData.Session {
         unread = "unread" in data.json && data.boolean("unread"),
         piStatus = if ("piStatus" in data.json) data.texts("piStatus", 8, 160) else null,
         fast = "fast" in data.json && data.boolean("fast"),
+        contextTier = data.nullable("contextTier", ::readLevelId),
+        copilotAgent = data.nullable("copilotAgent", ::readCopilotId),
         ultracode = "ultracode" in data.json && data.boolean("ultracode"),
         worktree = worktree,
         worktreeCleaned =

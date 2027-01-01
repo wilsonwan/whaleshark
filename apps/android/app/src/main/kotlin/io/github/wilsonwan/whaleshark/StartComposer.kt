@@ -44,6 +44,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.CLI_CONVERSATIONS
+import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.MODEL_COMPARISON
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
@@ -211,6 +212,10 @@ internal fun StartComposer(
             starting = true,
             comparison =
                 form.comparison.takeIf { MODEL_COMPARISON in connection?.features.orEmpty() },
+            customTarget =
+                choices.project?.id?.takeUnless { it == NO_FOLDER }?.let { FileTarget.Project(it) },
+            customId = choices.copilotAgent,
+            chooseCustom = { id -> choices.project?.id?.let { form.chooseCopilot(it, id) } },
             modeMissing = choices.modeProblem != null,
             stars = sessions.stars.on(connection),
             chooseOther = { form.chooseModelOf(it.agent, it.model) },

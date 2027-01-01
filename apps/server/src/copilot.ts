@@ -1,3 +1,11 @@
+import {
+  contextTierSchema,
+  agentModelSchema,
+  type ContextTier,
+  type AgentModel,
+} from "@whaleshark/protocol";
+import type { TextCleaner } from "./clean-text.ts";
+import type { Fields } from "./acp-updates.ts";
 import { catalog } from "./acp-catalog.ts";
 import { copilotSkills } from "./skills/folders.ts";
 import { copilotLimits, copilotQuery, copilotSignedIn, copilotUsage } from "./copilot-usage.ts";
@@ -66,6 +74,116 @@ function programSays(chunk: string) {
   return info === "Operation cancelled by user" || isOnePath(info) ? "aside" : undefined;
 }
 
+function longContextPrice(base: Fields, longer: Fields) {
+  const increases: string[] = [];
+  let complete = true;
+  for (const [key, label] of [
+    ["inputPrice", "input"],
+    ["outputPrice", "output"],
+    ["cacheReadPrice", "cache read"],
+    ["cacheWritePrice", "cache write"],
+    ["cacheWrite1hPrice", "1h cache write"],
+  ] as const) {
+    const from = base[key];
+    const to = longer[key];
+    if (key.startsWith("cache") && from === undefined && to === undefined) continue;
+    if (
+      typeof from !== "number" ||
+      typeof to !== "number" ||
+      !Number.isFinite(from) ||
+      !Number.isFinite(to) ||
+      from < 0 ||
+      to < 0
+    ) {
+      complete = false;
+      continue;
+    }
+    if (to > from) {
+      const ratio = to / from;
+      increases.push(Number.isFinite(ratio) ? ratio + "× " + label : label + " costs more");
+    }
+  }
+  if (increases.length) return { extraCost: true, priceNote: increases.join(", ") };
+  return { extraCost: complete ? false : null };
+}
+
+function reportedWindows(row: Fields, limits: Fields | undefined) {
+  const prices =
+    isObject(row.billing) && isObject(row.billing.tokenPrices)
+      ? row.billing.tokenPrices
+      : undefined;
+  const longer = prices && isObject(prices.longContext) ? prices.longContext : undefined;
+  const advertised =
+    Array.isArray(row.supportedContextTiers) && row.supportedContextTiers.includes("long_context");
+  if (!longer && !advertised) return;
+  const output = limits?.max_output_tokens ?? 0;
+  // Copilot reports prompt budgets separately from the output allowance.
+  function total(prompt: unknown) {
+    if (
+      typeof prompt === "number" &&
+      Number.isSafeInteger(prompt) &&
+      prompt > 0 &&
+      typeof output === "number" &&
+      Number.isSafeInteger(output) &&
+      output >= 0
+    )
+      return prompt + output;
+  }
+  const standard = total(prices?.maxPromptTokens ?? limits?.max_prompt_tokens);
+  const extended = total(longer?.maxPromptTokens) ?? limits?.max_context_window_tokens;
+  if (!standard || typeof extended !== "number" || extended <= standard) return;
+  return [
+    { id: "default", tokens: standard, extraCost: false },
+    {
+      id: "long_context",
+      tokens: extended,
+      ...(prices && longer ? longContextPrice(prices, longer) : { extraCost: null }),
+    },
+  ];
+}
+
+function modelDetails(row: Fields, clean: TextCleaner) {
+  const info: Partial<AgentModel> = {};
+  const line = (value: unknown, max: number) =>
+    typeof value === "string" ? clean.line(value, max) || undefined : undefined;
+  const metadata = isObject(row.metadata) ? row.metadata : undefined;
+  const date = agentModelSchema.shape.retirementDate.safeParse(
+    metadata?.retirementDate ?? metadata?.retirement_date ?? row.retirementDate,
+  ).data;
+  if (date) info.retirementDate = date;
+  const note = line(
+    isObject(row.warningText) ? row.warningText.dataRetention : row.retentionNote,
+    512,
+  );
+  if (note) info.retentionNote = note;
+  const limits =
+    isObject(row.capabilities) && isObject(row.capabilities.limits)
+      ? row.capabilities.limits
+      : undefined;
+  const windows = reportedWindows(row, limits);
+  const source = windows ?? row.contextTiers ?? limits?.context_tiers;
+  const tiers: ContextTier[] = [];
+  if (Array.isArray(source))
+    for (const value of source as unknown[]) {
+      if (!isObject(value)) continue;
+      const tier = contextTierSchema.safeParse({
+        id: value.id,
+        tokens: value.tokens ?? value.max_context_window_tokens,
+        extraCost: typeof value.extraCost === "boolean" ? value.extraCost : null,
+        priceNote: line(value.priceNote, 256),
+      }).data;
+      if (tier && clean.whole(tier.id) === tier.id && !tiers.some((t) => t.id === tier.id))
+        tiers.push(tier);
+      if (tiers.length === 32) break;
+    }
+  if (tiers.length) {
+    info.contextTiers = tiers;
+    const preferred = tiers.find((t) => t.id === (windows ? "default" : row.defaultContextTier));
+    if (preferred) info.defaultContextTier = preferred.id;
+  }
+  return info;
+}
+
 export const copilot: AcpHooks = {
   id: "copilot",
   tools: true,
@@ -74,15 +192,27 @@ export const copilot: AcpHooks = {
   models: true,
   sessionModelDefaults: true,
   headlessSignedIn: copilotSignedIn,
-  async headlessModels(run, clean) {
+  async headlessModels(run, clean, inspect) {
     const result = await copilotQuery(run, "models.list");
-    return catalog(result?.models, undefined, clean, (row) => {
+    return catalog(result?.models, result?.defaultModelId, clean, (row) => {
       const supports = isObject(row.capabilities) ? row.capabilities.supports : undefined;
+      const custom = isObject(row.customModel) || row.isCustom === true;
+      const levels =
+        row.supportedReasoningEfforts ??
+        (isObject(supports) ? supports.reasoning_effort : undefined);
+      if (
+        typeof row.id === "string" &&
+        (!Array.isArray(levels) ||
+          (levels.length > 0 &&
+            (!row.defaultReasoningEffort ||
+              (custom && !levels.includes(row.defaultReasoningEffort)))) ||
+          (custom && !levels.length))
+      )
+        inspect.add(row.id);
       return {
         id: row.id,
-        levels:
-          row.supportedReasoningEfforts ??
-          (isObject(supports) ? supports.reasoning_effort : undefined),
+        levels,
+        metadata: modelDetails(row, clean),
         defaultLevel: row.defaultReasoningEffort,
       };
     });

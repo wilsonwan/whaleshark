@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.protocol.AppOperation
 import io.github.wilsonwan.whaleshark.protocol.ArchivePlace
 import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.Base
+import io.github.wilsonwan.whaleshark.protocol.COPILOT_OPTIONS
 import io.github.wilsonwan.whaleshark.protocol.Delivery
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_APPROVALS
 import io.github.wilsonwan.whaleshark.protocol.FavoriteModel
@@ -73,6 +74,7 @@ import io.github.wilsonwan.whaleshark.protocol.keepSession
 import io.github.wilsonwan.whaleshark.protocol.listAgents
 import io.github.wilsonwan.whaleshark.protocol.listBases
 import io.github.wilsonwan.whaleshark.protocol.listCommands
+import io.github.wilsonwan.whaleshark.protocol.listCopilotAgents
 import io.github.wilsonwan.whaleshark.protocol.listFiles
 import io.github.wilsonwan.whaleshark.protocol.listFolders
 import io.github.wilsonwan.whaleshark.protocol.listModels
@@ -560,6 +562,12 @@ class SessionActions(
             )
         }
 
+    suspend fun copilotAgents(connection: Connected, target: FileTarget) =
+        withContext(dispatcher) {
+            require(COPILOT_OPTIONS in connection.features)
+            client.call(listCopilotAgents(target), writeOn = connection)
+        }
+
     suspend fun models(connection: Connected, agent: String, refresh: ModelsRefresh? = null) =
         withContext(dispatcher) { client.call(listModels(agent, refresh), writeOn = connection) }
 
@@ -690,6 +698,8 @@ class SessionActions(
         fast: Boolean = false,
         worktree: Base? = null,
         ultracode: Boolean = false,
+        contextTier: String? = null,
+        copilotAgent: String? = null,
         attachments: List<Attachment> = emptyList(),
         from: StartedFrom? = null,
         key: String? = null,
@@ -724,6 +734,8 @@ class SessionActions(
                                 worktree,
                                 ultracode,
                                 from,
+                                contextTier.takeIf { COPILOT_OPTIONS in connection.features },
+                                copilotAgent.takeIf { COPILOT_OPTIONS in connection.features },
                             ),
                             writeOn = connection,
                         )
@@ -974,9 +986,17 @@ class SessionActions(
             thinkingLevel: String?,
             fast: Boolean? = null,
             ultracode: Boolean? = null,
+            contextTier: String? = null,
         ) =
             client.call(
-                modelChange(session, model, thinkingLevel, fast, ultracode),
+                modelChange(
+                    session,
+                    model,
+                    thinkingLevel,
+                    fast,
+                    ultracode,
+                    contextTier.takeIf { COPILOT_OPTIONS in connection.features },
+                ),
                 writeOn = connection,
             )
 

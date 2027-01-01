@@ -25,6 +25,28 @@ import {
 } from "./sessions.ts";
 
 const session = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
+test("Copilot session choices preserve omission and an explicit reset, and refuse a file path", () => {
+  const start = {
+    project: "p",
+    agent: "copilot",
+    model: "two",
+    contextTier: "large",
+    copilotAgent: "a".repeat(64),
+  };
+  expect(sessionsStartParamsSchema.parse(start)).toEqual(start);
+  expect(sessionsStartParamsSchema.safeParse({ ...start, copilotAgent: "/agent.md" }).success).toBe(
+    false,
+  );
+  const change = { session, model: "two", thinkingLevel: "low" };
+  expect(sessionsSetModelParamsSchema.parse(change)).toEqual(change);
+  expect(sessionsSetModelParamsSchema.parse({ ...change, contextTier: null })).toHaveProperty(
+    "contextTier",
+    null,
+  );
+  expect(sessionsSetModelParamsSchema.safeParse({ ...change, contextTier: "bad id" }).success).toBe(
+    false,
+  );
+});
 test("an empty expected title guards the first rename", () => {
   const params = { session, title: "Mine", expected: "" };
   expect(sessionsRenameParamsSchema.parse(params)).toEqual(params);

@@ -22,7 +22,9 @@ import { isObject, type Fields } from "./acp-updates.ts";
 
 function selector(options: unknown[], category: string) {
   const matches = options.filter(
-    (row): row is Fields => isObject(row) && row.category === category,
+    (row): row is Fields =>
+      isObject(row) &&
+      (category === "contextTier" ? row.id === category : row.category === category),
   );
   if (!matches.length) return;
   const [row] = matches;
@@ -69,11 +71,16 @@ export function modelOptions(answer: unknown, clean: TextCleaner, legacy = false
       : selected;
   if (!model) return;
   const level = model.id === null ? undefined : selector(config, "thought_level");
+  const window = selector(config, "contextTier");
+  const tiers = window
+    ? [...entries(window.options)].map((row) => thinkingLevelIdSchema.safeParse(row.value).data)
+    : [];
+  const tier = tiers.find((id) => id && id === window?.current);
   const levels: ThinkingLevel[] = [];
   if (level)
     for (const entry of entries(level.options)) {
       const id = thinkingLevelIdSchema.safeParse(entry.value).data;
-      if (id && !levels.some((row) => row.id === id))
+      if (id && clean.whole(id) === id && !levels.some((row) => row.id === id))
         levels.push({ id, name: label(entry.name, maxThinkingLevelNameLength, clean) ?? id });
       if (levels.length === maxThinkingLevels) break;
     }
@@ -81,7 +88,7 @@ export function modelOptions(answer: unknown, clean: TextCleaner, legacy = false
   const ids = new Set<string>();
   for (const entry of entries(model.options)) {
     const id = modelIdSchema.safeParse(entry.value).data;
-    if (!id || ids.has(id)) continue;
+    if (!id || clean.whole(id) !== id || ids.has(id)) continue;
     const current = id === model.current;
     const parsed = agentModelSchema.safeParse({
       id,
@@ -110,16 +117,22 @@ export function modelOptions(answer: unknown, clean: TextCleaner, legacy = false
     modelId: model.id,
     levelId: level?.id,
     current,
-    ambiguous: level === null || (!!level && !current?.defaultThinkingLevel),
+    tier,
+    tiers,
+    ambiguous:
+      window === null ||
+      (!!window && (!tier || tiers.includes(undefined) || new Set(tiers).size !== tiers.length)) ||
+      level === null ||
+      (!!level && !current?.defaultThinkingLevel),
   };
 }
 
 type Options = NonNullable<ReturnType<typeof modelOptions>>;
-type Pair = { model: string; level: string | null };
+type Pair = { model: string; level: string | null; tier?: string };
 
 function effective(state?: Options): Pair | undefined {
   if (state?.current && !state.ambiguous)
-    return { model: state.current.id, level: state.current.defaultThinkingLevel };
+    return { model: state.current.id, level: state.current.defaultThinkingLevel, tier: state.tier };
 }
 
 function omitsModelOptions(answer: unknown) {
@@ -229,17 +242,19 @@ export class AcpModels {
   async change(
     model: string | null,
     level: string | null,
-    link: AcpLink,
+    link: Pick<AcpLink, "request" | "settled">,
     sessionId: string,
     policy: (answer: Fields) => boolean,
     fail: () => void,
+    contextTier?: string,
   ): Promise<ModelSwitch> {
-    const text = acpTexts.modelRefused(this.#hooks.name);
+    const text = contextTier ? acpTexts.contextRefused : acpTexts.modelRefused(this.#hooks.name);
     const refused = { outcome: "refused", text } as const;
     const failed = { outcome: "failed", text } as const;
     const retired =
       this.#state?.retired ?? (this.#state?.retiredLevel ? this.#state.current?.id : undefined);
-    const prior = effective(this.#state) ?? (retired ? { model: retired, level: null } : undefined);
+    const prior: Pair | undefined =
+      effective(this.#state) ?? (retired ? { model: retired, level: null } : undefined);
     const target =
       model ??
       this.#catalog?.find((row) => row.default)?.id ??
@@ -247,7 +262,7 @@ export class AcpModels {
       this.#hooks.defaults?.model;
     if (!prior || !target) return refused;
     if (!this.#state?.models.some((row) => row.id === target))
-      return model === null ? refused : { ...refused, unlisted: true };
+      return model === null || contextTier ? refused : { ...refused, unlisted: true };
     const desired =
       level ??
       this.#catalog?.find((row) => row.id === target)?.defaultThinkingLevel ??
@@ -283,7 +298,7 @@ export class AcpModels {
     const write = async (
       configId: string,
       value: string,
-      expected: { model: string; level?: string },
+      expected: { model: string; level?: string | null; tier?: string },
     ) => {
       const before = this.selection ?? (retired ? prior : undefined);
       const levelId = this.#state?.levelId;
@@ -298,8 +313,18 @@ export class AcpModels {
           mismatch = true;
           return;
         }
-        if (!replied && current.model === before.model && current.level === before.level) return;
-        if (current.model !== expected.model) mismatch = true;
+        if (
+          !replied &&
+          current.model === before.model &&
+          current.level === before.level &&
+          current.tier === before.tier
+        )
+          return;
+        if (
+          current.model !== expected.model ||
+          (expected.tier !== undefined && current.tier !== expected.tier)
+        )
+          mismatch = true;
         else if (expected.level !== undefined) mismatch ||= current.level !== expected.level;
         else if (this.#hooks.sessionModelDefaults) {
           if (selectedLevel === undefined) selectedLevel = current.level;
@@ -331,14 +356,19 @@ export class AcpModels {
           await link.settled();
           const current = effective(this.#state);
           if (!current) uncertain = true;
-          else if (current.model !== prior.model || current.level !== prior.level) wrote = true;
+          else if (
+            current.model !== prior.model ||
+            current.level !== prior.level ||
+            current.tier !== prior.tier
+          )
+            wrote = true;
         }
         return false;
       } finally {
         this.#check = undefined;
       }
     };
-    const apply = async (id: string, thinking: string | null | undefined) => {
+    const chooseModel = async (id: string, thinking: string | null | undefined) => {
       const state = this.#state;
       if (!state || state.modelId === null) return false;
       const changed = state.current?.id !== id;
@@ -371,8 +401,19 @@ export class AcpModels {
         this.#state?.levelId === next.levelId
       );
     };
-    if (await apply(target, desired)) return { outcome: "switched" };
-    if (uncertain || (wrote && (retired || !(await apply(prior.model, prior.level))))) {
+    const apply = async (id: string, thinking: string | null | undefined, tier?: string) => {
+      if (!(await chooseModel(id, thinking))) return false;
+      const selected = this.selection;
+      if (!selected || selected.model !== id) return false;
+      if (!tier || selected.tier === tier) return true;
+      if (!this.#state?.tiers.includes(tier)) return false;
+      return write("contextTier", tier, { model: id, level: selected.level, tier });
+    };
+    if (
+      await apply(target, desired, contextTier ?? (target === prior.model ? prior.tier : undefined))
+    )
+      return { outcome: "switched" };
+    if (uncertain || (wrote && (retired || !(await apply(prior.model, prior.level, prior.tier))))) {
       fail();
       return failed;
     }

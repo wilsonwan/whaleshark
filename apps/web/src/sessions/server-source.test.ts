@@ -101,6 +101,29 @@ test("only a computer announcing folder approvals receives the new calls and ans
   expect((await yes).ok).toBe(true);
 });
 
+test.each([true, false])(
+  "Copilot options follow the negotiated feature (%s)",
+  async (supported) => {
+    const { source, fake } = await connected(supported ? ["copilot-options"] : []);
+    const fields = { contextTier: "big", copilotAgent: "a".repeat(64) };
+    const base = { agent: "copilot", project: "p1", model: "two" };
+    void source.startSession({
+      ...base,
+      ...fields,
+      mode: null,
+      thinkingLevel: null,
+      text: "Hello",
+    });
+    expect(fake.requests.at(-1)?.params).toEqual({ ...base, ...(supported && fields) });
+    void source.setModel("s", "two", null, undefined, undefined, null);
+    expect(fake.requests.at(-1)?.params).toEqual({
+      session: "s",
+      model: "two",
+      thinkingLevel: null,
+      ...(supported && { contextTier: null }),
+    });
+  },
+);
 test("private file checks and deletion use the session id and only send an explicit choice", async () => {
   const { source, fake } = await connected(["delete-session", "delete-session-files"]);
   const folder = { path: "/data/without-folder/work", bytes: 4, shared: false };

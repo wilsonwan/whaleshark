@@ -28,6 +28,7 @@ import {
   desktopPasteFeature,
   desktopVideoFeature,
   agentDesktopsFeature,
+  copilotOptionsFeature,
   sessionMoveFeature,
   moveHistoryFeature,
   moveSettingsFeature,
@@ -394,6 +395,7 @@ export class ServerConnection {
     const { id, method } = request;
     if (
       !isMethodName(method) ||
+      (method === "copilot.agents" && !this.#features.includes(copilotOptionsFeature)) ||
       (Object.hasOwn(sessionMoveMethods, method) && !this.#features.includes(sessionMoveFeature))
     ) {
       return this.#replyError(id, {

@@ -23,22 +23,28 @@ export function catalog(
     levels: unknown;
     defaultLevel?: unknown;
     labelled?: boolean;
+    metadata?: Partial<AgentModel>;
   },
 ) {
   const models: AgentModel[] = [];
   if (!Array.isArray(rows)) return models;
   for (const row of rows as unknown[]) {
     if (!isObject(row)) continue;
-    const { id: value, levels, defaultLevel, labelled } = read(row);
+    const { id: value, levels, defaultLevel, labelled, metadata } = read(row);
     const id = modelIdSchema.safeParse(value).data;
-    if (!id || models.some((model) => model.id === id)) continue;
+    if (!id || clean.whole(id) !== id || models.some((model) => model.id === id)) continue;
     const thinkingLevels: ThinkingLevel[] = [];
     let preferred: string | null = null;
     if (Array.isArray(levels))
       for (const item of levels as unknown[]) {
         const entry = isObject(item) ? item : undefined;
         const level = thinkingLevelIdSchema.safeParse(labelled ? entry?.value : item).data;
-        if (!level || thinkingLevels.some((other) => other.id === level)) continue;
+        if (
+          !level ||
+          clean.whole(level) !== level ||
+          thinkingLevels.some((other) => other.id === level)
+        )
+          continue;
         thinkingLevels.push({
           id: level,
           name: label(entry?.label, maxThinkingLevelNameLength, clean) ?? level,
@@ -50,6 +56,7 @@ export function catalog(
       id,
       name: label(row.name, maxModelNameLength, clean) ?? id,
       description: label(row.description, maxModelDescriptionLength, clean),
+      ...metadata,
       default: id === current,
       thinkingLevels,
       defaultThinkingLevel: preferred,

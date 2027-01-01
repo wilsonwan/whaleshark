@@ -99,6 +99,25 @@ const accepts = (value: unknown) => agentModelSchema.safeParse(value).success;
 const modelsAccepted = (value: unknown) => agentModelsSchema.safeParse(value).success;
 
 describe("a model", () => {
+  test("context tiers need valid counts, pricing and unique ids and retirement uses a calendar date", () => {
+    const tier = { id: "standard", tokens: 200000, extraCost: null };
+    const full = model({
+      contextTiers: [tier],
+      defaultContextTier: "standard",
+      retirementDate: "2028-02-29",
+      retentionNote: "30 days",
+    });
+    expect(accepts(full)).toBe(true);
+    for (const fields of [
+      { contextTiers: [tier, tier] },
+      { defaultContextTier: "unknown" },
+      { retirementDate: "2027-02-29" },
+      { contextTiers: [{ ...tier, tokens: 0 }] },
+      { contextTiers: [{ ...tier, tokens: 1.1 }] },
+      { contextTiers: [{ ...tier, extraCost: 1 }] },
+    ])
+      expect(accepts({ ...full, ...fields })).toBe(false);
+  });
   test("level ids are unique within the model", () => {
     expect(accepts(model({ thinkingLevels: [level("low"), level("high")] }))).toBe(true);
     expect(accepts(model({ thinkingLevels: [level("low"), level("low", "Again")] }))).toBe(false);

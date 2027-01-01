@@ -7,6 +7,7 @@ import {
   epochSchema,
   maxSessionQueue,
   modelIdSchema,
+  copilotAgentIdSchema,
   thinkingLevelIdSchema,
   worktreeBranchSchema,
 } from "./directory.ts";
@@ -99,6 +100,8 @@ export const sessionsStartParamsSchema = z.object({
   model: modelIdSchema.optional(),
   /** One of the model's levels. The model's default when absent. A level without a model fails. */
   thinkingLevel: thinkingLevelIdSchema.optional(),
+  copilotAgent: copilotAgentIdSchema.optional(),
+  contextTier: thinkingLevelIdSchema.optional(),
   fast: z.boolean().optional(),
   ultracode: z.boolean().optional(),
   /**
@@ -202,6 +205,7 @@ export const modelChoiceSchema = z
   });
 
 export const sessionsSetModelParamsSchema = modelChoiceSchema.safeExtend({
+  contextTier: thinkingLevelIdSchema.nullable().optional(),
   session: entityIdSchema,
 });
 

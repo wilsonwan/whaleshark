@@ -188,6 +188,7 @@ export interface GitTextOptions extends TitleOptions {
 type GitTextOperation = (options: GitTextOptions) => Promise<string>;
 
 export interface CheckOptions {
+  addedModelIds?: readonly string[];
   system?: Programs;
   env: AgentEnvironment;
   /** Shortens every text of the agent that the result, an error or a log line holds. */
@@ -255,6 +256,8 @@ export interface AdapterOpenOptions {
   fast?: boolean;
   /** Whether to ask the agent for the prompt it predicts the user sends next, if it can predict one. */
   promptSuggestions?: boolean;
+  contextTier?: string;
+  copilotAgent?: string;
   ultracode?: boolean;
   imported?: boolean;
   /** Only for an inherited choice. Continue with the current settings if restoration fails. */
@@ -470,6 +473,7 @@ export interface AdapterSession {
     thinkingLevel: string | null,
     ultracode?: boolean,
     fast?: boolean,
+    contextTier?: string,
   ): Promise<ModelSwitch>;
   /**
    * Ends the agent's process and frees what the session holds. It can be called at any time and

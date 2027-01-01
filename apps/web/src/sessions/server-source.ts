@@ -136,6 +136,7 @@ import type {
   TimelineListener,
 } from "./data";
 import { noArchived, noCapabilities } from "./data";
+import { copilotOptionsFeature } from "@whaleshark/protocol";
 import { hasFeature } from "./ready";
 import { placesWithin, type SearchInside } from "./conversation-search";
 import type { PlanStep, Project, Session, SessionState } from "./model";
@@ -255,6 +256,8 @@ function sessionOf(
     thinkingLevel: data.thinkingLevel ?? null,
     ...(data.fast && { fast: true }),
     ...(data.piStatus?.length && { piStatus: data.piStatus }),
+    ...(data.contextTier && { contextTier: data.contextTier }),
+    ...(data.copilotAgent && { copilotAgent: data.copilotAgent }),
     ...(data.ultracode && { ultracode: true }),
     context: data.context ?? null,
     ...(data.plan && { plan: data.plan.map(planStep) }),
@@ -1926,6 +1929,8 @@ export function createServerSource(
     thinkingLevel,
     fast,
     ultracode,
+    contextTier,
+    copilotAgent,
     worktree,
     from,
   }: StartRequest): Promise<StartOutcome> {
@@ -1954,6 +1959,8 @@ export function createServerSource(
         ...(model !== null && { model }),
         ...(thinkingLevel !== null && { thinkingLevel }),
         ...(fast && { fast }),
+        ...(contextTier && hasFeature(status, copilotOptionsFeature) && { contextTier }),
+        ...(copilotAgent && hasFeature(status, copilotOptionsFeature) && { copilotAgent }),
         ...(ultracode && { ultracode }),
         ...(from && { from }),
       },
@@ -2203,6 +2210,7 @@ export function createServerSource(
         ? call("sessions.restartAgent", { session }, done)
         : Promise.resolve(failed("This server cannot restart the agent.", errorCode.unsupported)),
     listCommands: (session) => call("sessions.commands", { session }, (result) => result),
+    listCopilotAgents: (target) => call("copilot.agents", { target }, (result) => result),
     listSkills: (agent, target) => call("skills.list", { agent, target }, (result) => result),
     readSkill: (agent, target, name) =>
       announces(skillTextFeature)
@@ -2373,6 +2381,10 @@ export function createServerSource(
               default: isDefault,
               thinkingLevels,
               defaultThinkingLevel,
+              contextTiers,
+              defaultContextTier,
+              retirementDate,
+              retentionNote,
               fast,
               audio,
               added,
@@ -2381,6 +2393,9 @@ export function createServerSource(
               ...(audio && { audio }),
               ...(added && { added }),
               ...(provider && { provider }),
+              ...(contextTiers && { contextTiers, defaultContextTier }),
+              ...(retirementDate && { retirementDate }),
+              ...(retentionNote && { retentionNote }),
               ...(defaultThinkingLevel && { defaultLevel: defaultThinkingLevel }),
               id,
               name,
@@ -2391,7 +2406,7 @@ export function createServerSource(
           ),
         modelCallTimeoutMs,
       ),
-    setModel: (session, model, thinkingLevel, ultracode, fast) =>
+    setModel: (session, model, thinkingLevel, ultracode, fast, contextTier) =>
       call(
         "sessions.setModel",
         {
@@ -2399,6 +2414,8 @@ export function createServerSource(
           model,
           thinkingLevel,
           ...(fast !== undefined && { fast }),
+          ...(contextTier !== undefined &&
+            hasFeature(status, copilotOptionsFeature) && { contextTier }),
           ...(ultracode !== undefined && { ultracode }),
         },
         () => undefined,

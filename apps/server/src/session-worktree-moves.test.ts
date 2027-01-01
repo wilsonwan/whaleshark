@@ -45,6 +45,44 @@ vi.setConfig({ testTimeout: 120_000 });
 useWorktreeScene();
 
 describe("moving a session into a worktree", () => {
+  test.each(["user", "project"] as const)(
+    "a saved %s Copilot agent is listed and resumes in the worktree",
+    async (source) => {
+      const program = testAdapter("copilot");
+      const scene = await open({ writer: { ...program.adapter, canResumeInAnotherFolder: true } });
+      const { call, project } = scene;
+      if (source === "user") write(join(root, "home"), ".copilot/agents/editor.md", "Edit");
+      else {
+        write(repo, ".github/agents/editor.md", "Edit");
+        commitAll(env, repo);
+      }
+      const features = ["copilot-options"];
+      const { agents } = await call("copilot.agents", { target: { project } }, features);
+      const copilotAgent = agents[0]!.id;
+      const {
+        session: { id: session },
+      } = await call("sessions.start", { project, agent: "copilot", copilotAgent }, features);
+      await call("sessions.send", { session, text: "first" });
+      await vi.waitFor(() => expect(program.last().turns).toEqual(["first"]));
+      program.report({ type: "reference", reference: "original" });
+      program.report({ type: "turn-ended", outcome: "done" });
+      await vi.waitFor(async () => expect((await scene.data(session)).state).toBe("done"));
+      write(repo, "a.txt", "edit");
+      await call("sessions.moveToWorktree", { session, branch: "moved" });
+      const { sessionFolder } = await scene.details(session);
+      const moved = await call("copilot.agents", { target: { session } }, features);
+      expect(moved.agents).toContainEqual(expect.objectContaining({ id: copilotAgent, source }));
+      await call("sessions.send", { session, text: "again" });
+      await vi.waitFor(() => expect(program.last().turns).toEqual(["again"]));
+      expect(program.last().options).toMatchObject({
+        folder: sessionFolder,
+        copilotAgent: "editor",
+        reference: "original",
+      });
+      program.report({ type: "turn-ended", outcome: "done" });
+    },
+  );
+
   test.each([false, true])(
     "a side chat follows the move only if it can resume (resumable: %s)",
     async (resumable) => {

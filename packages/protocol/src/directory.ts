@@ -185,6 +185,7 @@ export const maxFavoriteModels = 50;
  */
 export const maxFavoritesBytes = 8 * 1024;
 
+export const copilotAgentIdSchema = z.string().regex(/^[a-f0-9]{64}$/u);
 export const thinkingLevelIdSchema = printableId(maxThinkingLevelIdLength);
 
 /** The most models one agent's preferences name in each list. */
@@ -725,6 +726,8 @@ export const entityKinds = {
         thinkingLevel: thinkingLevelIdSchema.nullable().optional(),
         fast: z.boolean().optional(),
         piStatus: z.array(boundedText(160)).max(8).optional(),
+        copilotAgent: copilotAgentIdSchema.nullable().optional(),
+        contextTier: thinkingLevelIdSchema.nullable().optional(),
         ultracode: z.boolean().optional(),
         /** As the agent last reported it, or null before its first report. Absent from older servers. */
         context: sessionContextSchema.nullable().optional(),

@@ -726,6 +726,16 @@ export const standInScripts: Record<string, StandInScript> = {
   "mcp-ask": mcpAsk,
   "copilot-mcp-name": mcpAsk,
   "copilot-model-fix": (player) => standInScripts.reroute!(player),
+  async "native-commands"(player) {
+    await player.update({
+      sessionUpdate: "available_commands_update",
+      availableCommands: ["review", "research", "init", "agent", "permissions"].map((name) => ({
+        name,
+        description: name,
+      })),
+    });
+    return { stopReason: "end_turn" };
+  },
   async "copilot-commands"(player) {
     await player.update({
       sessionUpdate: "available_commands_update",
@@ -2015,6 +2025,8 @@ export const startScripts: ReadonlySet<string> = new Set([
   "invalid-level",
   "flat",
   "refuse-level",
+  "refuse-tier",
+  "tier-policy",
   "restore-fails",
   "no-commands",
   "no-compact",

@@ -31,6 +31,10 @@ export function session(
       thinkingLevel: record.thinkingLevel,
       ...((record.agent === "claudecode" || record.agent === "pi") &&
         record.fast && { fast: true }),
+      ...(record.agent === "copilot" && {
+        contextTier: record.contextTier ?? null,
+        copilotAgent: record.copilotAgent ?? null,
+      }),
       ...(record.ultracode && { ultracode: true }),
       context: record.context,
       ...(record.plan && { plan: [...record.plan] }),

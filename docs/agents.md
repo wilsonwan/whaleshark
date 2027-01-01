@@ -162,6 +162,35 @@ the model could not be set.
 
 What a new session starts with is in **Settings**, then **Sessions**, as **Agent and model**.
 
+### Copilot context and agents
+
+Open the effort menu beside the message box, or the model sheet on Android. **Context window**
+appears below effort when a Copilot model offers several sizes. The check marks your choice.
+**Default** marks the suggested size. If a conversation has no saved size, the picker leaves
+all sizes unchecked. A larger window lets the model use more tokens at once.
+When the agent reports equal prices, Whaleshark prefers the largest window at that price.
+A larger window can cost more per token. Check the rates beside it before choosing. For example,
+**2× input, 1.5× output** means the price doubles for input and rises by half for output. An
+unknown price difference does not mean the windows cost the same.
+
+The picker and the model list in **Agents** show the retirement schedule and data retention
+when Copilot reports them. A scheduled retirement date can pass while a model still works.
+Custom models show the reasoning levels and default that Copilot reports for that model.
+
+Before sending the first message, open **Agent** to choose a personal agent from
+`~/.copilot/agents` or a repository agent from `.github/agents`. Local Markdown files appear
+before you commit them. Only trusted folders offer repository agents. Choosing an agent never
+changes folder trust. If two files use the same selection name, rename one to choose between them.
+
+Leave **Ordinary session** selected to start without a custom agent. An explicit model choice
+takes precedence over the agent's model. The conversation keeps the agent when you reopen it.
+After moving a project or moving a conversation into a worktree, keep the same agent file name
+and source so Copilot can find it again. A repository agent must be present in the worktree.
+With **Automatic**, a suggested window still lets the computers choose where to start. Choosing
+a window or a custom agent yourself keeps the session on the current computer.
+Start another conversation to choose a different agent. You can still change the context window
+during the conversation. If Copilot cannot confirm the change, check the message before retrying.
+
 ## Usage outside Whaleshark
 
 **Usage** can also count what an agent did without Whaleshark, and show the limits of your plan. It

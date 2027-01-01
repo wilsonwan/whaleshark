@@ -120,15 +120,22 @@ export function AgentPicker({ session }: { session: Session }) {
   const permission = useSessionMode(session);
   const trigger = () => document.getElementById(picker);
   const action = useSelectAction(trigger);
-  function changeModel(model: string | null, level: string | null, fast?: boolean) {
+  function changeModel(
+    model: string | null,
+    level: string | null,
+    fast?: boolean,
+    contextTier?: string,
+  ) {
     const draft = sessionDraft(source, session.id);
     draft.update({ failure: null });
     const next = keptLevel(findModel(models.list, model), level);
     void action
       .run(() =>
-        fast === undefined
-          ? source.setModel(session.id, model, next)
-          : source.setModel(session.id, model, next, undefined, fast),
+        contextTier !== undefined
+          ? source.setModel(session.id, model, next, undefined, undefined, contextTier)
+          : fast === undefined
+            ? source.setModel(session.id, model, next)
+            : source.setModel(session.id, model, next, undefined, fast),
       )
       .then((outcome) => {
         if (!outcome.ok) draft.update({ failure: outcome.failure.message });
@@ -262,6 +269,7 @@ export function AgentPicker({ session }: { session: Session }) {
         disabled={pending || connection === null || action.busy || permission.switching}
         retryAgents={reload}
         retryModels={models.reload}
+        copilot={{ tier: session.contextTier, agent: session.copilotAgent }}
         sessionControls={{
           id: picker,
           session: session.id,
