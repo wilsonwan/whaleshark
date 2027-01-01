@@ -395,7 +395,10 @@ internal fun HomePane(
                     ThreadFailure(source.sessions?.missions?.threads)
                 }
                 if (search == null) FilterChips(sources, filter, actions.filter)
-                ListNotices(notice)
+                ListNotices {
+                    for (source in sources) key(source.id) { WaitingListLine(source) }
+                    notice()
+                }
                 if (opening) SlimText("Opening the session…")
                 Box(Modifier.weight(1f).testTag("home").endsAboveUndo()) {
                     if (nothing) {
@@ -778,4 +781,56 @@ private fun SessionAnnouncements(
                 visible = keys.toSet()
             }
     }
+}
+
+@Composable
+private fun WaitingListLine(source: HomeSource) {
+    val changes = source.sessions?.listChanges ?: return
+    val entries = changes.waiting
+    if (entries.isEmpty() && (source.connected != null || !changes.available)) return
+    val status =
+        when (source.state) {
+            is MachineState.Connecting,
+            is MachineState.Reconnecting -> "Reconnecting"
+            is MachineState.Connected -> "Connected"
+            else -> "Disconnected"
+        }
+    val count = if (entries.size == 1) "1 change waiting" else "${entries.size} changes waiting"
+    val message = "${source.name} · $status · $count"
+    if (entries.isEmpty()) {
+        SlimText(message)
+        return
+    }
+    var inspecting by remember { mutableStateOf(false) }
+    SlimLine(message, "Review", "waiting-list-${source.id}", announced = true, maxLines = 4) {
+        inspecting = true
+    }
+    if (inspecting)
+        Sheet("Waiting changes on ${source.name}", { inspecting = false }) {
+            LazyColumn(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                items(entries) { change ->
+                    val title =
+                        source.directory
+                            .session(change.session)
+                            ?.let(source.directory::sessionRow)
+                            ?.isolatedTitle ?: change.session
+                    val until =
+                        change.until?.let {
+                            if (it == io.github.wilsonwan.whaleshark.protocol.UNTIL_WOKEN)
+                                "Until I wake it"
+                            else rememberTimeWords().day(it, System.currentTimeMillis())
+                        }
+                    SlimLine(
+                        "${change.action.label} · $title",
+                        "Cancel",
+                        "cancel-${change.property}-${change.session}",
+                        change.action.icon,
+                        enabled = changes.dispatching != change,
+                        under = until,
+                    ) {
+                        changes.cancel(change)
+                    }
+                }
+            }
+        }
 }

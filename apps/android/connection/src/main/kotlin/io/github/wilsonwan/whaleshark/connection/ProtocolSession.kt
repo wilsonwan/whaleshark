@@ -18,6 +18,7 @@ import io.github.wilsonwan.whaleshark.protocol.CHANGED_QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_ACTIONS
+import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_LIST_WRITES
 import io.github.wilsonwan.whaleshark.protocol.CLI_CONVERSATIONS
 import io.github.wilsonwan.whaleshark.protocol.COMMAND_PAGES
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_PROCESSES
@@ -342,6 +343,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         CHECKED_SESSION_ACTIONS,
         RESTORE_PIN,
         MANUAL_WAKE,
+        CHECKED_SESSION_LIST_WRITES,
         SUGGEST_NAME,
         DELETE_SESSION,
         SESSION_MOVE,

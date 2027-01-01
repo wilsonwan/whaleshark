@@ -13,8 +13,10 @@ import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
+import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_LIST_WRITES
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.MissionThreadState
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
@@ -39,6 +41,91 @@ import org.junit.Test
 import org.robolectric.annotation.Config
 
 class HomePaneTest : ShellFixture() {
+    private suspend fun TestScope.disconnected(): FakeMachine {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(listComputer(), FakeMachine.project(), FakeMachine.session("s")),
+            )
+        fake.features = listOf(CHECKED_SESSION_LIST_WRITES, MANUAL_WAKE)
+        openList(fake)
+        flush()
+        fake.disconnect(MachineState.Reconnecting(0, "away"))
+        waitForList("0 changes waiting")
+        return fake
+    }
+
+    private fun TestScope.waitForList(text: String) {
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun offlineMenusSwipesAndUndoShareTheWaitingList() = runTest {
+        val fake = disconnected()
+        val row = tag("session-s")
+        val labels =
+            row.fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label }
+        assertTrue(labels.containsAll(listOf("Pin", "Archive", "Snooze")))
+        more("s")
+        tag("menu-Archive").assertIsEnabled()
+        tag("menu-Rename").assertIsNotEnabled()
+        tap("menu-Snooze")
+        tag("snooze-manual").performScrollTo().performClick()
+        waitForList("1 change waiting")
+        tag("snoozed").assertExists()
+        tap("undo")
+        waitForList("0 changes waiting")
+        row.performTouchInput { swipeRight() }
+        waitForList("1 change waiting")
+        row.assertContentDescriptionContains("Change waiting", substring = true)
+        more("s")
+        tag("menu-Unpin").assertIsEnabled()
+        tap("menu-Archive")
+        waitForList("Session archived")
+        row.assertDoesNotExist()
+        compose.onNodeWithText("Reconnecting · 1 change waiting", substring = true).assertExists()
+        tap("undo")
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithTag("session-s").fetchSemanticsNodes().isNotEmpty()
+        }
+        row.assertContentDescriptionContains("pinned", substring = true)
+        assertTrue(fake.params("sessions.pin").isEmpty())
+        assertTrue(fake.params("sessions.archive").isEmpty())
+    }
+
+    @Test
+    fun theOpenSessionOffersTheSameOfflineActions() = runTest {
+        val fake = disconnected()
+        tap("session-s")
+        awaitTag("conversation")
+        compose.onNodeWithContentDescription("Menu").performClick()
+        tag("menu-Archive").assertIsEnabled()
+        tag("menu-Snooze").assertIsEnabled()
+        tag("menu-Rename").assertIsNotEnabled()
+        tap("menu-Pin")
+        waitForList("Session pinned")
+        compose.onNodeWithContentDescription("Menu").performClick()
+        tag("menu-Unpin").assertIsEnabled()
+        assertTrue(fake.params("sessions.pin").isEmpty())
+    }
+
+    @Test
+    fun aFailedSaveLeavesTheSessionInPlace() = runTest {
+        disconnected()
+        val location = app.noBackupFilesDir.resolve("session-list-changes")
+        assertTrue(location.createNewFile())
+        more("s")
+        tap("menu-Archive")
+        waitForList("Could not save the list changes")
+        tag("session-s").assertExists()
+        tag("undo").assertDoesNotExist()
+        compose.onNodeWithText("0 changes waiting", substring = true).assertExists()
+    }
+
     private val sources = mutableStateOf(emptyList<HomeSource>())
     private val filter = mutableStateOf(HomeFilter())
     private val numbered = mutableStateOf(false)

@@ -180,6 +180,7 @@ internal class MachineSessions(
     val library = LibraryBook(this)
     val suggestions = SuggestionActs(this)
     val rowActions = RowActions(this)
+    val listChanges = ListChanges(this)
     val identity = IdentityChange(this)
     val serverSettings = ServerSettings(this)
     val outside = OutsideSources(this)

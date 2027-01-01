@@ -15,6 +15,7 @@ import {
   databaseAtVersion,
   dataDir,
   folder,
+  refusal,
   start,
   startSession,
   useSessionServers,
@@ -86,6 +87,54 @@ describe("the session list's methods on the server", () => {
     project = await addProject(client);
     client.close();
   });
+
+  test.each(["pin", "snooze", "archive"])(
+    "a guarded %s only follows the session revision",
+    async (method) => {
+      const first = await connect();
+      const other = await connect();
+      const session = await startSession(first, "fake", project);
+      const unrelated = await startSession(first, "fake", project);
+      async function revision() {
+        const { epoch, entities } = await first.client.call("directory.subscribe", {});
+        return { epoch, seq: entities.find((e) => e.kind === "session" && e.id === session)!.seq };
+      }
+      function apply(ifUnchanged: { epoch: string; seq: number }) {
+        if (method === "archive")
+          return first.client.call("sessions.archive", { session, archived: true, ifUnchanged });
+        if (method === "pin")
+          return first.client.call("sessions.pin", { session, pinned: true, ifUnchanged });
+        return first.client.call("sessions.snooze", {
+          session,
+          until: untilWoken,
+          expected: null,
+          ifUnchanged,
+        });
+      }
+      const stale = await revision();
+      await other.client.call("sessions.rename", { session, title: "Changed elsewhere" });
+      const fresh = await revision();
+      const before = await read(other, session);
+      expect(await refusal(apply(stale))).toMatchObject({ code: "session_busy" });
+      expect(await refusal(apply({ ...fresh, epoch: "different" }))).toMatchObject({
+        code: "session_busy",
+      });
+      expect(await read(other, session)).toEqual(before);
+      await other.client.call("sessions.pin", { session: unrelated, pinned: true });
+      await apply(fresh);
+      try {
+        const after = await read(other, session);
+        if (method === "pin") expect(after.pinnedAt).toBeTypeOf("number");
+        else if (method === "archive") expect(after.archivedAt).toBeTypeOf("number");
+        else expect(after.snoozedUntil).toBe(untilWoken);
+      } finally {
+        if (method === "archive")
+          await first.client.call("sessions.archive", { session, archived: false });
+      }
+      first.close();
+      other.close();
+    },
+  );
 
   test("each method changes the session, before its reply on the same connection, and another client sees it", async () => {
     const client = await connect();

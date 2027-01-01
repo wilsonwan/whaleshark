@@ -105,6 +105,7 @@ internal val announcedFeatures =
         "checked-session-actions",
         "restore-pin",
         "manual-wake",
+        "checked-session-list-writes",
         "suggest-name",
         "delete-session",
         "session-move",

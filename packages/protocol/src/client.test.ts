@@ -253,6 +253,7 @@ describe("client connection", () => {
           "checked-reads",
           "restore-pin",
           "manual-wake",
+          "checked-session-list-writes",
           "suggest-name",
           "delete-session",
           "delete-session-files",

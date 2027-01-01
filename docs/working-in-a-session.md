@@ -1648,6 +1648,7 @@ To change the choices in the menu, open **Settings** on the desktop, then **Sess
 
 If a session starts another on a different computer, you can snooze or archive
 one without hiding the other on Android.
+
 On Android, a shortcut you pinned to your home screen still opens the archived session.
 To delete it for good, open **Archived** and choose **Delete** in its menu. Files in the folder stay.
 If the session has a worktree, the question shows its branch and folder. **Also remove the worktree**
@@ -1683,6 +1684,26 @@ Open an archived conversation and choose **Unarchive**, or just write and send a
 it back. Bringing it back starts a fresh wait for inactivity. The same completed pull requests
 won’t immediately archive it again. A session you write in again after bringing it back stays
 out of the pull request rules.
+
+### Tidy the session list offline on Android
+
+After a computer has connected with support for checked changes, you can pin, unpin, snooze,
+wake or archive one session while disconnected. Swipe a row, hold it down or use the menu in
+the session. A list saved by an older phone stays read-only until the computer connects again.
+You need the computer online to archive a family of sessions or browse Archived. A running
+session cannot be archived. A waiting message takes priority over an archive.
+
+The phone saves the change before moving the row. **Undo** takes it back while it is waiting.
+Above the list, **Review** shows what is waiting for that computer, even after you close and
+reopen the app. Cancel any change there before the phone starts sending it. Snoozes use the
+wake time you chose, up to 365 days ahead. If that time passes offline, the snooze ends on the
+phone. **Until I wake it** is available when the computer supports it.
+
+With the app running again, the phone checks the latest list as each computer reconnects.
+It leaves a newer change alone and explains any skipped action. A replacement computer or a
+new pairing does not inherit the waiting changes. Choosing the opposite action cancels a
+change when that brings the row back to its original state. Archiving replaces earlier waiting
+changes for that session. Undoing the archive restores them.
 
 ### Act on several sessions at once
 
