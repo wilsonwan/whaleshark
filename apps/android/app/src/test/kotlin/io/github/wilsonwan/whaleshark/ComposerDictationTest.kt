@@ -185,6 +185,321 @@ class ComposerDictationTest {
     }
 
     @Test
+    fun phoneWordsUseTheLatestSelectionOnceAndUndoRestoresWhatWasTyped() = runTest {
+        with(Rig(this)) {
+            open(supported = false)
+            fake.drop()
+            run()
+            val phone = TestRecognition()
+            val input = owner.input
+            input.change(TextFieldValue("Fix this", TextRange(8)))
+            controller.togglePhone(owner, phone) { true }
+            val attempt = phone.last
+            attempt.words.preview("temporary")
+            assertEquals("temporary", active.preview?.tentative)
+            assertEquals("Fix this", owner.draft.text)
+            controller.stop(owner)
+            assertTrue(active.finishing)
+            input.change(TextFieldValue("Fix this today", TextRange(4, 8)))
+            attempt.words.result("that")
+            attempt.words.result("again")
+            attempt.words.failed("late")
+            assertEquals("Fix that today", owner.draft.text)
+            assertEquals(TextRange(8), input.value.selection)
+            assertFalse(owner.dictating)
+            assertNull(owner.failure)
+            assertEquals(1, attempt.stops)
+            assertEquals(1, attempt.releases)
+            assertTrue(input.undoInsertion())
+            assertEquals("Fix this today", owner.draft.text)
+            fake.connect()
+            run()
+            assertTrue(sent.isEmpty())
+            assertTrue(fake.calls.none { it.method.startsWith("dictation.") })
+        }
+    }
+
+    @Test
+    fun phonePausesKeepWordsInThePreviewUntilTheSecondTap() = runTest {
+        with(Rig(this)) {
+            open()
+            val phone = TestRecognition()
+            controller.togglePhone(owner, phone) { true }
+            val listening = active
+            val first = phone.last
+            first.words.finishing()
+            assertFalse(active.finishing)
+            first.words.result("Check")
+            assertSame(listening, active)
+            assertEquals(1, first.releases)
+            first.words.result("duplicate")
+            phone.last.words.failed(NO_SPEECH)
+            assertEquals(3, phone.attempts.size)
+            phone.last.words.preview("this")
+            val preview = checkNotNull(active.preview)
+            assertEquals("Check this", preview.committed + preview.tentative)
+            assertTrue(owner.draft.empty)
+            owner.input.change(TextFieldValue("today", TextRange(0)))
+            phone.last.words.result("this")
+            controller.togglePhone(owner, phone) { true }
+            assertTrue(active.finishing)
+            phone.last.words.failed(NO_SPEECH)
+            assertFalse(owner.dictating)
+            assertEquals("Check this today", owner.draft.text)
+            assertTrue(owner.input.undoInsertion())
+            assertEquals("today", owner.draft.text)
+            assertTrue(phone.attempts.all { it.releases == 1 })
+            assertTrue(sent.isEmpty())
+        }
+    }
+
+    @Test
+    fun aRestartedComputerKeepsThePhoneDraftAndHonoursOnlyAnExplicitSend() = runTest {
+        for (send in listOf(false, true)) with(Rig(this)) {
+            open()
+            fake.drop()
+            run()
+            val phone = TestRecognition()
+            owner.input.change(TextFieldValue("Check", TextRange(5)))
+            controller.togglePhone(owner, phone) { true }
+            val listening = active
+            phone.last.words.preview("today")
+            if (send) controller.finishAndSend(owner) { owner.sendWritten(SendAction.SEND) { 0 } }
+            fake.restart()
+            run()
+            assertSame(owner, machine.composer)
+            assertEquals("epoch-2", owner.epoch)
+            assertSame(listening, active)
+            assertEquals(0, phone.last.releases)
+            assertEquals(send, owner.sendsWhenWritten)
+            assertTrue(sent.isEmpty())
+            if (!send) controller.stop(owner)
+            phone.last.words.result("today")
+            phone.last.words.result("duplicate")
+            run()
+            assertEquals(1, phone.last.releases)
+            if (send) assertEquals(listOf("Check today"), sentTexts())
+            else {
+                assertTrue(sent.isEmpty())
+                assertEquals("Check today", owner.draft.text)
+            }
+            assertTrue(fake.calls.none { it.method.startsWith("dictation.") })
+            machine.cancel()
+        }
+    }
+
+    @Test
+    fun aSilentPhoneClosesTheCommentOnceButAnErrorKeepsItOpen() = runTest {
+        with(Rig(this)) {
+            open()
+            val phone = TestRecognition()
+            val box =
+                CommentBox(machine, "Typed", { true }, { owner.place }) { fail("Changed text") }
+            val failure = "Microphone failed."
+            for (error in listOf(failure, NO_SPEECH, "")) {
+                var closed = 0
+                controller.togglePhone(box, phone) { true }
+                val attempt = phone.last
+                box.close { closed++ }
+                assertEquals(1, attempt.stops)
+                if (error.isEmpty()) attempt.words.result(" ") else attempt.words.failed(error)
+                attempt.words.result("late")
+                assertEquals(1, attempt.releases)
+                assertFalse(box.dictating)
+                assertEquals("Typed", box.draft.text)
+                assertEquals(if (error == failure) 0 else 1, closed)
+                assertEquals(error.takeIf { it == failure }, box.failure)
+            }
+            assertTrue(sent.isEmpty())
+        }
+    }
+
+    @Test
+    fun aPhoneAttemptSurvivesConnectionChangesAndWaitsForCompositionBeforeSending() = runTest {
+        with(Rig(this)) {
+            open()
+            val phone = TestRecognition()
+            controller.togglePhone(owner, phone) { true }
+            val listening = active
+            fake.drop()
+            run()
+            assertSame(listening, active)
+            owner.input.change(TextFieldValue("na", TextRange(2), TextRange(0, 2)))
+            controller.finishAndSend(owner) { owner.sendWritten(SendAction.SEND) { 0 } }
+            fake.connect()
+            run()
+            assertSame(listening, active)
+            assertEquals(0, phone.last.releases)
+            assertTrue(sent.isEmpty())
+            phone.last.words.result("here")
+            phone.last.words.result("duplicate")
+            assertEquals(1, phone.last.releases)
+            assertEquals("na", owner.draft.text)
+            assertTrue(owner.sendsWhenWritten)
+            owner.input.change(TextFieldValue("名前", TextRange(2)))
+            run()
+            assertEquals(listOf("名前 here"), sentTexts())
+            assertFalse(owner.dictating)
+            assertTrue(fake.calls.none { it.method.startsWith("dictation.") })
+        }
+    }
+
+    @Test
+    fun phoneErrorsSilenceAndCancellationNeverSendOrKeepPreviews() = runTest {
+        with(Rig(this)) {
+            open()
+            val phone = TestRecognition()
+            owner.input.change(TextFieldValue("Keep", TextRange(4)))
+            for (exit in listOf("cancel", "silence", "error", "disable", "leave")) {
+                controller.togglePhone(owner, phone) { true }
+                val attempt = phone.last
+                attempt.words.preview("temporary")
+                finishAndSend()
+                when (exit) {
+                    "cancel" -> controller.cancel(owner)
+                    "silence" -> attempt.words.result(" ")
+                    "error" -> attempt.words.failed("Missing speech language.")
+                    "disable" -> controller.enable(false)
+                    "leave" -> controller.leave(owner)
+                }
+                assertFalse(owner.dictating)
+                assertEquals(1, attempt.releases)
+                if (exit == "error" || exit == "silence")
+                    assertTrue(owner.failure.orEmpty().contains("Nothing was sent"))
+                controller.enable(true)
+                controller.togglePhone(owner, phone) { true }
+                attempt.words.preview("old")
+                attempt.words.result("old")
+                attempt.words.failed("old")
+                assertNull(active.preview)
+                assertNull(owner.failure)
+                assertEquals("Keep", owner.draft.text)
+                controller.cancel(owner)
+                run()
+                assertTrue(sent.isEmpty())
+            }
+            phone.installed = false
+            controller.togglePhone(owner, phone) { true }
+            assertEquals(NO_RECOGNITION, owner.failure)
+            assertFalse(owner.dictating)
+            assertTrue(fake.calls.none { it.method.startsWith("dictation.") })
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun laterPhoneErrorsKeepCompletedPhrasesButNeverSend() = runTest {
+        for (timeout in listOf(false, true)) with(Rig(this)) {
+            open()
+            val phone = TestRecognition()
+            controller.togglePhone(owner, phone) { true }
+            phone.last.words.result("First sentence.")
+            phone.last.words.result("Second sentence.")
+            val last = phone.last
+            last.words.preview("unfinished")
+            owner.input.change(TextFieldValue("na", TextRange(2), TextRange(0, 2)))
+            finishAndSend()
+            val problem =
+                if (timeout) "The phone took too long to finish dictation."
+                else "Speech recognition is busy. Try again."
+            if (timeout) {
+                testScheduler.advanceTimeBy(15_000)
+                run()
+            } else last.words.failed(problem)
+            assertEquals(1, last.releases)
+            assertEquals("na", owner.draft.text)
+            last.words.result("late")
+            owner.input.change(TextFieldValue("名前", TextRange(2)))
+            run()
+            assertEquals("名前 First sentence. Second sentence.", owner.draft.text)
+            assertEquals("$problem Nothing was sent.", owner.failure)
+            assertFalse(owner.dictating)
+            assertFalse(owner.sendsWhenWritten)
+            assertTrue(sent.isEmpty())
+            assertTrue(owner.input.undoInsertion())
+            assertEquals("名前", owner.draft.text)
+            machine.cancel()
+        }
+    }
+
+    @Test
+    fun losingPhoneRecognitionBetweenPhrasesKeepsTheLastResult() = runTest {
+        with(Rig(this)) {
+            open()
+            val phone = TestRecognition()
+            controller.togglePhone(owner, phone) { true }
+            phone.installed = false
+            phone.last.words.result("Keep this.")
+            assertEquals("Keep this.", owner.draft.text)
+            assertEquals(NO_RECOGNITION, owner.failure)
+            assertFalse(owner.dictating)
+            assertTrue(sent.isEmpty())
+        }
+    }
+
+    @Test
+    fun cancellingAfterThePhoneFinishesWhileTypingWithdrawsTheWordsAndSend() = runTest {
+        with(Rig(this)) {
+            open()
+            val phone = TestRecognition()
+            controller.togglePhone(owner, phone) { true }
+            owner.input.change(TextFieldValue("na", TextRange(2), TextRange(0, 2)))
+            finishAndSend()
+            phone.last.words.result("here")
+            assertEquals(1, phone.last.releases)
+            controller.cancel(owner)
+            assertEquals(TextRange(0, 2), owner.input.value.composition)
+            owner.input.change(TextFieldValue("名前", TextRange(2)))
+            run()
+            assertEquals("名前", owner.draft.text)
+            assertFalse(owner.dictating)
+            assertTrue(sent.isEmpty())
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aPhoneThatNeverFinishesCannotHoldTheEditorOrSendALateResult() = runTest {
+        with(Rig(this)) {
+            open()
+            val phone = TestRecognition()
+            controller.togglePhone(owner, phone) { true }
+            phone.last.words.finishing()
+            finishAndSend()
+            testScheduler.advanceTimeBy(16_000)
+            run()
+            assertFalse(owner.dictating)
+            assertEquals(1, phone.last.releases)
+            assertTrue(owner.failure.orEmpty().contains("Nothing was sent"))
+            phone.last.words.result("too late")
+            run()
+            assertTrue(sent.isEmpty())
+            assertTrue(owner.draft.empty)
+        }
+    }
+
+    @Test
+    fun theMessageLimitAlsoProtectsAnOfflineDraftFromPhoneSpeech() = runTest {
+        with(Rig(this)) {
+            open()
+            fake.drop()
+            run()
+            val phone = TestRecognition()
+            val full = "z".repeat(ProtocolLimits.MAX_MESSAGE_LENGTH)
+            owner.input.change(TextFieldValue(full, TextRange(full.length)))
+            controller.togglePhone(owner, phone) { true }
+            controller.finishAndSend(owner) {
+                fail("Sent an overlong message")
+                false
+            }
+            phone.last.words.result("!")
+            assertEquals(full, owner.draft.text)
+            assertTrue(owner.failure.orEmpty().contains("Nothing was sent"))
+            assertFalse(owner.dictating)
+        }
+    }
+
+    @Test
     fun aMissingKeyComputerStopsBeforeListening() = runTest {
         with(Rig(this)) {
             open()

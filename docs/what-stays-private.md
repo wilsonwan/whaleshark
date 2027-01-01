@@ -33,6 +33,11 @@ your own computers.
   the phone keeps [the reason](when-something-does-not-work.md#when-the-phone-app-closed-by-itself) for
   seven days, for you alone. Only the last one is kept.
 - Each computer keeps [a record of what happened](#the-record-of-what-happened) for itself.
+- With **This phone** selected for dictation on Android, the sound stays on the phone. Whaleshark
+  keeps no recording or preview and sends nothing for clean-up. The final words become ordinary
+  draft text. When you press **Send**, the message goes to the session’s computer, or waits on
+  the phone until that computer reconnects. This choice stays on this phone. If offline speech
+  is unavailable, Whaleshark asks you to choose where to dictate.
 - Dictation with **A model on a computer** turns speech into text on the computer you choose. The
   sound goes no further.
 - **Test microphone** in **Settings** records and plays inside the app, and the recording is not kept.

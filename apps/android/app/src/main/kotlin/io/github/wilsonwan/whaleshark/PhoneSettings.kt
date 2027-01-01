@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import android.app.UiModeManager
 import android.content.Context
+import android.content.pm.PackageManager
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -35,6 +36,7 @@ internal class PhoneSettings(
     private val context: Context? = null,
     io: CoroutineDispatcher = Dispatchers.IO,
     private val shared: SharedSettings = sharedSettings(scope, context, io),
+    val recognition: PhoneRecognition = AndroidRecognition(context),
 ) {
     private val store = OrderedPreferences("phone", scope, context, io)
     private val modes = context?.getSystemService(UiModeManager::class.java)
@@ -138,6 +140,17 @@ internal class PhoneSettings(
     var showSkillsInSlash by mutableStateOf(shared[Settings.showSkillsInSlash])
         private set
 
+    var dictateOnPhone by mutableStateOf(false)
+        private set
+
+    private var destinationChosen = false
+
+    fun dictateOnPhone(selected: Boolean) {
+        destinationChosen = true
+        dictateOnPhone = selected
+        store.save { putBoolean(DICTATE_ON_PHONE, selected) }
+    }
+
     var dictationEnabled by mutableStateOf(shared[Settings.dictationEnabled])
         private set
 
@@ -207,6 +220,7 @@ internal class PhoneSettings(
     private fun keepColours() = modes?.setApplicationNightMode(theme.night)
 
     private class Stored(
+        val onPhone: Boolean?,
         val fetch: Boolean?,
         val theme: String?,
         val fullScreen: Boolean,
@@ -221,6 +235,9 @@ internal class PhoneSettings(
             store.read {
                 if (it.contains(FORMER_ICON)) it.edit { remove(FORMER_ICON) }
                 Stored(
+                    onPhone =
+                        if (it.contains(DICTATE_ON_PHONE)) it.getBoolean(DICTATE_ON_PHONE, false)
+                        else null,
                     fetch = if (it.contains(FETCH)) it.getBoolean(FETCH, true) else null,
                     theme = it.getString(THEME, null),
                     fullScreen = it.getBoolean(FULL_SCREEN_SESSIONS, false),
@@ -229,9 +246,21 @@ internal class PhoneSettings(
                     darkWallpaper = it.getBoolean(WALLPAPER_DARK, false),
                 )
             } ?: return
+        var firstLoad = false
         shared.moveEarlier("phone") {
+            firstLoad = true
             this[Settings.fetchFirst] = stored.fetch
             this[Settings.theme] = Theme.entries.find { it.name == stored.theme }?.word
+        }
+        if (!destinationChosen) {
+            if (stored.onPhone != null) dictateOnPhone = stored.onPhone
+            else
+                dictateOnPhone(
+                    firstLoad &&
+                        shared[Settings.dictationWith] == null &&
+                        freshInstallation() &&
+                        recognition.available()
+                )
         }
         loaded = true
         if (!fullScreenChosen) fullScreenSessions = stored.fullScreen
@@ -240,6 +269,16 @@ internal class PhoneSettings(
             lightWallpaper = lightWallpaper.copy(selected = stored.lightWallpaper)
         if (!darkWallpaperChosen)
             darkWallpaper = darkWallpaper.copy(selected = stored.darkWallpaper)
+    }
+
+    private fun freshInstallation(): Boolean {
+        val app = context ?: return false
+        val info =
+            app.packageManager.getPackageInfo(
+                app.packageName,
+                PackageManager.PackageInfoFlags.of(0),
+            )
+        return info.firstInstallTime == info.lastUpdateTime
     }
 
     fun choose(theme: Theme) {
@@ -286,6 +325,7 @@ internal class PhoneSettings(
     private companion object {
         /** A choice that earlier versions stored. */
         const val FORMER_ICON = "session-icon"
+        const val DICTATE_ON_PHONE = "dictate-on-phone"
         const val FETCH = "fetch-before-worktree"
         const val FULL_SCREEN_SESSIONS = "full-screen-sessions"
         const val PROJECT_STEPS = "project-steps"

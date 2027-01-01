@@ -401,10 +401,18 @@ internal class MachineSessions(
                     val row = session(key)
                     val summary = waiting(row)
                     val known = controls.epoch
-                    val removed = known != null && known != epoch || row == null && key != id
+                    val expired = known != null && known != epoch || row == null && key != id
+                    val listening =
+                        expired &&
+                            epoch != null &&
+                            row != null &&
+                            controls.shown &&
+                            dictation.current(controls)?.onPhone == true
+                    if (listening) controls.follow(epoch)
+                    val removed = expired && !listening
                     if (!removed && row != null)
                         controls.folderRecovery.follow(row, state as? Connected)
-                    if (removed || controls.request?.summary != summary) {
+                    if (expired || controls.request?.summary != summary) {
                         controls.request?.let { old ->
                             controls.request = null
                             if (summary != null) controls.files.carry(old, summary)

@@ -193,6 +193,15 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   session, a conversation, a side chat, a written answer, a proof note or a comment on a changed
   line or a quote. On the desktop you can also dictate a note on a page you mark in the browser.
   The first time, you may be asked to download a speech model.
+- On Android, you can dictate in an existing session while its computer is off. Open
+  **Settings → Dictation and voice → Dictation**. Under **Dictate with**, choose **This phone**.
+  Check that the phone is ready and allow microphone access. If offline speech is unavailable
+  for the phone’s language, you can choose a computer model or cloud service here when connected.
+- Tap the microphone to start and tap again to finish, or hold it while you speak and release
+  to finish. Check and edit the words in the box. They stay in the draft until you press **Send**.
+  While you see **Waiting for connection**, you can edit a waiting message or remove it and use
+  **Undo**. Even if you reopen the app, the message goes to the same session when its computer
+  reconnects.
 - Bars above the box move with your voice. You can still type, paste, undo or move the cursor.
   The next words go at the cursor and replace any text you still have selected. The preview
   stays separate until the words are ready. If you correct a word, clean-up keeps your correction.
@@ -214,8 +223,9 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   **Send**. Text you typed and corrections you made stay. Text replaced only by dictation comes
   back. In a comment, this first Escape leaves the comment open.
 - To hide recording controls and disable the shortcut here, turn off **Enable dictation** in
-  **Settings → Dictation**. This cancels any dictation in progress on this device. Turn it on
-  again to use your previous choices. **Voice conversation** and **Read aloud** still work.
+  **Settings → Dictation** (**Settings → Dictation and voice → Dictation** on Android).
+  This cancels any dictation in progress on this device. Turn it on again to use your previous
+  choices. **Voice conversation** and **Read aloud** still work.
 - In your dictation word list, include punctuation in **Heard as** if the speech model writes it.
   For example, save `CPP` with `C++` under **Heard as** to turn `Use C++.` into `Use CPP.`
 - On the desktop you can open another page while you speak. A bar at the top shows that Whaleshark

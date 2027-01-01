@@ -92,6 +92,10 @@ open class ScriptedApp : EndingApp() {
 
     var latestRelease: () -> String = { throw java.io.IOException("offline") }
 
+    internal val recognition = TestRecognition(installed = false)
+
+    override fun createRecognition() = recognition
+
     internal val speakers = FakeSpeakers()
 
     override fun createReadAloudPlayer() =
