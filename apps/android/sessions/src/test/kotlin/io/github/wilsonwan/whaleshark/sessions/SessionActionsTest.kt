@@ -632,6 +632,7 @@ class SessionActionsTest {
     }
 
     @Test
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun stackWriteWaitsForTheReportBeyondTheOrdinaryWriteTimeout() = runTest {
         val machine = fake()
         val source = machine.state.value as MachineState.Connected
