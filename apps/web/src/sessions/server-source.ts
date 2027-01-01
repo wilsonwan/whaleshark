@@ -72,6 +72,7 @@ import {
   forgeComparisonFeature,
   goingBackFeature,
   startAnewFeature,
+  modelComparisonFeature,
   restartAgentFeature,
   sessionMoveFeature,
   sessionServersFeature,
@@ -227,6 +228,7 @@ function sessionOf(
     ...(data.parent !== undefined && { parent: data.parent }),
     ...(data.limitWait && { limitWait: data.limitWait }),
     ...(data.webhook && { webhook: data.webhook }),
+    ...(data.comparison && { comparison: data.comparison }),
     ...(data.schedule && { schedule: data.schedule }),
     ...(data.kept && { kept: data.kept }),
     ...(data.mission && { mission: data.mission }),
@@ -2897,6 +2899,10 @@ export function createServerSource(
       setupListeners.add(listener);
       return () => setupListeners.delete(listener);
     },
+    startComparison: (request) =>
+      live && announces(modelComparisonFeature)
+        ? call("sessions.startComparison", request, (r) => r, 600_000)
+        : Promise.resolve(failed("Connect to a computer that supports model comparison.")),
     startSession,
   };
 }

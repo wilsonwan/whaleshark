@@ -116,7 +116,9 @@ private fun ColumnScope.AgentModels(
             SheetRow(
                 AGENT_DEFAULT,
                 "model-default",
-                chooses(mine && choices.chosen) { pick(ModelRef(agent.id, null)) },
+                chooses(mine && choices.chosen, choices.comparison?.rows == null) {
+                    pick(ModelRef(agent.id, null))
+                },
                 selected = mine && choices.chosen,
                 plain = true,
                 detail = "${agent.displayName.oneLine()} uses its own default model.",
@@ -127,6 +129,11 @@ private fun ColumnScope.AgentModels(
                 models,
                 choice,
                 marked = mine && choices.chosen,
+                compared =
+                    choices.comparison
+                        ?.rows
+                        ?.filter { it.agent == agent.id }
+                        ?.mapNotNull { it.model },
                 star = { ModelStar(choices, agent.id, it) },
             ) {
                 pick(ModelRef(agent.id, it?.id))
@@ -216,8 +223,10 @@ private fun ColumnScope.StarredModels(
             SheetRow(
                 name.oneLine(),
                 "starred-${star.agent}-${star.model}",
-                chooses(ref == current) { pick(ref) },
-                selected = ref == current,
+                choices.comparison?.rows?.let {
+                    toggles(ref in it, ref.model != null) { pick(ref) }
+                } ?: chooses(ref == current) { pick(ref) },
+                selected = choices.comparison?.rows?.contains(ref) ?: (ref == current),
                 plain = true,
                 detail = choices.source(star.agent, model?.provider ?: star.provider),
                 icon = { AgentIcon(star.agent, size = 24.dp) },
@@ -255,8 +264,10 @@ private fun ColumnScope.FoundModels(
                 SheetRow(
                     model.name.oneLine(),
                     "found-$agent-${model.id}",
-                    chooses(ref == current) { pick(ref) },
-                    selected = ref == current,
+                    choices.comparison?.rows?.let {
+                        toggles(ref in it, ref.model != null) { pick(ref) }
+                    } ?: chooses(ref == current) { pick(ref) },
+                    selected = choices.comparison?.rows?.contains(ref) ?: (ref == current),
                     plain = true,
                     detail = choices.source(agent, model.provider),
                     icon = { AgentIcon(agent, size = 24.dp) },

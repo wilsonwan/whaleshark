@@ -47,6 +47,23 @@ class KeptDraftsTest {
             .also { testScheduler.runCurrent() }
 
     @Test
+    fun interruptedComparisonIsKeptSeparatelyFromTheNextTask() = runBlocking {
+        val drafts = load()
+        drafts[inNew] = Draft("Compare")
+        val row = checkNotNull(drafts.keepComparison(inNew, drafts[inNew]))
+        drafts[inNew] = Draft("New task")
+        assertTrue(drafts.saveCurrent(inNew))
+        val again = load()
+        again.finishComparison(inNew, row, restore = true)
+        assertEquals("New task", again[inNew].text)
+        assertEquals("Compare", again.kept(inNew).single().body.text)
+        again[inNew] = Draft()
+        again.finishComparison(inNew, row, restore = true)
+        assertEquals("Compare", again[inNew].text)
+        assertTrue(again.kept(inNew).isEmpty())
+    }
+
+    @Test
     fun anAcceptedSideQuestionLeavesNoWaitingSessionAfterRestart() = runBlocking {
         val drafts = load()
         val side = DraftKey("office", SIDE_CHAT_PREFIX + "s")

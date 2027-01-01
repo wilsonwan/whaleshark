@@ -65,7 +65,7 @@ const lockManager = () => (navigator as { locks?: LockManager }).locks;
 const releases = new Map<string, () => void>();
 
 /** Tells the other windows that this one sends the message, until it is released. */
-function claim(place: RowPlace) {
+export function claim(place: RowPlace) {
   const name = lockOf(place);
   const held = new Promise<void>((resolve) => releases.set(name, resolve));
   lockManager()
@@ -73,7 +73,7 @@ function claim(place: RowPlace) {
     .catch(() => {});
 }
 
-function release(place: RowPlace) {
+export function release(place: RowPlace) {
   const name = lockOf(place);
   releases.get(name)?.();
   releases.delete(name);

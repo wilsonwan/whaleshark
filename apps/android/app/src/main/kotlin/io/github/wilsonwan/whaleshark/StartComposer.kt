@@ -45,6 +45,7 @@ import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.CLI_CONVERSATIONS
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
+import io.github.wilsonwan.whaleshark.protocol.MODEL_COMPARISON
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SetupAction
@@ -111,26 +112,28 @@ internal fun StartComposer(
     val offline = offline(machine.name, state)
     val agent = choices.agent
     val blocked =
-        when {
-            busy -> "Starting the session."
-            offline != null -> offline.text
-            archived -> ARCHIVED_DRAFT
-            choices.project == null -> "Choose a folder."
-            choices.project.id != NO_FOLDER && !form.worktree.ready ->
-                if (form.worktree.known) "Choose where to work."
-                else "Checking where the session can work."
-            read == null -> "Loading agents."
-            read is SessionResult.Failure -> read.message
-            agent == null -> "No agent can run"
-            choices.modeProblem != null -> choices.modeProblem
-            form.unavailable -> "Choose a model and thinking level that the agent offers."
-            !choices.choice.offeredBy(connection?.let { sessions.models.offered(it, agent.id) }) ->
-                "Waiting for the model list."
-            form.waiting.files.isNotEmpty() -> "Shared files wait to be attached."
-            warning != null -> warning
-            problem != null -> problem
-            else -> null
-        }
+        form.comparison.problem(connection, choices)
+            ?: when {
+                busy -> "Starting the session."
+                offline != null -> offline.text
+                archived -> ARCHIVED_DRAFT
+                choices.project == null -> "Choose a folder."
+                choices.project.id != NO_FOLDER && !form.worktree.ready ->
+                    if (form.worktree.known) "Choose where to work."
+                    else "Checking where the session can work."
+                read == null -> "Loading agents."
+                read is SessionResult.Failure -> read.message
+                agent == null -> "No agent can run"
+                choices.modeProblem != null -> choices.modeProblem
+                form.unavailable -> "Choose a model and thinking level that the agent offers."
+                !choices.choice.offeredBy(
+                    connection?.let { sessions.models.offered(it, agent.id) }
+                ) -> "Waiting for the model list."
+                form.waiting.files.isNotEmpty() -> "Shared files wait to be attached."
+                warning != null -> warning
+                problem != null -> problem
+                else -> null
+            }
     val disabled = blocked ?: "Enter a message.".takeIf { !draft.sendable }
     val directories = connections.map { key(it.entry.id) { it.entry.id to it.directory() } }
     val joinedProject =
@@ -156,7 +159,7 @@ internal fun StartComposer(
             AutomaticStart.forFolder(sessions, joinedProject, ready) { linked.picture.value.states }
     fun begin(sent: StartChoices, withoutFetch: Boolean = false): Boolean {
         val began = connection != null && form.start(connection, sent, automatic, withoutFetch)
-        if (began && form.shown) actions.started()
+        if (began && form.shown && form.comparison.rows == null) actions.started()
         return began
     }
     fun start(sent: StartChoices) {
@@ -206,6 +209,8 @@ internal fun StartComposer(
             chooseMode = { if (agent != null) form.chooseMode(agent, it) },
             agents = agents.cached,
             starting = true,
+            comparison =
+                form.comparison.takeIf { MODEL_COMPARISON in connection?.features.orEmpty() },
             modeMissing = choices.modeProblem != null,
             stars = sessions.stars.on(connection),
             chooseOther = { form.chooseModelOf(it.agent, it.model) },
@@ -220,6 +225,7 @@ internal fun StartComposer(
             Column(Modifier.reveal(if (wide) 1f else share)) {
                 Notices(room) {
                     DictationNotes(form)
+                    ComparisonNotices(form.comparison, connection, choices, held, actions.started)
                     offline?.let { OfflineLine(it) }
                     if (!busy && archived) MessageLine(ARCHIVED_DRAFT)
                     if (connection != null && read == null)
@@ -249,7 +255,12 @@ internal fun StartComposer(
                     if (!busy) choices.modeProblem?.let { MessageLine(it) }
                     warning?.let { MessageLine(it) }
                     form.failure?.let { MessageLine(it) }
-                    if (form.fetchFailed && !busy && connection != null)
+                    if (
+                        form.fetchFailed &&
+                            form.comparison.rows == null &&
+                            !busy &&
+                            connection != null
+                    )
                         Chip(
                             "Start without fetching",
                             "start-unfetched",
@@ -342,7 +353,12 @@ internal fun StartComposer(
         ) {
             when {
                 talking && form.dictating -> Unit
-                talking || busy || listening || !empty || dictation == null -> EndButton(sendEnd)
+                form.comparison.rows != null ||
+                    talking ||
+                    busy ||
+                    listening ||
+                    !empty ||
+                    dictation == null -> EndButton(sendEnd)
                 else ->
                     EndButton(
                         EndAction(

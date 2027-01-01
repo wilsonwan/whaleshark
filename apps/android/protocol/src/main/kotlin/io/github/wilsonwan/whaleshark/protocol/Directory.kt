@@ -133,6 +133,7 @@ sealed interface EntityData {
         val limitAction: LimitAction? = null,
         val wentBack: WentBack? = null,
         val move: SessionMove? = null,
+        val comparison: ModelComparison? = null,
         /** The steps that its agent wants to do, in their order. */
         val plan: List<PlanStep> = emptyList(),
         /** When its snooze last ended by the clock. Null otherwise, and from older servers. */
@@ -708,6 +709,8 @@ internal fun readSession(data: Fields): EntityData.Session {
                 val action = Fields(readObject(value, path), path).string("action")
                 LimitAction.entries.find { it.name.lowercase() == action } ?: LimitAction.NONE
             },
+        comparison =
+            data.optional("comparison") { _, _ -> readComparison(data.fields("comparison")) },
         move = data.optional("move") { _, _ -> readSessionMove(data.fields("move")) },
         wentBack =
             data.nullable("wentBack") { _, _ ->

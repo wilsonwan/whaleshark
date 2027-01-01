@@ -97,6 +97,29 @@ class KeptListsTest {
     }
 
     @Test
+    fun offlineRowsKeepTheComparisonAndDistinguishMatchingModelNames() {
+        val id = "01324567-89ab-4123-9123-456789abcdef"
+        val kept =
+            list(
+                    "a" to
+                        session("Read the file")
+                            .copy(comparison = ModelComparison(id, "fake", "small")),
+                    "plain" to session("Other work"),
+                    "b" to
+                        session("Trace the call")
+                            .copy(comparison = ModelComparison(id, "other", "small")),
+                )
+                .forTheList()
+        lists.write("m", kept)
+        val offline = checkNotNull(KeptLists { folder.root }.read("m"))
+        val rows = offline.sessions().associateBy { it.id }
+        assertEquals("Compare 01324567 · fake / small", rows.getValue("a").comparisonLabel)
+        assertNull(rows.getValue("plain").comparisonLabel)
+        assertEquals("Compare 01324567 · other / small", rows.getValue("b").comparisonLabel)
+        assertEquals(kept, offline)
+    }
+
+    @Test
     fun onlyFoldersWithRepeatedNamesKeepTheirPathsAndKeysStayMasked() {
         val kept =
             list(
@@ -225,10 +248,11 @@ class KeptListsTest {
 
     @Test
     fun onlyWhatARowShowsIsKept() {
+        val comparison = ModelComparison("01324567-89ab-4123-9123-456789abcdef", "fake", KEY)
         lists.write(
             "m",
             list(
-                    "a" to session("Use $KEY"),
+                    "a" to session("Use $KEY").copy(comparison = comparison),
                     "b" to
                         session(
                             "Asks",

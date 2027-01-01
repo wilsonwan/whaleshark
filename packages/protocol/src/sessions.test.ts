@@ -19,6 +19,8 @@ import {
   sessionsSendQueuedParamsSchema,
   sessionsSendParamsSchema,
   sessionsSetModelParamsSchema,
+  startComparisonSchema,
+  comparisonResultSchema,
   sessionsStartParamsSchema,
 } from "./sessions.ts";
 
@@ -135,6 +137,16 @@ describe("the session's queue field", () => {
     request: null,
   };
 
+  test("comparison membership preserves the original model independently of the current one", () => {
+    const comparison = { id: session, agent: "fake", model: "small" };
+    expect(
+      entityKinds.session.data.parse({ ...data, comparison, model: "large" }).comparison,
+    ).toEqual(comparison);
+    expect(
+      entityKinds.session.data.safeParse({ ...data, comparison: { ...comparison, id: "bad" } })
+        .success,
+    ).toBe(false);
+  });
   test("a session with a queue keeps count and version, and drops unknown fields", () => {
     const parsed = entityKinds.session.data.parse({
       ...data,
@@ -213,4 +225,39 @@ describe("sessions.setModel", () => {
       false,
     );
   });
+});
+
+test("comparison requires two to four distinct pairs, a base and ordinary message text", () => {
+  const a = { agent: "fake", model: "small" },
+    b = { agent: "other", model: "small" };
+  const request = {
+    key: session,
+    project: "p",
+    base: { kind: "current" },
+    text: "try",
+    choices: [a, b],
+  };
+  expect(startComparisonSchema.parse(request)).toEqual(request);
+  for (const change of [
+    { text: " " },
+    { text: "x".repeat(maxMessageLength + 1) },
+    { base: null },
+    { key: "bad" },
+    { choices: [a] },
+    { choices: [a, { ...a, fast: true }] },
+    { choices: [a, { ...b, model: "" }] },
+    { choices: [1, 2, 3, 4, 5].map((i) => ({ ...a, model: String(i) })) },
+  ])
+    expect(startComparisonSchema.safeParse({ ...request, ...change }).success).toBe(false);
+  const error = { code: "failed", message: "Try again" };
+  const results = [
+    { state: "started", session },
+    { state: "not-started", error },
+    { state: "not-sent", session, error },
+  ];
+  expect(comparisonResultSchema.parse({ results })).toEqual({ results });
+  expect(
+    comparisonResultSchema.safeParse({ results: [...results, { state: "not-sent", error }] })
+      .success,
+  ).toBe(false);
 });

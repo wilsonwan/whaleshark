@@ -57,7 +57,9 @@ interface AskedName {
   cancel: () => void;
 }
 
-type StartParams = ParsedParams<"sessions.start">;
+type StartParams = ParsedParams<"sessions.start"> & {
+  comparison?: { id: string; commit: string; position: number };
+};
 type WantedWorktree = NonNullable<StartParams["worktree"]>;
 
 /** The fingerprints given with the latest 100 checks, each for one session and for 10 minutes. */
@@ -307,6 +309,7 @@ export class SessionWorktrees {
       measured: (step) => steps.push(step),
       project: params.project,
       base: wanted.base,
+      pinnedCommit: params.comparison?.commit,
       comparison: params.from?.source,
       ...(wanted.branch === undefined ? {} : { branch: wanted.branch }),
       ...(wanted.hint === undefined ? {} : { hint: wanted.hint }),

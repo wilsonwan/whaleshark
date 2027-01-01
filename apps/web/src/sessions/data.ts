@@ -4,6 +4,8 @@ import { WatchProvider } from "./watch-actions";
 import type { Directory, Dispatch, Target } from "../mcp/source";
 import type { CloneInput, CloneSnapshot } from "./clones";
 import type {
+  ComparisonRequest,
+  ComparisonResult,
   PullSource,
   QuoteLink,
   ChangedEntries,
@@ -966,6 +968,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   */
   changeAcp: (...args: [...T, AcpChange]) => Promise<Outcome<AcpResult>>;
   listAgents: (...args: [...T, fresh?: boolean]) => Promise<Outcome<readonly Agent[]>>;
+  startComparison: (request: ComparisonRequest) => Promise<Outcome<ComparisonResult>>;
   startSession: (request: StartRequest) => Promise<StartOutcome>;
 }
 

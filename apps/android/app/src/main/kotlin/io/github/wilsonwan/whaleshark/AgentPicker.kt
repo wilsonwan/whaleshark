@@ -73,6 +73,7 @@ internal class AgentChoices(
     /** Null while the connection keeps none. */
     val preferences: Map<String, AgentPreference>? = null,
     val removedName: String? = null,
+    val comparison: ComparisonState? = null,
 ) {
     /** The agents a picker lists: those not turned off, and the one in use. */
     val offered
@@ -137,7 +138,13 @@ internal fun ModelButton(
             choices.connection != null &&
                 agent != null &&
                 (agent.models || choices.offers.isNotEmpty())
-    val name = running.name ?: "No agent"
+    val rows = choices.comparison?.rows
+    val name =
+        if (rows == null) running.name ?: "No agent"
+        else
+            rows.firstOrNull()?.let {
+                choices.nameOf(it) + (if (rows.size > 1) " + ${rows.size - 1}" else "")
+            } ?: "Choose models"
     val fast = choices.choice.fast
     Row(
         modifier
@@ -148,16 +155,17 @@ internal fun ModelButton(
                 role = Role.Button
                 contentDescription = "Agent and model"
                 stateDescription =
-                    listOfNotNull(
-                            agent?.displayName.takeIf { it != name },
-                            AGENT_DEFAULT.takeIf { share == 0f && name == agent?.displayName },
-                            revealHidden(name).text,
-                            running.levelName?.let { revealHidden(it).text },
-                            "fast mode".takeIf { fast },
-                            "Ultracode".takeIf { choices.choice.ultracode },
-                            "busy".takeIf { choices.busy },
-                        )
-                        .joinToString(", ")
+                    rows?.joinToString { it.agent + " / " + choices.nameOf(it) }
+                        ?: listOfNotNull(
+                                agent?.displayName.takeIf { it != name },
+                                AGENT_DEFAULT.takeIf { share == 0f && name == agent?.displayName },
+                                revealHidden(name).text,
+                                running.levelName?.let { revealHidden(it).text },
+                                "fast mode".takeIf { fast },
+                                "Ultracode".takeIf { choices.choice.ultracode },
+                                "busy".takeIf { choices.busy },
+                            )
+                            .joinToString(", ")
                 if (enabled)
                     onClick {
                         sheet.show()
@@ -191,16 +199,18 @@ internal fun ModelButton(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                running.levelName?.let {
-                    Text(
-                        revealHidden(it),
-                        Modifier.weight(1f, fill = false),
-                        color = colors.onSurfaceVariant,
-                        inlineContent = marks,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                running.levelName
+                    ?.takeIf { rows == null }
+                    ?.let {
+                        Text(
+                            revealHidden(it),
+                            Modifier.weight(1f, fill = false),
+                            color = colors.onSurfaceVariant,
+                            inlineContent = marks,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
             }
             if (fast) Icon(LineIcons.zap, contentDescription = null, Modifier.size(14.dp))
             if (choices.busy) RunningMark(size = 14.dp)

@@ -22,11 +22,21 @@ import { requestText, rowTime, StateMark, type Waiting, waitingText } from "./St
 import { newSessionTitle } from "./title";
 import { terminalWorking } from "./terminal-activity";
 
+function comparisonLabel({ comparison }: Session) {
+  return (
+    comparison &&
+    ["Compare " + comparison.id.slice(0, 8), comparison.agent + " / " + comparison.model].join(
+      " · ",
+    )
+  );
+}
+
 export function rowName(session: Session, project: string): string {
   return [
     session.title || newSessionTitle,
     project,
     session.agentName,
+    comparisonLabel(session),
     stateText(session),
     session.hold && `working in the background: ${session.hold.reason}`,
     session.unread && (isBack(session) ? "back from snooze" : "unread"),
@@ -458,6 +468,11 @@ export function SessionRow({
             </span>
           </span>
         </TitleLine>
+        {session.comparison && (
+          <span className="text-meta wrap-anywhere text-muted">
+            <Revealed text={comparisonLabel(session)!} />
+          </span>
+        )}
         {missing ? (
           <span data-sentence className="truncate text-small text-error">
             Folder missing
@@ -534,6 +549,11 @@ export function RenamingRow({
       <TitleLine {...look}>
         <TitleField id={session.id} title={session.title} onSave={onSave} onClose={onCancel} />
       </TitleLine>
+      {session.comparison && (
+        <span className="text-meta wrap-anywhere text-muted">
+          <Revealed text={comparisonLabel(session)!} />
+        </span>
+      )}
       {((!compact && !waiting) || session.request) && <SentenceLine {...look} />}
       {waiting && (
         <span className="flex h-5 w-full items-center gap-1 text-small text-appr-badge-fg">

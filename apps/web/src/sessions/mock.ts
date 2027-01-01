@@ -2585,6 +2585,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     forgeSignIn: () => options.forgeSignIn ?? null,
     changeAcp: async () => failed("Connect to a computer to add an agent."),
     listAgents: () => Promise.resolve(ok(listedAgents())),
+    startComparison: async () => failed("Connect to a computer to compare models."),
     startSession,
     watch({ session, number, on, repository }) {
       const row = find(session);

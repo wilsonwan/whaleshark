@@ -234,6 +234,7 @@ const bringing = [
   "sessions.send",
   "sessions.sendQueued",
   "sessions.start",
+  "sessions.startComparison",
   "sessions.switchAgent",
   "settings.update",
   "titleApi.setKey",

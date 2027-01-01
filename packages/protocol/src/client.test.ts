@@ -207,6 +207,7 @@ describe("client connection", () => {
           "file-views",
           "media",
           "cancel-upload",
+          "model-comparison",
           "message-keys",
           "changed-variables",
           "changed-settings",

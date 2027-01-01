@@ -88,6 +88,7 @@ export const sessionStates = ["needs-you", "error", "working", "done", "stopped"
 export type SessionState = (typeof sessionStates)[number];
 
 interface SessionFields {
+  comparison?: { id: string; agent: string; model: string };
   move?: SessionEntity["data"]["move"];
   machine: string;
   id: string;

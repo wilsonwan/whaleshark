@@ -225,6 +225,30 @@ internal class Drafts(
 
     fun kept(key: DraftKey) = later[key].orEmpty()
 
+    fun keepComparison(key: DraftKey, draft: Draft): KeptMessage? {
+        val rows = kept(key)
+        if (key.session != null || !canEdit(key) || this[key] !== draft || rows.size >= MAX_KEPT)
+            return null
+        val at = maxOf(System.currentTimeMillis(), (rows.firstOrNull()?.at ?: 0) + 1)
+        val message = KeptMessage(at, draft.saved(), hidden(key))
+        later[key] = listOf(message) + rows
+        this[key] = Draft()
+        return message
+    }
+
+    fun finishComparison(key: DraftKey, row: KeptMessage, restore: Boolean = false) {
+        if (key.session != null || row !in kept(key)) return
+        if (restore) {
+            if (!canEdit(key) || !this[key].empty) return
+            val next = row.body.draft()
+            this[key] = next
+            if (this[key] !== next) return
+            restoreWarning(key, row.hidden)
+        }
+        val rows = kept(key) - row
+        if (rows.isEmpty()) later.remove(key) else later[key] = rows
+    }
+
     fun offersLater(key: DraftKey) = key.session != null && key.request == null && canEdit(key)
 
     private val saving = Mutex()

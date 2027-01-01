@@ -21,10 +21,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
-private const val VERSION = 5
 private const val WITHOUT_STARTERS = 1
 private const val WITH_MISSIONS = 3
 private const val WITH_FOLDER_PATHS = 4
+private const val WITH_FOLDER_MARKS = 5
+private const val WITH_COMPARISONS = 6
 private const val PROJECT = 0
 private const val SESSION = 1
 private const val MISSION = 2
@@ -102,6 +103,10 @@ private fun EntityData.forTheList(led: String?, active: Long) =
                             ?.let { it.copy(text = it.text.words()) },
                     startedBy = startedBy?.takeIf { AwaySession.ofStarter(it) != null },
                     mission = led?.let { SessionMission(it) },
+                    comparison =
+                        comparison?.let {
+                            it.copy(agent = it.agent.words(), model = it.model.words())
+                        },
                 )
         is EntityData.Mission ->
             EntityData.Mission(
@@ -138,7 +143,7 @@ internal class KeptLists(folder: () -> File) {
             require(file.length() <= MAX_LIST_BYTES)
             DataInputStream(file.readBytes().inputStream()).use {
                 val version = it.readInt()
-                require(version in WITHOUT_STARTERS..VERSION)
+                require(version in WITHOUT_STARTERS..WITH_COMPARISONS)
                 it.snapshot(version)
             }
         } catch (_: Exception) {
@@ -222,7 +227,9 @@ private fun DataOutputStream.write(list: DirectorySnapshot) {
     val folders = list.entities.values.asSequence().mapNotNull { it.data as? EntityData.Project }
     val version =
         when {
-            folders.any { it.folderMark != null } -> VERSION
+            list.entities.values.any { (it.data as? EntityData.Session)?.comparison != null } ->
+                WITH_COMPARISONS
+            folders.any { it.folderMark != null } -> WITH_FOLDER_MARKS
             folders.any { it.path.isNotEmpty() } -> WITH_FOLDER_PATHS
             else -> WITH_MISSIONS
         }
@@ -278,6 +285,12 @@ private fun DataOutputStream.write(list: DirectorySnapshot) {
         }
         optional(session.startedBy, ::writeUTF)
         optional(session.mission) { writeUTF(it.id) }
+        if (version >= WITH_COMPARISONS)
+            optional(session.comparison) {
+                writeUTF(it.id)
+                writeUTF(it.agent)
+                writeUTF(it.model)
+            }
     }
 }
 
@@ -359,6 +372,9 @@ private fun DataInputStream.snapshot(version: Int): DirectorySnapshot {
                         mission =
                             if (version < WITH_MISSIONS) null
                             else optional { SessionMission(readUTF()) },
+                        comparison =
+                            if (version < WITH_COMPARISONS) null
+                            else optional { ModelComparison(readUTF(), readUTF(), readUTF()) },
                     )
             Entity(id, seq, data)
         }

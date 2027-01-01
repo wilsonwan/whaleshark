@@ -15,6 +15,28 @@ To use a session in a script, choose **Copy session ID** in its menu. You can al
 its row on the desktop or press and hold the row on your phone. This copies just the ID, even if
 the session is archived or the computer is offline. Keep track of which computer it belongs to.
 
+## Compare models on one task
+
+In **New session**, choose a connected computer and a Git folder with at least one commit.
+Open the model picker and choose **Compare models**. If the computer does not offer this
+option, update its server. Check two to four models, including models from different agents.
+The current model starts checked when known. Favourites and search show the same checks.
+On desktop, use the arrow keys and press Space or Enter to toggle a row. Choose **Done**.
+
+Check the permission level and base branch. The computer fetches the base once if requested
+and starts each model on its own branch in a new worktree at the same commit. Send a text
+task without attachments. **Send and start another** also works on desktop. The box is
+ready for another task with the same choices. **Use one model** restores the workspace choice.
+
+Open each result by model to read its answer and inspect its changes. In the session list,
+look for the same **Compare** code beside the original agent and model. These labels stay
+with the sessions even if their titles change or you switch models.
+
+If the connection drops, reconnect and choose **Check results**. If a session started but
+its message failed, choose **Recover message** for that model and review the draft before
+sending it. If a session could not start, restore the saved task into an empty box and
+choose only the models that still need it. Use one model if only one failed.
+
 ## Choose how sessions are named
 
 Open **Settings** → **Sessions** → **Titles and branch names**. In **Title instructions**,

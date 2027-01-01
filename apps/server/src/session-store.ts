@@ -48,6 +48,7 @@ import { LinkStore, linkColumns, pullSummaries } from "./link-store.ts";
 export type EarlierAgent = NonNullable<SessionEntity["data"]["earlierAgents"]>[number];
 
 export interface SessionRecord {
+  comparison?: { id: string; agent: string; model: string };
   schedule?: string;
   /** The person put it among their sessions, though a run of `schedule` started it. */
   kept?: boolean;
@@ -344,14 +345,14 @@ const sessionAndWorktreeColumns = `${sessionColumns
   .map((column) => `s.${column}`)
   .join(
     ", ",
-  )}, choices.fast, choices.ultracode, woken.at AS woke_at, CASE WHEN s.state = 'error' THEN
+  )}, compared.batch AS comparison_id, compared.agent AS comparison_agent,compared.model AS comparison_model, choices.fast, choices.ultracode, woken.at AS woke_at, CASE WHEN s.state = 'error' THEN
     (SELECT json_extract(body, '$.limit') FROM timeline_items WHERE session_id = s.id
       AND json_extract(body, '$.kind') IN ('turn-end','agent-switch') ORDER BY seq DESC LIMIT 1)
     END AS last_limit, ${linkColumns}, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state,
     (SELECT cleaned FROM worktree_restore WHERE worktree_id = w.id) AS worktree_cleaned, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository, w.session_id AS worktree_owner`;
 
 const sessionsAndWorktrees =
-  "sessions s LEFT JOIN session_model_choices choices ON choices.session_id = s.id LEFT JOIN session_wakes woken ON woken.session_id = s.id LEFT JOIN worktrees w ON w.id = s.worktree_id";
+  "sessions s LEFT JOIN model_comparisons compared ON compared.session = s.id LEFT JOIN session_model_choices choices ON choices.session_id = s.id LEFT JOIN session_wakes woken ON woken.session_id = s.id LEFT JOIN worktrees w ON w.id = s.worktree_id";
 
 const worktreeColumns =
   "id, project_id, session_id, repository, folder, session_folder, branch, base, base_commit, state, created, removed, last_turn_end";
@@ -381,6 +382,13 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
   return {
     id: String(row.id),
     project: String(row.project_id),
+    ...(typeof row.comparison_id === "string" && {
+      comparison: {
+        id: row.comparison_id,
+        agent: String(row.comparison_agent),
+        model: String(row.comparison_model),
+      },
+    }),
     agent: String(row.agent),
     ...(typeof row.earlier_agents === "string" && {
       earlierAgents: JSON.parse(row.earlier_agents) as EarlierAgent[],
@@ -571,6 +579,11 @@ export class SessionStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     this.links = new LinkStore(db);
+    db.exec(`CREATE TABLE IF NOT EXISTS model_comparisons (
+      batch TEXT NOT NULL, position INTEGER NOT NULL, fingerprint TEXT NOT NULL,
+      agent TEXT NOT NULL, model TEXT NOT NULL, session TEXT UNIQUE, outcome TEXT,
+      PRIMARY KEY(batch,position)
+    ) STRICT`);
     db.exec(`CREATE TABLE IF NOT EXISTS quick_replies (
       session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
       message TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY(session,message)
