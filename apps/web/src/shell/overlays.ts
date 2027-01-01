@@ -45,6 +45,7 @@ export type SettingsPage =
   | "read-aloud"
   | "conversation"
   | "sessions"
+  | "browser"
   | "word-list"
   | "mcp"
   | "agents"

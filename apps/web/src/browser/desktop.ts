@@ -1,6 +1,7 @@
 import { callable } from "../desktop/callable";
 import {
   browserPreview,
+  websiteAddress,
   type BrowserPreview,
   agentIdSchema,
   entityIdSchema,
@@ -154,12 +155,12 @@ function snapshot(value: unknown, target: Target): value is Snapshot {
   );
 }
 
-export function readBrowser(value: unknown): DesktopBrowser | undefined {
+export function readBrowser(value: unknown, websites = false): DesktopBrowser | undefined {
   if (!value || typeof value !== "object") return;
   const { request, onChange, onView } = value as Record<string, unknown>;
   if (!callable(request) || !callable(onChange)) return;
   return {
-    pane: callable(onView) ? readPane(request, onView) : undefined,
+    pane: callable(onView) ? readPane(request, onView, websites) : undefined,
     async list(target) {
       try {
         if (!valid(target)) return;
@@ -214,6 +215,9 @@ export const messages = {
   timeout: "The server did not load within 30 seconds.",
 };
 export interface View extends Target {
+  website?: true;
+  original?: string;
+  refused?: true;
   agentPage?: string;
   preview?: BrowserPreview;
   scale?: number;
@@ -263,7 +267,9 @@ interface Pane {
     bindings: unknown[] | undefined,
     listener: (view: View) => void,
     agent?: boolean,
+    onSnapshot?: () => void,
   ): () => void;
+  website?(target: Target, connection: number, url: string): Promise<boolean>;
   load(
     target: Target,
     connection: number,
@@ -296,6 +302,9 @@ function isView(value: unknown, target: Target): value is View {
     positive(v.load) &&
     typeof v.state === "string" &&
     Object.hasOwn(messages, v.state) &&
+    (v.website === undefined || (v.website === true && !v.agentPage && !v.sharing)) &&
+    (v.original === undefined || validAddress(v.original)) &&
+    (v.refused === undefined || v.refused === true) &&
     validAddress(v.address) &&
     (v.attempted === undefined || validAddress(v.attempted)) &&
     typeof v.title === "string" &&
@@ -316,6 +325,7 @@ function isView(value: unknown, target: Target): value is View {
 function readPane(
   request: (value: unknown) => unknown,
   listen: (fn: (value: unknown) => void) => unknown,
+  websites: boolean,
 ): Pane {
   async function send(value: unknown) {
     try {
@@ -420,6 +430,7 @@ function readPane(
       if (
         !target ||
         !isView(v, target) ||
+        v.website ||
         (agent !== null && (v.agentPage !== undefined || !agentIdSchema.safeParse(agent).success))
       )
         return;
@@ -432,7 +443,7 @@ function readPane(
           : { action: "share", agent, ...(actions && { actions: true }) }),
       });
     },
-    watch(target, bindings, listener, agent = false) {
+    watch(target, bindings, listener, agent = false, onSnapshot) {
       let active = true;
       const latest = new Map<string | undefined, number>();
       const address = scope(target);
@@ -467,6 +478,7 @@ function readPane(
         if (agent && Array.isArray(value)) {
           for (const page of value) deliver(page, true);
         } else deliver(value, true);
+        if (active) onSnapshot?.();
       });
       return () => {
         active = false;
@@ -474,6 +486,12 @@ function readPane(
         if (!subscribers.size && callable(off)) off();
       };
     },
+    website: websites
+      ? async (target, connection, url) => {
+          if (!scope(target) || !positive(connection) || !websiteAddress(url)) return false;
+          return (await send({ ...scope(target), action: "website", connection, url })) === true;
+        }
+      : undefined,
     async load(target, connection, text, personalOnly) {
       if (!scope(target) || !positive(connection) || !validAddress(text)) return false;
       const result = await send({

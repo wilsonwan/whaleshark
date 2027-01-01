@@ -71,10 +71,16 @@ function PaneOf({ id }: { id: string }) {
   return <Browser session={state?.sessions.find((session) => session.id === id) ?? null} />;
 }
 
-const paneOf = (workspace: Workspace, browser: unknown, session: string, page?: string) => (
+const paneOf = (
+  workspace: Workspace,
+  browser: unknown,
+  session: string,
+  page?: string,
+  websites = false,
+) => (
   <SourceProvider source={workspace.source}>
     <MachinesProvider store={workspace.store}>
-      <SetupProvider desktop={readDesktop({ browser })}>
+      <SetupProvider desktop={readDesktop({ browser, websites })}>
         <TooltipProvider>
           <SourceProvider source={workspace.source.forMachine!(target.machine)}>
             {page && (
@@ -92,11 +98,11 @@ const paneOf = (workspace: Workspace, browser: unknown, session: string, page?: 
 );
 
 /** The pane alone, for what does not need the rest of the app. */
-async function startPane(browser?: unknown, session = target.session) {
+async function startPane(browser?: unknown, session = target.session, websites = false) {
   const workspace = createWorkspace({});
   onTestFinished(() => workspace.close());
   onTestFinished(workspace.store.start());
-  const pane = paneOf(workspace, browser, session);
+  const pane = paneOf(workspace, browser, session, undefined, websites);
   const { unmount } = render(pane);
   await screen.findByRole("textbox", { name: "Browser address" });
   const openAgain = () => {
@@ -1715,4 +1721,223 @@ test("a background port waits for a remote forward and lets the person retry a f
   await user.click(button("Port 80"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(loads).toBe(2);
+});
+
+const site = {
+  ...shown,
+  website: true,
+  title: "A guide",
+  address: "https://example.com/guide",
+  find: true,
+};
+
+async function browse(status?: Promise<typeof site | undefined>) {
+  let notify!: (value: unknown) => void;
+  const request = vi.fn(async ({ action }: { action: string }) => {
+    if (action === "list") return { ...snapshot, ...views };
+    if (action === "create") return row.id;
+    if (action === "status") return status;
+    return action === "load" || action === "website";
+  });
+  const { user, openAgain } = await startPane(
+    {
+      request,
+      onChange: () => {},
+      onView(fn: typeof notify) {
+        notify = fn;
+      },
+    },
+    views.session,
+    true,
+  );
+  const field = addressField();
+  const emit = (value: unknown) => act(() => notify(value));
+  async function enter(value: string) {
+    field.focus();
+    fireEvent.change(field, { target: { value } });
+    await user.keyboard("{Enter}");
+  }
+  return { field, request, emit, user, enter, openAgain };
+}
+
+const visit = (url: string) => ({ ...views, action: "website", connection: 1, url });
+
+test("opening a loaded website leaves focus in the draft while its status arrives", async () => {
+  render(<input aria-label="Message draft" />);
+  const draft = screen.getByLabelText("Message draft");
+  draft.focus();
+  const status = deferred<typeof site>();
+  const { field } = await browse(status.promise);
+  expect(document.activeElement).toBe(draft);
+  await act(async () => status.resolve(site));
+  expect(field.value).toBe(site.address);
+  expect(document.activeElement).toBe(draft);
+});
+
+test("opening a pane waits for an empty status before focusing the address", async () => {
+  const status = deferred<undefined>();
+  const { field } = await browse(status.promise);
+  expect(document.activeElement).not.toBe(field);
+  await act(async () => status.resolve(undefined));
+  expect(document.activeElement).toBe(field);
+});
+
+test("a late empty status cannot move focus after a page arrives", async () => {
+  const status = deferred<undefined>();
+  const { emit } = await browse(status.promise);
+  render(<input aria-label="Message draft" />);
+  const draft = screen.getByLabelText("Message draft");
+  draft.focus();
+  emit(site);
+  await act(async () => status.resolve(undefined));
+  expect(document.activeElement).toBe(draft);
+});
+
+test("returning to an empty page leaves focus in the message draft", async () => {
+  const { field, emit } = await browse();
+  expect(document.activeElement).toBe(field);
+  render(<input aria-label="Message draft" />);
+  const draft = screen.getByLabelText("Message draft");
+  draft.focus();
+  emit(site);
+  emit({ ...empty, load: 4, state: "empty" });
+  expect(document.activeElement).toBe(draft);
+});
+
+test("the empty address bar opens a domain, searches on Enter and still opens a port", async () => {
+  const { field, request, enter, emit, user } = await browse();
+  expect(document.activeElement).toBe(field);
+  expect(field.placeholder).toMatch(/address.*search.*port/i);
+  await user.type(field, "example.com/guide");
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: "website" }));
+  await user.keyboard("{Enter}");
+  expect(request).toHaveBeenCalledWith(visit(site.address));
+  emit(site);
+  expect(screen.queryByRole("switch", { name: "Share with agent" })).toBeNull();
+  const external = vi.spyOn(window, "open").mockReturnValue(null);
+  onTestFinished(() => external.mockRestore());
+  fireEvent.change(field, { target: { value: "secret draft" } });
+  expect(screen.getByText(site.address)).toBeTruthy();
+  await user.click(button("Open in system browser"));
+  expect(external).toHaveBeenCalledWith(site.address, "_blank", "noopener,noreferrer");
+  await user.keyboard("{Control>}l{/Control}{Escape}");
+  expect(field.value).toBe(site.address);
+  await user.keyboard("{Alt>}{ArrowLeft}{/Alt}{Alt>}{ArrowRight}{/Alt}{F5}{Control>}r{/Control}");
+  for (const action of ["back", "forward", "reload"])
+    expect(request).toHaveBeenCalledWith(cmd(action));
+  await user.keyboard("{Control>}f{/Control}");
+  expect(screen.getByLabelText("Find on page")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await enter("  bread & butter ");
+  expect(request).toHaveBeenCalledWith(visit("https://duckduckgo.com/?q=bread%20%26%20butter"));
+  await enter("80");
+  expect(request).toHaveBeenCalledWith({ ...views, action: "load", connection: 1, text: "80" });
+});
+
+test("bad addresses never become searches and Reload retries the failed destination", async () => {
+  const { request, enter, emit, user } = await browse();
+  await enter("   ");
+  expect(screen.queryByRole("alert")).toBeNull();
+  for (const text of [
+    "javascript:alert(1)",
+    "https://",
+    "https://name:pass@example.com",
+    "example.com:65536",
+    "0",
+    "http://127.0.0.1:0",
+    "localhost:abc",
+    "192.168.0.1",
+    "a".repeat(2049),
+    "🐋".repeat(200),
+  ]) {
+    await enter(text);
+    expect(screen.getByRole("alert").textContent).toMatch(/address/);
+  }
+  for (const action of ["website", "load", "create"])
+    expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action }));
+  emit({ ...site, state: "loading", address: "", attempted: site.address });
+  expect(screen.getByText("Loading…")).toBeTruthy();
+  emit({
+    ...site,
+    state: "failed",
+    refused: true,
+    address: "",
+    title: "",
+    attempted: site.address,
+    load: 4,
+  });
+  expect(screen.getByText(/refused the connection/)).toBeTruthy();
+  expect(screen.queryByText(/Failed to load/)).toBeNull();
+  await user.click(button("Reload"));
+  expect(request).toHaveBeenCalledWith(visit(site.address));
+});
+
+test("recent pages survive closing the pane and use final personal addresses and the original remote port", async () => {
+  const { request, emit, user, openAgain } = await browse();
+  emit({ ...site, state: "loading", address: "https://redirect.test/" });
+  emit(site);
+  emit({ ...site, load: 4, title: "", address: site.address + "?print" });
+  emit({ ...site, load: 5 });
+  emit({ ...shown, load: 6, original: "http://localhost/shop" });
+  emit(agentPage);
+  await user.click(button("Agent page"));
+  expect(addressField().readOnly).toBe(true);
+  expect(screen.queryByRole("button", { name: "Open in system browser" })).toBeNull();
+  await user.click(button("Your page"));
+  emit({ ...empty, load: 7, state: "failed", attempted: "https://failed.test/" });
+  emit({ ...empty, load: 8, state: "empty" });
+  openAgain();
+  const rows = within(await screen.findByRole("region", { name: "Recent pages" })).getAllByRole(
+    "button",
+  );
+  expect(rows).toHaveLength(3);
+  expect(rows[0]?.textContent).toContain("http://localhost/shop");
+  expect(rows[1]?.textContent).toContain("A guide");
+  expect(rows[2]?.textContent).toContain("example.com" + site.address + "?print");
+  expect(rows[2]?.textContent).toContain("just now");
+  await user.click(rows[1]!);
+  expect(request).toHaveBeenCalledWith(visit(site.address));
+  await user.click(rows[0]!);
+  expect(request).toHaveBeenCalledWith({ ...views, action: "create", connection: 1, remote: 80 });
+  expect(request).toHaveBeenCalledWith({
+    ...views,
+    action: "load",
+    connection: 1,
+    text: "http://127.0.0.1:42368/shop",
+  });
+});
+
+test("only the ten latest distinct page addresses remain", async () => {
+  const { emit } = await browse();
+  for (let i = 1; i <= 12; i++) emit({ ...site, load: i, address: site.address + "/" + i });
+  emit({ ...empty, load: 13, state: "empty" });
+  const rows = within(screen.getByRole("region", { name: "Recent pages" })).getAllByRole("button");
+  expect(rows).toHaveLength(10);
+  expect(rows[0]?.textContent).toContain("/guide/12");
+  expect(rows[9]?.textContent).toContain("/guide/3");
+});
+
+test("submitting uses the selected engine, with a fresh forward for a local search endpoint", async () => {
+  const { enter, request } = await browse();
+  act(() => writeSavedSetting("browser.searchEngine", "bing"));
+  await enter("two words");
+  expect(request).toHaveBeenCalledWith(visit("https://www.bing.com/search?q=two%20words"));
+  act(() => {
+    writeSavedSetting("browser.searchEngine", "custom");
+    writeSavedSetting("browser.searchUrl", "http://[::1]/find?q=%s");
+  });
+  await enter("red & blue");
+  expect(request).toHaveBeenCalledWith({
+    ...views,
+    action: "create",
+    connection: 1,
+    remote: 80,
+    family: 6,
+  });
+  expect(request).toHaveBeenCalledWith({
+    ...views,
+    action: "load",
+    connection: 1,
+    text: "http://127.0.0.1:42368/find?q=red%20%26%20blue",
+  });
 });

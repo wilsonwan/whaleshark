@@ -131,6 +131,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
       },
     },
   }),
+  websites: true,
   browser: {
     request: (input: unknown) => ipcRenderer.invoke(browserChannels.request, input),
     onView: (listener: unknown) => listen(browserChannels.view, listener),

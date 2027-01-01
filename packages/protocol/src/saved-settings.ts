@@ -319,6 +319,10 @@ const alerts = ["sound", "quiet", "quiet-away", "off"] as const;
 export const savedSettings = {
   /** Whether this device shares its settings that belong everywhere with the person's others. */
   sameEverywhere: onDevice(yesNo(true)),
+  "browser.searchEngine": onDevice(
+    oneOf(["duckduckgo", "google", "bing", "brave", "kagi", "ecosia", "custom"], "duckduckgo"),
+  ),
+  "browser.searchUrl": onDevice(text("")),
 
   /** The computers of the person's list that this device does not show. */
   "computers.hidden": onDevice(computers()),

@@ -357,6 +357,23 @@ class SavedSettingsTest {
     }
 
     @Test
+    fun browserSearchStaysOnTheDesktop() {
+        for (name in listOf("browser.searchEngine", "browser.searchUrl")) {
+            assertEquals(true, name in SettingNames.device)
+            assertEquals(JsonPrimitive("device"), shared(name)["belongs"])
+        }
+        assertEquals(JsonPrimitive("duckduckgo"), sharedInitial("browser.searchEngine"))
+        assertEquals(JsonPrimitive(""), sharedInitial("browser.searchUrl"))
+        assertEquals(JsonPrimitive(512), shared("browser.searchUrl")["max"])
+        assertEquals(
+            listOf("duckduckgo", "google", "bing", "brave", "kagi", "ecosia", "custom")
+                .map(::JsonPrimitive)
+                .toSet(),
+            sharedValues("browser.searchEngine"),
+        )
+    }
+
+    @Test
     fun theSharedListSaysOfEverySettingWhomItFollowsAsThisAppDoes() {
         fun names(test: (JsonObject) -> Boolean) =
             sharedSettings.filterValues { test(it.jsonObject) }.keys

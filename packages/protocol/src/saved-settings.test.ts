@@ -259,3 +259,19 @@ describe("the session summary layout", () => {
     expect(setting.read(layout)).toEqual(layout);
   });
 });
+
+test("browser search choices and unfinished templates stay on the device", () => {
+  const engine = savedSettings["browser.searchEngine"];
+  expect([engine.belongs, engine.initial, engine.read("elsewhere")]).toEqual([
+    "device",
+    "duckduckgo",
+    undefined,
+  ]);
+  for (const value of ["duckduckgo", "google", "bing", "brave", "kagi", "ecosia", "custom"])
+    expect(engine.read(value)).toBe(value);
+  const url = savedSettings["browser.searchUrl"];
+  expect([url.belongs, url.initial, url.read("unfinished")]).toEqual(["device", "", "unfinished"]);
+  expect(url.read("a".repeat(512))).toHaveLength(512);
+  expect(url.read("a".repeat(513))).toBeUndefined();
+  expect(url.read(42)).toBeUndefined();
+});
