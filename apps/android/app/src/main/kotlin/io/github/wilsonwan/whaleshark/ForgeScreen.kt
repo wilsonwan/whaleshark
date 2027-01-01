@@ -418,8 +418,28 @@ internal val LocalGitHubSignIn = staticCompositionLocalOf<MachineSessions?> { nu
 @Composable
 internal fun ForgeStatus(store: ForgeStore, view: Browser, part: Part, enabled: Boolean) {
     if (part in view.busy) Text("Loading…", Modifier.testTag("loading-$part"))
+    val answer = store.answerLink
+    if (
+        answer != null &&
+            part == Part.ACCOUNT &&
+            view.stale &&
+            view.busy.isEmpty() &&
+            view.errors.isEmpty()
+    ) {
+        Text("The connection changed. Reload this PR to see the latest details.")
+        AnswerActions(answer, part, enabled, store::refresh)
+    }
     view.errors[part]?.let { failure ->
         val signIn = LocalGitHubSignIn.current
+        if (answer != null && (part == Part.ACCOUNT || part == Part.DETAIL)) {
+            Text(fileLabel(failure.message.shortenPulls()), inlineContent = marks)
+            if (failure.code == "forge_signed_out" && signIn?.gitHub?.offered == true)
+                GitHubSignInButton(signIn.gitHub, "sign-in-$part")
+            else if (failure.code == "forge_signed_out" || failure.code == "forge_unavailable")
+                Text("Sign in to GitHub on this computer with gh auth login, then retry.")
+            AnswerActions(answer, part, enabled) { store.retry(part) }
+            return
+        }
         if (failure.code == "forge_signed_out" && signIn?.gitHub?.offered == true) {
             Text(notSignedIn(signIn.name.marked()))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -435,6 +455,19 @@ internal fun ForgeStatus(store: ForgeStore, view: Browser, part: Part, enabled: 
         if (failure.code == "unknown_method") signIn?.let { UpdateHere(it) { store.retry(part) } }
         Action("Try again", "retry-$part", enabled = enabled) { store.retry(part) }
     }
+}
+
+@Composable
+private fun AnswerActions(
+    answer: ConversationPull,
+    part: Part,
+    enabled: Boolean,
+    retry: () -> Unit,
+) {
+    var opening by remember(answer) { mutableStateOf(false) }
+    Action("Retry", "retry-$part", enabled = enabled, onClick = retry)
+    Action("Open on GitHub", "answer-url") { opening = true }
+    if (opening) LinkDialog(answer.url) { opening = false }
 }
 
 internal fun forgeLine(text: String) = revealHidden(text.forgePlain().oneLine())

@@ -223,6 +223,14 @@ internal fun SessionLinks(machine: Machine, session: String, visit: (LinkVisit) 
         (machine.directory().session(session)?.data as? EntityData.Session)?.archivedAt != null
     if (view != null) key(sessions, view) { LinkedSheet(sessions, view, archived, links::close) }
     links.browsing?.let { LinkDialog(it) { links.browsing = null } }
+    DisposableEffect(links, session) { onDispose { links.cancelLookup() } }
+    val lookup = links.resolving?.takeIf { it.session == session }
+    if (lookup != null) {
+        LaunchedEffect(links, lookup) { links.resolve(lookup) }
+        androidx.compose.ui.window.Popup(alignment = Alignment.TopCenter) {
+            Surface { Text("Opening PR #${lookup.number}…", Modifier.padding(12.dp)) }
+        }
+    }
     val chosen = links.chosen
     LaunchedEffect(chosen) {
         links.chosen = null

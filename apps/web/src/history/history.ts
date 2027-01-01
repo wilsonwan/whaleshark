@@ -73,6 +73,7 @@ export function sameView(a: View, b: View): boolean {
       a.repository === b.repository &&
       a.all === b.all &&
       a.origin?.session === b.origin?.session &&
+      a.answerUrl === b.answerUrl &&
       a.origin?.url === b.origin?.url
     );
   if (a.kind === "webhooks")

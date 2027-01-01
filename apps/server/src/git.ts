@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   errorCode,
+  gitCommitIdSchema,
   isGitPath,
   maxGitBaseFiles,
   maxGitCommits,
@@ -487,11 +488,35 @@ export class GitReader {
         );
       const { root } = repository;
       const hidden = { folders: hiddenFolders(folder, root) };
-      const base = await this.#base(run, repository, hidden, params.target, params.comparison);
-      const scope = params.comparison
-        ? { scope: !base || base.history ? ("history" as const) : ("branch" as const) }
-        : {};
-      if (!base) return { base: null, commits: [], more: false, ...scope };
+      const missing = () =>
+        new MethodError(errorCode.notFound, "This commit is unavailable in the checkout.");
+      const { lookup } = params;
+      let id: string | undefined;
+      if (lookup) {
+        const matches = await run({
+          cwd: root,
+          args: ["rev-parse", "--disambiguate=" + lookup],
+          maxStdout: maxSmallOutputBytes,
+          overflow: "fail",
+          localOnly: true,
+        });
+        id = matches.stdout.toString().trim();
+        if (
+          matches.code !== 0 ||
+          !gitCommitIdSchema.safeParse(id).success ||
+          !id.startsWith(lookup)
+        )
+          throw missing();
+        await this.#checkCommit(run, root, hidden, id);
+      }
+      const base = id
+        ? null
+        : await this.#base(run, repository, hidden, params.target, params.comparison);
+      const scope =
+        params.comparison && !id
+          ? { scope: !base || base.history ? ("history" as const) : ("branch" as const) }
+          : {};
+      if (!base && !id) return { base: null, commits: [], more: false, ...scope };
       const output = await run({
         cwd: root,
         filterStdout: firstLinesOfGitRecords(),
@@ -501,15 +526,20 @@ export class GitReader {
           "--date-order",
           "--format=%H%x00%ct%x00%B",
           "-z",
-          `--skip=${params.offset}`,
-          `--max-count=${maxGitCommits + 1}`,
-          base.history ? "HEAD" : `${base.tip ?? remotesPrefix + base.name}..HEAD`,
+          ...(id
+            ? ["--max-count=1", id]
+            : [
+                `--skip=${params.offset}`,
+                `--max-count=${maxGitCommits + 1}`,
+                base!.history ? "HEAD" : `${base!.tip ?? remotesPrefix + base!.name}..HEAD`,
+              ]),
           "--",
         ],
         maxStdout: maxSmallOutputBytes,
         overflow: "fail",
         localOnly: true,
       });
+      if (id && output.code !== 0) throw missing();
       checkExit(output, hidden);
       const records = splitRecords(output.stdout);
       const commits: Result<"git.commits">["commits"] = [];
@@ -519,11 +549,12 @@ export class GitReader {
         const subject = records[i + 2]!.toString();
         commits.push({ id, at, subject });
       }
+      if (id && commits[0]?.id !== id) throw missing();
       return {
         ...scope,
-        base: base.name === "HEAD" ? null : base.name,
+        base: !base || base.name === "HEAD" ? null : base.name,
         commits,
-        more: records.length > maxGitCommits * 3,
+        more: !id && records.length > maxGitCommits * 3,
       };
     });
   }

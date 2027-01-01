@@ -24,6 +24,7 @@ import type {
   CommitResult,
   DiffRequest,
   BaseFiles,
+  BranchCommits,
   GitDiff,
   BranchChoice,
   BranchTarget,
@@ -77,6 +78,7 @@ export type GitCall =
       session: string;
       params: Record<string, never>;
     }
+<<<<<<< HEAD
   | { action: "branches"; session: string; params: { forComparison?: true } }
   | { action: "commits"; session: string; params: { offset: number; comparison?: GitComparison } }
   | {
@@ -84,6 +86,10 @@ export type GitCall =
       session: string;
       params: { commit?: string; comparison?: GitComparison; details?: true };
     }
+=======
+  | { action: "commits"; session: string; params: { offset: number; lookup?: string } }
+  | { action: "baseFiles"; session: string; params: { commit?: string } }
+>>>>>>> 8300bfc966 (Open local commits and pull requests directly from answers)
   | { action: "whitespaceOnly"; session: string; params: WhitespaceSide }
   | { action: "diff"; session: string; params: DiffRequest }
   | { action: "stage" | "unstage"; session: string; params: PathsChange }
@@ -308,6 +314,7 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
             : { ...answer, more: more.map((file) => diffOf(repository, { ...first, ...file })) },
         );
       }),
+<<<<<<< HEAD
     commits: (session, offset, comparison) =>
       run(
         { action: "commits", session, params: { offset, ...(comparison && { comparison }) } },
@@ -320,6 +327,22 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
                 : [],
             more: false,
           }),
+=======
+    commits: (session, offset, lookup) =>
+      run<BranchCommits>(
+        { action: "commits", session, params: { offset, ...(lookup && { lookup }) } },
+        (repository) =>
+          lookup && !"a".repeat(40).startsWith(lookup)
+            ? failed("Commit unavailable", errorCode.notFound)
+            : ok({
+                base: !lookup && repository.remote ? "origin/main" : null,
+                commits:
+                  (lookup || repository.remote) && !offset
+                    ? [{ id: "a".repeat(40), subject: "Add a welcome note", at: 1700000000000 }]
+                    : [],
+                more: false,
+              }),
+>>>>>>> 8300bfc966 (Open local commits and pull requests directly from answers)
       ),
     baseFiles: (session, commit, comparison, details) =>
       run<BaseFiles>(

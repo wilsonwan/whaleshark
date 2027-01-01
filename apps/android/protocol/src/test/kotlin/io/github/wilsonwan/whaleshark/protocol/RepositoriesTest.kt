@@ -9,6 +9,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RepositoriesTest {
+    @Test
+    fun pullAddressesKeepTheOriginalDestination() {
+        val url = "https://www.GITHUB.com:443/Acme/shop.web/pull/2147483647/?view=all#comment"
+        assertEquals(
+            ConversationPull(
+                url,
+                LinkRepository("github", "github.com", "Acme", "shop.web"),
+                Int.MAX_VALUE,
+            ),
+            conversationPull(url),
+        )
+        for (address in
+            listOf(
+                "http://github.com/a/b/pull/1",
+                "https://a@github.com/a/b/pull/1",
+                "https://github.com:444/a/b/pull/1",
+                "https://github.com/-a/b/pull/1",
+                "https://github.com/a/../pull/1",
+                "https://github.com/a/b/pull/0",
+                "https://github.com/a/b/pull/2147483648",
+                "https://github.com/a/b/pull/1/files",
+                "https://github.com/a/b/commit/aaaaaaa",
+            )) assertNull(address, conversationPull(address))
+    }
+
     private val tides = gitHubAddress(RepositoryName("sample", "tide-tables"))
 
     @Test

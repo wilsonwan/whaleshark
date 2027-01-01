@@ -10,11 +10,16 @@ export const outsideGitHub = new Set(["no_remote", "not_on_forge", "not_a_reposi
 
 const notSignedIn = (machine: string) => `GitHub is not signed in on ${machine}.`;
 
-export function problemText(code: string | undefined, machine: string, message: string) {
+export function problemText(
+  code: string | undefined,
+  machine: string,
+  message: string,
+  retryLabel = "Check again",
+) {
   if (code === "forge_signed_out")
-    return `${notSignedIn(machine)} Run ${signIn} there, then Check again.`;
+    return `${notSignedIn(machine)} Run ${signIn} there, then ${retryLabel}.`;
   if (code === "forge_unavailable")
-    return `GitHub's tool is missing on ${machine}, or it is too old. Install the newest one there, run ${signIn}, then Check again.`;
+    return `GitHub's tool is missing on ${machine}, or it is too old. Install the newest one there, run ${signIn}, then ${retryLabel}.`;
   if (code === "no_remote" || code === "not_a_repository")
     return "There is nothing on GitHub for this folder yet.";
   if (code === "not_on_forge")
@@ -27,6 +32,7 @@ interface ProblemProps {
   message: string;
   machine?: string;
   retry?: () => void;
+  retryLabel?: string;
 }
 
 /** A failed forge read: what to do about it, and Check again or Try again to read once more. */
@@ -38,12 +44,12 @@ export function Problem(props: ProblemProps) {
     return (
       <div className="flex flex-col items-start gap-2">
         <p className="text-muted">{problemText(code, "", message)}</p>
-        {retry && <Button onClick={retry}>Check again</Button>}
+        {retry && <Button onClick={retry}>{props.retryLabel ?? "Check again"}</Button>}
       </div>
     );
   return (
     <Frame text={<Revealed controls text={problemText(code, "", message)} />}>
-      {retry && <Button onClick={retry}>Try again</Button>}
+      {retry && <Button onClick={retry}>{props.retryLabel ?? "Try again"}</Button>}
     </Frame>
   );
 }
@@ -56,16 +62,17 @@ function SignedOut(props: ProblemProps) {
   return (
     <Frame text={<Revealed controls text={notSignedIn(name)} />}>
       <GitHubSignInButton signIn={inApp} onSignedIn={retry} />
-      <Button onClick={retry}>Check again</Button>
+      <Button onClick={retry}>{props.retryLabel ?? "Check again"}</Button>
     </Frame>
   );
 }
 
-function ByCommand({ code, message, machine, retry }: ProblemProps) {
+function ByCommand(props: ProblemProps) {
+  const { code, message, machine, retry } = props;
   const [copied, setCopied] = useState(false);
   const name = useMachineName(machine) ?? unnamed;
   return (
-    <Frame text={<Revealed controls text={problemText(code, name, message)} />}>
+    <Frame text={<Revealed controls text={problemText(code, name, message, props.retryLabel)} />}>
       <Button
         onClick={() => {
           void navigator.clipboard?.writeText(signIn).then(() => setCopied(true));
@@ -73,7 +80,7 @@ function ByCommand({ code, message, machine, retry }: ProblemProps) {
       >
         {copied ? "Copied" : "Copy command"}
       </Button>
-      {retry && <Button onClick={retry}>Check again</Button>}
+      {retry && <Button onClick={retry}>{props.retryLabel ?? "Check again"}</Button>}
     </Frame>
   );
 }

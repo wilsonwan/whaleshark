@@ -2,7 +2,11 @@ export { PathText } from "./PathText";
 export { plainText, splitPath } from "./paths";
 export {
   type Account,
+<<<<<<< HEAD
   type BranchChoice,
+=======
+  type BranchCommits,
+>>>>>>> 8300bfc966 (Open local commits and pull requests directly from answers)
   type DiffSide,
   type GitSource,
   type GitStatus,

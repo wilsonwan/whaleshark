@@ -73,6 +73,11 @@ export const settingsItems: readonly SettingsItem[] = [
   },
   {
     page: "general",
+    name: "Open commit and pull request links in",
+    terms: "conversations github git browser answers PRs",
+  },
+  {
+    page: "general",
     name: "At the top",
     terms: "sidebar entries at the top order hide forge bots automations",
   },

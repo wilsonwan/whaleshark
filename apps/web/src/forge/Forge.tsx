@@ -4,7 +4,7 @@ import { connectionSummary } from "../connection";
 import { Watch } from "../git/Watch";
 import { currentView, getHistory, replaceView, showView, viewVisit } from "../history/history";
 import { ProjectIcon } from "../projects";
-import { savedSettings } from "@whaleshark/protocol";
+import { conversationGitLink, savedSettings } from "@whaleshark/protocol";
 import { useSavedSetting } from "../saved-settings";
 import {
   ready,
@@ -15,6 +15,7 @@ import {
   type ConnectionStatus,
   type SessionSource,
 } from "../sessions";
+import { Button } from "../ui/Button";
 import { ListDetail } from "../ui/ListDetail";
 import { Revealed } from "../ui/Revealed";
 import { Select } from "../ui/SearchSelect";
@@ -195,6 +196,24 @@ export function Forge({ view, navigation, directory }: ForgeProps) {
             <>
               {!view.item && <div className="w-52">{picker}</div>}
               {notice}
+              {view.answerUrl && conversationGitLink(view.answerUrl)?.kind === "pull" && (
+                <>
+                  <h2>Pull request #{view.item}</h2>
+                  {!project && <p role="alert">This folder is unavailable.</p>}
+                  <div className="flex items-center gap-2">
+                    <Button onClick={() => own.retryConnection()}>Retry</Button>
+                    <a
+                      className="text-accent underline"
+                      href={view.answerUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      referrerPolicy="no-referrer"
+                    >
+                      Open on GitHub
+                    </a>
+                  </div>
+                </>
+              )}
               {problem}
               {!project && options.length === 0 && <EmptyForge />}
             </>,

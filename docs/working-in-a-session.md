@@ -261,6 +261,16 @@ or press **Hide steps** on the desktop to return to the shorter view.
   Choose **Open in Files** to keep reading at the linked line in the side pane. Folder links open
   there directly. To open files there by default, go to **Settings → General → Conversations**
   and change **Open file links in** from **Dialog** to **Side pane**. This choice stays on this device.
+- On desktop and web, click a GitHub commit link in an answer or press **Enter** to see its
+  files and diffs under **Changes → Commits**. Choose the commit heading to return to the list.
+  Commits available in the session’s checkout work offline without a GitHub sign-in. If the
+  commit is missing or the server is too old, the link opens in the browser.
+- A GitHub pull request link for the same repository opens in **Forge**, including on Android.
+  Use **Back** to return to the conversation. Android asks before opening commit links and
+  links to other repositories in the browser.
+- To use the browser every time on desktop or web, go to **Settings → General → Conversations**
+  and change **Open commit and pull request links in** to **Browser**. This takes effect right
+  away on this device. For one link, use **Ctrl+click** or **Cmd+click**.
 - If the desktop app cannot open a web or email link, choose **Copy address** to paste it into
   another app.
 - **Your message** takes you back to what you asked, when it has scrolled away.

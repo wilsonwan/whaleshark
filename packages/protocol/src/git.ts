@@ -205,7 +205,14 @@ export const maxGitCommits = 50;
 export const gitCommitsParamsSchema = z.object({
   target: gitTargetSchema,
   offset: safeCount(),
+<<<<<<< HEAD
   comparison: gitComparisonSchema.optional(),
+=======
+  lookup: z
+    .string()
+    .regex(/^[0-9a-f]{7,64}$/)
+    .optional(),
+>>>>>>> 8300bfc966 (Open local commits and pull requests directly from answers)
 });
 export const gitCommitsResultSchema = z.object({
   base: boundedText(maxPathLength).nullable(),

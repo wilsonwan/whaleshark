@@ -292,7 +292,7 @@ internal fun ShellScreen(shell: Shell) {
         pages = emptyList()
         place = Place.FORGE
         fun show() {
-            forge.open(project, tab, "${link.number}")
+            forge.open(project, tab, "${link.number}", link.answer)
             sessions.links.visiting = true
         }
         forge.store?.leaving(::show) ?: show()

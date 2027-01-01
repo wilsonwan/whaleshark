@@ -275,6 +275,7 @@ export function Writes({
           showView({
             ...view,
             origin: undefined,
+            answerUrl: undefined,
             item: String(result.value.number),
             repository: repo,
           });

@@ -1,3 +1,4 @@
+import { conversationGitLink } from "@whaleshark/protocol";
 import { rememberIssue, ok, agoText, useSourceState, type Outcome } from "../sessions";
 import { Writes } from "./Writes";
 import { confirmSeen, isConfirmedSeen, rememberSeen } from "./seen";
@@ -100,7 +101,7 @@ export function Item({
   const backShown = !scoped && !besideList;
   const [detail, setDetail] = useState<(Read & { revision: number; verify: Verify }) | undefined>(
     () => {
-      const taken = access.preview || scoped ? undefined : takePreviewed(view);
+      const taken = access.preview || scoped || view.answerUrl ? undefined : takePreviewed(view);
       if (!taken) return;
       const { source, row, repository } = taken;
       return { source, row, repository, revision: 1, verify: verifyItem(forge, source) };
@@ -186,7 +187,11 @@ export function Item({
     load.read<Reply<"issue" | "pullRequest" | "run">>(
       async (_, active) => {
         const pending =
-          !scoped && !access.preview && pendingPreview && sameItem(pendingPreview.view, view)
+          !view.answerUrl &&
+          !scoped &&
+          !access.preview &&
+          pendingPreview &&
+          sameItem(pendingPreview.view, view)
             ? pendingPreview
             : { view, request: request(refresh), refresh: false };
         if (access.preview) pendingPreview = pending;
@@ -231,6 +236,7 @@ export function Item({
         });
       },
       (failure) => {
+        if (view.answerUrl) return false;
         if (view.origin && failure.code === "not_found") {
           setDetail(undefined);
           setMismatch(true);
@@ -348,6 +354,8 @@ export function Item({
             >
               {row ? (
                 <Revealed controls text={row.title} />
+              ) : view.answerUrl ? (
+                "Pull request #" + view.item
               ) : load.busy ? (
                 "Loading…"
               ) : (
@@ -410,6 +418,23 @@ export function Item({
         {extras}
       </header>
       {load.status}
+      {view.answerUrl &&
+        !load.busy &&
+        (load.error || mismatch) &&
+        conversationGitLink(view.answerUrl)?.kind === "pull" && (
+          <div className="flex items-center gap-2">
+            {!load.error && <Button onClick={refresh}>Retry</Button>}
+            <a
+              className="text-accent underline"
+              href={view.answerUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              referrerPolicy="no-referrer"
+            >
+              Open on GitHub
+            </a>
+          </div>
+        )}
       {detail && (
         <ItemSlots.Provider value={slots}>
           <Writes
@@ -465,7 +490,7 @@ export function Item({
           </Writes>
         </ItemSlots.Provider>
       )}
-      {mismatch && (
+      {mismatch && !load.busy && !load.error && (
         <p role="alert">
           Could not match this item to its original repository. The link has not changed.
         </p>
@@ -548,7 +573,9 @@ function Issue({
       key={row.number}
       item={row}
       pull={false}
-      onOpen={() => showView({ ...view, redirected: undefined, item: String(row.number) })}
+      onOpen={() =>
+        showView({ ...view, answerUrl: undefined, redirected: undefined, item: String(row.number) })
+      }
     />
   );
   return (

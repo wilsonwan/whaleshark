@@ -7,6 +7,7 @@ import {
   gitFoldersFeature,
   gitCommitsFeature,
   gitBranchReviewFeature,
+  gitCommitLookupFeature,
   gitWhitespaceOnlyFeature,
   gitSwitchFeature,
   gitCreateBranchFeature,
@@ -119,6 +120,7 @@ function sampleConnection(id: string, name: string): MachineState {
       gitFoldersFeature,
       gitCommitsFeature,
       gitBranchReviewFeature,
+      gitCommitLookupFeature,
       gitWhitespaceOnlyFeature,
       gitSwitchFeature,
       gitCreateBranchFeature,
@@ -328,8 +330,14 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
           : Promise.resolve(failed(appFailures.not_connected)),
       status: (id, after) => call(id, (key) => git.status(key, after)),
       diff: (id, request) => call(id, (key) => git.diff(key, request)),
+<<<<<<< HEAD
       commits: (id, ...args) => call(id, (key) => git.commits(key, ...args)),
       baseFiles: (id, ...args) => call(id, (key) => git.baseFiles(key, ...args)),
+=======
+      commits: (id, offset, lookup) =>
+        call(id, (key) => (lookup ? git.commits(key, offset, lookup) : git.commits(key, offset))),
+      baseFiles: (id, commit) => call(id, (key) => git.baseFiles(key, commit)),
+>>>>>>> 8300bfc966 (Open local commits and pull requests directly from answers)
       whitespaceOnly: (id, of) => call(id, (key) => git.whitespaceOnly(key, of)),
       stage: (id, change) => call(id, (key) => git.stage(key, change)),
       unstage: (id, change) => call(id, (key) => git.unstage(key, change)),

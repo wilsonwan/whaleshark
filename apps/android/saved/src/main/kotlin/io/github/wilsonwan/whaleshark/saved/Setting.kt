@@ -337,6 +337,7 @@ object SettingNames {
             "reader.mode",
             "reader.expandReasoning",
             "reader.fileLinks",
+            "reader.gitLinks",
             "sidebar.width",
             "tools.width",
             "changes.wrap",

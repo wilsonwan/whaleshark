@@ -19,9 +19,9 @@ import { currentView, getHistory } from "../history/history";
 import { createWorkspace } from "../machines/workspace";
 import { createMockSource, sampleSettings } from "../sessions/mock";
 import { openSettings, type SettingsPage } from "../shell/overlays";
-import { renderApp } from "../test/app";
+import { createMockGitSource, renderApp } from "../test/app";
 import { setup as withFiles } from "../test/files";
-import { openSession } from "../test/git";
+import { openSession, repositoryOf } from "../test/git";
 import { agentItem } from "../test/timeline";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, onLocal, result } from "../test/server";
@@ -45,6 +45,48 @@ const found = (page: HTMLElement, name: string) =>
   page.querySelector(`[data-setting-name="${name}"]`)?.hasAttribute("data-found");
 
 describe("settings window", () => {
+  test("the Git link preference changes existing answers and respects modifier clicks", async () => {
+    const git = createMockGitSource({ repositories: { s1: repositoryOf() } });
+    const { source, user, unmount } = withFiles({}, {}, git);
+    await openSession("s1");
+    await act(async () =>
+      source.write(
+        "s1",
+        agentItem(1, "[View commit](https://github.com/sample/whaleshark/commit/aaaaaaa)"),
+      ),
+    );
+    const title = "Open commit and pull request links in";
+    expect(findSettings("commit", undefined)).toContainEqual(
+      expect.objectContaining({ name: title }),
+    );
+    const link = () => screen.findByRole("link", { name: "View commit" });
+    const group = async () => {
+      act(() => openSettings("general"));
+      return within(await screen.findByRole("group", { name: title }));
+    };
+    const read = vi.spyOn(git, "commits");
+    for (const options of [{ ctrlKey: true }, { metaKey: true }, { button: 1 }])
+      expect(fireEvent.click(await link(), options)).toBe(true);
+    expect(read).not.toHaveBeenCalled();
+    await user.click(await link());
+    await waitFor(() => expect(read).toHaveBeenCalledWith("s1", 0, "aaaaaaa"));
+    const setting = await group();
+    expect(setting.getByRole("button", { name: "Whaleshark" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    await user.click(setting.getByRole("button", { name: "Browser" }));
+    await user.keyboard("{Escape}");
+    read.mockClear();
+    expect(fireEvent.click(await link())).toBe(true);
+    expect(read).not.toHaveBeenCalled();
+    expect(storedSetting("reader.gitLinks")).toBe("browser");
+    unmount();
+    resetSavedSettings();
+    renderApp();
+    expect(
+      (await group()).getByRole("button", { name: "Browser" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
   test("the header containing Close is capped at the page width plus its padding on large screens", async () => {
     renderApp({ width: 3840 });
     act(() => openSettings("general"));

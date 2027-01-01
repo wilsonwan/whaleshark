@@ -111,6 +111,7 @@ export interface GitSource {
   subscribeConnection: (listener: () => void) => () => void;
   status: (session: string, after?: GitStatus["next"]) => Promise<Outcome<GitStatus>>;
   diff: (session: string, request: DiffRequest) => Promise<Outcome<GitDiff>>;
+<<<<<<< HEAD
   commits: (
     session: string,
     offset: number,
@@ -122,6 +123,10 @@ export interface GitSource {
     comparison?: GitComparison,
     details?: true,
   ) => Promise<Outcome<BaseFiles>>;
+=======
+  commits: (session: string, offset: number, lookup?: string) => Promise<Outcome<BranchCommits>>;
+  baseFiles: (session: string, commit?: string) => Promise<Outcome<BaseFiles>>;
+>>>>>>> 8300bfc966 (Open local commits and pull requests directly from answers)
   whitespaceOnly: (session: string, of: WhitespaceSide) => Promise<Outcome<WhitespaceOnly>>;
   stage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;
   unstage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;
@@ -157,12 +162,27 @@ export interface GitSource {
 
 const GitContext = createContext<GitSource | null>(null);
 
-export function GitProvider({ source, children }: { source: GitSource; children: ReactNode }) {
-  return createElement(GitContext.Provider, { value: source }, children);
+export function GitProvider({
+  source,
+  children,
+  gitFor,
+}: {
+  source: GitSource;
+  children: ReactNode;
+  gitFor?: (machine: string) => GitSource;
+}) {
+  return createElement(
+    GitForMachine.Provider,
+    { value: gitFor ?? null },
+    createElement(GitContext.Provider, { value: source }, children),
+  );
 }
 
-export function useGitSource(): GitSource {
-  const source = useContext(GitContext);
+const GitForMachine = createContext<((machine: string) => GitSource) | null>(null);
+export function useGitSource(machine?: string): GitSource {
+  const own = useContext(GitContext);
+  const byMachine = useContext(GitForMachine);
+  const source = machine && byMachine ? byMachine(machine) : own;
   if (!source) throw new Error("No Git source");
   return source;
 }

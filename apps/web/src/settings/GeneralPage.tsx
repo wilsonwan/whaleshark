@@ -147,6 +147,7 @@ function ConversationSettings() {
   const [mode, setMode] = useSavedSetting("reader.mode");
   const [expand, setExpand] = useSavedSetting("reader.expandReasoning");
   const [fileLinks, setFileLinks] = useSavedSetting("reader.fileLinks");
+  const [gitLinks, setGitLinks] = useSavedSetting("reader.gitLinks");
   return (
     <SettingsGroup title="Conversations" caption="Only in this app">
       <SettingsRow
@@ -189,6 +190,21 @@ function ConversationSettings() {
             ]}
             value={fileLinks}
             onValueChange={setFileLinks}
+          />
+        )}
+      />
+      <SettingsRow
+        name="Open commit and pull request links in"
+        description="For links to this conversation’s GitHub repository"
+        control={(id) => (
+          <SegmentedControl
+            aria-labelledby={id}
+            options={[
+              { label: "Whaleshark", value: "app" },
+              { label: "Browser", value: "browser" },
+            ]}
+            value={gitLinks}
+            onValueChange={setGitLinks}
           />
         )}
       />

@@ -2108,6 +2108,12 @@ Otherwise it uses the worktree's remote or the current branch's fetch remote, tr
 Pass the id as `commit` to `git.baseFiles` for the paths (`base` then names this commit), and with
 `side: "commit"` to `git.diff` or a change in `images.read`. They compare with the first parent.
 
+When the server advertises both `git-commits` and `git-commit-lookup`, send `offset: 0` and a
+`lookup` of 7–64 lowercase hexadecimal digits to read one commit by ID or unique prefix.
+The reply has `base: null`, one entry in `commits` and `more: false`. The commit must be local
+and reachable from HEAD, even if it is already on the base branch. A missing, ambiguous or
+inaccessible ID gives `not_found`. This read never fetches or needs a comparison branch.
+
 ### `git.whitespaceOnly`
 
 With `git-whitespace-only`, `git.whitespaceOnly` names the files that `git.diff` shows no line of when it

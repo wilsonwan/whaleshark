@@ -253,6 +253,13 @@ function AppContent({
   const settingsSource = source.forMachine?.(settingsTarget) ?? source;
   const active = workspace?.tools.get(open) ?? workspace?.fallback;
   const settings = workspace?.tools.get(settingsTarget) ?? workspace?.fallback;
+  const gitFor = useMemo(
+    () =>
+      workspace
+        ? (machine: string) => (workspace.tools.get(machine) ?? workspace.fallback).git
+        : () => git,
+    [workspace, git],
+  );
   const speechSources = useMemo(
     () => (workspace ? (id: string) => workspace.tools.get(id)?.dictation : null),
     [workspace],
@@ -319,7 +326,7 @@ function AppContent({
                 <HubProvider value={workspace?.hub}>
                   <LinkedProvider value={workspace?.linked}>
                     <GuestsProvider value={workspace?.guests}>
-                      <GitProvider source={active?.git ?? git}>
+                      <GitProvider gitFor={gitFor} source={active?.git ?? git}>
                         <TooltipProvider>
                           <ThemeEditorHost guard={editor} desktop={desktop.window}>
                             <SetupProvider desktop={desktop}>
@@ -337,14 +344,7 @@ function AppContent({
                                                 </Voice>
                                               </SourceProvider>
                                             }
-                                            gitFor={(machine) =>
-                                              workspace
-                                                ? (
-                                                    workspace.tools.get(machine) ??
-                                                    workspace.fallback
-                                                  ).git
-                                                : git
-                                            }
+                                            gitFor={gitFor}
                                             forge={forge}
                                             directory={source}
                                             desktopWindow={desktop.window}

@@ -4,6 +4,8 @@ import { commandById, commands, runCommand } from "../commands";
 import type { Microphone } from "../dictation";
 import type { DesktopNotifications } from "../desktop";
 import { requestCard } from "../requests";
+import { repositoryOf } from "../test/git";
+import { agentItem } from "../test/timeline";
 import { writeSavedSetting } from "../saved-settings";
 import {
   currentConversation,
@@ -15,6 +17,7 @@ import {
 } from "../sessions";
 import {
   createMockDictationSource,
+  createMockGitSource,
   currentView,
   getHistory,
   goBack,
@@ -96,6 +99,31 @@ const working = { state: "working", workingSince: 1 } as Partial<Session>;
 const hold = { reason: "building", until: Date.now() + 3_600_000 } as Session["hold"];
 
 describe("the conversation that a command acts on", () => {
+  test("a link uses the checkout of its own conversation and leaving cancels its result", async () => {
+    const git = createMockGitSource({ repositories: { laptop: repositoryOf() } });
+    const { source, user } = await open("laptop", { git });
+    await act(async () =>
+      source.write(
+        "laptop",
+        agentItem(1, "[Patch](https://github.com/sample/whaleshark/commit/aaaaaaa)"),
+      ),
+    );
+    use("chat");
+    git.setHold(["commits"]);
+    await user.click(await inside("laptop").findByRole("link", { name: "Patch" }));
+    await waitFor(() =>
+      expect(git.pending()[0]).toMatchObject({
+        session: "laptop",
+        action: "commits",
+        params: { lookup: "aaaaaaa" },
+      }),
+    );
+    act(() => showView({ kind: "session", id: "mine" }));
+    await act(async () => git.pending()[0]!.release());
+    expect(view()).toEqual({ kind: "session", id: "mine" });
+    expect(screen.queryByText("aaaaaaaa")).toBeNull();
+  });
+
   test("is the one used last, else the chat with the coordinator", async () => {
     await open();
     expect(current()).toBe("chat");
