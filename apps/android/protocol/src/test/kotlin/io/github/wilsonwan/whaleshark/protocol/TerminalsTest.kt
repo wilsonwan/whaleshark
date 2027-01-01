@@ -87,6 +87,41 @@ class TerminalsTest {
         }
     }
 
+    @Test
+    fun cleanupGoesToNewServersOnlyAndNeverToTheTerminal() {
+        val command = FolderCommand("Down", "make down", cleanup = true)
+        val manual = command.copy(cleanup = false)
+        fun save(supported: Boolean) =
+            setFolderCommands(
+                    "p",
+                    listOf(command),
+                    listOf(manual),
+                    pages = false,
+                    cleanupSupported = supported,
+                )
+                .params
+        assertEquals(
+            """[{"name":"Down","line":"make down","cleanup":true}]""",
+            save(true)["commands"].toString(),
+        )
+        assertEquals(
+            """[{"name":"Down","line":"make down","cleanup":false}]""",
+            save(true)["expectedCommands"].toString(),
+        )
+        assertEquals(save(false)["commands"], save(false)["expectedCommands"])
+        val started = createTerminal(FileTarget.Session("s"), TerminalSize(80, 24), command)
+        assertEquals(manual.json(), started.params["command"])
+        assertThrows(IllegalArgumentException::class.java) {
+            setFolderCommands(
+                "p",
+                listOf(command, command.copy(name = "Other")),
+                emptyList(),
+                pages = false,
+                cleanupSupported = true,
+            )
+        }
+    }
+
     private val page = "http://localhost:5173/admin"
 
     @Test
@@ -108,6 +143,9 @@ class TerminalsTest {
             listOf(FolderCommand("Build", "make", setup = true), FolderCommand("Dev", "make dev")),
             read("$build,$dev"),
         )
+        val clean = """{"name":"Down","line":"make down","cleanup":true}"""
+        assertEquals(true, read(clean)?.single()?.cleanup)
+        assertThrows(JsonReadException::class.java) { read("$clean,$clean") }
         val waiting = """{"name":"Build","line":"make","setup":true,"waitForSetup":true}"""
         assertEquals(true, read(waiting)?.single()?.waitForSetup)
         assertThrows(JsonReadException::class.java) {

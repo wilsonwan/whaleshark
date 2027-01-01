@@ -263,6 +263,7 @@ import {
 } from "./watch-state.ts";
 import { isOpen, type Checkout, type LinkKey, type LinkKind } from "./link-state.ts";
 import { type LinkMode, type NewIssueLink, type NewPullLink } from "./link-store.ts";
+import type { WorktreeArchiveCommands } from "./worktree-archive-command.ts";
 import { WorktreePresence, worktreeMissing, worktreeRemoved } from "./worktree-presence.ts";
 import { archiveActivity, restored, wroteAgain, recordMerge } from "./merge-archive.ts";
 import { session, turnRuns } from "./session-entity.ts";
@@ -532,8 +533,8 @@ export interface SessionsOptions {
   sideChatWorking?: (session: string) => boolean;
   checkSideChatRecovery?: (session: string) => void;
   closeSideChats?: (session: string) => Promise<void> | undefined;
-  /** Closes the terminals of a session. It never rejects. */
-  closeTerminals?: (sessionId: string, removal?: boolean) => Promise<void>;
+  /** With waitForExit, rejects if any tracked process could not be stopped. */
+  closeTerminals?: (sessionId: string, removal?: boolean, waitForExit?: boolean) => Promise<void>;
   presence?: Pick<WorktreePresence, "present">;
 }
 
@@ -1980,6 +1981,9 @@ export class Sessions implements ToolSessions {
     const archived = live.record.archivedAt !== null;
     if (archived) {
       this.#checkCap();
+      const tree = this.#owner(params.session).record.worktree;
+      const stopped = tree && this.archiveCommands?.cancel(tree.id);
+      if (stopped) return { pending: stopped.then(() => this.send(params).pending ?? {}) };
       this.#options.restoreFolder?.(live.record.project);
     }
     const written = {
@@ -2627,8 +2631,19 @@ export class Sessions implements ToolSessions {
         );
       affected.push(live);
     }
-    if (!archived) this.#checkCap(affected.length);
-    else for (const live of affected) this.#cancelRefusal(live);
+    if (!archived) {
+      this.#checkCap(affected.length);
+      const stopping: Promise<void>[] = [];
+      for (const live of affected) {
+        const tree = this.#owner(live.record.id).record.worktree;
+        const stopped = tree && this.archiveCommands?.cancel(tree.id);
+        if (stopped) stopping.push(stopped);
+      }
+      if (stopping.length) {
+        await Promise.all(stopping);
+        return this.archive(params, inArchiveTransaction, moved);
+      }
+    } else for (const live of affected) this.#cancelRefusal(live);
     const change = archived
       ? { archivedAt: this.#clock.now(), archiveGroup: group, snoozedUntil: null }
       : { archivedAt: null, archiveGroup: null };
@@ -2676,6 +2691,8 @@ export class Sessions implements ToolSessions {
       this.#computerMoves.delete(params.session);
     } else publish = inTransaction(this.#options.db, save);
     publish?.();
+    const closing = new Map<Live, Promise<void>>();
+    const secrets = new Map<Live, (text: string) => string>();
     if (!archived) this.#computerMoves.delete(params.session);
     for (const live of affected) {
       live.record = { ...live.record, ...change };
@@ -2691,11 +2708,48 @@ export class Sessions implements ToolSessions {
       this.#holdArchived(live);
       this.#countArchived(1);
       this.#options.log(`Archived session ${id}`);
-      void this.#closeAgent(live, "its session was archived");
+      if (!moved && this.archiveCommands) secrets.set(live, live.secrets.snapshot());
+      closing.set(live, this.#closeAgent(live, "its session was archived"));
     }
     const close = this.#options.closeTerminals;
-    if (archived && !moved && close)
-      await Promise.all(affected.map((live) => close(live.record.id)));
+    if (archived && !moved && close) {
+      const groups = new Map<string | undefined, Live[]>();
+      for (const live of affected) {
+        const owner = this.#owner(live.record.id).record;
+        const removing = this.#removals.has(owner.id) || this.#removing.has(owner.project);
+        const id = removing ? undefined : owner.worktree?.id;
+        const users = groups.get(id);
+        if (users) users.push(live);
+        else groups.set(id, [live]);
+      }
+      await Promise.all(
+        Array.from(groups, async ([id, users]) => {
+          const shutdown = async (wait: boolean) => {
+            const stops = users.map((live) => close(live.record.id, false, wait));
+            if (!wait) {
+              await Promise.all(stops);
+              return;
+            }
+            const results = await Promise.allSettled([
+              ...stops,
+              ...users.map((live) => closing.get(live)!),
+            ]);
+            if (results.some((result) => result.status === "rejected"))
+              throw new Error("Session shutdown failed");
+          };
+          if (!id || !this.archiveCommands) return shutdown(false);
+          const scrubbers = users.map((live) => secrets.get(live)!);
+          return this.archiveCommands.archive(
+            id,
+            users[0]!.record.id,
+            group!,
+            () => !source || this.canRunWorktreeSetup(source),
+            (text) => scrubbers.reduce((clean, scrub) => scrub(clean), text),
+            shutdown,
+          );
+        }),
+      );
+    }
     return {};
   }
 
@@ -2931,6 +2985,8 @@ export class Sessions implements ToolSessions {
     }
     if ((job || command) && this.isArchived(session))
       throw new MethodError(errorCode.sessionArchived, "The session is archived");
+    const tree = this.#owner(session).record.worktree;
+    if (tree && this.archiveCommands?.held(tree.id)) throw changeInProgress();
   }
 
   async reportJob(session: string, job: JobDelivery) {
@@ -3448,6 +3504,7 @@ export class Sessions implements ToolSessions {
    */
   async stopProject(project: string, ids: readonly string[]): Promise<void> {
     for (const id of ids) this.#refuseClaim(id);
+    if (this.archiveCommands?.inProject(project)) throw changeInProgress();
     this.#schedules?.deleteProject(project);
     this.#removing.add(project);
     for (const id of ids) this.#stopping.add(id);
@@ -3546,6 +3603,8 @@ export class Sessions implements ToolSessions {
         throw new MethodError(errorCode.sessionBusy, "A subagent is still starting.");
     this.archivedProject(id);
     const owner = this.#owner(id);
+    if (owner.record.worktree && this.archiveCommands?.held(owner.record.worktree.id))
+      throw changeInProgress();
     if (this.#removing.has(root.record.project) || this.#removals.has(owner.record.id))
       throw changeInProgress();
     if (
@@ -4314,6 +4373,8 @@ export class Sessions implements ToolSessions {
     this.#refuseProjectRemoval(live.record.project);
     this.#refuseClaim(session);
     this.#refuseWorktree(live);
+    const tree = this.#owner(session).record.worktree;
+    if (tree && this.archiveCommands?.held(tree.id)) throw changeInProgress();
     this.#checkCap();
     const { all, index, turn } = this.#turnOf(live, item);
     const head = headAfter(all, index);
@@ -9095,6 +9156,7 @@ export class Sessions implements ToolSessions {
     return this.#store.links;
   }
 
+  archiveCommands?: WorktreeArchiveCommands;
   onArchived?: (id: string) => void;
   /** Told after a commit, with the links whose watch the change ended. */
   onPullsSaved?: (session: string, links: number[], ended: number[]) => void;
@@ -9427,6 +9489,8 @@ export class Sessions implements ToolSessions {
     terminals: "close" | "preserve" = "close",
   ): Promise<T> {
     const { project, worktree, detached } = this.worktreeOf(sessionId, "refused");
+    if (this.archiveCommands?.held(worktree.id))
+      throw new MethodError(errorCode.sessionBusy, "Worktree cleanup is pending or running.");
     sessionId = worktree.owner ?? sessionId;
     const users = detached ? [] : [...this.#store.worktreeUsers(sessionId)];
     for (const id of users) this.#refuseClaim(id);

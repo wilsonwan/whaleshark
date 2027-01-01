@@ -384,8 +384,12 @@ test.each([true, false])(
     const commands = [{ ...command, setup: true }];
     const expectedCommands = [{ ...command, setup: false }];
     const save = source.setProjectChoices("p", {
-      commands: commands.map((row) => ({ ...row, waitForSetup: true })),
-      expectedCommands: expectedCommands.map((row) => ({ ...row, waitForSetup: false })),
+      commands: commands.map((row) => ({ ...row, waitForSetup: true, cleanup: true })),
+      expectedCommands: expectedCommands.map((row) => ({
+        ...row,
+        waitForSetup: false,
+        cleanup: false,
+      })),
     });
     expect(fake.requests[0]?.params).toStrictEqual({
       project: "p",

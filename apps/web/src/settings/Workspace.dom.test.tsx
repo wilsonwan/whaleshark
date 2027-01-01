@@ -578,10 +578,19 @@ describe("Projects page", () => {
       act(() => source.put({ projects: [{ ...project("a", "Alpha"), commands: [test] }] }));
       await press("Save");
       expect(save).toHaveBeenLastCalledWith("a", {
-        expectedCommands: [{ ...test, setup: false, waitForSetup: false, page: null }],
+        expectedCommands: [
+          { ...test, setup: false, waitForSetup: false, cleanup: false, page: null },
+        ],
         commands: [
-          { ...test, setup: false, waitForSetup: false, page: null },
-          { name: "Build", line: "make", setup: false, waitForSetup: false, page: null },
+          { ...test, setup: false, waitForSetup: false, cleanup: false, page: null },
+          {
+            name: "Build",
+            line: "make",
+            setup: false,
+            waitForSetup: false,
+            cleanup: false,
+            page: null,
+          },
         ],
       });
     });
@@ -606,7 +615,16 @@ describe("Projects page", () => {
       await press("Save");
       expect(save).toHaveBeenCalledWith("a", {
         expectedCommands: [],
-        commands: [{ name: "Build", line: "make", setup: false, waitForSetup: false, page: null }],
+        commands: [
+          {
+            name: "Build",
+            line: "make",
+            setup: false,
+            waitForSetup: false,
+            cleanup: false,
+            page: null,
+          },
+        ],
       });
     });
 
@@ -645,7 +663,16 @@ describe("Projects page", () => {
       await press("Save");
       expect(save).toHaveBeenCalledWith("a", {
         expectedCommands: [],
-        commands: [{ name: "Build", line: "make", setup: false, waitForSetup: false, page: null }],
+        commands: [
+          {
+            name: "Build",
+            line: "make",
+            setup: false,
+            waitForSetup: false,
+            cleanup: false,
+            page: null,
+          },
+        ],
       });
       await press("Edit Build");
       await user.type(panel.getByLabelText("Command"), " all");
@@ -654,7 +681,14 @@ describe("Projects page", () => {
       await press("Remove Build");
       expect(save).toHaveBeenLastCalledWith("a", {
         expectedCommands: [
-          { name: "Build", line: "make all", setup: false, waitForSetup: false, page: null },
+          {
+            name: "Build",
+            line: "make all",
+            setup: false,
+            waitForSetup: false,
+            cleanup: false,
+            page: null,
+          },
         ],
         commands: [],
       });
@@ -672,6 +706,7 @@ describe("Projects page", () => {
         line: "make dev",
         setup: false,
         waitForSetup: false,
+        cleanup: false,
         page: "http://localhost:5173/",
       };
       expect(save).toHaveBeenLastCalledWith("a", { expectedCommands: [], commands: [dev] });
@@ -702,6 +737,7 @@ describe("Projects page", () => {
         line: "make dev",
         setup: false,
         waitForSetup: false,
+        cleanup: false,
         page: "http://localhost:5173/",
       };
       const put = (...commands: SavedCommand[]) =>
@@ -719,17 +755,35 @@ describe("Projects page", () => {
       await press("Cancel");
       await press("Edit Dev");
       const docs = { name: "Docs", line: "make docs" };
-      put(newer, { ...docs, setup: false, waitForSetup: false, page: "http://localhost:4000/" });
+      put(newer, {
+        ...docs,
+        setup: false,
+        waitForSetup: false,
+        cleanup: false,
+        page: "http://localhost:4000/",
+      });
       await user.type(panel.getByLabelText("Command"), " all");
       await press("Save");
       expect(save).toHaveBeenLastCalledWith("a", {
         expectedCommands: [
           newer,
-          { ...docs, setup: false, waitForSetup: false, page: "http://localhost:4000/" },
+          {
+            ...docs,
+            setup: false,
+            waitForSetup: false,
+            cleanup: false,
+            page: "http://localhost:4000/",
+          },
         ],
         commands: [
           { ...newer, line: "make dev all" },
-          { ...docs, setup: false, waitForSetup: false, page: "http://localhost:4000/" },
+          {
+            ...docs,
+            setup: false,
+            waitForSetup: false,
+            cleanup: false,
+            page: "http://localhost:4000/",
+          },
         ],
       });
     });
@@ -754,6 +808,59 @@ describe("Projects page", () => {
       expect(panel.queryByRole("alert")).toBeNull();
     });
 
+    test("cleanup transfers only on Save and a changed line needs approval", async () => {
+      const { source, user, panel, press, save } = await openCommands();
+      const dev = {
+        name: "Dev",
+        line: "make dev",
+        page: "http://localhost:5173/",
+        setup: true,
+        waitForSetup: true,
+        cleanup: true,
+      };
+      const stop = {
+        name: "Stop",
+        line: "make stop",
+        page: null,
+        setup: false,
+        waitForSetup: false,
+        cleanup: false,
+      };
+      act(() =>
+        source.put({
+          projects: [
+            { ...project("a", "Alpha"), commands: [dev, { name: stop.name, line: stop.line }] },
+          ],
+        }),
+      );
+      expect(panel.getByText("Cleanup")).toBeTruthy();
+      const toggle = () =>
+        panel.getByRole("switch", { name: "Run in the worktree when archiving" });
+      await press("Edit Stop");
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      await user.click(toggle());
+      expect(panel.getByText(/replaces Dev/)).toBeTruthy();
+      await press("Cancel");
+      expect(save).not.toHaveBeenCalled();
+      await press("Edit Stop");
+      await user.click(toggle());
+      await press("Save");
+      expect(save).toHaveBeenCalledWith("a", {
+        expectedCommands: [dev, stop],
+        commands: [
+          { ...dev, cleanup: false },
+          { ...stop, cleanup: true },
+        ],
+      });
+      await press("Edit Stop");
+      expect(toggle().getAttribute("aria-checked")).toBe("true");
+      await user.type(panel.getByLabelText("Command"), " all");
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      expect(panel.getByText(/cleanup again to approve/)).toBeTruthy();
+      await press("Save");
+      await waitFor(() => expect(panel.queryByText("Cleanup")).toBeNull());
+    });
+
     test("review the whole line, transfer setup on Save and approve edits separately", async () => {
       const { source, user, panel, press, save } = await openCommands();
       const dev = {
@@ -762,6 +869,7 @@ describe("Projects page", () => {
         page: "http://localhost:5173/",
         setup: true,
         waitForSetup: true,
+        cleanup: false,
       };
       act(() => source.put({ projects: [{ ...project("a", "Alpha"), commands: [dev] }] }));
       expect(panel.getByText("Setup")).toBeTruthy();
@@ -784,7 +892,14 @@ describe("Projects page", () => {
       expect(save).not.toHaveBeenCalled();
       await press("Save");
       const manual = { ...dev, setup: false, waitForSetup: false };
-      const install = { name: "Install", line, page: null, setup: true, waitForSetup: true };
+      const install = {
+        name: "Install",
+        line,
+        page: null,
+        setup: true,
+        waitForSetup: true,
+        cleanup: false,
+      };
       expect(save).toHaveBeenLastCalledWith("a", {
         expectedCommands: [dev],
         commands: [manual, install],
@@ -826,6 +941,7 @@ describe("Projects page", () => {
       act(() => source.put({ projects: [{ ...project("a", "Alpha"), commands: [command] }] }));
       await press("Edit Dev");
       expect(panel.queryByRole("switch", { name: /Wait for setup/ })).toBeNull();
+      expect(panel.queryByRole("switch", { name: /when archiving/ })).toBeNull();
       await press("Save");
       expect(save).toHaveBeenCalledWith("a", { commands: [command], expectedCommands: [command] });
     });

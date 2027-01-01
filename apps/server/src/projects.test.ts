@@ -862,3 +862,45 @@ test("personal commands take names, the setup role and room before offers in any
   projects.setChoices({ project, commands: [] });
   expect(projects.commands(project)).toEqual([other, setupCommand, command]);
 });
+
+test("an older folder editor keeps cleanup only by exact name and line, with setup still independent", () => {
+  const { projects, db } = setup();
+  const { id: project } = projects.add("/demo/cleanup");
+  const dev = {
+    name: "Dev",
+    line: "make dev",
+    page: "http://localhost:3000/",
+    setup: true,
+    waitForSetup: true,
+  };
+  const end = { name: "End", line: "make end" };
+  const both = { ...dev, cleanup: true };
+  const cleanup = { ...end, cleanup: true };
+  projects.setChoices({ project, commands: [both, end] });
+  const loaded = setup(maxProjects, db).projects;
+  loaded.load();
+  const saved = () => loaded.get(project)?.choices?.commands;
+  expect(saved()).toEqual([both, end]);
+  loaded.setChoices({ project, commands: [end, dev], expectedCommands: [dev, end] });
+  expect(saved()).toEqual([end, both]);
+  expect(
+    refusal(() =>
+      loaded.setChoices({
+        project,
+        commands: [],
+        expectedCommands: [end, { ...dev, cleanup: false }],
+      }),
+    ),
+  ).toMatchObject({ code: "conflict" });
+  loaded.setChoices({ project, commands: [cleanup, dev] });
+  expect(saved()).toEqual([cleanup, dev]);
+  for (const changed of [
+    { ...end, name: "Stop" },
+    { ...end, line: "make stop" },
+    { ...end, cleanup: false },
+  ]) {
+    loaded.setChoices({ project, commands: [cleanup, dev] });
+    loaded.setChoices({ project, commands: [changed, dev] });
+    expect(saved()).toEqual([{ name: changed.name, line: changed.line }, dev]);
+  }
+});

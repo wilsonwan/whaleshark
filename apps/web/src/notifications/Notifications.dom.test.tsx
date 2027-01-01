@@ -1153,6 +1153,27 @@ async function twoComputers() {
 }
 const gathered = () => vi.advanceTimersByTimeAsync(gatherMs);
 
+test("cleanup failure names an archived conversation without a session row", async () => {
+  const { a, part, close } = await twoComputers();
+  send(a, {
+    id: "failed",
+    change: "cleanup-one",
+    cause: "worktree-cleanup-failed",
+    at: 1,
+    request: null,
+    title: "Worktree cleanup failed",
+    text: "Open Shop in Archived.",
+  });
+  await gathered();
+  expect(part.show).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      title: "Worktree cleanup failed",
+      body: "Open Shop in Archived. · This computer",
+    }),
+  );
+  close();
+});
+
 test("a device that several computers let in is one quiet notice with their names", async () => {
   const { a, b, part, close } = await twoComputers();
   send(a, letIn);

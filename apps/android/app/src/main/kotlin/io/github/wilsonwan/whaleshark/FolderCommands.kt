@@ -18,6 +18,7 @@ import io.github.wilsonwan.whaleshark.protocol.MAX_COMMAND_PAGE_LENGTH
 import io.github.wilsonwan.whaleshark.protocol.MAX_FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.REPOSITORY_DEFAULTS
 import io.github.wilsonwan.whaleshark.protocol.RepositoryDefaults
+import io.github.wilsonwan.whaleshark.protocol.WORKTREE_ARCHIVE_COMMAND
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP_WAIT
 import io.github.wilsonwan.whaleshark.protocol.readCommandPage
@@ -32,6 +33,8 @@ internal class CommandEdit(val original: FolderCommand?) {
     var setup by mutableStateOf(original?.setup == true)
         private set
 
+    var cleanup by mutableStateOf(original?.cleanup == true)
+    var renewCleanup by mutableStateOf(false)
     var waitForSetup by mutableStateOf(original?.waitForSetup == true)
 
     fun approve(automatic: Boolean) {
@@ -42,6 +45,8 @@ internal class CommandEdit(val original: FolderCommand?) {
     fun changeLine(text: String) {
         if (text != line && text.length <= 1024 && text.none(Char::isISOControl)) {
             line = text
+            if (cleanup) renewCleanup = true
+            cleanup = false
             approve(false)
         }
     }
@@ -70,7 +75,7 @@ internal class CommandEdit(val original: FolderCommand?) {
                     read
                 }
             }
-        return FolderCommand(name.trim(), line, address, setup, waitForSetup)
+        return FolderCommand(name.trim(), line, address, setup, waitForSetup, cleanup)
     }
 }
 
@@ -98,6 +103,7 @@ internal fun FolderCommands(
     repository: RepositoryDefaults? = null,
     onSaved: () -> Unit = {},
 ) {
+    val cleanupSupported = WORKTREE_ARCHIVE_COMMAND in connection.features
     val setupSupported = WORKTREE_SETUP in connection.features
     val enabled = !sessions.projects.busy(id)
     val edits = sessions.projects.commandEdits
@@ -116,7 +122,14 @@ internal fun FolderCommands(
                 command.name.marked(),
                 "command-$index",
                 command.line.marked(),
-                value = if (setupSupported && command.setup) "Setup" else null,
+                value =
+                    when {
+                        setupSupported && command.setup && cleanupSupported && command.cleanup ->
+                            "Setup · Cleanup"
+                        setupSupported && command.setup -> "Setup"
+                        cleanupSupported && command.cleanup -> "Cleanup"
+                        else -> null
+                    },
                 enabled = enabled,
             ) {
                 edits[id] = CommandEdit(command)
@@ -190,6 +203,13 @@ internal fun FolderCommands(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         singleLine = true,
                     )
+                if ((setupSupported || cleanupSupported) && line.isNotEmpty())
+                    Text(
+                        line.marked(),
+                        Modifier.fillMaxWidth().testTag("command-preview"),
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 if (setupSupported)
                     SetupSwitch(
                         edit,
@@ -197,6 +217,8 @@ internal fun FolderCommands(
                         enabled && !stale,
                         WORKTREE_SETUP_WAIT in connection.features,
                     )
+                if (cleanupSupported)
+                    CleanupSwitch(edit, others.firstOrNull { it.cleanup }, enabled && !stale)
                 if (stale) MessageLine("This command changed or was removed.")
                 else edit.failure?.let { MessageLine(it) }
                 Row {
@@ -211,12 +233,15 @@ internal fun FolderCommands(
                     Button(
                         onClick = {
                             edit.command()?.let { command ->
-                                val next =
-                                    if (setupSupported && command.setup)
-                                        others.map {
-                                            it.copy(setup = false, waitForSetup = false)
-                                        }
-                                    else others
+                                val keepSetup = !setupSupported || !command.setup
+                                val keepCleanup = !cleanupSupported || !command.cleanup
+                                val next = others.map {
+                                    it.copy(
+                                        setup = it.setup && keepSetup,
+                                        waitForSetup = it.waitForSetup && keepSetup,
+                                        cleanup = it.cleanup && keepCleanup,
+                                    )
+                                }
                                 save(next.toMutableList().apply { add(index, command) })
                             }
                         },
@@ -244,13 +269,6 @@ private fun SetupSwitch(
     enabled: Boolean,
     waitSupported: Boolean,
 ) {
-    if (edit.line.isNotEmpty())
-        Text(
-            edit.line.marked(),
-            Modifier.fillMaxWidth().testTag("command-preview"),
-            fontFamily = FontFamily.Monospace,
-            style = MaterialTheme.typography.bodySmall,
-        )
     SwitchRow(
         "Run when creating a worktree",
         "command-setup",
@@ -277,4 +295,22 @@ private fun SetupSwitch(
         Caption("Saving will stop ${previous.name.marked()} from running automatically.")
     if (!edit.setup && edit.original?.setup == true && edit.line != edit.original.line)
         Caption("Turn on automatic setup again to approve the changed command.")
+}
+
+@Composable
+private fun CleanupSwitch(edit: CommandEdit, previous: FolderCommand?, enabled: Boolean) {
+    SwitchRow(
+        "Run in the worktree when archiving",
+        "command-cleanup",
+        edit.cleanup,
+        "Runs after the session’s other commands stop, never in the main folder.",
+        enabled = enabled && edit.line.isNotBlank(),
+        side = 0.dp,
+    ) {
+        edit.cleanup = it
+        edit.renewCleanup = false
+    }
+    if (edit.cleanup && previous != null)
+        Caption("Saving replaces ${previous.name.marked()} as the cleanup command.")
+    if (edit.renewCleanup) Caption("Turn on cleanup again to approve the changed command.")
 }

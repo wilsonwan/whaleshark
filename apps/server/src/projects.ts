@@ -706,16 +706,19 @@ function withoutNull({
 function sameCommands(saved: readonly SavedCommand[], expected: readonly CommandChoice[]) {
   return (
     saved.length === expected.length &&
-    saved.every(({ name, line, page = null, setup = false, waitForSetup = false }, i) => {
-      const other = expected[i]!;
-      return (
-        name === other.name &&
-        line === other.line &&
-        (other.page === undefined || other.page === page) &&
-        (other.setup === undefined || other.setup === setup) &&
-        (other.waitForSetup === undefined || other.waitForSetup === waitForSetup)
-      );
-    })
+    saved.every(
+      ({ name, line, page = null, setup = false, waitForSetup = false, cleanup = false }, i) => {
+        const other = expected[i]!;
+        return (
+          name === other.name &&
+          line === other.line &&
+          (other.page === undefined || other.page === page) &&
+          (other.cleanup === undefined || other.cleanup === cleanup) &&
+          (other.setup === undefined || other.setup === setup) &&
+          (other.waitForSetup === undefined || other.waitForSetup === waitForSetup)
+        );
+      },
+    )
   );
 }
 
@@ -725,11 +728,15 @@ function savedChoices(sent: readonly CommandChoice[], saved: readonly SavedComma
   const approved = sent.some((command) => command.setup)
     ? undefined
     : saved.find((command) => command.setup);
-  return sent.map(({ name, line, page, setup, waitForSetup }): SavedCommand => {
+  const previousCleanup = sent.some((command) => command.cleanup)
+    ? undefined
+    : saved.find((command) => command.cleanup);
+  return sent.map(({ name, line, page, setup, waitForSetup, cleanup }): SavedCommand => {
     const before =
       saved.find((command) => command.name === name) ??
       saved.find((command) => command.line === line && !names.has(command.name));
     const kept = page === undefined ? before?.page : page;
+    const clean = cleanup ?? (previousCleanup?.name === name && previousCleanup.line === line);
     const run = setup ?? (approved?.name === name && approved.line === line);
     const wait =
       waitForSetup ?? (before?.name === name && before.line === line && before.waitForSetup);
@@ -737,6 +744,7 @@ function savedChoices(sent: readonly CommandChoice[], saved: readonly SavedComma
       name,
       line,
       ...(kept && { page: kept }),
+      ...(clean && { cleanup: true }),
       ...(run && { setup: true }),
       ...(run && wait && { waitForSetup: true }),
     };

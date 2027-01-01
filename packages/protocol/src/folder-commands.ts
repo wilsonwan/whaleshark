@@ -47,6 +47,7 @@ export function readCommandPage(text: string): string | undefined {
 }
 
 const saved = folderCommandSchema.extend({
+  cleanup: z.boolean().optional(),
   setup: z.boolean().optional(),
   waitForSetup: z.boolean().optional(),
 });
@@ -61,13 +62,19 @@ export const savedCommandSchema = saved
   .refine(validWait);
 export type SavedCommand = z.output<typeof savedCommandSchema>;
 
-const commandList = <T extends z.ZodType<FolderCommand & { setup?: boolean }>>(command: T) =>
+const commandList = <T extends z.ZodType<FolderCommand & { setup?: boolean; cleanup?: boolean }>>(
+  command: T,
+) =>
   z
     .array(command)
     .max(maxFolderCommands)
     .refine(
       (commands) => new Set(commands.map(({ name }) => name)).size === commands.length,
       "Choose a different name.",
+    )
+    .refine(
+      (commands) => commands.filter((command) => command.cleanup).length <= 1,
+      "Choose one command to run when archiving a worktree.",
     )
     .refine(
       (commands) => commands.filter((command) => command.setup).length <= 1,

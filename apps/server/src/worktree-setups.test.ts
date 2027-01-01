@@ -52,7 +52,8 @@ function scene(prefix = "term-", system?: Programs) {
     async (target, size, startedBy, signal, _job, command, check) => {
       await conditions.launch;
       signal?.throwIfAborted();
-      check!(worktree.sessionFolder);
+      if (typeof check !== "function") throw new Error("Expected a worktree setup check.");
+      check(worktree.sessionFolder);
       if (system) terminalShell(system, { Path: "D:\\Tools" }, "/bin/sh", command!.line);
       const terminal: Terminal = {
         id: prefix + ++count,

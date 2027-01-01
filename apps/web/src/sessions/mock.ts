@@ -2487,7 +2487,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         );
       const next = { ...project };
       if (commands)
-        next.commands = commands.map(({ name, line, page, setup, waitForSetup }) => ({
+        next.commands = commands.map(({ name, line, page, setup, waitForSetup, cleanup }) => ({
+          ...(cleanup && { cleanup }),
           name,
           line,
           ...(setup && { setup }),

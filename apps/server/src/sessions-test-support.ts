@@ -53,6 +53,7 @@ export function setup(
     signInSeen?: SessionsOptions["signInSeen"];
     computerName?: SessionsOptions["computerName"];
     onEnvironment?: () => void;
+    closeTerminals?: SessionsOptions["closeTerminals"];
     prepareTools?: SessionsOptions["prepareTools"];
     variables?: SessionsOptions["variables"];
     attachments?: Partial<AttachmentsOptions>;
@@ -91,6 +92,7 @@ export function setup(
     }),
     ...(options.signInSeen && { signInSeen: options.signInSeen }),
     ...(options.variables ? { variables: options.variables } : {}),
+    ...(options.closeTerminals && { closeTerminals: options.closeTerminals }),
     ...(options.prepareTools && { prepareTools: options.prepareTools }),
     db,
     directory,

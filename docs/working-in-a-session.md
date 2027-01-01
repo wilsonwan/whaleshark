@@ -1362,7 +1362,7 @@ before retrying so you don’t start a second copy.
 After failure or cancellation, the worktree, branch and first message stay in place. On either
 device, open **Details** for up to 16 lines of finished output. If the terminal was lost, check
 what finished before trying again. Choose **Edit commands** to correct the line. Changing it
-turns off both switches. Read the whole line, approve it again, choose whether future worktrees
+turns off automatic setup and cleanup. Read the whole line, approve it again, choose whether future worktrees
 should wait and save.
 
 **Retry** runs the currently approved command in the same worktree. The original waiting choice
@@ -1371,6 +1371,29 @@ that already started keeps going. Stopping the turn prevents setup from starting
 
 To stop automatic setup for future worktrees, edit the marked command, turn off
 **Run when creating a worktree** and save. You can still run the command yourself from the terminal menu.
+
+### Run a command when archiving a worktree session
+
+To stop development containers, for example, save the command you use to stop them in
+**Settings → Folders → Commands** on the desktop or phone. Check the full command, turn on
+**Run in the worktree when archiving** and save. The **Cleanup** mark shows which command
+will run. Choosing another moves the mark when you save and keeps both commands. Setup and
+cleanup can use the same command or different ones. Editing the line requires fresh approval.
+
+Use **Archive** as usual. Once the last active session sharing the worktree is archived,
+Whaleshark waits for the other commands, jobs and terminals to stop. It runs cleanup in the
+session’s part of the worktree, never in the main folder. Automatic archive counts too. An
+agent needs full access to trigger cleanup. The computer runs one cleanup command at a time.
+You can leave the conversation while it runs. The saved page stays closed.
+
+**Undo**, **Unarchive** or sending a new message cancels a waiting command or stops a running
+one and its tracked children. This cannot reverse changes it already made. If you try to remove
+the worktree while cleanup is queued or running, Whaleshark refuses the request. Try again
+after cleanup finishes. Archiving alone keeps the worktree and branch.
+
+A successful command finishes quietly. If it fails, the session stays archived. The notification
+points you to the conversation in **Archived**, where a notice gives the reason and the last
+lines of output when available. Whaleshark does not retry automatically.
 
 ## Keep order
 
