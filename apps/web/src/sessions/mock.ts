@@ -45,6 +45,7 @@ import {
   sessionsStopSubagentParamsSchema,
   turnedOffText,
   withAddedModels,
+  type AgentLaunch,
   type AgentVariable,
   type Attachment,
   type KeptWorktrees,
@@ -2049,6 +2050,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return done;
   }
 
+  const launches = new Map<string, AgentLaunch>();
   function setAgentSecret(
     agent: string,
     name: string,
@@ -2651,6 +2653,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     removeTitleKey: () => {
       titleKeySet = false;
       return done;
+    },
+    getLaunch: (agent) => Promise.resolve(ok(launches.get(agent) ?? { command: null, args: [] })),
+    setLaunch: ({ agent, command, args }) => {
+      launches.set(agent, { command, args });
+      return Promise.resolve(ok({ command, args }));
     },
     setAgentSecret,
     ...mockUsage(agents, {

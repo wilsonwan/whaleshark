@@ -55,7 +55,7 @@ sealed interface EntityData {
         val name: String,
         val path: String,
         val trust: ProjectTrust?,
-        val variables: List<String> = emptyList(),
+        val env: List<EnvironmentVariable> = emptyList(),
         val sharedKey: String? = null,
         val address: String? = null,
         val apart: Boolean = false,
@@ -74,6 +74,9 @@ sealed interface EntityData {
         val folderMissing: Boolean? = null,
         val secretVariables: List<String> = emptyList(),
     ) : EntityData {
+        val variables: List<String>
+            get() = env.map { it.name }
+
         override val kind: String
             get() = "project"
     }
@@ -615,15 +618,7 @@ internal fun readProject(data: Fields) =
                     }
                     .filterNotNull()
             } ?: emptyList(),
-        variables =
-            data.optional("env") { _, _ ->
-                data.list("env", max = MAX_PROJECT_VARIABLES) { variable ->
-                    variable.string("name").also {
-                        if (!validEnvName(it))
-                            invalid(variable.at("name"), "expected a variable name")
-                    }
-                }
-            } ?: emptyList(),
+        env = data.environment(),
         sharedKey =
             data.optional("sharedKey") { value, path -> readText(value, path, MAX_ADDRESS) },
         address = data.optional("address") { value, path -> readText(value, path, MAX_ADDRESS) },

@@ -602,6 +602,8 @@ export function routed(
     checkWindowsShells: (machine) => call(machine, (source) => source.checkWindowsShells()),
     followSharedSettings: (machine, names) =>
       call(machine, (source) => source.followSharedSettings(names)),
+    getLaunch: (machine, agent) => call(machine, (source) => source.getLaunch(agent)),
+    setLaunch: (machine, params) => call(machine, (source) => source.setLaunch(params)),
     setAgentSecret: (machine, ...args) => call(machine, (source) => source.setAgentSecret(...args)),
     listCli: (machine) => call(machine, (s) => s.listCli()),
     continueCli: (machine, id, confirmed) =>
@@ -725,6 +727,8 @@ export function bind(source: Explicit, machine: string): SessionSource {
     checkTitleApi: (params) => source.checkTitleApi(machine, params),
     setTitleKey: (params) => source.setTitleKey(machine, params),
     removeTitleKey: () => source.removeTitleKey(machine),
+    getLaunch: (agent) => source.getLaunch(machine, agent),
+    setLaunch: (params) => source.setLaunch(machine, params),
     setAgentSecret: (...args) => source.setAgentSecret(machine, ...args),
     retryConnection: () => source.retryConnection(machine),
     forgeSignIn: () => source.forgeSignIn(machine),

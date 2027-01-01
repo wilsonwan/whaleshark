@@ -282,7 +282,13 @@ fun restoreSecret(project: String, id: String) =
     )
 
 /** Saves [value] as the secret variable [name] of [project]. A null value withdraws it. */
-fun setProjectSecret(project: String, name: String, value: String?, onlyIfAbsent: Boolean = false) =
+fun setProjectSecret(
+    project: String,
+    name: String,
+    value: String?,
+    onlyIfAbsent: Boolean = false,
+    replace: String? = null,
+) =
     SessionCall(
         SessionMethods.setProjectSecret,
         buildJsonObject {
@@ -291,6 +297,10 @@ fun setProjectSecret(project: String, name: String, value: String?, onlyIfAbsent
             put("project", entityId(project))
             put("name", name)
             put("value", value)
+            replace?.let {
+                require(validEnvName(it))
+                put("replace", it)
+            }
         },
     )
 

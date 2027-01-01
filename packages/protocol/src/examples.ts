@@ -3341,6 +3341,16 @@ const waitingInstall = {
   agent: "another",
   waiting: true,
 };
+const defaultLaunch = { command: null, args: [] };
+const customLaunch = { command: "/opt/bin/custom", args: ["a b", "'quoted'"] };
+const getLaunch = { params: [{ agent: "codex" }], result: [defaultLaunch] };
+const setLaunch = {
+  params: [
+    { agent: "codex", ...customLaunch },
+    { agent: "codex", ...defaultLaunch },
+  ],
+  result: [customLaunch, defaultLaunch],
+};
 const setupProviders = {
   params: [
     { agent: "pi", action: "list" },
@@ -8524,6 +8534,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("projects.icon", 245, projectsIcon.params),
     ...requests("projects.removal", 246, projectsRemoval.params),
     ...requests("projects.remove", 98231, projectsRemove.params),
+    ...requests("agents.getLaunch", 6960, getLaunch.params),
+    ...requests("agents.setLaunch", 6970, setLaunch.params),
     ...requests("agents.setupProviders", 6950, setupProviders.params),
     ...requests("agents.setupStart", 6900, setupStart.params),
     ...requests("agents.setupInput", 6910, setupInput.params),
@@ -8786,6 +8798,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(235, clonesCancel.result),
     ...replies(240, projectsRename.result),
     ...replies(242, projectsSetArchived.result),
+    ...replies(6960, getLaunch.result),
+    ...replies(6970, setLaunch.result),
     ...replies(6950, setupProviders.result),
     ...replies(6900, setupStart.result),
     ...replies(6910, setupInput.result),
@@ -10097,6 +10111,8 @@ export const methodExamples: Record<
     result: [{ options: [], auth: [], known: false, commands: [] }],
   },
   "agents.acp": { params: [{ action: "registry" }], result: [{ entries: [], cached: false }] },
+  "agents.getLaunch": getLaunch,
+  "agents.setLaunch": setLaunch,
   "agents.setSecret": {
     params: [
       { agent: "claudecode", name: "SERVICE_TOKEN", value: "example-value" },

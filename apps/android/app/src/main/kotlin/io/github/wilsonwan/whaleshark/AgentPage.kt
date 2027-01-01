@@ -334,6 +334,10 @@ internal fun AgentPage(
                     }
                 }
             }
+            if (!several)
+                item("advanced-${sessions.machineId}-${agent.id}") {
+                    AgentAdvanced(sessions, connection, agent)
+                }
             if (several) {
                 item {
                     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -497,6 +501,7 @@ private fun ComputerAgent(
         QuickReplySetting(sessions, agent, copy.connection, name)
         OutsideSetting(sessions, agent, copy.connection, name)
         if (sessions.agentPreferences.current != null) SharedModels(sessions, name)
+        AgentAdvanced(sessions, copy.connection, agent)
     }
 }
 

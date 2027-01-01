@@ -427,6 +427,7 @@ describe("Projects page", () => {
       await open();
       await user.click(await screen.findByRole("menuitemcheckbox", { name: "Variables" }));
       await user.click(page.getByRole("button", { name: "Add variable" }));
+      await user.click(page.getByRole("switch", { name: "Secret" }));
       await user.type(page.getByLabelText("Value"), "preview");
 
       const drafts = (name: string) => {
@@ -983,6 +984,7 @@ describe("Projects page", () => {
       const form = within(panel).getByRole("form", { name: "New variable" });
       await user.click(within(form).getByLabelText("Name"));
       await user.paste("API_BASE");
+      await user.click(within(form).getByRole("switch", { name: "Secret" }));
       await user.click(within(form).getByLabelText("Value"));
       await user.paste("https://example.test");
       await user.click(within(form).getByRole("button", { name: "Save" }));

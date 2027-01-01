@@ -156,7 +156,7 @@ internal fun File.draftFiles() =
 internal class DraftFiles(folder: () -> File) {
     private val folder by lazy { folder().resolve("drafts") }
 
-    val copies by lazy { PhoneCopies(folder.resolve("attachments")) }
+    val copies by lazy { PhoneCopies(this.folder.resolve("attachments")) }
 
     fun proofs(machine: String) =
         folder.resolve("proofs").resolve(draftFileName(DraftKey(machine, null)))

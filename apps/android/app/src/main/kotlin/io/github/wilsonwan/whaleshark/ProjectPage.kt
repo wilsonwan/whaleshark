@@ -287,6 +287,9 @@ internal fun ProjectPage(
                     }
             }
             for (one in reachable) {
+                item("variables-${one.machine.entry.id}-${one.project.id}") {
+                    FolderVariables(one, several)
+                }
                 if (
                     FOLDER_COMMANDS in one.connection.features &&
                         (REPOSITORY_DEFAULTS !in one.connection.features ||

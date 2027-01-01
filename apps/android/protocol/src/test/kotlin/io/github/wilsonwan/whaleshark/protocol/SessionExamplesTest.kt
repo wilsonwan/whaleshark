@@ -492,6 +492,7 @@ class SessionExamplesTest {
     private fun compareFields(raw: JsonElement?, value: Any?) {
         when (value) {
             null -> assertTrue("$raw", raw == null || raw == JsonNull)
+            is JsonObject -> assertEquals(raw, value)
             is String -> assertEquals(JsonPrimitive(value), raw)
             is Number -> assertEquals(JsonPrimitive(value), raw)
             is NoticeSubject -> assertEquals(JsonPrimitive(value.id), raw)
@@ -610,6 +611,13 @@ class SessionExamplesTest {
                                             row.jsonObject.getValue("name")
                                         } ?: emptyList()
                                     )
+                                value is EntityData.Project && it.name == "env" ->
+                                    fields["env"] ?: JsonArray(emptyList())
+                                value is EnvironmentVariable && it.name == "others" ->
+                                    JsonObject(fields - "name" - "value" - "secret")
+                                value is SignInOffer && it.name == "canAdd" ->
+                                    fields["providerMethods"]?.jsonObject?.get("canAdd")
+                                        ?: JsonPrimitive(false)
                                 value is EntityData.Session &&
                                     it.name == "search" &&
                                     field != null -> {
@@ -967,6 +975,21 @@ class SessionExamplesTest {
                     p.str("project"),
                     ProjectTrust.entries.single { it.wire == p.str("trust") },
                 )
+            "agents.getLaunch" -> getLaunch(p.str("agent"))
+            "agents.setLaunch" -> setLaunch(p.str("agent"), readLaunch(Fields(p, "params")))
+            "agents.setSecret" ->
+                setAgentSecret(
+                    p.str("agent"),
+                    p.str("name"),
+                    p.getValue("value").jsonPrimitive.contentOrNull,
+                    p["replace"]?.jsonPrimitive?.content,
+                )
+            "projects.setVariables" ->
+                setProjectVariables(
+                    p.str("project"),
+                    Fields(p, "params").environment(),
+                    p["changed"]?.jsonArray?.map { it.jsonPrimitive.content },
+                )
             "projects.setSecret" ->
                 setProjectSecret(
                     p.str("project"),
@@ -1040,7 +1063,24 @@ class SessionExamplesTest {
             "agents.setupRuns" -> setupRuns()
             "agents.acp" -> acpRegistry()
             "agents.setupProviders" ->
-                if (p.str("action") == "list") setupProviders(p.str("agent")) else null
+                when (p.str("action")) {
+                    "list" -> setupProviders(p.str("agent"))
+                    "add" -> {
+                        val config = p.obj("provider")
+                        addProvider(
+                            p.str("agent"),
+                            ProviderConfig(
+                                config.str("id"),
+                                config.str("baseUrl"),
+                                config.str("api"),
+                                config.getValue("models").jsonArray.map {
+                                    it.jsonPrimitive.content
+                                },
+                            ),
+                        )
+                    }
+                    else -> null
+                }
             "sessions.commands" -> listCommands(session())
             "skills.list" -> listSkills(p.str("agent"), target())
             "skills.read" -> readSkill(p.str("agent"), target(), p.str("name"))
@@ -1680,6 +1720,10 @@ class SessionExamplesTest {
                 "copilot.agents",
                 "agents.models",
                 "projects.setTrust",
+                "agents.getLaunch",
+                "agents.setLaunch",
+                "agents.setSecret",
+                "projects.setVariables",
                 "projects.setSecret",
                 "projects.icon",
                 "projects.icons",
@@ -1838,6 +1882,7 @@ class SessionExamplesTest {
                 when (val result = method.result(raw.with("later", "field"))) {
                     is ComparisonResult -> compareFields(raw, result)
                     is CopilotAgents -> compareFields(raw, result)
+                    is AgentLaunch -> compareFields(raw, result)
                     is AcpResult -> compareFields(raw, result)
                     is CliListing -> compareFields(raw, result)
                     is DeletionCheck -> compareFields(raw, result)
@@ -2482,6 +2527,8 @@ class SessionExamplesTest {
                 "agents.setupStart",
                 "agents.setupRuns",
                 "agents.setupProviders",
+                "agents.getLaunch",
+                "agents.setLaunch",
                 "sessions.commands",
                 "sessions.worktreeSetup",
                 "sessions.cancelWorktreeSetup",

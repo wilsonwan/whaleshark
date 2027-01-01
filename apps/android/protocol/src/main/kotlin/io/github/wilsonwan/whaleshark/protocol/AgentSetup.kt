@@ -29,6 +29,7 @@ data class SignInOffer(
     val steps: Boolean = false,
     val apiKeys: Boolean = false,
     val commonProviders: List<CommonProvider> = emptyList(),
+    val canAdd: Boolean = false,
 )
 
 /** With [apiKey] it has no account to sign in to. */
@@ -231,6 +232,9 @@ internal fun readAgentSetup(value: JsonElement, path: String): AgentSetup {
                         CommonProvider(it.string("id"), it.text("name", 64), it.flag("apiKey"))
                     }
                 else emptyList(),
+                offer.optional("providerMethods") { _, _ ->
+                    offer.fields("providerMethods").flag("canAdd")
+                } == true,
             )
         },
     )
@@ -471,5 +475,56 @@ fun setupStop(run: String) =
         buildJsonObject {
             require(uuid.matches(run))
             put("run", run)
+        },
+    )
+
+val providerApiKinds =
+    listOf("openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai")
+
+data class ProviderConfig(
+    val id: String,
+    val baseUrl: String,
+    val api: String,
+    val models: List<String>,
+) {
+    val valid: Boolean
+        get() =
+            validProvider(id) &&
+                validBaseUrl(baseUrl) &&
+                api in providerApiKinds &&
+                models.size in 1..100 &&
+                models.distinct().size == models.size &&
+                models.all { it.length in 1..98 && validModelId("$id/$it") }
+}
+
+private fun validBaseUrl(url: String): Boolean {
+    if (url.length > 2048 || url.any { it.isWhitespace() || it.isISOControl() || it == '\\' })
+        return false
+    return try {
+        val uri = URI(url)
+        uri.scheme?.lowercase() in listOf("http", "https") &&
+            !uri.host.isNullOrEmpty() &&
+            uri.port in -1..65535 &&
+            uri.rawUserInfo == null &&
+            uri.rawQuery == null &&
+            uri.rawFragment == null
+    } catch (_: java.net.URISyntaxException) {
+        false
+    }
+}
+
+fun addProvider(agent: String, config: ProviderConfig) =
+    SessionCall(
+        SessionMethods.setupProviders,
+        buildJsonObject {
+            require(config.valid)
+            put("agent", agent)
+            put("action", "add")
+            putJsonObject("provider") {
+                put("id", config.id)
+                put("baseUrl", config.baseUrl)
+                put("api", config.api)
+                putJsonArray("models") { config.models.forEach { add(it) } }
+            }
         },
     )

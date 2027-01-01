@@ -219,6 +219,7 @@ describe("compatibility", () => {
       "restart-agent",
       "computer-use",
       "computer-processes",
+      "agent-launch",
       "agent-updates",
       "archive-after-merge",
       "automatic-archive",

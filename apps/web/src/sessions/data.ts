@@ -987,6 +987,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Result<"titleApi.check">>>;
   setTitleKey: (...args: [...T, params: Params<"titleApi.setKey">]) => Promise<Outcome<void>>;
   removeTitleKey: (...args: T) => Promise<Outcome<void>>;
+  getLaunch: (...args: [...T, agent: string]) => Promise<Outcome<Result<"agents.getLaunch">>>;
+  setLaunch: (
+    ...args: [...T, params: Params<"agents.setLaunch">]
+  ) => Promise<Outcome<Result<"agents.setLaunch">>>;
   /**
     Saves the value of a secret environment variable of an agent, or deletes it with a null value.
     The value is never sent back; the listing reaches the UI through a change.

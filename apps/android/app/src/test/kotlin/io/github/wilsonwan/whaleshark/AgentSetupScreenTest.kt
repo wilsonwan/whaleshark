@@ -532,6 +532,39 @@ class AgentSetupScreenTest : ShellFixture() {
         }
 
     @Test
+    fun addServiceChecksTheAddressAndModelsThenStartsKeySignIn() = runTest {
+        val fake = open {
+            agents = setupAgents("signed-out", provider = true, steps = true, canAdd = true)
+            setupStart = setupRun()
+        }
+        tap("setup-signIn-future7")
+        tap("setup-others")
+        testScheduler.runCurrent()
+        tap("provider-add")
+        tag("service-id").performTextInput("studio")
+        tag("service-url").performTextInput("https://user@example.org")
+        tag("service-models").performTextInput("one,one")
+        tag("service-save").assertIsNotEnabled()
+        tag("service-url").performTextReplacement("https://example.org/v1")
+        tag("service-save").assertIsNotEnabled()
+        tag("service-models").performTextReplacement("one,two")
+        fake.setupProviders = listOf(provider("studio", null, account = false, apiKey = true))
+        tag("service-save").performScrollTo().performClick()
+        repeat(2) { flush() }
+        val change = fake.params("agents.setupProviders").last()
+        assertEquals(JsonPrimitive("add"), change["action"])
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"id":"studio","baseUrl":"https://example.org/v1","api":"openai-completions","models":["one","two"]}"""
+            ),
+            change["provider"],
+        )
+        val login = fake.params("agents.setupStart").single()
+        assertEquals(JsonPrimitive(true), login["apiKey"])
+        assertEquals(JsonPrimitive("studio"), login["provider"])
+    }
+
+    @Test
     fun aProviderIsChosenByAButtonOrFromAListWithASearch() = runTest {
         val fake = open {
             agents = setupAgents("signed-out", provider = true, steps = true)
@@ -569,6 +602,7 @@ class AgentSetupScreenTest : ShellFixture() {
         compose.onNodeWithText("Not now").assertExists()
         tap("providers-again")
         testScheduler.runCurrent()
+        tag("provider-add").assertDoesNotExist()
         tag("provider-local").assertDoesNotExist()
         tag("provider-studio").assertExists()
         tag("provider-search").performTextInput("MIST")

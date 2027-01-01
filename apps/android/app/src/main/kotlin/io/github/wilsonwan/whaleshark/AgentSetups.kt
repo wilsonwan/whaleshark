@@ -515,6 +515,23 @@ internal class AgentSetups(private val machine: MachineSessions) {
         start(opened, "") { true }
     }
 
+    suspend fun addService(review: SetupReview, service: ProviderConfig): String? {
+        if (review.signIn?.canAdd != true) return "This agent cannot add services."
+        val result =
+            machine.actions.setup(review.connection, addProvider(review.agent.id, service)) {
+                view?.review === review && review.valid
+            }
+        return when (result) {
+            is Success -> {
+                review.providers = result
+                if (result.value.any { it.id == service.id && it.apiKey }) null
+                else "The computer did not offer this service for API-key sign-in."
+            }
+            is Failure -> result.displayMessage()
+            null -> "Reconnect and choose the agent again."
+        }
+    }
+
     fun readProviders(review: SetupReview) {
         review.providers = null
         machine.scope.launch {

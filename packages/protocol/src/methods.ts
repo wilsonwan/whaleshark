@@ -27,6 +27,7 @@ import { favoritesMethods } from "./favorites.ts";
 import { readAloudEvents, readAloudMethods } from "./read-aloud.ts";
 import { speechRecommendationMethods } from "./speech-recommendation.ts";
 import { envNameSchema, mcpMethods } from "./mcp.ts";
+import { launchMethods } from "./agent-launch.ts";
 import { agentVariableMethods } from "./agent-variables.ts";
 import { accessEvents, accessMethods } from "./access.ts";
 import { computersEvents, computersMethods } from "./computers.ts";
@@ -332,6 +333,7 @@ export const methods = {
   "browser.announce": browserAnnounce,
   "browser.filmEnded": browserFilmEnded,
   ...mcpMethods,
+  ...launchMethods,
   ...agentVariableMethods,
   ...folderApprovalMethods,
   ...customAcpMethods,

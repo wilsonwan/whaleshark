@@ -53,6 +53,7 @@ import {
   changedQuickRepliesFeature,
   changedSettingsFeature,
   queueActionRevisionsFeature,
+  agentLaunchFeature,
   changedVariablesFeature,
   replaceSideChatFeature,
   sideChatKeysFeature,
@@ -1699,6 +1700,11 @@ export function createServerSource(
       !announces(folderApprovalsFeature)
     )
       return failed("This computer cannot manage folder approvals.", errorCode.unsupported);
+    if (
+      (method === "agents.getLaunch" || method === "agents.setLaunch") &&
+      !announces(agentLaunchFeature)
+    )
+      return failed("Update the server to change launch settings.", errorCode.unsupported);
     if (Object.hasOwn(sessionMoveMethods, method) && !announces(sessionMoveFeature))
       return failed("Update Whaleshark to move a session.", errorCode.unsupported);
     const outcome = await ask(method, params, timeoutMs === undefined ? undefined : { timeoutMs });
@@ -2863,6 +2869,8 @@ export function createServerSource(
         : call("settings.update", changed && takesChanged ? change : values, done);
     },
     followSharedSettings: (names) => call("settings.follow", { names }, done),
+    getLaunch: (agent) => call("agents.getLaunch", { agent }, (result) => result),
+    setLaunch: (params) => call("agents.setLaunch", params, (result) => result),
     setAgentSecret: (agent, name, value, replace) => {
       const params = { agent, name, value, ...secretReplacement(replace) };
       return call("agents.setSecret", params, () =>

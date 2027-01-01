@@ -215,7 +215,7 @@ internal fun AgentNote(
         agent.message.takeIf {
             failure == null &&
                 setups.installWords(agent) == null &&
-                agent.state != AgentState.MISSING &&
+                (agent.state != AgentState.MISSING || agent.setup?.install == null) &&
                 agent.state != AgentState.SIGNED_OUT
         }
     if (message != null)

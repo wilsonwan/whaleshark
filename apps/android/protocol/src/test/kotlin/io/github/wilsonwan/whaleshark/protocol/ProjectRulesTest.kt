@@ -127,6 +127,12 @@ class ProjectRulesTest {
             listOf("API_BASE", longest),
             read(env(plain("API_BASE"), secret(longest))).variables,
         )
+        assertEquals(
+            listOf(EnvironmentVariable("API_BASE", "x"), EnvironmentVariable(longest, null)),
+            read(env(plain("API_BASE"), secret(longest))).env,
+        )
+        bad { read(env(plain("KEY"), secret("KEY"))) }
+        bad { read(env(secret("KEY").with("value", JsonPrimitive("hidden")))) }
         assertEquals(32, read(env(*Array(32) { secret("V$it") })).variables.size)
         bad { read(env(*Array(33) { secret("V$it") })) }
         for (name in listOf("", "1A", "A-B", longest + "a", "É")) bad { read(env(secret(name))) }
