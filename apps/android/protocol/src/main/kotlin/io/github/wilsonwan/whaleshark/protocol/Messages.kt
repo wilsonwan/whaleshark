@@ -40,7 +40,7 @@ data class Request(
         get() =
             method == "sessions.sendWithSecrets" ||
                 method == "projects.setSecret" ||
-            method == "agents.setSecret" ||
+                method == "agents.setSecret" ||
                 method == "agents.acp" &&
                     ((params as? JsonObject)?.get("env") as? JsonObject)?.isNotEmpty() == true ||
                 method == "sessions.answer" &&

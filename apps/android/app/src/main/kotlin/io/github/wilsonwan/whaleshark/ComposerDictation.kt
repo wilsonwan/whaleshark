@@ -638,7 +638,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             private set
 
         fun skipCleanUp() {
-            if (cleaning) recording.skipCleanUp()
+            if (cleaning) recording?.skipCleanUp()
         }
 
         var finishing by mutableStateOf(false)

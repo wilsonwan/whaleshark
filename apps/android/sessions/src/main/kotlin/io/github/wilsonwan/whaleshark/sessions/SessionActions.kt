@@ -1035,6 +1035,7 @@ class SessionActions(
             fast: Boolean? = null,
             ultracode: Boolean? = null,
             contextTier: String? = null,
+            acpOptions: Map<String, String>? = null,
         ) =
             client.call(
                 modelChange(
@@ -1044,6 +1045,7 @@ class SessionActions(
                     fast,
                     ultracode,
                     contextTier.takeIf { COPILOT_OPTIONS in connection.features },
+                    acpOptions = acpOptions,
                 ),
                 writeOn = connection,
             )
