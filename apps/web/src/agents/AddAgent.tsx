@@ -1,28 +1,44 @@
 import {
   customAcpFeature,
+  acpDownloadsFeature,
+  acpCommand,
+  setupEvents,
   type AcpChange,
   type AcpEntry,
   type AcpResult,
 } from "@whaleshark/protocol";
 import { Bot } from "lucide-react";
-import { useEffect, useState } from "react";
-import { listAgents, useModelList } from "../new-session";
-import { hasFeature, ready, useSource, type Agent, type SessionSource } from "../sessions";
+import { useEffect, useEffectEvent, useState } from "react";
+import { listAgents, refreshAgents, useModelList } from "../new-session";
+import {
+  connectionId,
+  hasFeature,
+  ready,
+  useConnection,
+  useSource,
+  type Agent,
+  type SessionSource,
+} from "../sessions";
 import type { SettingsTarget } from "../settings";
 import { Button } from "../ui/Button";
 import { ConfirmRemoval, Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
-import { leaveAgent } from "./open";
+import { useProgram } from "./ProgramFields";
+import { leaveAgent, openAgentSettings } from "./open";
 
 export function AddAgent({ computers }: { computers: SettingsTarget[] }) {
   const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [machine, choose] = useState<string>();
   const supported = computers.filter(
     (c) => ready(c.connection) && hasFeature(c.connection, customAcpFeature),
   );
   const selected = (open ? computers : supported).find((c) => c.machine === machine);
-  if (open && !selected) setOpen(false);
+  if (open && !selected) {
+    setOpen(false);
+    setBusy(false);
+  }
   const target = selected ?? supported[0];
   if (!target) return null;
   const available = supported.includes(target);
@@ -31,13 +47,14 @@ export function AddAgent({ computers }: { computers: SettingsTarget[] }) {
       title="Add agent"
       open={open}
       onOpenChange={(next) => {
+        if (busy) return;
         if (next) choose(target.machine!);
         setOpen(next);
       }}
       trigger={<Button className="mb-5 self-start">Add agent</Button>}
     >
       {!available && <p>Reconnect to {target.name} to add an agent.</p>}
-      {available && supported.length > 1 && (
+      {available && !busy && supported.length > 1 && (
         <Select
           aria-label="Computer"
           items={supported.map((c) => ({ value: c.machine!, label: c.name }))}
@@ -50,7 +67,10 @@ export function AddAgent({ computers }: { computers: SettingsTarget[] }) {
           key={target.machine}
           source={target.source}
           computer={target.name}
-          available={available}
+          connection={available ? connectionId(target.connection) : null}
+          downloads={hasFeature(target.connection, acpDownloadsFeature)}
+          busy={busy}
+          setBusy={setBusy}
           close={() => setOpen(false)}
         />
       )}
@@ -65,45 +85,128 @@ function display({ command, args }: Pick<Add, "command" | "args">) {
     .join(" ");
 }
 
+function Links({ entry }: { entry: AcpEntry }) {
+  return (
+    (entry.docs || entry.source) && (
+      <div className="flex gap-3 text-small underline">
+        {entry.docs && (
+          <a href={entry.docs} target="_blank" rel="noreferrer">
+            Documentation
+          </a>
+        )}
+        {entry.source && (
+          <a href={entry.source} target="_blank" rel="noreferrer">
+            Source
+          </a>
+        )}
+      </div>
+    )
+  );
+}
+
 function Registry({
   source,
   computer,
-  available,
+  connection,
+  downloads,
+  busy,
+  setBusy,
   close,
 }: {
   source: SessionSource;
   computer: string;
-  available: boolean;
+  connection: number | null;
+  downloads: boolean;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
   close: () => void;
 }) {
-  const [list, setList] = useState<AcpResult>();
+  const available = connection !== null;
+  const [registry, setRegistry] = useState<AcpResult & { connection: number }>();
+  const list = registry?.connection === connection ? registry : undefined;
   const [search, filter] = useState("");
   const [choice, select] = useState<Add>();
   const [error, fail] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [attempt, pending] = useState<string>();
+  const [checking, check] = useState(false);
+  const [cancelling, cancel] = useState(false);
   const [name, setName] = useState("");
-  const [command, setCommand] = useState("");
-  const [args, setArgs] = useState("");
+  const program = useProgram();
   const [variables, setVariables] = useState("");
+  const entry =
+    choice?.action === "install"
+      ? registry?.entries?.find((item) => item.key === choice.key)
+      : undefined;
+  const checkChoice = useEffectEvent((next: AcpResult) => {
+    if (!entry) return;
+    const fresh = next.entries?.find((item) => item.key === entry.key);
+    if (JSON.stringify(fresh) !== JSON.stringify(entry)) select(undefined);
+  });
   useEffect(() => {
+    if (connection === null) return;
     let active = true;
     void source.changeAcp({ action: "registry" }).then((result) => {
-      if (active) setList(result.ok ? result.value : { cached: true });
+      if (!active) return;
+      const next = result.ok ? result.value : { cached: true };
+      checkChoice(next);
+      setRegistry({ ...next, connection });
     });
     return () => {
       active = false;
     };
-  }, [source]);
+  }, [source, connection]);
+  const canSave =
+    choice?.action === "install" ? !!list && !!entry && (!entry.download || downloads) : available;
   async function save(change: Add) {
+    if (busy || !canSave) return;
     setBusy(true);
     fail("");
-    const result = await source.changeAcp(change);
+    const requestId = entry?.download ? crypto.randomUUID() : undefined;
+    pending(requestId);
+    cancel(false);
+    check(false);
+    const stop =
+      requestId &&
+      source.subscribeSetup((event) => {
+        if (
+          event.name === "agents.setupOutput" &&
+          setupEvents["agents.setupOutput"].data.safeParse(event.data).data?.run === requestId
+        )
+          check(true);
+      });
+    const result = await source.changeAcp(
+      requestId && entry
+        ? {
+            action: "download",
+            key: entry.key,
+            version: entry.version,
+            update: entry.update,
+            requestId,
+          }
+        : change,
+    );
+    if (stop) stop();
+    pending(undefined);
+    if (result.ok) await refreshAgents(source);
     setBusy(false);
     if (!result.ok) return fail(result.failure.message);
-    listAgents(source, true, true);
     close();
+    if (downloads && result.value.id && ready(source.getConnection()))
+      openAgentSettings(result.value.id, source.machineId);
   }
+  async function cancelDownload(requestId: string) {
+    cancel(true);
+    const result = await source.changeAcp({ action: "cancelDownload", requestId });
+    if (!result.ok) {
+      fail(result.failure.message);
+      cancel(false);
+    }
+  }
+  const validName = acpCommand.shape.name.safeParse(name.trim()).success;
   function own() {
+    fail("");
+    const local = program.validate();
+    if (!validName || !local) return;
     const env: Record<string, string> = {};
     for (const line of variables.split("\n").filter(Boolean)) {
       const index = line.indexOf("=");
@@ -118,30 +221,39 @@ function Registry({
       if (line.length - index < 5) return fail("Each secret needs at least four characters.");
       env[key] = line.slice(index + 1);
     }
-    fail("");
+    if (Object.keys(env).length > 32) return fail("Enter up to 32 variables.");
     select({
       action: "add",
       name: name.trim(),
-      command: command.trim(),
-      args: args ? args.split("\n") : [],
+      ...local,
       env,
     });
   }
-  const entries = list?.entries?.filter((entry) =>
-    (entry.name + " " + entry.description).toLowerCase().includes(search.trim().toLowerCase()),
+  const entries = list?.entries?.filter(
+    (entry) =>
+      (!entry.download || downloads) &&
+      (entry.name + " " + entry.key + " " + entry.description)
+        .toLowerCase()
+        .includes(search.trim().toLowerCase()),
   );
-  const entry =
-    choice?.action === "install"
-      ? list?.entries?.find((item) => item.key === choice.key)
-      : undefined;
   const updating = choice?.action === "install" && choice.update;
   if (choice)
     return (
       <>
         <p>
-          {updating ? "Update" : "Add"} {choice.action === "add" ? choice.name : entry?.name}? It
-          runs as you on {computer}.
+          {updating ? "Update" : entry?.download ? "Install" : "Add"}{" "}
+          {choice.action === "add" ? choice.name : entry?.name}? It runs as you on {computer}.
         </p>
+        {entry && (
+          <>
+            <p>
+              Version {entry.version}
+              {entry.download?.bytes !== undefined &&
+                " · " + entry.download.bytes.toLocaleString() + " bytes"}
+            </p>
+            <Links entry={entry} />
+          </>
+        )}
         <code className="rounded-row bg-control p-3 whitespace-pre-wrap wrap-anywhere">
           {display(choice)}
         </code>
@@ -154,24 +266,49 @@ function Registry({
         {choice.action === "install" &&
           Object.entries(choice.defaults ?? {}).map(([name, value]) => (
             <code className="wrap-anywhere" key={name}>
-              {name}={value}
+              {name}
+              {!/(?:token|secret|pass|key|auth|credential|private|cookie|bearer)/i.test(name) &&
+                "=" + value}
             </code>
           ))}
         {error && <p role="alert">{error}</p>}
-        <div className="flex justify-end gap-2">
-          <Button
-            disabled={busy}
-            onClick={() => {
-              select(undefined);
-              fail("");
-            }}
-          >
-            Back
-          </Button>
-          <Button variant="primary" disabled={busy || !available} onClick={() => void save(choice)}>
-            {updating ? (busy ? "Updating…" : "Update") : busy ? "Adding…" : "Add"}
-          </Button>
-        </div>
+        {attempt && (
+          <div className="flex items-center justify-between">
+            <p role="status">
+              {cancelling ? "Cancelling…" : checking ? "Checking…" : "Downloading…"}
+            </p>
+            <Button
+              disabled={cancelling || !available}
+              onClick={() => void cancelDownload(attempt)}
+            >
+              Cancel
+            </Button>
+          </div>
+        )}
+        {!attempt && (
+          <div className="flex justify-end gap-2">
+            <Button
+              disabled={busy}
+              onClick={() => {
+                select(undefined);
+                fail("");
+              }}
+            >
+              Back
+            </Button>
+            <Button variant="primary" disabled={busy || !canSave} onClick={() => void save(choice)}>
+              {updating
+                ? busy
+                  ? "Updating…"
+                  : "Update"
+                : busy
+                  ? "Adding…"
+                  : entry?.download
+                    ? "Install"
+                    : "Add"}
+            </Button>
+          </div>
+        )}
       </>
     );
   function pick(entry: AcpEntry) {
@@ -195,30 +332,37 @@ function Registry({
           </p>
         )
       )}
+      {entries && (!list?.cached || list.entries?.length !== 0) && (
+        <p role="status">
+          {entries.length} {entries.length === 1 ? "match" : "matches"}
+          {!entries.length && ". Shorten or clear your search."}
+        </p>
+      )}
       <div className="max-h-72 shrink-0 overflow-y-auto">
         {entries?.map((entry) => (
-          <button
-            type="button"
-            key={entry.key}
-            disabled={!available || busy || entry.missing}
-            onClick={() => pick(entry)}
-            className="flex w-full items-center gap-3 rounded-row p-2 text-left hover:bg-hover disabled:text-muted"
-          >
-            <Bot className="size-5" />
-            <span className="min-w-0 flex-1">
-              {entry.name}
-              <span className="block truncate text-small text-muted">{entry.description}</span>
-            </span>
-            {entry.missing ? (
-              <span>
-                {entry.command} is missing on {computer}.
+          <div key={entry.key}>
+            <button
+              type="button"
+              disabled={!available || busy || entry.missing}
+              onClick={() => pick(entry)}
+              className="flex w-full items-center gap-3 rounded-row p-2 text-left hover:bg-hover disabled:text-muted"
+            >
+              <Bot className="size-5" />
+              <span className="min-w-0 flex-1">
+                {entry.name}
+                <span className="block truncate text-small text-muted">{entry.description}</span>
               </span>
-            ) : entry.update ? (
-              <span>Update to {entry.version}</span>
-            ) : null}
-          </button>
+              {entry.missing ? (
+                <span>
+                  {entry.command} is missing on {computer}.
+                </span>
+              ) : entry.update ? (
+                <span>Update to {entry.version}</span>
+              ) : null}
+            </button>
+            <Links entry={entry} />
+          </div>
         ))}
-        {list?.entries?.length !== 0 && entries?.length === 0 && <p>No matches</p>}
       </div>
       <details className="border-t border-line pt-3">
         <summary className="cursor-pointer">Use your own command</summary>
@@ -227,19 +371,10 @@ function Registry({
             Name
             <Input value={name} onChange={(e) => setName(e.target.value)} />
           </label>
-          <label>
-            Command
-            <Input mono value={command} onChange={(e) => setCommand(e.target.value)} />
-          </label>
-          <label>
-            Arguments
-            <textarea
-              className="block w-full rounded-row bg-control p-2 font-code"
-              placeholder="One argument per line"
-              value={args}
-              onChange={(e) => setArgs(e.target.value)}
-            />
-          </label>
+          {program.checked && !validName && (
+            <p role="alert">Enter a name of up to 128 characters.</p>
+          )}
+          {program.fields}
           <label>
             Environment variables
             <textarea
@@ -251,7 +386,7 @@ function Registry({
               onChange={(e) => setVariables(e.target.value)}
             />
           </label>
-          <Button disabled={!available || !name.trim() || !command.trim() || busy} onClick={own}>
+          <Button disabled={!available || busy} onClick={own}>
             Continue
           </Button>
         </div>
@@ -266,7 +401,25 @@ export function CustomActions({ agent }: { agent: Agent }) {
   const [error, fail] = useState("");
   const [busy, setBusy] = useState(false);
   const { list } = useModelList(source, agent.id, false);
+  const connection = useConnection();
+  const [editing, edit] = useState(false);
+  const local = useProgram();
+  const registry =
+    hasFeature(connection, customAcpFeature) &&
+    hasFeature(connection, acpDownloadsFeature) &&
+    agent.acp?.registry;
   if (!agent.acp) return null;
+  async function switchTo(program: Extract<AcpChange, { action: "setProgram" }>["program"]) {
+    if (busy || !registry) return;
+    setBusy(true);
+    fail("");
+    const result = await source.changeAcp({ action: "setProgram", id: agent.id, program });
+    if (result.ok) {
+      await refreshAgents(source);
+      edit(false);
+    } else fail(result.failure.message);
+    setBusy(false);
+  }
   async function change(method?: string) {
     setBusy(true);
     const id = agent.id;
@@ -288,6 +441,45 @@ export function CustomActions({ agent }: { agent: Agent }) {
           {agent.acp.program.variables.map((name) => (
             <code key={name}>{name}</code>
           ))}
+        </div>
+      )}
+      {registry && (
+        <div className="flex w-full flex-col gap-2">
+          <p>
+            {registry.overridden ? "Local command" : "Registry program"} · {registry.key}{" "}
+            {registry.version}
+          </p>
+          {editing ? (
+            <>
+              {local.fields}
+              <p>This program runs with your access on this computer.</p>
+              <div className="flex gap-2">
+                <Button disabled={busy} onClick={() => edit(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  disabled={busy}
+                  onClick={() => {
+                    const program = local.validate();
+                    if (program) void switchTo(program);
+                  }}
+                >
+                  {busy ? "Checking…" : "Save command"}
+                </Button>
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={busy} onClick={() => edit(true)}>
+                Use your own command
+              </Button>
+              {registry.overridden && (
+                <Button disabled={busy} onClick={() => void switchTo(null)}>
+                  Use registry program
+                </Button>
+              )}
+            </div>
+          )}
         </div>
       )}
       {agent.state === "signed-out" &&

@@ -12,14 +12,34 @@ export const acpCommand = z.object({
   args: z.array(field).max(64),
 });
 const key = field.regex(/^[a-z0-9][a-z0-9._-]{0,95}$/);
+const requestId = field.min(1).max(128);
+const link = field.max(2048).refine((value) => {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return url.protocol === "https:" && !url.username && !url.password;
+});
 const release = z.object({
   key,
   version: field.min(1).max(80),
   defaults: z.record(envNameSchema, field).optional(),
 });
+export const acpRegistryInfo = release
+  .pick({ key: true, version: true })
+  .extend({ overridden: z.boolean() });
 export const acpRegistryEntry = acpCommand.extend({
   ...release.shape,
   description: field.max(512),
+  docs: link.optional(),
+  source: link.optional(),
+  download: z
+    .object({
+      bytes: z.int().nonnegative().optional(),
+      sha256: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/i)
+        .optional(),
+    })
+    .optional(),
   missing: z.boolean(),
   update: agentIdSchema.optional(),
 });
@@ -42,6 +62,19 @@ export const customAcpMethods = {
         update: agentIdSchema.optional(),
         command: field,
         args: acpCommand.shape.args,
+      }),
+      z.strictObject({
+        action: z.literal("download"),
+        key,
+        version: release.shape.version,
+        update: agentIdSchema.optional(),
+        requestId,
+      }),
+      z.strictObject({ action: z.literal("cancelDownload"), requestId }),
+      z.strictObject({
+        action: z.literal("setProgram"),
+        id: agentIdSchema,
+        program: acpCommand.omit({ name: true }).strict().nullable(),
       }),
       z.object({ action: z.literal("remove"), id: agentIdSchema }),
       z.object({

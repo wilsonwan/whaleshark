@@ -260,6 +260,7 @@ open class WhalesharkApp : Application() {
                 sessions.costly = getSystemService(ConnectivityManager::class.java).costly()
                 sessions.gitHub.keepOpen = { signInHold.keep(connection) }
                 sessions.setups.keepOpen = { signInHold.keep(connection) }
+                sessions.acp.keepOpen = { machines.connections.keep(connection) }
                 sessions.mcp.signIn.keepOpen = { signInHold.keep(connection) }
                 sessions.mcp.signIn.leaveBrowser = { comeToFront() }
                 sessions.closing = { updates.install?.closing == true || builds.closing }

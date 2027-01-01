@@ -9,8 +9,32 @@ On a phone, open the side menu and choose **Agents** under **Manage**. On a comp
 open **Settings**, then **Agents**. Press **Add agent** and choose the computer where it
 will run. Only connected computers that support this appear.
 
-Search the ACP registry, or choose **Use your own command**. Enter the program name
-or its full path. Put each argument on a separate line, without quotes.
+Search the ACP registry by name, registry ID or description. The list shows programs
+for the selected computer and packages it can run with `npx` or `uvx`. A pinned package
+takes precedence when both are available. The server keeps the supporting files
+that come with a program. For `.tar.bz2` downloads, the selected computer needs
+`bzip2` in `/usr/bin` or `/bin`. Older servers offer packages and local commands.
+
+Open an entry to review its version, command, arguments, defaults and download size
+when known. Follow the documentation or source link to learn more. The program runs
+with your access on that computer. **Back** returns to your search. Browsing and
+reviewing do not download the program.
+
+Press **Install** or **Update** to download and start a program. For a new package,
+press **Add**. The server checks the published checksum when available, starts
+the program and asks it to open a session. You can **Cancel** while a download is
+being installed. If the check fails, the previous version stays in place. Check
+the release before retrying. After installation the agent’s settings open.
+Sign in if asked. A ready agent is available in **New session**.
+
+If the connection drops during a download, reconnect to the same computer and
+check **Agents** before trying again. Reconnecting never restarts a download.
+
+To add a separate local agent, choose **Use your own command**. Enter a name of up to
+128 characters and a program name or absolute path on the selected computer. Put
+each argument on a separate line. Spaces stay within the argument and quotes are
+passed literally. The command and each argument can have up to 4,096 characters.
+You can enter up to 64 arguments.
 On a phone, press **Add variable** for each secret and enter its name and value separately.
 On a computer, enter secret variables as `NAME=value`, one per line.
 If you turn your phone or unfold it, the form keeps your command and variable names.
@@ -38,9 +62,16 @@ start a new session.
 If a program stops offering models, choose **Agent's default** to clear a saved model.
 Stop any running turns before [removing](#remove-an-agent) a program.
 
-The registry lists versions that run with `npx` or `uvx`. If the computer is offline, you can
-browse the last saved list. Open **Add agent** again to see newer versions and check the command
-before you press **Update**. If someone removed the program, open the list again to add it.
+To run a registry agent with a different executable, open its settings on the
+computer where you added it. Choose **Use your own command** and **Save command**.
+The server checks it before switching. The agent keeps its settings, variables and
+conversations. While **Local command** is active, registry updates are hidden.
+Choose **Use registry program** to check and restore the installed version.
+Both executables stay on the computer.
+
+If the registry is unavailable, you can browse the last saved list. Open **Add agent**
+again to see newer versions and check the command before pressing **Update**.
+If someone removed the program, open the list again to add it.
 Automatic updates skip these entries. Press **Remove** and confirm to remove the program from the list.
 You can still read its conversations. They show its name with **(removed)**.
 

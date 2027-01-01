@@ -1,6 +1,7 @@
 export {
   type AgentList,
   listAgents,
+  refreshAgents,
   useAgentList,
   useCapabilities,
   useKnownAgent,

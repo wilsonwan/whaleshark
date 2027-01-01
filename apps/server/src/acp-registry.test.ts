@@ -89,3 +89,108 @@ test("a valid second runner is offered when the first is unpinned", () => {
     args: ["pebble==1.0.0"],
   });
 });
+
+test("the registry ID for built-in Antigravity is excluded even for binary-only releases", () => {
+  const binary = {
+    "linux-x86_64": {
+      archive: "https://example.org/agent.tgz",
+      cmd: "./antigravity",
+      args: ["acp", "--process-per-session"],
+    },
+  };
+  const agents = [row, { ...row, id: "antigravity-acp", distribution: { binary } }];
+  expect(releases({ ...data, agents }, "linux", "x64").map((entry) => entry.key)).toEqual([
+    "pebble",
+  ]);
+});
+
+test("a server offers its own build once and prefers a pinned runner", () => {
+  const binary = {
+    "linux-x86_64": {
+      archive: "https://example.org/linux.tgz",
+      cmd: "./bin/stone",
+      args: ["run"],
+      size: 765,
+      sha256: "ab".repeat(32),
+    },
+    "linux-aarch64": { archive: "https://example.org/arm.zip", cmd: "stone-arm" },
+    "darwin-aarch64": { archive: "https://example.org/mac.zip", cmd: "stone-mac" },
+  };
+  const downloadable = {
+    ...row,
+    repository: "https://example.org/source",
+    website: "https://example.org/docs",
+    distribution: { binary, npx: { package: "unpinned" } },
+  };
+  const fixture = {
+    ...data,
+    agents: [
+      downloadable,
+      downloadable,
+      { ...downloadable, id: "pi" },
+      { ...row, id: "runner", distribution: { binary, ...row.distribution } },
+    ],
+  };
+  expect(releases(fixture, "linux", "x64")).toMatchObject([
+    {
+      key: "pebble",
+      command: "./bin/stone",
+      args: ["run"],
+      source: downloadable.repository,
+      docs: downloadable.website,
+      download: { bytes: 765, sha256: "ab".repeat(32) },
+    },
+    { key: "runner", command: "npx" },
+  ]);
+  expect(releases(fixture, "linux", "arm64")[0]?.command).toBe("stone-arm");
+  expect(releases(fixture, "darwin", "arm64")[0]?.command).toBe("stone-mac");
+  expect(releases(fixture, "win32", "x64").map((entry) => entry.key)).toEqual(["runner"]);
+});
+
+test("browsing and reopening a saved binary list never request an archive", async ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "binary-list-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const build = { archive: "https://example.org/pebble", cmd: "pebble" };
+  const agents = [
+    build,
+    { ...build, archive: "http://example.org/plain" },
+    { ...build, cmd: "../other" },
+    { ...build, sha256: "bad" },
+  ].map((item, index) => ({
+    ...row,
+    id: "pebble" + index,
+    distribution: { binary: { [process.platform + "-" + process.arch]: item } },
+  }));
+  const requests: string[] = [];
+  const list = await registry(dir, async (url) => {
+    if (typeof url !== "string") throw new Error("Expected a registry address");
+    requests.push(url);
+    return Response.json({ ...data, agents });
+  });
+  expect(requests).toEqual([
+    "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json",
+  ]);
+  expect(list.entries).toMatchObject([{ key: "pebble0", download: {}, missing: false }]);
+  expect(JSON.stringify(list)).not.toContain(build.archive);
+  expect(
+    await registry(dir, async () => {
+      throw new Error("offline");
+    }),
+  ).toEqual({ ...list, cached: true });
+});
+
+test("the list skips unsupported archives and known transfers beyond the server budget", () => {
+  const files = [
+    { archive: "https://example.org/agent.tar.gz", bytes: 562870904 },
+    { archive: "https://example.org/agent.tar.gz", bytes: 2 ** 31 },
+    { archive: "https://example.org/agent.tar.xz" },
+  ];
+  const agents = files.map((file, i) => ({
+    ...row,
+    id: "agent" + i,
+    distribution: { binary: { "linux-x86_64": { cmd: "agent", ...file } } },
+  }));
+  expect(releases({ ...data, agents }, "linux", "x64").map((item) => item.key)).toEqual(["agent0"]);
+});

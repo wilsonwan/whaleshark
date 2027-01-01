@@ -23,10 +23,17 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.*
+import java.util.UUID
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 
 internal class AcpChanges(private val sessions: MachineSessions) {
+    var keepOpen: () -> (() -> Unit) = { {} }
+
+    var interruptedDownload by mutableStateOf(false)
+        private set
+
     var busy by mutableStateOf(false)
         private set
 
@@ -39,13 +46,53 @@ internal class AcpChanges(private val sessions: MachineSessions) {
     var target by mutableStateOf<String?>(null)
         private set
 
+    var completed by mutableStateOf<String?>(null)
+        private set
+
+    var cancelling by mutableStateOf(false)
+        private set
+
+    fun cancel(connection: Connected, requestId: String) {
+        if (!busy || cancelling) return
+        cancelling = true
+        sessions.scope.launch {
+            val result = sessions.actions.setup(connection, cancelAcpDownload(requestId)) { busy }
+            if (result is Failure && busy) {
+                cancelling = false
+                message = result.message
+            }
+        }
+    }
+
     fun change(
         connection: Connected,
         call: SessionCall<AcpResult>,
         id: String?,
         progress: String,
         done: String,
-    ) = run(connection, id, progress, done) { sessions.actions.setup(connection, call) { true } }
+        requestId: String? = null,
+    ) =
+        run(connection, id, progress, done, download = requestId != null) {
+            val events = requestId?.let {
+                sessions.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    sessions.link.events.collect { event ->
+                        if (
+                            sessions.connection === connection &&
+                                event.name == "agents.setupOutput" &&
+                                readSetupOutput(event.data).run == requestId
+                        )
+                            message = "Checking…"
+                    }
+                }
+            }
+            val release = requestId?.let { keepOpen() }
+            try {
+                sessions.actions.setup(connection, call) { true }
+            } finally {
+                events?.cancel()
+                release?.invoke()
+            }
+        }
 
     fun check(connection: Connected, agent: Agent) =
         run(connection, agent.id, "Checking…", "Checked ${agent.displayName.marked()}.") {
@@ -57,23 +104,30 @@ internal class AcpChanges(private val sessions: MachineSessions) {
         id: String?,
         progress: String,
         done: String,
+        download: Boolean = false,
         request: suspend () -> SessionResult<*>?,
     ) {
         if (busy || CUSTOM_ACP !in connection.features) return
         busy = true
+        interruptedDownload = false
+        completed = null
+        cancelling = false
         target = id
         failure = false
         message = progress
         sessions.scope.launch {
             val result = request()
             busy = false
+            if (result is Success) completed = (result.value as? AcpResult)?.id
             failure =
                 result !is Success || (result.value as? AcpResult)?.let { it.id == null } == true
+            val lost = result == null || result is Failure && result.replyLost
+            interruptedDownload =
+                download && failure && (lost || sessions.connection !== connection)
             message =
                 when {
                     !failure -> done
-                    result == null || result is Failure && result.replyLost ->
-                        "Connection lost. Check the list before trying again."
+                    lost -> "Connection lost. Check the list before trying again."
                     result is Failure -> result.message
                     else -> "Check the list before trying again."
                 }
@@ -152,6 +206,15 @@ private val simple = Regex("[a-zA-Z0-9_./@:=+-]+")
 private fun display(value: String) =
     if (simple.matches(value)) value else JsonPrimitive(value).toString()
 
+private val sensitive =
+    Regex("token|secret|pass|key|auth|credential|private|cookie|bearer", RegexOption.IGNORE_CASE)
+
+@Composable
+private fun RegistryLinks(entry: AcpEntry) {
+    entry.docs?.let { OpenPage(it, "Documentation", "acp-docs-${entry.key}") { true } }
+    entry.source?.let { OpenPage(it, "Source", "acp-source-${entry.key}") { true } }
+}
+
 @Composable
 private fun Review(
     name: String,
@@ -165,9 +228,11 @@ private fun Review(
     pending: Boolean = false,
     needsSecrets: Boolean = false,
     available: Boolean = true,
+    entry: AcpEntry? = null,
+    notice: @Composable () -> Unit = {},
     confirm: () -> Unit,
 ) {
-    val action = if (update) "Update" else "Add"
+    val action = if (update) "Update" else if (entry?.download != null) "Install" else "Add"
     BackHandler(onBack = back)
     Page("$action agent", back) {
         Column(
@@ -175,6 +240,11 @@ private fun Review(
             Arrangement.spacedBy(16.dp),
         ) {
             Text("$action ${name.marked()}? It runs as you on $computer.")
+            if (entry != null) {
+                Caption("Version ${entry.version}")
+                entry.download?.bytes?.let { Caption("$it bytes") }
+                RegistryLinks(entry)
+            }
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -187,13 +257,17 @@ private fun Review(
             }
             variables.forEach { Text(it, fontFamily = FontFamily.Monospace) }
             defaults?.forEach { (key, value) ->
-                Text("$key=${display(value)}", fontFamily = FontFamily.Monospace)
+                Text(
+                    if (sensitive.containsMatchIn(key)) key else "$key=${display(value)}",
+                    fontFamily = FontFamily.Monospace,
+                )
             }
+            notice()
             if (!available) Caption("Reconnect to $computer to add an agent.")
             if (needsSecrets) Action("Enter secrets again", "acp-reenter", onClick = back)
             else
                 Action(
-                    if (pending) "Adding…" else action,
+                    if (pending && entry == null) "Adding…" else action,
                     "acp-confirm",
                     enabled = available && !pending,
                     look = Look.FILLED,
@@ -211,8 +285,20 @@ internal fun Install(
     computer: String,
     back: () -> Unit,
     close: () -> Unit = back,
+    installed: (String) -> Unit = {},
 ) {
+    val changes = sessions.acp
     val update = entry.update != null
+    val modern = ACP_DOWNLOADS in connection.features
+    var submitted by retain(connection, entry) { mutableStateOf(false) }
+    var request by retain(connection, entry) { mutableStateOf<String?>(null) }
+    val pending = submitted && changes.busy
+    if (submitted && !changes.busy && !changes.failure) {
+        LaunchedEffect(Unit) {
+            changes.completed?.let(installed)
+            close()
+        }
+    }
     Review(
         entry.name,
         computer,
@@ -221,27 +307,55 @@ internal fun Install(
         entry.defaults,
         emptyList(),
         update,
-        back,
+        { if (!pending) back() },
+        pending = changes.busy,
+        entry = entry,
+        available = modern || entry.download == null,
+        notice = {
+            if (submitted) {
+                AcpNotice(changes)
+                request?.let { id ->
+                    if (pending)
+                        Action(
+                            if (changes.cancelling) "Cancelling…" else "Cancel",
+                            "acp-cancel",
+                            enabled = !changes.cancelling,
+                        ) {
+                            changes.cancel(connection, id)
+                        }
+                }
+            }
+        },
     ) {
-        sessions.acp.change(
+        if (changes.busy) return@Review
+        val id = if (entry.download != null) UUID.randomUUID().toString() else null
+        request = id
+        submitted = true
+        changes.change(
             connection,
-            installAcp(entry),
+            if (id == null) installAcp(entry) else downloadAcp(entry, id),
             entry.update,
-            if (update) "Updating ${entry.name}…" else "Adding ${entry.name}…",
+            if (id != null) "Downloading…"
+            else if (update) "Updating ${entry.name}…" else "Adding ${entry.name}…",
             if (update) "Updated ${entry.name}." else "Added ${entry.name}.",
+            id,
         )
-        close()
+        if (!modern) close()
     }
 }
 
 @Composable
-internal fun AddAgent(computers: List<AgentComputer>, machines: List<Machine>, close: () -> Unit) {
+internal fun AddAgent(
+    computers: List<AgentComputer>,
+    machines: List<Machine>,
+    installedAgent: (String) -> Unit,
+    close: () -> Unit,
+) {
     var selected by retain { mutableStateOf(computers.firstOrNull()?.machine?.entry?.id) }
     var own by retain { mutableStateOf(false) }
-    val computer =
-        computers.find { it.machine.entry.id == selected }
-            ?: computers.firstOrNull()?.takeUnless { own }
-    val machine = computer?.machine ?: machines.find { own && it.entry.id == selected }
+    val computer = computers.find { it.machine.entry.id == selected }
+
+    val machine = computer?.machine ?: machines.find { it.entry.id == selected }
     if (machine == null) {
         LaunchedEffect(Unit) { close() }
         return
@@ -250,20 +364,43 @@ internal fun AddAgent(computers: List<AgentComputer>, machines: List<Machine>, c
         val installed =
             computer?.listed.orEmpty().filter { it.acp != null }.map { it.id to it.version }
         val registry =
-            if (computer == null || (!own && computer.sessions.acp.busy)) null
+            if (
+                computer == null ||
+                    (!own &&
+                        computer.sessions.acp.busy &&
+                        ACP_DOWNLOADS !in computer.connection.features)
+            )
+                null
             else registry(computer.connection, computer.sessions, installed)
-        var search by remember { mutableStateOf("") }
-        var choice by remember(computer?.connection) { mutableStateOf<AcpEntry?>(null) }
+        var search by retain { mutableStateOf("") }
+        var choice by retain(computer?.connection) { mutableStateOf<AcpEntry?>(null) }
         if (own) {
             OwnCommand(machine.name.marked(), computer, { own = false }, close)
             return
         }
-        val sessions = checkNotNull(computer).sessions
+        if (computer == null) {
+            BackHandler(onBack = close)
+            Page("Add agent", close) {
+                val changes = machine.sessions?.acp
+                if (changes?.interruptedDownload == true) AcpNotice(changes)
+                Caption("Reconnect to ${machine.name.marked()} to add an agent.")
+            }
+            return
+        }
+        val sessions = computer.sessions
         val changes = sessions.acp
         val connection = computer.connection
         val entry = choice
         if (entry != null)
-            Install(entry, sessions, connection, computer.name, { choice = null }, close)
+            Install(
+                entry,
+                sessions,
+                connection,
+                computer.name,
+                { choice = null },
+                close,
+                installedAgent,
+            )
         else {
             BackHandler(onBack = close)
             Page("Add agent", close) {
@@ -271,6 +408,7 @@ internal fun AddAgent(computers: List<AgentComputer>, machines: List<Machine>, c
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    if (registry == null || changes.interruptedDownload) item { AcpNotice(changes) }
                     item {
                         if (computers.size == 1) Caption(computer.name)
                         else
@@ -299,18 +437,22 @@ internal fun AddAgent(computers: List<AgentComputer>, machines: List<Machine>, c
                             singleLine = true,
                         )
                     }
-                    item { if (registry == null) AcpNotice(changes) else registry.Status() }
+                    item { registry?.Status() }
                     val matches =
                         registry?.result?.entries?.filter {
-                            "${it.name} ${it.description}"
-                                .contains(search.trim(), ignoreCase = true)
+                            (it.download == null || ACP_DOWNLOADS in connection.features) &&
+                                "${it.name} ${it.key} ${it.description}"
+                                    .contains(search.trim(), ignoreCase = true)
                         }
                     if (
-                        matches?.isEmpty() == true &&
+                        matches != null &&
                             (registry.result?.cached != true ||
                                 registry.result?.entries?.isNotEmpty() == true)
                     )
-                        item { Caption("No matches") }
+                        item {
+                            Caption(if (matches.size == 1) "1 match" else "${matches.size} matches")
+                            if (matches.isEmpty()) Caption("Shorten or clear your search.")
+                        }
                     items(matches.orEmpty()) { row ->
                         Row(
                             Modifier.fillMaxWidth()
@@ -330,6 +472,7 @@ internal fun AddAgent(computers: List<AgentComputer>, machines: List<Machine>, c
                                 Text(row.name, style = MaterialTheme.typography.titleMedium)
                                 if (row.description.isNotEmpty()) Caption(row.description)
                                 Availability(row, computer.name)
+                                RegistryLinks(row)
                             }
                         }
                     }
@@ -359,6 +502,7 @@ internal fun AcpActions(
     val registry =
         if (
             changes.busy ||
+                details.registry?.overridden == true ||
                 agent.version == null &&
                     (agent.state == AgentState.READY || agent.state == AgentState.SIGNED_OUT)
         )
@@ -372,6 +516,10 @@ internal fun AcpActions(
             Text(displayCommand(program.command, program.args), fontFamily = FontFamily.Monospace)
             program.variables.forEach { Text(it, fontFamily = FontFamily.Monospace) }
         }
+        if (ACP_DOWNLOADS in connection.features)
+            details.registry?.let { info ->
+                ProgramChoice(agent.id, computer, info, changes, connection)
+            }
         if (agent.state == AgentState.SIGNED_OUT)
             details.auth.forEachIndexed { index, method ->
                 val label =
@@ -426,6 +574,85 @@ internal fun AcpActions(
         }
 }
 
+private class ProgramFields {
+    var command by mutableStateOf("")
+    var arguments by mutableStateOf("")
+    var checked by mutableStateOf(false)
+    val args
+        get() = if (arguments.isEmpty()) emptyList() else arguments.lines()
+
+    fun validate(): Boolean {
+        checked = true
+        return validAcpProgram(command.trim()) && validAcpArguments(args)
+    }
+
+    @Composable
+    fun Show(enabled: Boolean = true) {
+        val badCommand = checked && !validAcpProgram(command.trim())
+        val badArgs = checked && !validAcpArguments(args)
+        OutlinedTextField(
+            command,
+            { command = it },
+            Modifier.fillMaxWidth().testTag("acp-command"),
+            label = { Text("Command") },
+            singleLine = true,
+            isError = badCommand,
+            enabled = enabled,
+        )
+        if (badCommand)
+            MessageLine("Enter a program name or absolute path of up to 4,096 characters.")
+        OutlinedTextField(
+            arguments,
+            { arguments = it },
+            Modifier.fillMaxWidth().testTag("acp-args"),
+            label = { Text("Arguments") },
+            supportingText = { Text("One argument per line") },
+            isError = badArgs,
+            enabled = enabled,
+        )
+        if (badArgs) MessageLine("Enter up to 64 arguments of up to 4,096 characters each.")
+    }
+}
+
+@Composable
+private fun ProgramChoice(
+    id: String,
+    computer: String,
+    info: AcpRegistry,
+    changes: AcpChanges,
+    connection: Connected,
+) {
+    val source = if (info.overridden) "Local command" else "Registry program"
+    Caption("$source · ${info.key} ${info.version}")
+    var editing by remember(id, connection) { mutableStateOf(false) }
+    var saving by remember(id, connection) { mutableStateOf(false) }
+    if (saving && !changes.busy) {
+        LaunchedEffect(Unit) {
+            saving = false
+            if (!changes.failure) editing = false
+        }
+    }
+    fun save(call: SessionCall<AcpResult>) {
+        saving = true
+        changes.change(connection, call, id, "Checking…", "Program changed.")
+    }
+    if (editing) {
+        val fields = remember(id, connection) { ProgramFields() }
+        fields.Show(!changes.busy)
+        Caption("This program runs with your access on $computer.")
+        Action("Save command", "acp-save-program", enabled = !changes.busy) {
+            if (fields.validate()) save(setAcpProgram(id, fields.command.trim(), fields.args))
+        }
+        Action("Cancel", "acp-dismiss-program", enabled = !changes.busy) { editing = false }
+    } else {
+        Action("Use your own command", "acp-local", enabled = !changes.busy) { editing = true }
+        if (info.overridden)
+            Action("Use registry program", "acp-restore", enabled = !changes.busy) {
+                save(setAcpProgram(id, null))
+            }
+    }
+}
+
 private class Variable {
     var name by mutableStateOf("")
 }
@@ -449,8 +676,8 @@ private fun OwnCommand(
         }
     }
     var name by retain { mutableStateOf("") }
-    var command by retain { mutableStateOf("") }
-    var arguments by retain { mutableStateOf("") }
+    val program = retain { ProgramFields() }
+    val command = program.command
     var error by remember { mutableStateOf<String?>(null) }
     var serverError by remember { mutableStateOf<String?>(null) }
     var reviewing by retain { mutableStateOf(false) }
@@ -465,7 +692,7 @@ private fun OwnCommand(
             } else close()
         }
     }
-    val args = if (arguments.isEmpty()) emptyList() else arguments.lines()
+    val args = program.args
     if (reviewing) {
         Review(
             name.trim(),
@@ -519,20 +746,9 @@ private fun OwnCommand(
                 label = { Text("Name") },
                 singleLine = true,
             )
-            OutlinedTextField(
-                command,
-                { command = it },
-                Modifier.fillMaxWidth().testTag("acp-command"),
-                label = { Text("Command") },
-                singleLine = true,
-            )
-            OutlinedTextField(
-                arguments,
-                { arguments = it },
-                Modifier.fillMaxWidth().testTag("acp-args"),
-                label = { Text("Arguments") },
-                supportingText = { Text("One argument per line") },
-            )
+            if (program.checked && !validAcpName(name.trim()))
+                MessageLine("Enter a name of up to 128 characters.")
+            program.Show()
             Text("Secret variables", style = MaterialTheme.typography.titleMedium)
             variables.forEachIndexed { index, variable ->
                 key(variable) {
@@ -569,14 +785,13 @@ private fun OwnCommand(
             Action(
                 "Continue",
                 "acp-review",
-                enabled = computer != null && name.isNotBlank() && command.isNotBlank(),
+                enabled = computer != null,
                 look = Look.FILLED,
             ) {
                 serverError = null
+                if (!program.validate() || !validAcpName(name.trim())) return@Action
                 error =
                     when {
-                        !validAcpCommand(name.trim(), command.trim(), args) ->
-                            "Check the name, command and arguments."
                         variables.any { !validEnvName(it.name) || it.name == "__proto__" } ||
                             variables.distinctBy { it.name }.size != variables.size ->
                             "Use a different name for each variable, with letters, numbers and underscores."

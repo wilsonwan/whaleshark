@@ -23,7 +23,7 @@ class CustomAcpTest : ComputersFixture() {
             """{"agents":[{"id":"acp123","name":"Orchid","state":"signed-out","version":"1.2","message":null,"acp":{"program":{"command":"orchid","args":["--run"],"variables":["MODE"]},"auth":[{"id":"browser","name":"Browser"},{"id":"device","name":"Login with Orchid"}]}}]}"""
         )
 
-    private suspend fun TestScope.open(): FakeMachine {
+    private suspend fun TestScope.open(downloads: Boolean = false): FakeMachine {
         val fake =
             FakeMachine(
                 backgroundScope,
@@ -34,6 +34,7 @@ class CustomAcpTest : ComputersFixture() {
                 ),
             )
         fake.features += "custom-acp"
+        if (downloads) fake.features += "acp-downloads"
         fake.answers(method) { params ->
             if (params["action"] == JsonPrimitive("registry"))
                 json(
@@ -51,6 +52,229 @@ class CustomAcpTest : ComputersFixture() {
         openSettings("agents")
         flush()
         return fake
+    }
+
+    @Test
+    fun missingFieldsAndExcessArgumentsHaveSeparateMessages() = runTest {
+        val fake = open()
+        tap("add-agent")
+        flush()
+        tap("acp-own")
+        tag("acp-args").performTextInput("x\n".repeat(64))
+        tag("acp-review").performScrollTo().performClick()
+        compose.onNodeWithText("Enter a name", substring = true).assertExists()
+        compose.onNodeWithText("Enter a program name", substring = true).assertExists()
+        compose.onNodeWithText("64 arguments", substring = true).assertExists()
+        assertEquals(1, fake.params(method).size)
+    }
+
+    private val registry =
+        json(
+            """{"entries":[{"key":"blue-flower","name":"Orchid","version":"1.2.3","description":"Writes tests","command":"./orchid","args":["two words"],"missing":false,"download":{"bytes":321},"defaults":{"TOKEN":"not-shown","MODE":"quiet"},"docs":"https://example.org/docs","source":"https://example.org/src"}],"cached":false}"""
+        )
+
+    @Test
+    fun aLostDownloadStaysVisibleUntilRetryWithoutChangingComputers() = runTest {
+        val machines =
+            computers("desk" to emptyList(), "office" to emptyList()) {
+                features += "custom-acp"
+                features += "acp-downloads"
+                answers(method) { registry }
+            }
+        val office = machines.getValue("office")
+        openSettings("agents")
+        settle()
+        press("add-agent")
+        press("acp-computer-office")
+        tag("acp-search").performTextInput("flower")
+        press("acp-blue-flower")
+        val gate = office.stall(method)
+        tag("acp-confirm").performScrollTo().performClick()
+        settle()
+        compose.onNodeWithText("Downloading…").assertExists()
+        office.drop()
+        settle()
+        val lost = compose.onNodeWithText("Connection lost. Check the list before trying again.")
+        lost.assertIsDisplayed()
+        compose.onNodeWithText("Reconnect to office to add an agent.").assertExists()
+        tag("acp-cancel").assertDoesNotExist()
+        office.connect()
+        gate.complete(Unit)
+        settle()
+        lost.assertIsDisplayed()
+        tag("acp-search").assertTextContains("flower")
+        tag("acp-computer-office").assertIsSelected()
+        tag("acp-confirm").assertDoesNotExist()
+        fun downloads() = office.params(method).filter { it["action"] == JsonPrimitive("download") }
+        val first = downloads().single()
+        val desk = machines.getValue("desk")
+        assertTrue(desk.params(method).all { it["action"] == JsonPrimitive("registry") })
+        press("acp-blue-flower")
+        val retry = office.hold(method)
+        office.failNext(method, "invalid_params", "Download cancelled.")
+        tag("acp-confirm").performScrollTo().performClick()
+        settle()
+        lost.assertDoesNotExist()
+        compose.onNodeWithText("Downloading…").assertExists()
+        assertEquals(2, downloads().size)
+        assertNotEquals(first["requestId"], downloads().last()["requestId"])
+        retry.complete(Unit)
+        settle()
+        compose.onNodeWithText("Download cancelled.").assertExists()
+    }
+
+    @Test
+    fun reviewCancelRetryAndSwitchTheInstalledProgram() = runTest {
+        val fake = open(downloads = true)
+        fake.answers(method) { params ->
+            when (params["action"]) {
+                JsonPrimitive("registry") -> registry
+                JsonPrimitive("cancelDownload") -> json("{}")
+                else -> {
+                    val local = params["program"] is JsonObject
+                    fake.agents =
+                        json(
+                            """{"agents":[{"id":"acp123","name":"Orchid","state":"ready","version":"1.2.3","message":null,"acp":{"auth":[],"registry":{"key":"blue-flower","version":"1.2.3","overridden":$local}}}]}"""
+                        )
+                    json("""{"id":"acp123"}""")
+                }
+            }
+        }
+        tap("add-agent")
+        flush()
+        tag("acp-search").performTextInput("none")
+        compose.onNodeWithText("Shorten or clear your search.").assertExists()
+        tag("acp-search").performTextReplacement("FlOWer")
+        compose.onNodeWithText("1 match").assertExists()
+        tap("acp-blue-flower")
+        compose.onNodeWithText("321 bytes").assertExists()
+        compose.onNodeWithText("Version 1.2.3").assertExists()
+        compose.onNodeWithText("./orchid \"two words\"").assertExists()
+        compose.onNodeWithText("not-shown", substring = true).assertDoesNotExist()
+        tap("back")
+        tag("acp-search").assertTextContains("FlOWer")
+        tap("acp-blue-flower")
+        assertEquals(1, fake.params(method).size)
+        val gate = fake.hold(method)
+        fake.failNext(method, "invalid_params", "Download cancelled.")
+        tag("acp-confirm").performScrollTo().performClick()
+        flush()
+        val download = fake.params(method).last()
+        val request = download.getValue("requestId").jsonPrimitive.content
+        assertEquals(
+            json(
+                """{"action":"download","key":"blue-flower","version":"1.2.3","requestId":"$request"}"""
+            ),
+            download,
+        )
+        tag("acp-confirm").assertIsNotEnabled()
+        compose.onNodeWithText("Downloading…").assertExists()
+        compose.activityRule.scenario.recreate()
+        settle()
+        compose.onNodeWithText("Downloading…").assertExists()
+        tag("acp-cancel").assertIsEnabled()
+        tag("acp-confirm").assertIsNotEnabled()
+        fake.emit(Event("agents.setupOutput", json("""{"run":"$request","text":"Checking…"}""")))
+        flush()
+        compose.onNodeWithText("Checking…").assertExists()
+        tag("acp-cancel").performScrollTo().performClick()
+        flush()
+        assertEquals(
+            json("""{"action":"cancelDownload","requestId":"$request"}"""),
+            fake.params(method).last(),
+        )
+        gate.complete(Unit)
+        flush()
+        compose.onNodeWithText("Download cancelled.").assertExists()
+        val retry = fake.hold(method)
+        tag("acp-confirm").performScrollTo().performClick()
+        flush()
+        compose.activityRule.scenario.recreate()
+        settle()
+        tag("acp-cancel").assertIsEnabled()
+        retry.complete(Unit)
+        settle()
+        tag("agent-page").assertExists()
+        val attempts = fake.params(method).filter { it["action"] == JsonPrimitive("download") }
+        assertEquals(2, attempts.size)
+        assertNotEquals(download, attempts.last())
+        fun press(tagName: String) {
+            tag(tagName).performScrollTo().performClick()
+            flush()
+        }
+        press("acp-local")
+        press("acp-save-program")
+        compose.onNodeWithText("Enter a program name", substring = true).assertExists()
+        tag("acp-command").performScrollTo().performTextInput("/opt/orchid")
+        tag("acp-args").performScrollTo().performTextInput("two words\n\"literal\"")
+        press("acp-save-program")
+        fun switch() = fake.params(method).last { it["action"] == JsonPrimitive("setProgram") }
+        assertEquals(
+            json(
+                """{"action":"setProgram","id":"acp123","program":{"command":"/opt/orchid","args":["two words","\"literal\""]}}"""
+            ),
+            switch(),
+        )
+        compose.onNodeWithText("Local command", substring = true).assertExists()
+        press("acp-restore")
+        assertEquals(json("""{"action":"setProgram","id":"acp123","program":null}"""), switch())
+        compose.onNodeWithText("Registry program", substring = true).assertExists()
+    }
+
+    private suspend fun TestScope.reviewUpdate(): FakeMachine {
+        val fake = open(downloads = true)
+        fake.agents = installed
+        fake.answers(method) { params ->
+            if (params["action"] == JsonPrimitive("registry"))
+                json(
+                    """{"entries":[{"key":"orchid","name":"Orchid","version":"2.0","description":"","command":"./orchid","args":[],"missing":false,"download":{"bytes":321},"update":"acp123"}],"cached":false}"""
+                )
+            else json("""{"id":"acp123"}""")
+        }
+        press("agents-refresh")
+        press("agent-acp123")
+        press("acp-update")
+        return fake
+    }
+
+    @Test
+    fun anUpdateHoldsTheConnectionAndReportsADropOnTheAgentsPage() = runTest {
+        val fake = reviewUpdate()
+        var held = 0
+        shell.machines.value!!.single().sessions!!.acp.keepOpen = {
+            held++
+            { held-- }
+        }
+        val gate = fake.stall(method)
+        press("acp-confirm")
+        assertEquals(1, held)
+        fake.drop()
+        settle()
+        assertEquals(0, held)
+        val lost = compose.onNodeWithText("Connection lost. Check the list before trying again.")
+        lost.assertIsDisplayed()
+        gate.complete(Unit)
+        fake.connect()
+        settle()
+        tag("agent-page").assertExists()
+        lost.assertExists()
+        assertEquals(1, fake.params(method).count { it["action"] == JsonPrimitive("download") })
+    }
+
+    @Test
+    fun anUpdateKeepsItsReviewAcrossRecreation() = runTest {
+        val fake = reviewUpdate()
+        val gate = fake.hold(method)
+        press("acp-confirm")
+        compose.activityRule.scenario.recreate()
+        settle()
+        compose.onNodeWithText("Downloading…").assertExists()
+        tag("acp-cancel").assertIsEnabled()
+        gate.complete(Unit)
+        settle()
+        tag("agent-page").assertExists()
+        val download = fake.params(method).single { it["action"] == JsonPrimitive("download") }
+        assertEquals(JsonPrimitive("acp123"), download["update"])
     }
 
     @Test

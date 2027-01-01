@@ -3010,3 +3010,244 @@ test("custom limits check before saving, keep a failed form and never fill the s
     }),
   );
 });
+
+test("review a download, go back to the search, cancel and retry with a new request", async () => {
+  const source = sample([target]);
+  const entry = {
+    key: "small-stone",
+    name: "Pebble",
+    version: "1.2.3",
+    description: "Writes tests",
+    command: "./pebble",
+    args: ["two words"],
+    missing: false,
+    download: { bytes: 321 },
+    docs: "https://example.org/docs",
+    source: "https://example.org",
+    defaults: { API_TOKEN: "hidden-value", MODE: "chat" },
+  };
+  let finish: (value: Outcome<{ id?: string }>) => void = () => {};
+  const change = vi.spyOn(source, "changeAcp").mockImplementation(async (request) => {
+    if (request.action === "registry") return ok({ entries: [entry] });
+    if (request.action === "cancelDownload") {
+      finish(failed("Download cancelled."));
+      return ok({});
+    }
+    return new Promise<Outcome<{ id?: string }>>((resolve) => {
+      finish = resolve;
+    });
+  });
+  const events = vi.spyOn(source, "subscribeSetup");
+  const user = setupUser();
+  render(
+    <SourceProvider source={source}>
+      <AgentsPage />
+    </SourceProvider>,
+  );
+  await user.click(await screen.findByRole("button", { name: "Add agent" }));
+  const search = screen.getByLabelText("Search agents");
+  fireEvent.change(search, { target: { value: "unknown" } });
+  expect(screen.getByText(/0 matches.*clear/)).toBeTruthy();
+  fireEvent.change(search, { target: { value: "StOnE" } });
+  expect(screen.getByText("1 match")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Documentation" }).getAttribute("href")).toBe(entry.docs);
+  await user.click(button(/Pebble/));
+  expect(screen.getByText(/1.2.3.*321 bytes/)).toBeTruthy();
+  expect(screen.getByText('./pebble "two words"')).toBeTruthy();
+  expect(screen.getByText("API_TOKEN")).toBeTruthy();
+  expect(screen.queryByText(/hidden-value/)).toBeNull();
+  await user.click(button("Back"));
+  expect((screen.getByLabelText("Search agents") as HTMLInputElement).value).toBe("StOnE");
+  await user.click(button(/Pebble/));
+  expect(change).toHaveBeenCalledTimes(1);
+  await user.click(button("Install"));
+  expect(screen.getByText("Downloading…")).toBeTruthy();
+  const attempt = change.mock.lastCall?.[0];
+  if (attempt?.action !== "download") throw new Error("Missing download");
+  expect(attempt).toEqual({
+    action: "download",
+    key: entry.key,
+    version: entry.version,
+    requestId: expect.any(String),
+  });
+  act(() =>
+    events.mock.lastCall?.[0]({
+      name: "agents.setupOutput",
+      data: { run: attempt.requestId, text: "Checking…" },
+    }),
+  );
+  expect(screen.getByText("Checking…")).toBeTruthy();
+  await user.click(button("Cancel"));
+  expect(change).toHaveBeenLastCalledWith({
+    action: "cancelDownload",
+    requestId: attempt.requestId,
+  });
+  expect(screen.getByText("Download cancelled.")).toBeTruthy();
+  await user.click(button("Install"));
+  expect(change.mock.lastCall?.[0]).not.toEqual(attempt);
+  await act(async () => finish(failed("Download verification failed.")));
+  expect(screen.getByText("Download verification failed.")).toBeTruthy();
+});
+
+test("missing name, command and excess arguments each have a message", async () => {
+  const source = sample([target]);
+  const user = setupUser();
+  render(
+    <SourceProvider source={source}>
+      <AgentsPage />
+    </SourceProvider>,
+  );
+  await user.click(await screen.findByRole("button", { name: "Add agent" }));
+  await user.click(screen.getByText("Use your own command"));
+  fireEvent.change(screen.getByLabelText("Arguments"), { target: { value: "a\n".repeat(64) } });
+  await user.click(button("Continue"));
+  expect(screen.getByText(/Enter a name/)).toBeTruthy();
+  expect(screen.getByText(/Enter a program name/)).toBeTruthy();
+  expect(screen.getByText(/64 arguments/)).toBeTruthy();
+});
+
+test.each([false, true])(
+  "change the program on the same registry agent, local %s",
+  async (overridden) => {
+    const acp = { auth: [], registry: { key: "future", version: "1.0.0", overridden } };
+    const source = sample([{ ...target, state: "ready", message: null, acp }]);
+    const change = vi.spyOn(source, "changeAcp").mockResolvedValue(ok({ id: "future" }));
+    const { user } = renderApp({ source });
+    act(() => openAgentSettings("future", undefined));
+    await screen.findByText(overridden ? /Local command ·/ : /Registry program ·/);
+    const program = overridden ? null : { command: "/opt/future", args: ["two words", '"quote"'] };
+    if (program) {
+      await user.click(button("Use your own command"));
+      await user.click(button("Save command"));
+      expect(screen.getByText(/Enter a program name/)).toBeTruthy();
+      fireEvent.change(screen.getByLabelText("Command"), { target: { value: program.command } });
+      fireEvent.change(screen.getByLabelText("Arguments"), {
+        target: { value: program.args.join("\n") },
+      });
+      await user.click(button("Save command"));
+    } else await user.click(button("Use registry program"));
+    expect(change).toHaveBeenCalledWith({ action: "setProgram", id: "future", program });
+  },
+);
+
+const pebble = {
+  key: "pebble",
+  name: "Pebble",
+  version: "1.2.3",
+  command: "./pebble",
+  description: "",
+  args: [],
+  missing: false,
+  download: {},
+};
+
+test.each(["review", "download"])(
+  "Add agent reloads the registry after reconnecting during %s",
+  async (stage) => {
+    const features = ["custom-acp", "acp-downloads"];
+    const { fake, source } = await liveSource({ state: connectedState(1, "1", features) });
+    vi.spyOn(source, "listAgents").mockResolvedValue(ok([target]));
+    const change = vi.spyOn(source, "changeAcp");
+    const user = setupUser();
+    render(
+      <SourceProvider source={source}>
+        <AgentsPage />
+      </SourceProvider>,
+    );
+    await user.click(await screen.findByRole("button", { name: "Add agent" }));
+    await act(async () => fake.replyTo("agents.acp", result({ entries: [pebble] })));
+    await user.type(screen.getByLabelText("Search agents"), "peb");
+    await user.click(button(/Pebble/));
+    if (stage === "download") await user.click(button("Install"));
+    await act(async () => {
+      fake.setState({ ...onLocal, state: "not-running", connectedBefore: true });
+      if (stage === "download")
+        fake.replyTo("agents.acp", { outcome: "failure", reason: "connection_lost" });
+    });
+    expect(button("Install").disabled).toBe(true);
+    await act(async () => {
+      fake.setState(connectedState(2, "1", features));
+      fake.subscribed(2, { epoch: "e2", seq: 1, reset: true, entities: [] });
+    });
+    expect(change.mock.calls.map(([call]) => call.action)).toEqual(
+      stage === "download" ? ["registry", "download", "registry"] : ["registry", "registry"],
+    );
+    expect(button("Install").disabled).toBe(true);
+    const entry = stage === "review" ? { ...pebble, command: "./new-pebble" } : pebble;
+    await act(async () => fake.replyTo("agents.acp", result({ entries: [entry] }, 2)));
+    if (stage === "review") {
+      expect(screen.getByLabelText<HTMLInputElement>("Search agents").value).toBe("peb");
+      await user.click(button(/Pebble/));
+    }
+    expect(screen.getByText(entry.command)).toBeTruthy();
+    await user.click(button("Install"));
+    const retry = change.mock.lastCall?.[0];
+    expect(retry).toMatchObject({ action: "download", key: entry.key, version: entry.version });
+    if (stage === "download") expect(retry).not.toEqual(change.mock.calls[1]?.[0]);
+    await act(async () => fake.replyTo("agents.acp", result({ id: "future" }, 2)));
+    expect(screen.queryByRole("dialog", { name: "Add agent" })).toBeNull();
+  },
+);
+
+test("a successful download refreshes the list and opens the installed agent", async () => {
+  const source = sample([target]);
+  const entry = pebble;
+  const list = vi.spyOn(source, "listAgents");
+  const change = vi.spyOn(source, "changeAcp").mockImplementation(async (action) => {
+    if (action.action === "registry") return ok({ entries: [entry] });
+    list.mockResolvedValue(
+      ok([
+        {
+          ...target,
+          name: "Pebble",
+          id: "acppebble",
+          state: "ready",
+          message: null,
+          acp: {
+            auth: [],
+            registry: { key: entry.key, version: entry.version, overridden: false },
+          },
+        },
+      ]),
+    );
+    return ok({ id: "acppebble" });
+  });
+  const { user } = renderApp({ source });
+  act(() => openSettings("agents"));
+  await user.click(await screen.findByRole("button", { name: "Add agent" }));
+  await user.click(button(/Pebble/));
+  await user.click(button("Install"));
+  expect(await screen.findByText(/Registry program · pebble/)).toBeTruthy();
+  expect(change).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("dialog", { name: "Add agent" })).toBeNull();
+});
+
+test("a computer with only custom ACP keeps its package and command options", async () => {
+  const { source } = await liveSource({ state: connectedState(1, "1", ["custom-acp"]) });
+  const pkg = {
+    key: "pebble",
+    name: "Pebble",
+    version: "1.2.3",
+    command: "uvx",
+    description: "",
+    args: ["pebble==1.2.3"],
+    missing: false,
+  };
+  const change = vi
+    .spyOn(source, "changeAcp")
+    .mockResolvedValue(
+      ok({ entries: [pkg, { ...pkg, key: "download", name: "Downloadable", download: {} }] }),
+    );
+  const user = setupUser();
+  render(
+    <SourceProvider source={source}>
+      <AgentsPage />
+    </SourceProvider>,
+  );
+  await user.click(await screen.findByRole("button", { name: "Add agent" }));
+  expect(screen.queryByText("Downloadable")).toBeNull();
+  expect(screen.getByText("Use your own command")).toBeTruthy();
+  await user.click(button(/Pebble/));
+  expect(button("Add")).toBeTruthy();
+  expect(change).toHaveBeenCalledTimes(1);
+});

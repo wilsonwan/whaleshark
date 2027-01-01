@@ -5,6 +5,7 @@ describe("compatibility", () => {
   test("a server announces every feature it offers", () => {
     expect(serverFeatures).toEqual([
       "custom-acp",
+      "acp-downloads",
       "acp-details",
       "acp-update-target",
       "agent-desktops",
