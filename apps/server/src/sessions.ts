@@ -431,8 +431,11 @@ export interface SessionsOptions {
   titleInstructions?: (project: string) => string | undefined;
   containsToken?: (text: string) => boolean;
   writerChecks?: Pick<AgentChecks, "get">;
-  /** Whether an agent can start a session now. Rejects for one that is turned off. */
   agentReady?: AgentChecks["get"];
+  agentBlock?: (
+    target: { project: string; agent: string },
+    use: "choice" | "message",
+  ) => string | undefined;
   titleApi?: TitleService;
   /** How the commits and pull requests of a project are written now. */
   gitText?: (project: string) => GitTextRules;
@@ -1303,6 +1306,11 @@ export class Sessions implements ToolSessions {
     );
   }
 
+  #checkAgent(target: { project: string; agent: string }, use: "choice" | "message"): void {
+    const reason = this.#options.agentBlock?.(target, use);
+    if (reason) throw new ActionError(errorCode.agentUnavailable, reason);
+  }
+
   checkStart(
     params: ParsedParams<"sessions.start">,
     withoutFolder = false,
@@ -1313,6 +1321,7 @@ export class Sessions implements ToolSessions {
     const project = withoutFolder
       ? this.#options.projects.get(params.project)
       : this.checkProject(params.project);
+    this.#checkAgent(params, "choice");
     const adapter = this.adapter(params.agent);
     if ((params.copilotAgent || params.contextTier) && adapter.id !== "copilot")
       throw new MethodError(errorCode.invalidParams, "Choose Copilot to use these options.");
@@ -2040,6 +2049,10 @@ export class Sessions implements ToolSessions {
       );
     this.#refuseSource(live);
     const source = activeSender(params);
+    const blocked =
+      schedule?.into === "fresh" ? undefined : this.#options.agentBlock?.(live.record, "message");
+    if (blocked && !params[deferredDenial] && !source?.push)
+      throw new ActionError(errorCode.agentUnavailable, blocked);
     const isReport = source?.push !== undefined || job !== undefined;
     if (!isReport) this.#options.pause?.refuse(params.session);
     const held = isReport ? this.#options.pause?.of(params.session) : undefined;
@@ -2048,6 +2061,7 @@ export class Sessions implements ToolSessions {
       return { pending: this.#replaceOnce(live, params.replaces, params) };
     if (cut && live.turn) throw changeInProgress();
     const instead = this.#cutOff.instead(params.session);
+    const replacingDenial = params[deferredDenial] && !live.turn && instead !== undefined;
     const behindDenial = !live.turn && !cut && !params[deferredDenial] && instead !== undefined;
     if (params.secrets && (live.turn || behindDenial || held || live.record.archivedAt !== null))
       throw new MethodError(
@@ -2067,6 +2081,7 @@ export class Sessions implements ToolSessions {
     }
     const fresh = schedule?.into === "fresh";
     const waiting =
+      !!blocked ||
       fresh ||
       behindDenial ||
       held !== undefined ||
@@ -2173,7 +2188,7 @@ export class Sessions implements ToolSessions {
               );
             },
           }),
-          replacingDenial: params[deferredDenial] && instead !== undefined,
+          replacingDenial,
           refusalAnswer: params[refusalAnswer],
           quotes: params.quotes,
           forwarded,
@@ -2196,9 +2211,11 @@ export class Sessions implements ToolSessions {
       return {};
     }
     const joins = schedule?.into === "steer" && this.#takesMessage(live, adapter);
-    const kind = behindDenial
-      ? "follow-up"
-      : queueKind(joins ? "steer" : (params.delivery ?? "start"));
+    const kind = blocked
+      ? "held"
+      : behindDenial
+        ? "follow-up"
+        : queueKind(joins ? "steer" : (params.delivery ?? "start"));
     if (kind === undefined) {
       throw new MethodError(
         errorCode.sessionBusy,
@@ -2229,6 +2246,7 @@ export class Sessions implements ToolSessions {
       if (!source && !schedule && !job && !watch && !told)
         wroteAgain(this.#options.db, params.session, archived);
       this.#store.appendEntry(live.record.id, { ...entry, text });
+      if (blocked && replacingDenial) this.#cutOff.consumeInstead(live.record.id);
       if ((fresh || (held === "paused" && stateBehindRefusal(live) === "done")) && !live.turn)
         this.#store.delayQueue(live.record.id);
       if (params.quotes?.length)
@@ -2263,6 +2281,10 @@ export class Sessions implements ToolSessions {
         (live.turn.quickMessages ??= new Set()).add(entry.id);
       if (joins && !live.turn.startedIn) (live.turn.joined ??= new Set()).add(entry.id);
       this.#handSteer(live, live.turn, entry.id, text, attachments);
+    }
+    if (blocked && replacingDenial) {
+      const next = this.#cutOff.instead(params.session);
+      if (next !== undefined) this.#sendInstead(live, next);
     }
     if (fresh && !live.turn) this.#drain(live);
     return {};
@@ -2503,6 +2525,7 @@ export class Sessions implements ToolSessions {
     this.#refuseSource(live);
     const entry = this.#queued(live, params.entry);
     this.#options.pause?.refuse(params.session);
+    this.#checkAgent(live.record, "message");
     this.#refuseHanded(entry, "sent again");
     this.#checkRevision(entry, params.revision);
     this.#refuseArchivedQueue(live);
@@ -6080,7 +6103,8 @@ export class Sessions implements ToolSessions {
     send?: () => void,
   ): Promise<Result<"sessions.switchAgent">> {
     const until = this.#clock.now() + 30_000;
-    const old = this.#get(session).record.agent;
+    const { agent: old, project } = this.#get(session).record;
+    this.#checkAgent({ agent, project }, "choice");
     if (Array.from(this.#claims.values()).filter((claim) => !claim.move).length >= 4)
       throw new MethodError(
         errorCode.sessionBusy,
@@ -6183,6 +6207,7 @@ export class Sessions implements ToolSessions {
         }
       }
       const latest = current(undefined);
+      this.#checkAgent({ agent, project: latest.record.project }, "choice");
       if (latest.timeline.seq !== seq) throw changeInProgress();
       const mode = this.#switchAgentMode(latest, adapter);
       const changes = this.#modeChanges(latest, mode);
@@ -6543,7 +6568,7 @@ export class Sessions implements ToolSessions {
   /** Puts what the person sent since into the chat, for the agent to get it with `first`. */
   #join(live: Live, turn: Turn, adapter: AgentAdapter, first: Words): void {
     const { together } = turn;
-    if (!together) return;
+    if (!together || this.#options.agentBlock?.(live.record, "message")) return;
     const { id } = live.record;
     const waiting = together.among(live.queue, first, adapter.capabilities.steer, (entry) => {
       const attachments = this.#entryAttachments(live, entry);
@@ -8581,6 +8606,7 @@ export class Sessions implements ToolSessions {
     queued?: QueuedEntry,
     cut?: Cut,
   ): void {
+    this.#checkAgent(live.record, "message");
     const entry = queued?.id;
     const now = this.#clock.now();
     this.#refuseClaim(live.record.id);
@@ -9087,13 +9113,26 @@ export class Sessions implements ToolSessions {
 
   /** Whether a message waits for a fresh agent until nothing works in the session any more. */
   #keepsFresh(live: Live): boolean {
-    return live.queue.some(waitsFresh) && this.#worksStill(live);
+    return (
+      live.queue.some(waitsFresh) &&
+      !this.#options.agentBlock?.(live.record, "message") &&
+      this.#worksStill(live)
+    );
   }
 
   #deliverNext(
     live: Live,
     goesOut = ({ kind }: QueuedEntry): boolean => kind === "follow-up",
   ): void {
+    const reason = this.#options.agentBlock?.(live.record, "message");
+    if (reason) {
+      for (const entry of live.queue) {
+        if (!goesOut(entry)) continue;
+        if (entry.fresh) this.#holdFresh(live, entry, reason);
+        else this.#holdMessage(live, entry, reason);
+      }
+      return;
+    }
     const keepsFresh = this.#keepsFresh(live);
     if (keepsFresh) this.#drainLater(live, lookAgainMs);
     const entry = live.queue.find(
@@ -9165,18 +9204,20 @@ export class Sessions implements ToolSessions {
     }
     live.freshFailures = 0;
     const entry = live.queue.find((queued) => queued.id === id && waitsFresh(queued));
-    if (entry) {
-      const why = live.secrets.scrub(error.message);
-      this.#holdMessage(
-        live,
-        entry,
-        cutString(
-          `The message of an automation was held because its agent could not start fresh. ${why}`,
-          maxNoticeLength,
-        ),
-      );
-    }
+    if (entry) this.#holdFresh(live, entry, error.message);
     this.resumeQueue(live.record.id);
+  }
+
+  #holdFresh(live: Live, entry: QueuedEntry, reason: string): void {
+    const why = live.secrets.scrub(reason);
+    this.#holdMessage(
+      live,
+      entry,
+      cutString(
+        `The message of an automation was held because its agent could not start fresh. ${why}`,
+        maxNoticeLength,
+      ),
+    );
   }
 
   #deliverEntry(
@@ -9219,6 +9260,11 @@ export class Sessions implements ToolSessions {
   }
 
   #canDeliver(live: Live, entry: QueuedEntry): boolean {
+    const reason = this.#options.agentBlock?.(live.record, "message");
+    if (reason) {
+      this.#holdMessage(live, entry, reason);
+      return false;
+    }
     const { origin } = entry;
     if (!origin) return true;
     try {

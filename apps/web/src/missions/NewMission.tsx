@@ -187,7 +187,6 @@ function NewMissionDialog({
     state?.projects.filter(
       (row) => !row.withoutFolder && (!source.forMachine || row.machine === machine),
     ) ?? [];
-  const from = useStartingAgent();
   const computer = inSentence(useMachineName() ?? "this computer");
   const [more, setMore] = useState(false);
   const [problems, report] = useState<Problems>({});
@@ -216,6 +215,7 @@ function NewMissionDialog({
   const { title, goal, context, work, mode, rules } = draft;
   const only = !isShort && !draft.tookOut && projects.length === 1 ? [projects[0]!.id] : [];
   const folders = context.folders.length ? context.folders : only;
+  const from = useStartingAgent("missions", folders[0]);
   const hasGoal = goal.trim() !== "";
   const look = draft.look ?? missionLookFor(title);
   const leads = draft.coordinator ?? from.starting;

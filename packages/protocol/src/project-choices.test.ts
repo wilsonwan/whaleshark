@@ -175,3 +175,34 @@ test("only a folder update can use null to restore inherited browser access", ()
     expect(entityKinds.settings.data.safeParse({ ...machine, ...update }).success).toBe(flag);
   }
 });
+
+test("a folder changes one agent at a time, including reset, without changing older choices", () => {
+  for (const enabled of [true, false, null]) {
+    const sent = { project: "p", agentOverride: { agent: "agent1", enabled } };
+    expect(choices.parse(sent)).toStrictEqual(sent);
+  }
+  const older = { project: "p", startMode: "ask" };
+  expect(choices.parse(older)).toStrictEqual(older);
+  for (const agent of ["", "A", "a-b", "a".repeat(65)]) {
+    expect(choices.safeParse({ ...older, agentOverride: { agent, enabled: true } }).success).toBe(
+      false,
+    );
+    expect(
+      entityKinds.project.data.safeParse({ ...project, agentOverrides: { [agent]: true } }).success,
+    ).toBe(false);
+  }
+  const agentOverrides = Object.fromEntries(
+    Array.from({ length: 64 }, (_, i) => ["a" + i, i % 2 === 0]),
+  );
+  const data = { ...project, agentOverrides };
+  expect(entityKinds.project.data.parse(data)).toStrictEqual(data);
+  expect(
+    entityKinds.project.data.safeParse({
+      ...project,
+      agentOverrides: { ...agentOverrides, more: true },
+    }).success,
+  ).toBe(false);
+  expect(
+    entityKinds.project.data.safeParse({ ...project, agentOverrides: { a: null } }).success,
+  ).toBe(false);
+});

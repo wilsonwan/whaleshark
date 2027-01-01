@@ -97,7 +97,7 @@ import {
   repositoryDefaultsFeature,
 } from "./folder-commands.ts";
 import { folderArchiveFeature, projectRemovalCountFeature } from "./projects.ts";
-import { projectChoicesFeature } from "./project-choices.ts";
+import { folderAgentsFeature, projectChoicesFeature } from "./project-choices.ts";
 import {
   projectPlacesFeature,
   projectRelocationFeature,
@@ -370,6 +370,7 @@ export const supportedFeatures: readonly string[] = [
   skillsFeature,
   skillTextFeature,
   projectChoicesFeature,
+  folderAgentsFeature,
   folderCustomIconsFeature,
   projectRemovalCountFeature,
   folderCommandsFeature,
@@ -870,6 +871,7 @@ export const serverFeatures: readonly string[] = [
   skillsFeature,
   skillTextFeature,
   projectChoicesFeature,
+  folderAgentsFeature,
   folderCustomIconsFeature,
   projectRemovalCountFeature,
   folderCommandsFeature,

@@ -96,6 +96,22 @@ describe("on one server", () => {
     return { client, folder, project };
   }
 
+  test("a delegated agent can start only where the destination folder allows it", async () => {
+    const local = await repository("restricted", "tracked", "here");
+    const away = await repository("allowed", "tracked", "there");
+    await local.client.client.call("projects.setChoices", {
+      project: local.project,
+      agentOverride: { agent: "commander", enabled: false },
+    });
+    for (const { client, project } of [local, away]) {
+      const caller = await startSession(client, "fake", project, "full-access");
+      expect(await turn(client, caller, "tools-launch-commander")).toBe("done");
+      if (project === local.project)
+        expect(sink.ended("session_start").at(-1)?.outcome).toContain("agent_unavailable");
+      else expect((await entityData(client, "session", launched())).project).toBe(project);
+    }
+  });
+
   test("the fake requests its own move, checks the notice, then opens in the new folder", async () => {
     const { client, folder, project } = await repository("move", "tracked", "before");
     write(folder, "tracked", "after");

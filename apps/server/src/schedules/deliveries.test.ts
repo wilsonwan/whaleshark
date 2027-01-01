@@ -150,6 +150,11 @@ function setup({
     queue,
     marks,
     call,
+    setAgent: (enabled: boolean) =>
+      handlers["projects.setChoices"](
+        { project, agentOverride: { agent: "test", enabled } },
+        {} as Call,
+      ),
     opened: agent.opened,
     turns: () => agent.opened.map(({ turns }) => turns),
     record: (session: string) => sessions.scheduleTarget(session),
@@ -602,6 +607,32 @@ test("a waiting fresh message that the person edits or sends goes to the agent t
   await h.settle();
   expect(h.turns()).toEqual([["First", "Mine", prompt, prompt]]);
   expect(h.kinds(session)).not.toContain("agent-switch");
+});
+
+test("an automation waiting for a fresh agent stays held when the folder turns it off", async () => {
+  const h = setup();
+  const session = h.start();
+  const id = await h.create(into(session, "fresh"));
+  await h.send(session);
+  await h.run(id);
+  await h.setAgent(false);
+  await h.report(done);
+  expect(h.queue(session)).toMatchObject([{ text: prompt, held: true }]);
+  expect(h.items(session).at(-1)).toMatchObject({
+    kind: "notice",
+    text: expect.stringContaining("folder"),
+  });
+  const count = h.items(session).length;
+  await h.setAgent(true);
+  h.clock.advance(minute);
+  await h.settle();
+  expect(h.items(session)).toHaveLength(count);
+  expect(h.turns()).toEqual([["First"]]);
+  expect(h.queue(session)).toMatchObject([{ text: prompt, held: true }]);
+  h.sessions.sendQueued({ session, entry: h.queue(session)[0]!.id });
+  await h.settle();
+  expect(h.turns()).toEqual([["First", prompt]]);
+  expect(h.marks()).toBe(0);
 });
 
 test("an agent that cannot start keeps the message in the queue with a notice", async () => {

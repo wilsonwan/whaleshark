@@ -28,6 +28,7 @@ internal enum class StartPart {
 
 /** The open page of a project. [alone] tells that it was not opened from the list of projects. */
 internal class ProjectEditor(val id: String, val epoch: String, val alone: Boolean = false) {
+    var focusAgent by mutableStateOf<String?>(null)
     var rename by mutableStateOf<Draft?>(null)
     var error by mutableStateOf<String?>(null)
 
@@ -399,6 +400,13 @@ internal class MachineProjects(private val machine: MachineSessions) {
         allow: Boolean,
         failed: (String) -> Unit,
     ) = send(id, reviewRepositoryCommand(id, command, allow), failed)
+
+    fun setAgentOverride(id: String, agent: String, enabled: Boolean?, failed: (String) -> Unit) {
+        if (machine.connection?.features?.contains(FOLDER_AGENTS) != true) return
+        change("$id/$agent", failed) { connection ->
+            writeChoice(id, connection, setFolderAgent(id, agent, enabled))
+        }
+    }
 
     fun setCommands(
         id: String,

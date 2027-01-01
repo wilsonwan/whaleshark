@@ -775,9 +775,25 @@ function serverHandlers(
     ),
     removed: custom.removed(),
   });
-  function refuseTurnedOff(agent: string) {
-    if (settings.values.agentPreferences?.[agent]?.off === true)
-      throw new ActionError(errorCode.agentUnavailable, turnedOffText);
+  function agentBlock(
+    { project, agent }: { project?: string | undefined; agent: string },
+    use: "choice" | "message" = "choice",
+  ) {
+    const overrides = project ? projects.get(project)?.choices?.agentOverrides : undefined;
+    if (overrides && Object.hasOwn(overrides, agent)) {
+      if (!overrides[agent]) return "This agent is turned off for this folder on this computer.";
+      return wasRemoved(agent) || custom.removedName(agent) ? turnedOffText : undefined;
+    }
+    return use === "choice" && settings.values.agentPreferences?.[agent]?.off
+      ? turnedOffText
+      : undefined;
+  }
+  function checkAgent(
+    target: { project?: string | undefined; agent: string },
+    use: "choice" | "message" = "choice",
+  ) {
+    const reason = agentBlock(target, use);
+    if (reason) throw new ActionError(errorCode.agentUnavailable, reason);
   }
   const stopCli = new AbortController();
   function storeScope(agent: string, env: AgentEnvironment) {
@@ -825,7 +841,10 @@ function serverHandlers(
     (folder) => folders.checkProjectFolder(folder),
     async (adapter, choice) => {
       const folder = choice?.folder;
-      refuseTurnedOff(adapter.id);
+      checkAgent({
+        agent: adapter.id,
+        project: choice?.path ? projects.at(choice.path)?.id : undefined,
+      });
       let values: AgentVariableValues;
       try {
         values = readVariables(adapter.id);
@@ -885,6 +904,7 @@ function serverHandlers(
     missions,
     projects,
     agents: agentsByUsualName,
+    agentBlock,
     models: conversation()["agents.models"],
     start: conversation()["sessions.start"],
     send: conversation()["sessions.send"],
@@ -974,10 +994,8 @@ function serverHandlers(
     titleApi,
     gitText: (project) => gitTextRules(projects.get(project)?.choices?.gitText, settings.values),
     writerChecks: checks,
-    agentReady: async (adapter) => {
-      refuseTurnedOff(adapter.id);
-      return checks.get(adapter);
-    },
+    agentBlock,
+    agentReady: (adapter) => checks.get(adapter),
     answerScope: () => settings.values.agentAnswerScope,
     subagentSettings: () => settings.values,
     promptSuggestions: () => settings.values.promptSuggestions ?? true,
@@ -1283,6 +1301,7 @@ function serverHandlers(
   );
   const chats = new SideChats({
     autoRefresh,
+    checkAgent: (target) => checkAgent(target, "message"),
     store: new SideChatStore(parts.db),
     epoch: parts.directory.epoch,
     adapters: options.adapters,
@@ -1408,6 +1427,7 @@ function serverHandlers(
   );
   const sessionWorktrees = new SessionWorktrees({
     preparations,
+    checkAgent,
     moves,
     setups: worktreeSetups,
     recovered: () => {
@@ -1607,7 +1627,6 @@ function serverHandlers(
   }
   async function checkStart(params: ParsedParams<"sessions.start">) {
     const { adapter } = sessions.checkStart(params, params.project === noFolderFeature);
-    refuseTurnedOff(adapter.id);
     const check = await checks.get(adapter);
     activeSender(params);
     if (check.state !== "ready") throw new ActionError(errorCode.agentUnavailable, check.message);
@@ -1863,7 +1882,7 @@ function serverHandlers(
   const guest = (id: string) => guests?.hearsGuests(id) ?? false;
   const choose: MovePackingOptions["choose"] = async (wanted, refreshed) => {
     try {
-      refuseTurnedOff(wanted.agent);
+      checkAgent(wanted);
       return await sessions.moveChoice(wanted, checks, refreshed);
     } catch (error) {
       if (error instanceof MethodError) return;
@@ -2441,7 +2460,7 @@ function serverHandlers(
         const path = await folders.checkProjectFolder(row.folder);
         const existing = current();
         if (existing) return existing;
-        refuseTurnedOff(agent);
+        checkAgent({ agent, project: projects.at(path)?.id });
         const project = projects.at(path) ?? (await shared.joined(projects.add(path)));
         return (
           current() ??
@@ -2462,7 +2481,6 @@ function serverHandlers(
       return compareModels(params);
     },
     "sessions.switchAgent": (params) => {
-      refuseTurnedOff(params.agent);
       return sessions.switchAgent(params, checks);
     },
     "sessions.restartAgent": (params, call) => {

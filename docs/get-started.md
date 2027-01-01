@@ -220,6 +220,26 @@ Computers share the folder's name, icon, agent, model, worktree choice and title
 Permissions and the folder's own settings and hooks stay with each computer. **Add** brings the
 folder to a computer that does not have it yet.
 
+### Choose which agents can work here
+
+Open **Agents in this folder** on the folder page. If several computers have the folder,
+find the switches under the computer you want. Each switch follows that computer until
+you change it. **Set here** marks a choice that stays in effect even if the computer’s
+setting changes. Choose **Use computer setting** to follow it again.
+
+You can turn an agent on here while leaving it off elsewhere. It still needs to be installed
+and signed in, and its permissions stay the same. The switches also apply to worktrees,
+automations and work that one agent hands to another.
+
+Turning an agent off in the computer settings keeps it out of new sessions and agent
+switches. You can still write in existing conversations unless you turn it off in the folder.
+
+Turning an agent off in the folder lets its current answer finish. You can still answer open
+questions and read the conversation. Waiting messages stay on hold for you to send, including
+subagent reports and follow-up instructions after you deny a request. Switch agents or choose
+**Choose folder agents** to turn it back on. A new session uses another available
+agent if your preferred one is off. If all are off, your draft waits until you enable one.
+
 ### Choose a folder icon
 
 Open the menu at the top of the folder page and choose **Change icon…**. The preview beside the

@@ -74,6 +74,7 @@ sealed interface EntityData {
         val archived: Boolean = false,
         val folderMissing: Boolean? = null,
         val secretVariables: List<String> = emptyList(),
+        val agentOverrides: Map<String, Boolean> = emptyMap(),
     ) : EntityData {
         val variables: List<String>
             get() = env.map { it.name }
@@ -656,6 +657,21 @@ internal fun readProject(data: Fields) =
         agentBrowserAccess = data.optional("agentBrowserAccess", ::readBoolean),
         titleInstructions = data.optional("titleInstructions", ::readTitleInstructions),
         startAgent = data.optional("startAgent", ::readNewSessionAgent),
+        agentOverrides =
+            data
+                .optional("agentOverrides") { value, path ->
+                    readAgentSwitches(value, path).also { choices ->
+                        if (
+                            choices.size > ProtocolLimits.MAX_AGENTS ||
+                                choices.keys.any {
+                                    !agentId.matches(it) ||
+                                        it.length > ProtocolLimits.MAX_AGENT_ID_LENGTH
+                                }
+                        )
+                            invalid(path, "expected folder agent choices")
+                    }
+                }
+                .orEmpty(),
         startMode =
             data.optional("startMode") { value, path ->
                 readText(value, path, ProtocolLimits.MAX_MODE_ID_LENGTH)

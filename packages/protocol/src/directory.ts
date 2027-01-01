@@ -5,7 +5,7 @@ import { moveProposalSchema, sessionMoveSchema } from "./session-move.ts";
 import { mcpDirectorySchema } from "./mcp.ts";
 import { agentVariablesSchema } from "./agent-variables.ts";
 import { agentDetailsSchema } from "./agent-details.ts";
-import { agentIdSchema, agentText } from "./agent-identity.ts";
+import { agentIdSchema, agentText, maxAgents } from "./agent-identity.ts";
 import { savedCommandsSchema, repositoryDefaultsSchema } from "./folder-commands.ts";
 import { folderMarkSchema } from "./folder-marks.ts";
 import { gitTextRulesSchema, gitTextStyleSchema, projectGitTextSchema } from "./git-text.ts";
@@ -53,6 +53,9 @@ export const gitAutoPullStatusSchema = z
 
 export type GitAutoPullStatus = z.output<typeof gitAutoPullStatusSchema>;
 
+export const agentOverridesSchema = z
+  .record(agentIdSchema, z.boolean())
+  .refine((values) => Object.keys(values).length <= maxAgents);
 export const maxDisplayNameLength = 64;
 export const maxMachineIconLength = 32;
 
@@ -743,6 +746,7 @@ export const entityKinds = {
         commands: savedCommandsSchema.optional(),
         repositoryDefaults: repositoryDefaultsSchema.optional(),
         startAgent: newSessionAgentSchema.optional(),
+        agentOverrides: agentOverridesSchema.optional(),
         /** The permission mode chosen for its new sessions on this machine: an open string. */
         startMode: boundedText(maxModeIdLength).optional(),
         /**

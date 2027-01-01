@@ -1,3 +1,4 @@
+import { folderAgentEnabled } from "../agents";
 import { giveFile } from "../ui/give-file";
 import { newKey } from "./message-key";
 import { mockMoves } from "./mock-moves";
@@ -1530,8 +1531,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ];
   }
 
-  function turnedOff(agent: string) {
-    return state.settings?.agentPreferences?.[agent]?.off === true;
+  function turnedOff(agent: string, project: string) {
+    return !folderAgentEnabled(
+      state.settings,
+      state.projects.find((row) => row.id === project),
+      agent,
+    );
   }
 
   function switchAgent(
@@ -1547,7 +1552,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (!startAnew && entry.agent === agent) return done;
     const block = switchBlock(entry, startAnew);
     if (block) return refusal(block.message, block.code);
-    if (turnedOff(agent)) return refusal(turnedOffText, errorCode.agentUnavailable);
+    if (turnedOff(agent, entry.project)) return refusal(turnedOffText, errorCode.agentUnavailable);
     const chosen = agents.find((candidate) => candidate.id === agent);
     if (!chosen || !canRun(chosen))
       return refusal(chosen?.message || "Agent unavailable", errorCode.agentUnavailable);
@@ -1729,7 +1734,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (project !== "no-folder" && !state.projects.some((candidate) => candidate.id === project)) {
       return notStarted(`No folder has the id ${JSON.stringify(project)}`, errorCode.notFound);
     }
-    if (turnedOff(agentId)) return notStarted(turnedOffText, errorCode.agentUnavailable);
+    if (turnedOff(agentId, project)) return notStarted(turnedOffText, errorCode.agentUnavailable);
     const chosen = agents.find((candidate) => candidate.id === agentId);
     if (chosen?.state !== "ready") {
       return notStarted(
@@ -2541,6 +2546,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     setProjectChoices(
       id,
       {
+        agentOverride,
         startAgent,
         startMode,
         icon,
@@ -2577,6 +2583,13 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         if (error) return Promise.resolve(failed(error, "invalid_params"));
         if (titleInstructions.trim()) next.titleInstructions = titleInstructions;
         else delete next.titleInstructions;
+      }
+      if (agentOverride) {
+        const { agent, enabled } = agentOverride;
+        next.agentOverrides = { ...project.agentOverrides };
+        if (enabled === null) delete next.agentOverrides[agent];
+        else next.agentOverrides[agent] = enabled;
+        if (!Object.keys(next.agentOverrides).length) delete next.agentOverrides;
       }
       if (startAgent) next.startAgent = startAgent;
       else if (startAgent === null) delete next.startAgent;

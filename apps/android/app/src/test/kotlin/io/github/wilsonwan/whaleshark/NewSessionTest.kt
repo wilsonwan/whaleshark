@@ -452,6 +452,54 @@ class NewSessionTest {
     }
 
     @Test
+    fun folderChoicesFollowLiveChangesWithoutLosingTheDraftOrPreferredAgent() = runTest {
+        fun folder(one: Boolean? = null, two: Boolean? = null) =
+            FakeMachine.project().sessionData {
+                putJsonObject("startAgent") {
+                    put("agent", "one")
+                    put("model", JsonNull)
+                    put("thinkingLevel", JsonNull)
+                    put("fast", false)
+                }
+                putJsonObject("agentOverrides") {
+                    if (one != null) put("one", one)
+                    if (two != null) put("two", two)
+                }
+            }
+        val saved = buildJsonObject { putJsonObject("two") { put("off", true) } }
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    folder(),
+                    projectEntry("q", "Other"),
+                    FakeMachine.settings("agentPreferences" to saved),
+                ),
+                agents = catalogue(agentEntry("one"), agentEntry("two")),
+            )
+        fake.features = listOf(FOLDER_AGENTS)
+        fake.connect()
+        val machine = owner(fake)
+        machine.newSession.chooseProject("p")
+        assertEquals("one", machine.choices().agent?.id)
+        fake.change(folder(false, true))
+        testScheduler.runCurrent()
+        assertEquals("two", machine.choices().agent?.id)
+        machine.newSession.chooseProject("q")
+        assertEquals("one", machine.choices().agent?.id)
+        machine.newSession.chooseProject("p")
+        fake.change(folder(false))
+        testScheduler.runCurrent()
+        assertNull(machine.choices().agent)
+        assertFalse(machine.newSession.start(machine.connection!!, machine.choices()))
+        assertEquals("first", machine.choices().draft.text)
+        fake.change(folder())
+        testScheduler.runCurrent()
+        assertEquals("one", machine.choices().agent?.id)
+        assertEquals("first", machine.choices().draft.text)
+    }
+
+    @Test
     fun customAgentStartsWithTheChosenModelLevelAndMode() = runTest {
         val id = "acp123"
         val agent =

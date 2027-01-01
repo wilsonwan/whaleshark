@@ -2,6 +2,8 @@ import { z } from "zod";
 
 /** The longest agent id, in characters. */
 export const maxAgentIdLength = 64;
+/** The most agents `agents.list` returns. */
+export const maxAgents = 64;
 /** An agent's id: a lowercase ASCII word of 1 to 64 characters, such as `fake`. */
 export const agentIdSchema = z
   .string()

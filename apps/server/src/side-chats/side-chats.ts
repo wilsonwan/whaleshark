@@ -83,6 +83,7 @@ export interface SideChatsOptions {
   toolNames: ReadonlySet<string>;
   /** It never rejects. */
   environment: () => Promise<AgentEnvironment>;
+  checkAgent?: (target: { project: string; agent: string }) => void;
   variables: (agent: string) => AgentVariableValues;
   projectVariables: (project: string) => AgentVariableValues;
   processesFor: (session: string) => AgentProcessRecorder;
@@ -224,6 +225,10 @@ export class SideChats {
     const source = this.#usable(live.record.session);
     if (live.turn)
       throw new MethodError(errorCode.sessionBusy, "The side chat is still answering.");
+    this.#options.checkAgent?.({
+      project: source.session.project,
+      agent: live.record.reference ? live.record.agent : source.session.agent,
+    });
     if (!live.record.reference) this.#checkStart(source);
     const first = !live.record.reference;
     const now = clock.now();
@@ -385,6 +390,7 @@ export class SideChats {
   }
 
   #checkStart({ session }: SideChatSource): void {
+    this.#options.checkAgent?.(session);
     const adapter = this.#adapter(session.agent);
     if (!adapter || !hasSideChats(adapter))
       throw new MethodError(errorCode.notAllowed, "This agent cannot have a side chat.");

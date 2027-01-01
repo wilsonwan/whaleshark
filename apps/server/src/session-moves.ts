@@ -337,6 +337,7 @@ export class ComputerMoves {
     const chosen = await choose(
       {
         ...wanted,
+        project: offer.project,
         mode: lower(wanted.mode, source.most ?? wanted.mode),
       },
       refreshed,
@@ -344,7 +345,7 @@ export class ComputerMoves {
     if (!chosen) return refusal("agent");
     const children = [];
     for (const child of offer.children ?? []) {
-      const accepted = await choose(child, refreshed);
+      const accepted = await choose({ ...child, project: offer.project }, refreshed);
       children.push({
         ...child,
         model: accepted?.model ?? null,
@@ -458,7 +459,7 @@ export class ComputerMoves {
     stop.signal.addEventListener("abort", cut, { once: true });
     try {
       const chosen = await choose(
-        { ...ticket.chosen, mode: lower(ceiling, ticket.chosen.mode) },
+        { ...ticket.chosen, project: move.project, mode: lower(ceiling, ticket.chosen.mode) },
         move.refreshed,
       );
       if (!chosen) return await stream.send({ reason: "agent" });

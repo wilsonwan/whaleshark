@@ -58,7 +58,7 @@ export function Editor({
   const [eventText, setEventText] = useState<string>();
   const separateLines = sender === "other" || eventNames.some((name) => name.includes(","));
   const [conditions, change] = useState(original?.filter?.conditions ?? []);
-  const from = useStartingAgent("webhooks");
+  const from = useStartingAgent("webhooks", folder);
   const [selected, select] = useState<MissionAgent | undefined>(original);
   const value = selected ?? from.starting;
   const agent = agentIn(from, value);

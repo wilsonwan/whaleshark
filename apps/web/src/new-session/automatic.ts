@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { folderAgentEnabled } from "../agents";
 import { type LinkedComputers, useLinked } from "../hub";
 import {
   entryOf,
@@ -94,7 +95,11 @@ export function useAutomatic(
       ticket: newKey(),
       project: splitId(computer.project)!.id,
       agent: request.agent,
-      among: [...seats.keys()],
+      among: [...seats].flatMap(([id, seat]) => {
+        const state = forMachine!(seat.machine.id).getState();
+        const folder = state?.projects.find((row) => row.id === seat.project);
+        return folderAgentEnabled(state?.settings, folder, request.agent) ? [id] : [];
+      }),
     };
     for (;;) {
       const answer = await Promise.race([linked!.choose(asked!, wanted), stopped]);

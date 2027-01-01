@@ -224,6 +224,49 @@ test("a conflicting value can be edited before creating a session", async () => 
   expect(await screen.findByLabelText("Secret value")).toHaveProperty("value", "admin");
 });
 
+test("a folder can use a computer-disabled preference and reset without losing it", async () => {
+  const startAgent = { agent: "b", model: null, thinkingLevel: null, fast: false };
+  const { source } = start({
+    projects: [{ ...project("p1"), startAgent, agentOverrides: { b: true } }],
+    settings: {
+      defaultPermissionMode: "ask",
+      defaultProjectTrust: "ask",
+      agentPreferences: { b: { off: true } },
+    },
+  });
+  await waitFor(() => expect(pickerName()).toContain("Agent b"));
+  await act(async () => {
+    await source.setProjectChoices("p1", { agentOverride: { agent: "b", enabled: null } });
+  });
+  expect(pickerName()).toContain("Agent a");
+  expect(source.getState()?.projects[0]?.startAgent).toEqual(startAgent);
+  await act(() => source.updateSettings({ agentPreferences: {} }));
+  expect(pickerName()).toContain("Agent b");
+});
+
+test("live folder changes fall back, keep an all-off draft and lead to the right switches", async () => {
+  const { source, user } = start();
+  await listed();
+  await user.type(field(), "Keep this");
+  for (const id of ["a", "b"]) {
+    await act(async () => {
+      await source.setProjectChoices("p1", { agentOverride: { agent: id, enabled: false } });
+    });
+    if (id === "a") expect(pickerName()).toContain("Agent b");
+  }
+  expect(field().value).toBe("Keep this");
+  expect(send().getAttribute("aria-disabled")).toBe("true");
+  await user.click(await screen.findByRole("button", { name: "Choose folder agents" }));
+  expect(currentView(getHistory())).toMatchObject({ kind: "project", id: "p1" });
+  const toggle = await screen.findByRole("switch", { name: "Agent a in this folder" });
+  await waitFor(() => expect(document.activeElement).toBe(toggle));
+  await user.click(toggle);
+  await user.click(screen.getByRole("button", { name: "New session here" }));
+  await listed();
+  expect(field().value).toBe("Keep this");
+  expect(send().getAttribute("aria-disabled")).toBeNull();
+});
+
 describe("opening the New session view", () => {
   test("is what the app shows with no session open, with its question, and Send works once the message has text", async () => {
     const { user } = start();

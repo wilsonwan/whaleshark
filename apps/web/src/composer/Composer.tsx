@@ -1,6 +1,7 @@
 import { useFollowUpDelivery } from "../delivery";
 import { useSendKey } from "./return-key";
-import { AgentPicker } from "../agent-line";
+import { Button } from "../ui/Button";
+import { AgentPicker, SwitchAgentButton } from "../agent-line";
 import { quoteLinks, withNotes, joinExcerpts, hasComment } from "./excerpts";
 import { useBoxSend } from "./comment";
 import { HeldMessages, heldRows, nameOfHeld } from "./HeldMessages";
@@ -130,6 +131,7 @@ export function Composer({
   timeline,
   stoppedEnd,
   FolderDialog,
+  chooseFolderAgents,
   answer,
   addsAlso,
   children,
@@ -148,6 +150,7 @@ export function Composer({
   stoppedEnd?: string | undefined;
   /** Shows the folders of the computer, to name one in the message. */
   FolderDialog: typeof FolderList;
+  chooseFolderAgents: (() => void) | undefined;
   /** Answers a question with what is sent from the box, instead of sending a message. */
   answer?: BoxAnswer | undefined;
   /** More entries of the plus menu, after those for files. */
@@ -213,6 +216,9 @@ export function Composer({
     state?.projects.find((row) => row.id === session.project),
   );
   const hasFolder = !project?.withoutFolder;
+  const agentReason = chooseFolderAgents
+    ? session.agentName + " is turned off for this folder. Choose another agent or enable it here."
+    : undefined;
   const startConversation = useStartConversation(id);
   const hasRunningBelow = useFromSource(
     (state) => runningBelow(families(state?.sessions), id).length > 0,
@@ -236,9 +242,10 @@ export function Composer({
       ? !!recovering.attempt.retry
       : recovering.attempt.original());
   const retryTurn = resume && recovering.attempt.kind === "turn";
-  const canSend = (ordinary = false) => {
+  const canSend = (ordinary = false, answering = false) => {
     const current = source.getState()?.sessions.find((item) => item.id === id);
     return (
+      (answering || !agentReason) &&
       !folderBlocked(recovery.read()) &&
       current?.agent === session.agent &&
       isCurrentDraft(machine, id, draft) &&
@@ -263,6 +270,7 @@ export function Composer({
   const reason =
     secretProblem ??
     blocked ??
+    (!answers ? agentReason : undefined) ??
     (resume && offline ? "Reconnect before resuming." : undefined) ??
     (!retryTurn ? blockedBy(sending ? [] : chips, capabilities, source) : undefined) ??
     (answers?.isBusy && !taking ? "An answer is on its way" : undefined) ??
@@ -551,7 +559,7 @@ export function Composer({
     const { text, chips, excerpts } = draft.read();
     const current = messageText(text);
     const isEmpty = !current && !hasComment(excerpts) && !usableChips(chips).length;
-    if (!canSend() || isEmpty || blockedBy(chips, capabilities, source)) return;
+    if (!canSend(false, true) || isEmpty || blockedBy(chips, capabilities, source)) return;
     if (!to.takes(chips)) {
       draft.update({ failure: "This recording cannot go with an answer." });
       return;
@@ -780,6 +788,15 @@ export function Composer({
   return (
     <div className="flex flex-col">
       {children}
+      {agentReason && !offline && (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-small text-muted">
+          {agentReason}
+          <SwitchAgentButton session={session} />
+          <Button size="small" onClick={chooseFolderAgents}>
+            Choose folder agents
+          </Button>
+        </div>
+      )}
       {recovering?.phase === "ready" && recovering.problem && (
         <p role="alert" className="text-small text-error wrap-anywhere">
           {recovering.problem}

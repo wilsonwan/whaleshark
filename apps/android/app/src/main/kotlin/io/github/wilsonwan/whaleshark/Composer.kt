@@ -122,6 +122,10 @@ internal fun Composer(
             if (holds.isNotEmpty()) confirm = true else controls.stop(connection, holds)
         }
     }
+    val directory by controls.machine.link.directory.snapshot.collectAsState()
+    val folder = directory.project(session.project)
+    val off = folder != null && controls.machine.blocksMessages(session.project, session.agent)
+    val offReason = "${agents.name(session.agent)} is turned off for this folder."
     val choices = controls.agentChoices(session, connection)
     val talk = rememberTalk(controls)
     val writable = !rests && session.archivedAt == null
@@ -137,7 +141,8 @@ internal fun Composer(
         session.restoreHint(connection).takeIf {
             !editing && controls.replacing == null && action == SendAction.SEND
         }
-    val blocked = !editing && (recovery.blocked || session.worktreeBlocked && restore == null)
+    val blocked =
+        !editing && (off || recovery.blocked || session.worktreeBlocked && restore == null)
     fun send(chosen: SendAction, accepted: (() -> Unit)? = null) {
         if (
             blocked ||
@@ -170,6 +175,7 @@ internal fun Composer(
                     action != SendAction.SEND || resume || controls.replacing != null
                 )
                     ?: when {
+                        off && !editing -> offReason
                         blocked -> "Check the session’s folder before sending."
                         editing && !controls.held.changes && offline != null -> offline
                         reserved -> "Updating the queued message."
@@ -245,10 +251,9 @@ internal fun Composer(
             act = stop,
         )
     val resumeEnd =
-        if (session.state == SessionState.STOPPED && connection != null && ask == null) {
+        if (!off && session.state == SessionState.STOPPED && connection != null && ask == null) {
             val store = controls.machine.timeline.collectAsState().value
             val history = store?.takeIf { it.session == controls.id }?.snapshot?.collectAsState()
-            val directory by controls.machine.link.directory.snapshot.collectAsState()
             controls.resumeEnd(session, history?.value, directory)?.let { stopped ->
                 EndAction(
                     EndLook.RESUME,
@@ -303,6 +308,17 @@ internal fun Composer(
         }
     Column(Modifier.fillMaxWidth()) {
         Notices(room) {
+            if (off && !asking) {
+                MessageLine("$offReason Enable it or switch agents to send another message.")
+                if (choices.switching?.reason == null && choices.offered.isNotEmpty())
+                    Chip("Switch agent", "switch-folder-agent") {
+                        choosing.show()
+                        choosing.browsed = true
+                        choosing.page = SheetPage.ALL
+                        choosing.listed = choices.offered.first().id
+                    }
+                ChooseFolderAgents(controls.machine, session.project, session.agent)
+            }
             if (rests && bar == null) MessageLine(PROJECT_PAUSED_LINE)
             DictationNotes(controls)
             if (sending || stopping || goesBack || controls.busy(Operation.UNQUEUE))
@@ -446,10 +462,12 @@ internal fun ComposerState.agentChoices(
 ): AgentChoices {
     val agent = connection?.let { machine.agents.listed(it) }?.find { it.id == session.agent }
     val known = machine.agents.cached.find { it.id == session.agent }
+    val preferences = machine.folderPreferences(machine.shownDirectory().project(session.project))
+    val off = machine.blocksMessages(session.project, session.agent)
     return AgentChoices(
         machine.models,
         connection,
-        agent ?: known.takeIf { connection == null },
+        if (off) null else agent ?: known.takeIf { connection == null },
         session.agent,
         coordinator?.pending ?: session.choice,
         session.mode,
@@ -474,7 +492,8 @@ internal fun ComposerState.agentChoices(
                 if (connection != null) changeModel(connection, session, session.choice, options)
             },
         removedName = machine.agents.removedName(session.agent),
-        preferences = machine.agentPreferences.current,
+        blockedAgent = off,
+        preferences = preferences,
         stars = machine.stars.on(connection),
         switching =
             AgentSwitching(

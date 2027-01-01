@@ -1435,7 +1435,15 @@ class FakeMachine(
                 val old =
                     entries[EntityKey("project", params.string("project"))]
                         ?: return refused("not_found")
-                val chosen = params - "project"
+                val chosen = (params - "project" - "agentOverride").toMutableMap()
+                params["agentOverride"]?.jsonObject?.let { change ->
+                    val before = old.getValue("data").jsonObject["agentOverrides"]?.jsonObject
+                    val agent = change.string("agent")
+                    val enabled = change.getValue("enabled")
+                    val others = before.orEmpty() - agent
+                    val next = if (enabled == JsonNull) others else others + (agent to enabled)
+                    chosen["agentOverrides"] = if (next.isEmpty()) JsonNull else JsonObject(next)
+                }
                 change(
                     old.updated {
                         val replaced =

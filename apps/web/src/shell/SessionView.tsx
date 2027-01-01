@@ -4,7 +4,8 @@ import { ProjectLinkContext } from "../markdown";
 import { ProjectLink, UsageRing, useThreadsToName } from "../missions";
 import { QuickReplies } from "../sessions";
 import { MoveStatus } from "../session-move";
-import { FolderDialog } from "../projects";
+import { folderAgentsFeature } from "@whaleshark/protocol";
+import { FolderDialog, showProject } from "../projects";
 import { ConversationSchedules } from "../schedules";
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { WorktreeNotice } from "../worktrees/SessionWorktree";
@@ -21,6 +22,9 @@ import { arrivalWords, NextPill, useBoxAnswer } from "../requests";
 import {
   ConversationProject,
   ConversationSession,
+  hasFeature,
+  useConnection,
+  useFromSource,
   noteConversationUsed,
   type Session,
   useDrawnConversation,
@@ -162,6 +166,16 @@ function Conversation({
   const threads = useThreadsToName(session);
   const answer = useBoxAnswer(session);
   const folder = useProjectFolder(session);
+  const supportsFolderAgents = hasFeature(useConnection(), folderAgentsFeature);
+  const agentOff = useFromSource((state) => {
+    const project = state?.projects.find((row) => row.id === session.project);
+    return (
+      supportsFolderAgents &&
+      project &&
+      !project.withoutFolder &&
+      project.agentOverrides?.[session.agent] === false
+    );
+  });
   const isChat = as === "chat";
   const Page = isChat ? ChatPage : SummaryPage;
   return (
@@ -208,6 +222,9 @@ function Conversation({
                       timeline={timeline}
                       stoppedEnd={stoppedEnd}
                       FolderDialog={FolderDialog}
+                      chooseFolderAgents={
+                        agentOff ? () => showProject(session.project, session.agent) : undefined
+                      }
                       addsAlso={folder.item}
                       onSent={() => {
                         dismiss();

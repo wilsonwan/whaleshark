@@ -2,14 +2,17 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -204,8 +207,21 @@ internal fun ProjectPage(
                 }
             }
         }
+        val scroll = rememberLazyListState()
+        LaunchedEffect(sheet, sheet.focusAgent) {
+            if (sheet.focusAgent != null) {
+                withFrameNanos {}
+                val after =
+                    if (several) 0
+                    else reachable.count { FOLDER_COMMANDS in it.connection.features }
+                scroll.scrollToItem(
+                    (scroll.layoutInfo.totalItemsCount - 1 - after).coerceAtLeast(0)
+                )
+            }
+        }
         LazyColumn(
             Modifier.weight(1f).imePadding().testTag("project-rows"),
+            state = scroll,
             contentPadding = PaddingValues(vertical = 8.dp),
         ) {
             if (busy) item("busy") { LinearProgressIndicator(side.fillMaxWidth()) }
@@ -277,7 +293,10 @@ internal fun ProjectPage(
             projectSessions(rows, sources, now, several, sheet, sessionsMenu)
             if (reachable.isNotEmpty())
                 item("start") {
-                    Column { ProjectStart(sheet, projects, reachable, keeping, several) }
+                    Column {
+                        ProjectStart(sheet, projects, reachable, keeping, several)
+                        if (!several) FolderAgents(reachable.first(), sheet)
+                    }
                 }
             for (place in project.places) {
                 val host = machines.find { it.entry.id == place.machine }?.sessions ?: continue
@@ -299,7 +318,8 @@ internal fun ProjectPage(
                         FolderCommands(one, several)
                     }
             }
-            if (several) item("computers") { Column { Computers(project, sheet, machines) } }
+            if (several)
+                item("computers") { Column { Computers(project, sheet, machines, reachable) } }
         }
     }
     sheet.iconDraft?.let { draft ->
@@ -335,7 +355,12 @@ private fun Rename(
 
 /** The computers that have the project, then those that it can come to. */
 @Composable
-private fun Computers(project: JoinedProject, sheet: ProjectEditor, machines: List<Machine>) {
+private fun Computers(
+    project: JoinedProject,
+    sheet: ProjectEditor,
+    machines: List<Machine>,
+    reachable: List<StartPlace>,
+) {
     Group("Computers")
     val (here, missing) = machines.partition { project.on(it.entry.id) != null }
     for (machine in here) key(machine.entry.id) {
@@ -358,6 +383,7 @@ private fun Computers(project: JoinedProject, sheet: ProjectEditor, machines: Li
             sheet.error = null
             sheet.trusting = machine.entry.id
         }
+        reachable.find { it.machine === machine }?.let { FolderAgents(it, sheet) }
         if (connected)
             Column(side) {
                 RelocateFolder(

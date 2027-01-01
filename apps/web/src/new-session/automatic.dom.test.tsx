@@ -22,7 +22,12 @@ beforeEach(() => {
 
 type Choice = Result<"computerLinks.choose">;
 
-const atlas = (id: string, seq = 1, archived = false): Entity => ({
+const atlas = (
+  id: string,
+  seq = 1,
+  archived = false,
+  agentOverrides?: Record<string, boolean>,
+): Entity => ({
   kind: "project",
   id,
   seq,
@@ -32,6 +37,7 @@ const atlas = (id: string, seq = 1, archived = false): Entity => ({
     trust: "ask",
     sharedKey: "github.com/acme/atlas",
     ...(archived && { archived: true }),
+    ...(agentOverrides && { agentOverrides }),
   },
 });
 
@@ -180,6 +186,28 @@ test("choosing a Copilot window explicitly keeps the session on this computer", 
   await h.send("Build here");
   expect(h.kiln.of("computerLinks.choose")).toHaveLength(0);
   expect(h.kiln.of("sessions.start")[0]).toMatchObject({ model: "alpha", contextTier: "small" });
+});
+
+test("Automatic leaves out a computer that does not allow the agent in this folder", async () => {
+  const h = await start();
+  await waitFor(() => expect(h.connection.textContent).toContain("Automatic"));
+  await act(async () => {
+    h.lamp.emit({
+      name: "directory.changed",
+      data: {
+        epoch: "e",
+        previous: 1,
+        seq: 2,
+        entities: [atlas("p2", 2, false, { fake: false })],
+      },
+    });
+    await flush();
+  });
+  h.answers(() => ({ state: "chosen", computer: h.kiln.id }));
+  await h.send("Start locally");
+  expect(h.kiln.of("computerLinks.choose")).toEqual([
+    expect.objectContaining({ project: "p1", among: [h.kiln.id] }),
+  ]);
 });
 
 test("Automatic leaves out the archived copy of a shared folder", async () => {

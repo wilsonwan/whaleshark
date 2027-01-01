@@ -12,7 +12,7 @@ import {
   type OnlyModels,
 } from "@whaleshark/protocol";
 import type { AgentList } from "../new-session/agents";
-import type { MachineSettings, Model } from "../sessions";
+import type { MachineSettings, Model, Project } from "../sessions";
 import type { Setting } from "../settings";
 
 export const addedGroup = "Added by you";
@@ -68,6 +68,17 @@ export function visibility({ hidden, only }: AgentSetup): (id: string) => boolea
 
 export function isOff(preferences: AgentPreferences | undefined, agent: string): boolean {
   return preferences?.[agent]?.off === true;
+}
+
+export function folderAgentEnabled(
+  settings: MachineSettings | null | undefined,
+  project: Project | undefined,
+  agent: string,
+): boolean {
+  const off = isOff(settings?.agentPreferences, agent);
+  if (off && settings?.agentDetails?.[agent]?.removed) return false;
+  const overrides = project?.agentOverrides;
+  return overrides && Object.hasOwn(overrides, agent) ? overrides[agent]! : !off;
 }
 
 /** The listed agents without those turned off, though `keep` stays. */

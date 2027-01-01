@@ -1,6 +1,7 @@
 import type { Entity, Message, OfferedMode, ProjectTrust } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import type { AgentAdapter } from "./adapter.ts";
+import { commandApproval } from "./sessions-test-support.ts";
 import { Directory } from "./directory.ts";
 import { ExitError } from "./exit.ts";
 import { modesAdapter } from "./test-adapters.ts";
@@ -79,6 +80,114 @@ test("a client without session-servers cannot stop a listener and respects disco
     result: {},
   });
   expect(await call("ports.list", { session })).toMatchObject({ result: { ports: [] } });
+});
+
+test("a folder can enable a computer-disabled agent but cannot bring back a removed one", async () => {
+  const { call, start } = connected();
+  const choose = (enabled: boolean | null) =>
+    call("projects.setChoices", { project: projectId, agentOverride: { agent: "test", enabled } });
+  const blocked = async () => {
+    expect(await call("sessions.start", { project: projectId, agent: "test" })).toMatchObject({
+      error: { code: "agent_unavailable" },
+    });
+  };
+  await call("settings.update", { agentPreferences: { test: { off: true } } });
+  await blocked();
+  await choose(true);
+  expect(await start()).toBeTruthy();
+  await choose(null);
+  await blocked();
+  await choose(true);
+  await call("settings.update", { agentDetails: { test: { removed: true } } });
+  await blocked();
+});
+
+test("turning an agent off on the computer still lets an existing session continue", async () => {
+  const { call, start, agent } = connected();
+  const session = await start();
+  await call("settings.update", { agentPreferences: { test: { off: true } } });
+  expect(await call("sessions.send", { session, text: "continue" })).toMatchObject({ result: {} });
+  expect(await call("sessions.send", { session, text: "next", delivery: "queue" })).toMatchObject({
+    result: {},
+  });
+  agent.report({ type: "turn-ended", outcome: "done" });
+  await tick();
+  expect(agent.opened[0]?.turns).toEqual(["continue", "next"]);
+});
+
+test.each([false, true])(
+  "a folder block holds instructions from a denial once (denial ends the turn %s)",
+  async (denyStops) => {
+    const { call, start, agent, directory } = connected();
+    const session = await start("ask");
+    await call("sessions.send", { session, text: "work" });
+    const choose = (enabled: boolean) =>
+      call("projects.setChoices", {
+        project: projectId,
+        agentOverride: { agent: "test", enabled },
+      });
+    const instructions = ["Only read the instructions", "Keep the tests"];
+    for (const key of instructions)
+      agent.report({
+        type: "request",
+        key,
+        ...(denyStops && { denyStops }),
+        details: commandApproval,
+      });
+    await choose(false);
+    for (const instead of instructions)
+      expect(
+        await call("sessions.answer", {
+          session,
+          request: directory.get("session", session)!.data.request!.id,
+          answer: { kind: "approval", choice: "no", instead },
+        }),
+      ).toMatchObject({ result: {} });
+    expect(agent.opened[0]?.answers).toHaveLength(2);
+    agent.report({ type: "turn-ended", outcome: denyStops ? "interrupted" : "done" });
+    await tick();
+    const queue = { result: { entries: instructions.map((text) => ({ held: true, text })) } };
+    expect(await call("sessions.queue", { session })).toMatchObject(queue);
+    await choose(true);
+    await call("sessions.send", { session, text: "resume" });
+    expect(agent.opened[0]?.turns).toEqual(["work", "resume"]);
+    expect(await call("sessions.queue", { session })).toMatchObject(queue);
+  },
+);
+
+test("a folder blocks waiting messages and worktree starts before they run", async () => {
+  const { call, start, agent, checks } = connected();
+  const session = await start();
+  await call("sessions.send", { session, text: "working" });
+  await tick();
+  expect(await call("sessions.send", { session, text: "next", delivery: "queue" })).toMatchObject({
+    result: {},
+  });
+  const set = (enabled: boolean | null) =>
+    call("projects.setChoices", { project: projectId, agentOverride: { agent: "test", enabled } });
+  expect(await set(false)).toMatchObject({ result: {} });
+  const before = checks.count;
+  const blocked = {
+    error: { code: "agent_unavailable", message: expect.stringContaining("folder") },
+  };
+  expect(
+    await call("sessions.start", {
+      project: projectId,
+      agent: "test",
+      worktree: { base: { kind: "current" } },
+    }),
+  ).toMatchObject(blocked);
+  expect(checks.count).toBe(before);
+  expect(await call("sessions.send", { session, text: "more", delivery: "steer" })).toMatchObject(
+    blocked,
+  );
+  agent.report({ type: "turn-ended", outcome: "done" });
+  await tick();
+  const queue = { result: { entries: [{ text: "next", held: true }] } };
+  expect(await call("sessions.queue", { session })).toMatchObject(queue);
+  await set(null);
+  expect(await call("sessions.queue", { session })).toMatchObject(queue);
+  expect(agent.opened[0]?.turns).toHaveLength(1);
 });
 
 describe("sessions.start with a mode", () => {

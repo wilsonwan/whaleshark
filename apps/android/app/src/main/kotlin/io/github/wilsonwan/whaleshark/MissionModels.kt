@@ -331,6 +331,7 @@ internal fun ThreadsModel(
         settings.worker.value(mission),
         enabled,
         usesDefault = true,
+        folder = mission.plan.folders.firstOrNull()?.let(source.directory::project),
     ) { next ->
         models.choose(next, Running(missionChoices(source, sessions, next, true)).words)
     }

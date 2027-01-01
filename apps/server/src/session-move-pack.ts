@@ -98,7 +98,7 @@ export interface MovePackingOptions {
   clock?: SessionClock;
   db: DatabaseSync;
   choose: (
-    wanted: MoveOffer["wanted"],
+    wanted: MoveOffer["wanted"] & { project: string },
     refreshed?: Set<string>,
   ) => Promise<MoveOffer["wanted"] | undefined>;
   /** As the person calls it. */

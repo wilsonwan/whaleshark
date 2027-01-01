@@ -81,6 +81,7 @@ internal fun AgentSheet(
             if (ref.model != null) comparison.toggle(ref, choices.nameOf(ref))
             return
         }
+        if (choices.offered.none { it.id == ref.agent }) return
         val models = choices.modelsOf(ref.agent, ref.model).orEmpty()
         val model = models.find { it.id == ref.model }
         val listed = model != null || ref.model == null
@@ -110,7 +111,7 @@ internal fun AgentSheet(
     }
     val target =
         state.asked?.let { ref ->
-            choices.agents.find { it.id == ref.agent && it.state == AgentState.READY }
+            choices.offered.find { it.id == ref.agent && it.state == AgentState.READY }
         }
     LaunchedEffect(page, choices.agentId, target == null) {
         if (page != SheetPage.SWITCH) return@LaunchedEffect
@@ -230,8 +231,9 @@ private fun AgentChoices.outdated(
     current: ModelRef?,
     busy: Boolean,
 ): Boolean {
-    if (busy || current == null) return false
     val first = basis.current
+    if (first != null && offered.none { it.id == first.agent }) return true
+    if (busy || current == null) return false
     val resolved =
         first != null &&
             first != current &&
