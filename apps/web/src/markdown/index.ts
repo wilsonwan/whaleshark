@@ -14,3 +14,4 @@ export { type Block, type Inline, parseMarkdown } from "./parse";
 export { PlainText } from "./PlainText";
 export { linkedProject, projectLink } from "./project-link";
 export { namedPieces } from "./file-names";
+export { separatedRows } from "./table-copy";

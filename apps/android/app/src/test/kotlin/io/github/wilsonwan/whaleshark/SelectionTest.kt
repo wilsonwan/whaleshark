@@ -140,9 +140,27 @@ class SelectionTest : ConversationFixture() {
                 SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
             )
         holdFirstWord("Oak tree")
-        tag("ask-selection").performClick()
+        tag("copy-table-cells").performScrollTo().performClick()
+        settle()
+        assertEquals("Name\tCount\nOak tree\t3", copied())
+        holdFirstWord("Oak tree")
+        tag("ask-selection").assertIsDisplayed().performClick()
         settle()
         tag("excerpt-0").assertTextEquals("Oak")
+    }
+
+    @Test
+    fun selectionAndQuotesUseTheWholeFormulaEvenFromAnInnerWord() = runTest {
+        val source = "Use \\(x_1^2\\) and \$y$"
+        val words = (parseMarkdown(source).single() as MarkdownBlock.Prose).text
+        assertEquals(source, selectionText(listOf(words)))
+        val at = source.indexOf('x')
+        assertEquals("\\(x_1^2\\)", selectionText(listOf(words.subSequence(at, at + 1))))
+        val display = "$$\n\\frac{1}{2}\n$$"
+        val block = parseMarkdown(display).single() as MarkdownBlock.Prose
+        val shown = block.text.withFormulaPictures(setOf(display))
+        assertFalse('\n' in shown.text)
+        assertEquals(display, selectionText(listOf(shown)))
     }
 
     @Test

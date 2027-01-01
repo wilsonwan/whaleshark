@@ -109,11 +109,11 @@ internal fun Selectable(
     read: ((ReadingStart) -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
-    var copied by remember { mutableStateOf(false) }
-    if (copied)
-        LaunchedEffect(Unit) {
+    var feedback by remember { mutableStateOf<String?>(null) }
+    if (feedback != null)
+        LaunchedEffect(feedback) {
             delay(2000)
-            copied = false
+            feedback = null
         }
     val selection = remember { SelectionState() }
     val bar = remember { SelectionBarProvider() }
@@ -122,12 +122,14 @@ internal fun Selectable(
     CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides bar) {
         Box(
             modifier
-                .onPreviewKeyEvent { selection.copyVerbatim(it.nativeKeyEvent, context) }
+                .onPreviewKeyEvent {
+                    selection.copyVerbatim(it.nativeKeyEvent, context) { feedback = it }
+                }
                 .onGloballyPositioned { place = it }
                 .semantics {
-                    if (copied) {
+                    feedback?.let {
                         liveRegion = LiveRegionMode.Polite
-                        stateDescription = "Table copied"
+                        stateDescription = it
                     }
                 }
         ) {
@@ -136,13 +138,17 @@ internal fun Selectable(
             val within = place?.takeIf { it.isAttached }
             if (shown != null && within != null)
                 SelectionBar(shown.contentBounds(within), selection, source, read) {
-                    copied = true
+                    feedback = it
                 }
         }
     }
 }
 
-private fun SelectionState.copyVerbatim(key: KeyEvent, context: Context): Boolean {
+private fun SelectionState.copyVerbatim(
+    key: KeyEvent,
+    context: Context,
+    report: (String) -> Unit,
+): Boolean {
     val copy =
         when (key.keyCode) {
             KeyEvent.KEYCODE_C,
@@ -151,8 +157,12 @@ private fun SelectionState.copyVerbatim(key: KeyEvent, context: Context): Boolea
             else -> false
         }
     if (!copy) return false
-    val text = selectedTexts.singleOrNull()?.verbatim() ?: return false
-    if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) context.copyText(text)
+    val text =
+        if (selectedTexts.any { it.hasStringAnnotations(FORMULA, 0, it.length) })
+            selectionText(selectedTexts) ?: return false
+        else selectedTexts.singleOrNull()?.verbatim() ?: return false
+    if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0 && !context.copyText(text))
+        report("Could not copy text")
     return true
 }
 
@@ -166,7 +176,7 @@ private fun SelectionBar(
     selection: SelectionState,
     source: ((List<AnnotatedString>) -> String?)?,
     read: ((ReadingStart) -> Unit)?,
-    tableCopied: () -> Unit,
+    report: (String) -> Unit,
 ) {
     val table =
         selection.selectedTexts
@@ -192,6 +202,10 @@ private fun SelectionBar(
         selection.clear()
         if (text != null) use(text)
     }
+    fun copyTable(value: String) {
+        selection.clear()
+        report(if (context.copyText(value)) "Table copied" else "Could not copy table")
+    }
     Popup(remember(words, gap) { BesideWords(words, gap) }) {
         Surface(
             Modifier.testTag("selection-bar"),
@@ -201,7 +215,7 @@ private fun SelectionBar(
         ) {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
                 BarAction(LineIcons.copy, "Copy", "copy-selection") {
-                    take { context.copyText(it) }
+                    take { if (!context.copyText(it)) report("Could not copy text") }
                 }
                 val start = if (read == null) null else selectedStart(selection.selectedTexts)
                 if (start != null && read != null)
@@ -209,11 +223,11 @@ private fun SelectionBar(
                         selection.clear()
                         read(start)
                     }
-                if (table != null)
+                if (table != null) {
                     BarAction(LineIcons.copy, "Copy table", "copy-table") {
-                        selection.clear()
-                        if (context.copyText(table)) tableCopied()
+                        copyTable(table)
                     }
+                }
                 if (ask != null)
                     BarAction(
                         LineIcons.messageCircleQuestionMark,
@@ -238,6 +252,15 @@ private fun SelectionBar(
                     ) {
                         take(aside)
                     }
+                if (table != null) {
+                    val first = selection.selectedTexts.first()
+                    val cells =
+                        first.getStringAnnotations(TABLE_CELLS, 0, first.length).firstOrNull()?.item
+                    if (cells != null)
+                        BarAction(LineIcons.copy, COPY_CELLS, "copy-table-cells") {
+                            copyTable(cells)
+                        }
+                }
             }
         }
     }

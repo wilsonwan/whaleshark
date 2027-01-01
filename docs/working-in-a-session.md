@@ -258,11 +258,20 @@ or press **Hide steps** on the desktop to return to the shorter view.
   20 come first, even if you’re reading an earlier part of the conversation. Choose **Show earlier
   messages** for another 20. Pick a message to go to it. On your phone, **Back** closes the list
   and keeps your place.
-- On the desktop, answers and Markdown files show formulas like `\(x^2\)` or `$x^2$` in a line
-  and `\[x^2\]` or `$$x^2$$` on their own. **Copy** keeps the formula as the agent wrote it.
+- In answers and Markdown files, `\(x^2\)` and `$x^2$` appear in a line. Put `\[x^2\]` or
+  `$$x^2$$` on a line of its own for a centred formula. Select and copy a formula to get the
+  original TeX, including its delimiters. You can include the words around it.
+- Android draws common formulas locally, including powers, subscripts, fractions and square roots.
+  An unfinished or unsupported formula stays as text. Swipe sideways on a wide formula or table
+  to see the rest. Table columns fit their contents and longer text wraps. Code in a recognised
+  language uses the colours of your theme. **Copy code** keeps the indentation.
 - Under the last part of an answer you find **Copy**. On the desktop, point at that part to see it.
-- Press **Copy table** to paste a table into a spreadsheet or a document, or as Markdown into a text
-  box. On the phone, hold a word in the table and choose **Copy table** for Markdown.
+- On the desktop or web, **Copy table** at the bottom right copies a table for pasting into a
+  spreadsheet or document. Text boxes get Markdown. Open **Copy table as** beside it to choose
+  **Markdown**, **CSV**, **HTML** source, **Plain columns** for a fixed-width font or **Picture**
+  for a PNG of the whole table, including columns out of sight.
+- On Android, hold a word in a table and choose **Copy table** for Markdown or
+  **Copy table as tab-separated cells** for a spreadsheet.
 
 ## Restart the agent
 
@@ -659,6 +668,12 @@ stay on screen.
 For Markdown, HTML, CSV, TSV and SVG, choose **Shown** or **Raw** at the top of the file. Files
 remembers your choice for each kind, opens a line in **Raw** and shows up to 2,000 rows and 100
 columns in a table, with the first row kept in sight.
+
+In a **Shown** CSV or TSV file on the desktop or web, drag through cells in reading order and
+press **Ctrl+C** or **Cmd+C**. Pasting into a spreadsheet keeps the columns aligned. Include the
+header in your selection to copy it too. Inside one cell you can copy just a few words.
+On Android, **Copy table as tab-separated cells** includes the header and rows out of sight.
+If the preview is incomplete, the button says it copies only the displayed rows and columns.
 
 An HTML file is shown as a page of up to 4 MiB. The page runs no script and loads nothing, so
 pictures and styles from other files are missing, and a line above it says so. Its links lead only to

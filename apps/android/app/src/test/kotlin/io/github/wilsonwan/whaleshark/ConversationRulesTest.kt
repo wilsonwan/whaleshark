@@ -15,6 +15,136 @@ import org.junit.Test
 
 class ConversationRulesTest {
     @Test
+    fun formulasKeepTheirDelimitersAndWaitForTheEnd() = runTest {
+        suspend fun words(text: String): AnnotatedString {
+            val source = MarkdownSource("answer", emptyList(), text, streaming = true)
+            return (parseMarkdown(text, answer = source).single() as MarkdownBlock.Prose).text
+        }
+        fun math(text: AnnotatedString) = text.getStringAnnotations(FORMULA, 0, text.length)
+        for (literal in
+            listOf(
+                "From $5 to $10",
+                "\$HOME/bin:\$PATH",
+                "ssh \$USER@\$HOST",
+                "\\\$x$",
+                "$ x$ and \$x $ and \$x$2",
+                "Keep $$" + "x$$ and \\[x\\] inside",
+                "Use `\$x$ \\(a\\)`",
+            )) assertTrue(literal, math(words(literal)).isEmpty())
+        val code = parseMarkdown("```tex\n\$x$\n```").single() as MarkdownBlock.Code
+        assertFalse(code.words.hasStringAnnotations(FORMULA, 0, code.words.length))
+        for ((start, end) in
+            listOf(
+                "\$x *a* + y" to "$",
+                "\\(x_1^2" to "\\)",
+                "$$\n\\frac{1}{2}" to "\n$$",
+                "\\[\\sqrt{x}" to "\\]",
+            )) {
+            val partial = words(start)
+            assertEquals(start, partial.text)
+            assertTrue(math(partial).isEmpty())
+            val complete = words(start + end)
+            assertEquals(start + end, math(complete).single().item)
+            assertEquals(start + end, complete.text)
+            assertNotNull(formulaLayout(complete.text) { _, size -> size })
+        }
+    }
+
+    @Test
+    fun displayMathKeepsItsSourceInsideQuotesAndLists() = runTest {
+        val display = "$$\nx > y\n$$"
+        val power = "\$\$x^2$$"
+        for ((markdown, expected) in
+            listOf(
+                "> $$\n> x > y\n> $$" to display,
+                "- $power" to power,
+                "1. \\[x^2\\]" to "\\[x^2\\]",
+            )) {
+            val block = parseMarkdown(markdown).single() as MarkdownBlock.Indented
+            val words = (block.body.single() as MarkdownBlock.Prose).text
+            assertEquals(expected, words.text)
+            assertEquals(
+                expected,
+                words.getStringAnnotations(FORMULA, 0, words.length).single().item,
+            )
+            assertEquals(
+                expected,
+                selectionText(listOf(words.withFormulaPictures(setOf(expected)))),
+            )
+        }
+    }
+
+    @Test
+    fun commonMathCommandsDrawTheirSymbolsAndKeepTextSpaces() {
+        for ((body, expected) in
+            listOf(
+                "x \\leq 5" to "x≤5",
+                "x \\geq 5" to "x≥5",
+                "\\left(x\\right)" to "(x)",
+                "\\text{a word}" to "a word",
+                "\\Delta x" to "Δx",
+                "a \\to b" to "a→b",
+                "a \\approx b" to "a≈b",
+                "\\partial x" to "∂x",
+            )) {
+            val glyphs = StringBuilder()
+            val box =
+                formulaLayout("$" + body + "$") { text, size ->
+                    glyphs.append(text)
+                    text.length * size
+                }
+            assertNotNull(body, box)
+            assertEquals(body, expected, glyphs.toString())
+        }
+    }
+
+    @Test
+    fun unsupportedOrBrokenMathStaysSource() = runTest {
+        for (body in
+            listOf(
+                "\\input{a}",
+                "\\href{a}{b}",
+                "\\frac{x}",
+                "x^{",
+                "x__2",
+                "\\left(x",
+                "x\\right)",
+                "\\text{a",
+                "\\text{\\input{a}}",
+            )) {
+            val source = "$" + body + "$"
+            val words = (parseMarkdown(source).single() as MarkdownBlock.Prose).text
+            assertEquals(source, words.text)
+            assertNull(formulaLayout(source) { _, size -> size })
+        }
+    }
+
+    @Test
+    fun fencesShareTheFileColoursAndKeepOffsetsAcrossLines() {
+        val code = "/* start\n end */ const n = 12"
+        val spans = fencedColours("js", code)
+        assertEquals(spans, fencedColours("JavaScript", code))
+        assertEquals(
+            listOf("/* start", " end */", "const", "12"),
+            spans.map { code.substring(it.start, it.end) },
+        )
+        for ((name, short) in listOf("python" to "py", "kotlin" to "kt", "typescript" to "ts")) {
+            val coloured = fencedColours(name, "return 5")
+            assertTrue(coloured.isNotEmpty())
+            assertEquals(coloured, fencedColours(short, "return 5"))
+        }
+        assertTrue(fencedColours("unknown", code).isEmpty())
+    }
+
+    @Test
+    fun tabSeparatedCellsPreserveTabsQuotesAndNewlines() {
+        assertEquals(
+            "A\tB\tC\n\t\"a\tb\"\t\"say \"\"hi\"\"\nagain\"",
+            tabSeparated(listOf(listOf("A", "B", "C"), listOf("", "a\tb", "say \"hi\"\nagain"))),
+        )
+    }
+
+    @Test
     fun aGuideJoinsItsWrappedLinesWithOneSpace() = runTest {
         fun texts(blocks: List<MarkdownBlock>): List<String> = blocks.flatMap {
             when (it) {

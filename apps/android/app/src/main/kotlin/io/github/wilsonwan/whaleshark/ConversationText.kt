@@ -19,17 +19,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.MEDIA
 import io.github.wilsonwan.whaleshark.protocol.MediaSource
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 /** False when Android does not take the text, such as one that is too long for it. */
 internal fun Context.copyText(text: String) =
@@ -335,7 +339,23 @@ internal fun CodeBlock(
     tag: String = "code",
 ) {
     val context = LocalContext.current
-    val words = block.words.withReadingMark()
+    val palette = LocalWhalesharkColors.current
+    val code =
+        remember(block, palette) {
+            val spans = fencedColours(block.language, block.text)
+            if (spans.isEmpty()) block.words
+            else
+                buildAnnotatedString {
+                    append(block.words)
+                    for ((start, end, ink) in spans) addStyle(
+                        SpanStyle(palette[ink.token]),
+                        start,
+                        end,
+                    )
+                }
+        }
+    var feedback by remember(block) { mutableStateOf<String?>(null) }
+    val words = code.withReadingMark()
     Surface(
         Modifier.fillMaxWidth(),
         MaterialTheme.shapes.medium,
@@ -359,7 +379,17 @@ internal fun CodeBlock(
                     "copy-$tag",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 ) {
-                    context.copyText(block.text)
+                    feedback =
+                        if (context.copyText(block.text)) "Code copied" else "Could not copy code"
+                }
+            }
+            feedback?.let {
+                DisableSelection {
+                    Caption(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+                LaunchedEffect(it) {
+                    kotlinx.coroutines.delay(2000)
+                    feedback = null
                 }
             }
             Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
@@ -434,10 +464,11 @@ internal fun MarkdownBlocks(
                         if (folder.names(cell.fileWords(named)).any(::isMediaName)) wide.add(column)
                     }
                 }
+                val widths = columnWidths(block)
                 block.rows.forEachIndexed { index, cells ->
                     Row {
                         cells.forEachIndexed { column, cell ->
-                            val width = if (column in wide) 280.dp else 144.dp
+                            val width = if (column in wide) 280.dp else widths[column]
                             Column(
                                 Modifier.width(width).padding(top = 4.dp, end = 8.dp, bottom = 4.dp)
                             ) {
@@ -448,6 +479,39 @@ internal fun MarkdownBlocks(
                     HorizontalDivider()
                 }
             }
+    }
+}
+
+@Composable
+private fun columnWidths(block: MarkdownBlock.Table): List<Dp> {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val body = conversationText
+    return remember(block, measurer, density, body) {
+        val header = body.copy(fontWeight = FontWeight.Bold)
+        val widths = MutableList(block.rows.maxOfOrNull { it.size } ?: 0) { 40.dp }
+        with(density) {
+            block.rows.forEachIndexed { index, cells ->
+                cells.forEachIndexed { column, cell ->
+                    if (widths[column] < 280.dp) {
+                        val width =
+                            if (cell.length > 256) 280.dp
+                            else
+                                measurer
+                                    .measure(
+                                        cell,
+                                        if (index == 0) header else body,
+                                        softWrap = false,
+                                    )
+                                    .size
+                                    .width
+                                    .toDp() + 12.dp
+                        widths[column] = maxOf(widths[column], width.coerceAtMost(280.dp))
+                    }
+                }
+            }
+        }
+        widths
     }
 }
 
@@ -521,6 +585,17 @@ internal fun ReplyProse(
     inlineContent: Map<String, InlineTextContent> = emptyMap(),
     onTextLayout: (TextLayoutResult) -> Unit = {},
 ) {
+    val style =
+        if (words.hasStringAnnotations(FORMULA, 0, words.length))
+            conversationText.copy(
+                lineHeightStyle =
+                    LineHeightStyle(
+                        alignment = LineHeightStyle.Alignment.Proportional,
+                        trim = LineHeightStyle.Trim.Both,
+                        mode = LineHeightStyle.Mode.PerLine,
+                    )
+            )
+        else conversationText
     Text(
         words,
         when {
@@ -530,11 +605,11 @@ internal fun ReplyProse(
         },
         style =
             if (struck)
-                conversationText.copy(
+                style.copy(
                     MaterialTheme.colorScheme.onSurfaceVariant,
                     textDecoration = TextDecoration.LineThrough,
                 )
-            else conversationText,
+            else style,
         fontWeight = if (title) FontWeight.Bold else null,
         onTextLayout = onTextLayout,
         inlineContent = inlineContent,
@@ -589,22 +664,51 @@ private fun RichText(
         }
     @Composable
     fun piece(value: AnnotatedString) {
-        ReplyProse(
-            value,
-            title,
-            if (arrivals == null || value.length < formatted.length) Modifier
-            else Modifier.fadesIn(arrivals, value.length),
-            struck,
-            onTextLayout = { arrivals?.layout = it },
-            inlineContent = if (reveal) marks + signs else signs,
-        )
+        val content = if (reveal) marks + signs else signs
+        @Composable
+        fun prose(
+            words: AnnotatedString,
+            inline: Map<String, InlineTextContent>,
+            laidOut: ((TextLayoutResult) -> Unit)? = null,
+        ) {
+            val modifier =
+                if (arrivals == null || value.length < formatted.length) Modifier
+                else Modifier.fadesIn(arrivals, value.length)
+            ReplyProse(
+                words,
+                title,
+                if (words.text == value.text) modifier
+                else modifier.semantics { this.text = value },
+                struck,
+                onTextLayout = {
+                    arrivals?.layout = it
+                    laidOut?.invoke(it)
+                },
+                inlineContent = inline,
+            )
+        }
+        if (!value.hasStringAnnotations(FORMULA, 0, value.length)) prose(value, content)
+        else
+            BoxWithConstraints {
+                val color = if (struck) quiet else LocalContentColor.current
+                val formulas = formulaContent(value, maxWidth, color)
+                val words = remember(value, formulas) { value.withFormulaPictures(formulas.keys) }
+                var wrapped by remember(words, formulas, title) { mutableStateOf(words) }
+                prose(wrapped, content + formulas) {
+                    if (wrapped === words) wrapped = words.withFormulaLineEnds(it)
+                }
+            }
     }
     if (formatted.length <= PROSE_CHUNK_SIZE) piece(formatted)
     else
         Column {
             var start = 0
             while (start < formatted.length) {
-                val end = formatted.text.chunkEnd(start, PROSE_CHUNK_SIZE)
+                var end = formatted.text.chunkEnd(start, PROSE_CHUNK_SIZE)
+                val across =
+                    formatted.getStringAnnotations(FORMULA, end, end).firstOrNull { it.start < end }
+                if (across != null && across.end - across.start <= PROSE_CHUNK_SIZE)
+                    end = across.end
                 piece(formatted.subSequence(start, end))
                 start = end
             }
