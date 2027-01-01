@@ -101,6 +101,8 @@ export * from "./trace.ts";
 export * from "./terminals.ts";
 export * from "./folder-approvals.ts";
 export * from "./timeline.ts";
+export * from "./timeline-find.ts";
+export * from "./tool-output.ts";
 export * from "./grown-items.ts";
 export * from "./timeline-sync.ts";
 export * from "./usage.ts";

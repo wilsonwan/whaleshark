@@ -5501,6 +5501,17 @@ export const unknownItemExamples: readonly { item: unknown; read: unknown }[] = 
   },
 ];
 
+const timelineFind = {
+  params: [
+    { session: sessionId, query: "tea" },
+    { session: sessionId, query: "tea", before: 35 },
+  ],
+  result: [
+    { matches: [{ item: "answer", seq: 40, rev: 45, count: 2 }], before: 35 },
+    { matches: [] },
+  ],
+};
+
 const timelineFetch = {
   params: [
     { session: sessionId },
@@ -8548,6 +8559,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.copy", 8480, goingBackExamples["sessions.copy"].params),
     ...requests("projects.setTrust", 610, projectsSetTrust.params),
     ...requests("settings.update", 620, settingsUpdate.params),
+    ...requests("timeline.find", 29800, timelineFind.params),
     ...requests("timeline.fetch", 295, timelineFetch.params),
     ...requests("timeline.edits", 8200, timelineEdits.params),
     ...requests("timeline.subscribe", 500, timelineSubscribe.params),
@@ -8792,6 +8804,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(8300, sessionsSearch.result),
     ...replies(610, projectsSetTrust.result),
     ...replies(620, settingsUpdate.result),
+    ...replies(29800, timelineFind.result),
     ...replies(295, timelineFetch.result),
     ...replies(8200, timelineEdits.result),
     ...replies(500, timelineSubscribe.result),
@@ -10071,6 +10084,7 @@ export const methodExamples: Record<
   ...goingBackExamples,
   ...moveExamples,
   "sessions.get": sessionsGet,
+  "timeline.find": timelineFind,
   "timeline.fetch": timelineFetch,
   "timeline.edits": timelineEdits,
   "timeline.subscribe": timelineSubscribe,

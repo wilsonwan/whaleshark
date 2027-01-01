@@ -71,6 +71,7 @@
   --color-appr-border: var(--status-appr-border);
   --color-appr-badge: var(--status-appr-badge-bg);
   --color-appr-badge-fg: var(--status-appr-badge-fg);
+  --color-find-yellow: var(--find-yellow);
   --color-mark: var(--mark);
   --color-mark-fg: var(--mark-fg);
   --color-highlight-icon: var(--highlight-icon);

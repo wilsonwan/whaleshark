@@ -106,6 +106,7 @@ import {
   checkedSessionActionsFeature,
   checkedReadsFeature,
   restorePinFeature,
+  timelineFindFeature,
   manualWakeFeature,
   suggestNameFeature,
 } from "./sessions.ts";
@@ -223,6 +224,7 @@ export const supportedFeatures: readonly string[] = [
   "git-stop",
   "phones",
   phoneSignOutFeature,
+  timelineFindFeature,
   "timeline-edits",
   forgeSignInFeature,
   forgeToolFeature,
@@ -435,6 +437,7 @@ export const androidAppName = "whaleshark-android";
  * `visualChecks`: it may ask the client to draw a visual out of sight,
  * with the client method `visual.check`. `grown-items`: to a client that also announces it, a
  * `timeline.changed` event sends only the text added to an item, in `grown`.
+ * `timeline-find`: it searches one page of a conversation with `timeline.find`.
  * `timeline-edits`: it answers `timeline.edits`. `agent-fields`: it keeps
  * the variables of agents when a phone without the flag saves `agentPreferences`. `phoneDoor`: with
  * `portForwardStreams` also in use, a client may open streams to the SSH server for phones, and
@@ -683,6 +686,7 @@ export const serverFeatures: readonly string[] = [
   "phone-names",
   "visualChecks",
   "grown-items",
+  timelineFindFeature,
   "timeline-edits",
   agentFieldsFeature,
   phoneDoorFeature,

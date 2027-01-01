@@ -515,6 +515,22 @@ test("two unread conversations at their end are seen once the window has the foc
   expect(focus()).toEqual(["chat"]);
 });
 
+test("Find belongs to the focused conversation", async () => {
+  const { user, source } = await open();
+  const requests = vi.spyOn(source, "findTimeline");
+  use("laptop");
+  fireEvent.keyDown(box("laptop"), { key: "f", ctrlKey: true });
+  const query = inside("laptop").getByRole("textbox", { name: "Find in conversation" });
+  expect(inside("chat").queryByRole("search")).toBeNull();
+  await user.type(query, "port");
+  await waitFor(() => expect(requests).toHaveBeenCalledWith("laptop", "port", undefined));
+  expect(requests.mock.calls.every(([id]) => id === "laptop")).toBe(true);
+  await user.click(screen.getByRole("button", { name: "Second menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Find in conversation" }));
+  expect(document.activeElement).toBe(query);
+  expect((query as HTMLInputElement).selectionEnd).toBe(4);
+});
+
 test("the menu items of the second conversation stand in its own header", async () => {
   const { user } = await open();
   await user.click(screen.getByRole("button", { name: "Second menu" }));

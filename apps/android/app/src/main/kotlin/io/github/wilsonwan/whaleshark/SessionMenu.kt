@@ -43,6 +43,7 @@ import io.github.wilsonwan.whaleshark.protocol.PRIVATE_FILES
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.RESTART_AGENT
 import io.github.wilsonwan.whaleshark.protocol.START_ANEW
+import io.github.wilsonwan.whaleshark.protocol.TIMELINE_FIND
 import io.github.wilsonwan.whaleshark.protocol.fitsTitleInput
 import io.github.wilsonwan.whaleshark.protocol.folderName
 import io.github.wilsonwan.whaleshark.protocol.hideKeys
@@ -565,6 +566,16 @@ private fun ColumnScope.Main(
                     "menu-your-messages",
                     choose = messages,
                 )
+                if (target != null && TIMELINE_FIND in target.connection.features)
+                    MenuRow("Find in conversation", LineIcons.search, "menu-find") {
+                        val machine = target.machine
+                        val find = machine.conversationFind
+                        if (find?.session == row.id) find.selectQuery()
+                        else
+                            machine.conversationFind =
+                                ConversationFind(row.id, inside.controls?.input?.focused == true)
+                        dismiss()
+                    }
                 val supported =
                     target?.let { RESTART_AGENT in it.connection.features }
                         ?: (sessions?.restartSupported == true)

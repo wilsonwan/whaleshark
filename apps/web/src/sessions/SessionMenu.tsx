@@ -62,7 +62,11 @@ export function SessionMenu({ children }: { children?: ReactNode }) {
           const opened = toPane.current;
           toSideChat.current = false;
           toPane.current = false;
-          if (document.activeElement?.closest('[role="dialog"]') || opened || headerRename() === id)
+          if (
+            document.activeElement?.closest('[role="dialog"], [data-conversation-find]') ||
+            opened ||
+            headerRename() === id
+          )
             return false;
           return field ?? button.current ?? true;
         }}

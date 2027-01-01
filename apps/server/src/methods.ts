@@ -2,6 +2,7 @@ import { checkedTier } from "./copilot-agents.ts";
 import type { BuiltInSsh } from "./phones/built-in-ssh.ts";
 import type { DataDir } from "./data-dir.ts";
 import { comparisons } from "./model-comparisons.ts";
+import { findTimelinePage } from "./timeline-find.ts";
 import { createHash } from "node:crypto";
 import { ComputerMoves, noMoves } from "./session-moves.ts";
 import type { MovePacking, MovePackingOptions } from "./session-move-pack.ts";
@@ -2455,6 +2456,12 @@ function serverHandlers(
     "sideChats.delete": (params) => chats.delete(params),
     "sideChats.restore": (params, call) =>
       chats.restore(params, !!call.features?.includes(sideChatListFeature)),
+    "timeline.find": ({ session, query, before }) =>
+      findTimelinePage(
+        chats.has(session) ? chats.fetch({ session, before }) : sessions.fetch({ session, before }),
+        query,
+        (page) => sessions.pages.read({ session, page }),
+      ),
     "timeline.fetch": (params) =>
       chats.has(params.session) ? chats.fetch(params) : sessions.fetch(params),
     "timeline.edits": (params) => sessions.edits(params),

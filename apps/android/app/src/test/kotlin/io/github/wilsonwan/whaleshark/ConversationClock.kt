@@ -28,10 +28,15 @@ internal class ConversationClock {
     }
 }
 
-internal fun ComposeTestRule.awaitNodes(matcher: SemanticsMatcher, count: Int? = null) {
+internal fun ComposeTestRule.awaitNodes(
+    matcher: SemanticsMatcher,
+    count: Int? = null,
+    runPending: () -> Unit = {},
+) {
     val nodes = onAllNodes(matcher)
     try {
         mainClock.advanceTimeUntil(30_000) {
+            runPending()
             val size = nodes.fetchSemanticsNodes().size
             if (count == null) size > 0 else size == count
         }

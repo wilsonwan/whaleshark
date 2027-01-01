@@ -74,7 +74,9 @@ function Items({ project, children }: { project: Project; children: ReactNode })
         trigger={
           <IconButton ref={opener} label="Project menu" icon={<Ellipsis />} className="order-3" />
         }
-        finalFocus={() => !isElsewhere.current}
+        finalFocus={() =>
+          !isElsewhere.current && !document.activeElement?.hasAttribute("data-conversation-find")
+        }
         onOpenChange={(next) => {
           setOpen(next);
           if (next) isElsewhere.current = false;

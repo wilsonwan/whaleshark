@@ -1494,6 +1494,17 @@ describe("a subagent line", () => {
   });
 });
 
+test("leaves Find to the browser and keeps Your messages on an older server", async () => {
+  const source = createAgentSource({ sessions: [session("a")], features: [] });
+  const { user } = renderApp({ source });
+  await openSession();
+  const field = screen.getByRole("textbox", { name: "Message" });
+  expect(fireEvent.keyDown(field, { key: "f", ctrlKey: true })).toBe(true);
+  await user.click(screen.getByRole("button", { name: "Session menu" }));
+  expect(screen.queryByRole("menuitem", { name: "Find in conversation" })).toBeNull();
+  expect(await screen.findByRole("menuitem", { name: "Your messages" })).toBeTruthy();
+});
+
 describe("the timeline in the app", () => {
   beforeEach(() => {
     vi.useFakeTimers({
@@ -1588,6 +1599,413 @@ describe("the timeline in the app", () => {
   }
 
   const nextFrame = () => act(() => vi.advanceTimersByTimeAsync(16));
+
+  const findField = () =>
+    screen.getByRole("textbox", { name: "Find in conversation" }) as HTMLInputElement;
+  const searchFor = async (value: string) => {
+    fireEvent.change(findField(), { target: { value } });
+    await act(() => vi.advanceTimersByTimeAsync(150));
+  };
+  test("Find completes a multi-page scan while the latest reply keeps changing", async () => {
+    const { source } = setUp({
+      items: [
+        userDraft("one", "reef"),
+        ...Array.from({ length: 51 }, (_, i) => userDraft("u" + i)),
+        agentDraft("live", ""),
+      ],
+    });
+    const read = source.findTimeline;
+    const page = deferred<void>();
+    const scan = vi.spyOn(source, "findTimeline").mockImplementation(async (id, query, before) => {
+      if (before) await page.promise;
+      return read(id, query, before);
+    });
+    const region = await open();
+    fireEvent.keyDown(region, { key: "f", ctrlKey: true });
+    fireEvent.change(findField(), { target: { value: "reef" } });
+    for (let i = 0; i < 6; i++) {
+      await act(() => vi.advanceTimersByTimeAsync(80));
+      act(() => {
+        source.write("a", agentDraft("live", "writing " + i, { streaming: true }));
+      });
+      await nextFrame();
+    }
+    expect(scan.mock.calls.map((args) => args[2])).toEqual([undefined, 4]);
+    await act(async () => page.resolve());
+    expect(screen.getByText("1/1")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(olderPageDelay + 200));
+    expect(region.querySelector("[data-current-match]")?.textContent).toBe("reef");
+  });
+
+  function trackFindScroll() {
+    const scroll = vi.fn();
+    const previous = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+    HTMLElement.prototype.scrollIntoView = scroll;
+    onTestFinished(() => {
+      if (previous) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", previous);
+      else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    });
+    return scroll;
+  }
+
+  test.each(["growing", "new"])(
+    "Find waits when the scan sees a %s reply before its next frame",
+    async (kind) => {
+      const items =
+        kind === "new" ? [userDraft("one")] : [agentDraft("live", "writing", { streaming: true })];
+      const { source } = setUp({ items });
+      const region = await open();
+      const scroll = trackFindScroll();
+      const read = source.findTimeline;
+      const scan = deferred<void>();
+      vi.spyOn(source, "findTimeline").mockImplementationOnce(async (id, query) => {
+        await scan.promise;
+        return read(id, query);
+      });
+      fireEvent.keyDown(region, { key: "f", ctrlKey: true });
+      await searchFor("reef");
+      await act(async () => {
+        source.write("a", agentDraft("live", "writing Reef", { streaming: true }));
+        scan.resolve();
+      });
+      expect(screen.getByText("1/1")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      expect(scroll).not.toHaveBeenCalled();
+      await nextFrame();
+      expect(region.querySelector("[data-current-match]")?.textContent).toBe("Reef");
+      expect(scroll).toHaveBeenCalledTimes(1);
+      act(() => {
+        source.write("a", agentDraft("live", "writing Reef and REEF", { streaming: true }));
+      });
+      await nextFrame();
+      await act(() => vi.advanceTimersByTimeAsync(150));
+      expect(screen.getByText("1/2")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Next match" }));
+      expect(region.querySelector("[data-current-match]")?.textContent).toBe("REEF");
+      expect(scroll).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  test("Find returns to the only match on every explicit move", async () => {
+    setUp({ items: [userDraft("one", "reef")] });
+    const region = await open();
+    const scroll = trackFindScroll();
+    fireEvent.keyDown(region, { key: "f", ctrlKey: true });
+    await searchFor("reef");
+    const mark = region.querySelector("[data-current-match]");
+    expect(mark?.textContent).toBe("reef");
+    expect(scroll).toHaveBeenCalledTimes(1);
+    for (const move of [
+      () => fireEvent.keyDown(findField(), { key: "Enter" }),
+      () => fireEvent.keyDown(findField(), { key: "Enter", shiftKey: true }),
+      () => fireEvent.click(screen.getByRole("button", { name: "Next match" })),
+      () => fireEvent.click(screen.getByRole("button", { name: "Previous match" })),
+    ]) {
+      scroll.mockClear();
+      region.scrollTop += 500;
+      fireEvent.scroll(region);
+      move();
+      expect(scroll.mock.contexts).toEqual([mark]);
+      expect(screen.getByText("1/1")).toBeTruthy();
+      expect(document.activeElement).toBe(findField());
+    }
+  });
+
+  test("Find keeps the current mark without scrolling again as the selected reply grows", async () => {
+    const { source } = setUp({ items: [agentDraft("live", "reef", { streaming: true })] });
+    const region = await open();
+    const scroll = trackFindScroll();
+    fireEvent.keyDown(region, { key: "f", ctrlKey: true });
+    await searchFor("reef");
+    const mark = region.querySelector("[data-current-match]");
+    expect(mark?.textContent).toBe("reef");
+    for (let i = 0; i < 5; i++) {
+      act(() => {
+        source.write("a", agentDraft("live", "reef and REEF " + i, { streaming: true }));
+      });
+      await nextFrame();
+      expect(region.querySelector("[data-current-match]")).toBe(mark);
+      await act(() => vi.advanceTimersByTimeAsync(84));
+    }
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(screen.getByText("1/2")).toBeTruthy();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(findField(), { key: "Enter" });
+    expect(region.querySelector("[data-current-match]")?.textContent).toBe("REEF");
+    expect(scroll).toHaveBeenCalledTimes(2);
+  });
+
+  test("Find can move into an updated reply before the next scan", async () => {
+    const { source } = setUp({ items: [userDraft("one", "reef"), agentDraft("live", "Reef")] });
+    const region = await open();
+    const scroll = trackFindScroll();
+    fireEvent.keyDown(region, { key: "f", ctrlKey: true });
+    await searchFor("reef");
+    act(() => {
+      source.write("a", agentDraft("live", "REEF and Reef", { streaming: true }));
+    });
+    await nextFrame();
+    fireEvent.keyDown(findField(), { key: "Enter" });
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(screen.getByText("2/3")).toBeTruthy();
+    expect(region.querySelector("[data-current-match]")?.textContent).toBe("REEF");
+    expect(scroll).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(findField(), { key: "Enter", shiftKey: true });
+    expect(region.querySelector("[data-current-match]")?.textContent).toBe("reef");
+    expect(scroll).toHaveBeenCalledTimes(3);
+  });
+
+  test("Find waits for the next scan when a revision removed the requested occurrence", async () => {
+    const { source } = setUp({ items: [agentDraft("live", "reef and REEF")] });
+    const region = await open();
+    const scroll = trackFindScroll();
+    fireEvent.keyDown(region, { key: "f", ctrlKey: true });
+    await searchFor("reef");
+    act(() => {
+      source.write("a", agentDraft("live", "only reef"));
+    });
+    await nextFrame();
+    fireEvent.keyDown(findField(), { key: "Enter" });
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(region.querySelector("[data-current-match]")).toBeNull();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(screen.getByText("1/1")).toBeTruthy();
+    expect(region.querySelector("[data-current-match]")?.textContent).toBe("reef");
+  });
+
+  test("a new match elsewhere updates the count without pulling the reader back", async () => {
+    const { source } = setUp({ items: [userDraft("one", "reef"), agentDraft("live", "writing")] });
+    const region = await open();
+    const scroll = trackFindScroll();
+    fireEvent.keyDown(region, { key: "f", ctrlKey: true });
+    await searchFor("reef");
+    expect(scroll).toHaveBeenCalledTimes(1);
+    act(() => {
+      source.write("a", agentDraft("live", "second reef"));
+    });
+    await nextFrame();
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(screen.getByText("1/2")).toBeTruthy();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(findField(), { key: "Enter" });
+    expect(scroll).toHaveBeenCalledTimes(2);
+  });
+
+  test("Find preserves underscores in identifiers while reading emphasis", async () => {
+    setUp({ items: [agentDraft("one", "_Set_ MAX_RETRY_COUNT in __my_app_config.ts__ to 3")] });
+    const region = await open();
+    fireEvent.keyDown(region, { key: "f", ctrlKey: true });
+    await searchFor("Set MAX_RETRY_COUNT in my_app_config.ts");
+    expect(region.querySelector("[data-current-match]")?.textContent).toBe(
+      "Set MAX_RETRY_COUNT in my_app_config.ts",
+    );
+  });
+
+  test("closing Find restores a reply’s link and table", async () => {
+    setUp({
+      items: [
+        agentDraft(
+          "one",
+          "## Reef\n\n[Details](https://example.org)\n\n| a | b |\n|---|---|\n| x | y |",
+        ),
+      ],
+    });
+    const region = await open();
+    const formatted = () => {
+      expect(region.querySelector("table")).toBeTruthy();
+      expect(region.querySelector("a")?.textContent).toBe("Details");
+    };
+    formatted();
+    fireEvent.keyDown(region, { key: "f", ctrlKey: true });
+    await searchFor("Reef");
+    expect(region.querySelector("[data-current-match]")).toBeTruthy();
+    fireEvent.keyDown(findField(), { key: "Escape" });
+    expect(region.querySelector("mark")).toBeNull();
+    formatted();
+  });
+
+  test("the jump buttons leave the upper corner to Find in narrow conversations", async () => {
+    setUp({ items: [userDraft("one"), agentDraft("reply", "reply")] });
+    const region = await open();
+    fakeScroll(region, { scrollHeight: 2000, clientHeight: 500 });
+    region.scrollTop = 1500;
+    fireEvent.wheel(region, { deltaY: -100 });
+    region.scrollTop = 900;
+    fireEvent.scroll(region);
+    const buttons = screen.getByRole("button", { name: "Jump to latest" }).parentElement!;
+    expect(buttons.classList.contains("top-2")).toBe(true);
+    fireEvent.keyDown(region, { key: "f", ctrlKey: true });
+    expect(buttons.classList.contains("bottom-4")).toBe(true);
+    expect(buttons.classList.contains("top-2")).toBe(false);
+    fireEvent.keyDown(findField(), { key: "Escape" });
+    expect(buttons.classList.contains("top-2")).toBe(true);
+  });
+
+  test("finds each occurrence across empty pages, folded details, a visual and the plan", async () => {
+    const { source } = setUp({
+      sessions: [session("a", { plan: [{ text: "Check reef", state: "doing" }] })],
+      items: [
+        userDraft("first", "Reef, REEF"),
+        ...Array.from({ length: 103 }, (_, i) => userDraft("filler" + i)),
+        {
+          kind: "tool",
+          id: "step",
+          time: T0,
+          status: "done",
+          duration: 10,
+          tool: { kind: "command", command: "echo", output: "hidden reef", exitCode: 0 },
+        },
+        agentDraft("reply", "start ".repeat(500) + "**Reef**" + " tail".repeat(500)),
+        {
+          kind: "page",
+          id: "chart",
+          page: "chart",
+          title: "Chart",
+          size: 6,
+          time: T0,
+          removed: false,
+        },
+      ],
+    });
+    act(() => writeSavedSetting("reader.mode", "Minimal"));
+    const read = source.findTimeline;
+    const scan = vi.spyOn(source, "findTimeline").mockImplementation(async (id, query, before) => {
+      const result = await read(id, query, before);
+      if (result.ok && !before)
+        result.value.matches.push({ item: "chart", seq: 107, rev: 107, count: 1 });
+      return result;
+    });
+    const region = await open();
+    const draft = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(draft, { target: { value: "unsent reef" } });
+    draft.focus();
+    fireEvent.keyDown(draft, { key: "f", ctrlKey: true });
+    expect(document.activeElement).toBe(findField());
+    await searchFor("reef");
+    await act(() => vi.advanceTimersByTimeAsync(olderPageDelay + 200));
+    expect(scan.mock.calls.map((args) => args[2])).toEqual([undefined, 58, 8]);
+    const selected = () => document.querySelector("[data-current-match]");
+    const move = async (shiftKey = false) => {
+      fireEvent.keyDown(findField(), { key: "Enter", shiftKey });
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay + 200));
+    };
+    expect(screen.getByText("1/6")).toBeTruthy();
+    expect(selected()?.textContent).toBe("Reef");
+    expect(region.querySelectorAll("mark")).toHaveLength(2);
+    await move();
+    expect(selected()?.textContent).toBe("REEF");
+    await move();
+    expect(selected()?.closest("article")?.textContent).toContain("hidden reef");
+    await move();
+    expect(selected()?.closest("article")?.textContent).toContain("start ");
+    await move();
+    expect(selected()?.textContent).toContain("Chart");
+    await move();
+    expect(selected()?.parentElement?.textContent).toContain("Check reef");
+    await move();
+    expect(screen.getByText("1/6")).toBeTruthy();
+    await move(true);
+    expect(screen.getByText("6/6")).toBeTruthy();
+    fireEvent.keyDown(findField(), { key: "f", metaKey: true });
+    expect(findField().selectionStart).toBe(0);
+    expect(findField().selectionEnd).toBe(4);
+    fireEvent.keyDown(findField(), { key: "Escape" });
+    expect(selected()).toBeNull();
+    expect(document.activeElement).toBe(draft);
+    expect((draft as HTMLTextAreaElement).value).toBe("unsent reef");
+  });
+  test("opens from the menu, ignores stale searches and retries incomplete results", async () => {
+    const { source } = setUp({ items: [userDraft("one", "reef")] });
+    const first = deferred<Awaited<ReturnType<typeof source.findTimeline>>>();
+    vi.spyOn(source, "findTimeline")
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(failed("Offline"));
+    await open();
+    restoreRealTimers();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Session menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Find in conversation" }));
+    expect(document.activeElement).toBe(findField());
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await searchFor("old");
+    expect(screen.getByText("Searching…")).toBeTruthy();
+    await searchFor("reef");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    await act(async () => first.resolve(ok({ matches: [] })));
+    expect(screen.getByText("1/1")).toBeTruthy();
+    await searchFor("   ");
+    expect(screen.getByText("0/0")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Next match" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Close Find" }));
+    expect(screen.queryByRole("search", { name: "Find in conversation" })).toBeNull();
+  });
+
+  test("rejects a stale revision and retains the selected occurrence on update", async () => {
+    const { source } = setUp({ items: [userDraft("one", "tea tea"), userDraft("two", "tea")] });
+    const region = await open();
+    vi.spyOn(source, "findTimeline").mockResolvedValueOnce(
+      ok({ matches: [{ item: "one", seq: 1, rev: 3, count: 1 }] }),
+    );
+    fireEvent.keyDown(region, { key: "f", metaKey: true });
+    await searchFor("tea");
+    expect(region.querySelector("[data-current-match]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    fireEvent.click(screen.getByRole("button", { name: "Next match" }));
+    expect(screen.getByText("2/3")).toBeTruthy();
+    act(() => {
+      source.write("a", userDraft("one", "Tea TEA tea"));
+    });
+    await nextFrame();
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(screen.getByText("2/4")).toBeTruthy();
+    expect(region.querySelector("[data-current-match]")?.textContent).toBe("TEA");
+  });
+  test("closing while a jump is in flight keeps the displayed history", async () => {
+    const { source } = setUp({
+      items: [
+        userDraft("one", "sunbeam"),
+        ...Array.from({ length: 110 }, (_, i) => userDraft("latest" + i)),
+      ],
+    });
+    const region = await open();
+    const fetch = vi.spyOn(source, "fetchTimeline");
+    fireEvent.keyDown(region, { key: "f", ctrlKey: true });
+    await searchFor("sunbeam");
+    expect(fetch).toHaveBeenCalledWith("a", 2);
+    fireEvent.keyDown(findField(), { key: "Escape" });
+    await act(() => vi.advanceTimersByTimeAsync(olderPageDelay + 50));
+    expect(region.textContent).toContain("latest109");
+    expect(region.textContent).not.toContain("sunbeam");
+  });
+  test("keeps the matching detail readable without highlights after closing Find", async () => {
+    setUp({
+      items: [
+        userDraft("go"),
+        {
+          id: "step",
+          time: T0,
+          kind: "tool",
+          status: "done",
+          duration: 10,
+          tool: { kind: "command", command: "test", exitCode: 0, output: "blue shell" },
+        },
+        agentDraft("last", "Done"),
+      ],
+    });
+    const region = await open();
+    fireEvent.keyDown(region, { key: "f", ctrlKey: true });
+    await searchFor("blue shell");
+    expect(region.querySelector("[data-current-match]")?.textContent).toBe("blue shell");
+    fireEvent.keyDown(findField(), { key: "Escape" });
+    expect(region.querySelector("mark")).toBeNull();
+    expect(region.textContent).toContain("blue shell");
+  });
 
   /** Gives the conversation scroll sizes, since jsdom has no layout. */
   function fakeScroll(region: HTMLElement, sizes: { scrollHeight: number; clientHeight: number }) {
@@ -2680,6 +3098,37 @@ describe("the timeline in the app", () => {
       expect(fetches).toHaveBeenCalledExactlyOnceWith("a", 2);
       await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
       expect(articles(region)).toHaveLength(51);
+    });
+
+    test("scrolling down from a Find result loads the following page without closing Find", async () => {
+      const { fetches } = longSetUp(160);
+      const region = await open();
+      fireEvent.keyDown(region, { key: "f", ctrlKey: true });
+      await searchFor("u53");
+      fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
+      vi.spyOn(region, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 5000, 600, 500));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(region.querySelector("[data-current-match]")?.textContent).toBe("u53");
+      expect(region.textContent).not.toContain("u54");
+      region.scrollTop = 4500;
+      fireEvent.scroll(region);
+      expect(fetches).toHaveBeenCalledWith("a", 104);
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(region.textContent).toContain("u54");
+      expect(findField().value).toBe("u53");
+    });
+
+    test("scrolling loads older history while the Find field is empty", async () => {
+      const { fetches } = longSetUp(70);
+      const region = await open();
+      fireEvent.keyDown(region, { key: "f", ctrlKey: true });
+      fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
+      fireEvent.wheel(region, { deltaY: -100 });
+      fireEvent.scroll(region);
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(fetches).toHaveBeenCalledWith("a", 21);
+      expect(articles(region)).toHaveLength(70);
+      expect(findField().value).toBe("");
     });
 
     test("a failed page waits for a new scroll attempt near the top", async () => {

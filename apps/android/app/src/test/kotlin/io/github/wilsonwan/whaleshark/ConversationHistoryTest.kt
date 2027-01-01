@@ -157,6 +157,283 @@ abstract class ConversationFixture {
 }
 
 class ConversationHistoryTest : ConversationFixture() {
+    private fun TestScope.findWords(words: String) {
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose
+            .onNodeWithTag("menu-find")
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        settle()
+        compose.onNodeWithTag("find-query").performTextReplacement(words)
+        await(hasText("Searching…"))
+    }
+
+    private fun TestScope.awaitFind(matcher: SemanticsMatcher) =
+        compose.awaitNodes(matcher, runPending = testScheduler::runCurrent)
+
+    @Test
+    fun findCrossesEmptyPagesAndVisitsTheWordsInReadingOrder() = runTest {
+        val machine =
+            open(
+                106,
+                { i ->
+                    when (i) {
+                        1 -> row(i).changed { put("text", "Reef and REEF") }
+                        105 -> command(i, output = "hidden reef")
+                        106 -> reply(i, "Start ".repeat(400) + "**reef**" + " tail".repeat(400))
+                        else -> row(i)
+                    }
+                },
+            ) {
+                drop()
+                features += "timeline-find"
+                connect()
+                change(
+                    conversation().sessionData {
+                        putJsonArray("plan") {
+                            addJsonObject {
+                                put("text", "Check reef")
+                                put("state", "doing")
+                            }
+                        }
+                    }
+                )
+                showPage("s", "chart", "Chart", "<p>reef</p>")
+            }
+        await(hasTestTag("timeline"))
+        val field = compose.onNodeWithTag("message")
+        field.performTextReplacement("unsent reef")
+        findWords("reef")
+        awaitFind(hasText("1/6"))
+        awaitFind(hasText("Reef and REEF"))
+        assertEquals(
+            listOf(null, 58L, 8L),
+            machine.params("timeline.find").take(3).map { it["before"]?.jsonPrimitive?.long },
+        )
+        fun move(number: Int, arrow: String = "Next match") {
+            compose.onNodeWithContentDescription(arrow).performClick()
+            repeat(3) { settle() }
+            await(hasText("$number/6"))
+        }
+        move(2)
+        assertEquals(1, sessions.conversationFind?.current?.offset)
+        move(3)
+        await(hasText("hidden reef", substring = true))
+        move(4)
+        await(hasText("Start Start", substring = true))
+        move(5)
+        await(hasTestTag("visual-chart"))
+        move(6)
+        await(hasText("Check reef"))
+        move(1)
+        await(hasText("Reef and REEF"))
+        move(6, "Previous match")
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        settle()
+        compose.onNodeWithTag("find-query").assertDoesNotExist()
+        field.assertTextContains("unsent reef")
+        assertTrue(machine.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun findKeepsReadingWhileAnotherReplyChanges() = runTest {
+        val machine =
+            open(40) {
+                drop()
+                features += "timeline-find"
+                connect()
+            }
+        await(hasText("message 40"))
+        findWords("message 17")
+        repeat(6) {
+            machine.publish("s", row(40, 41 + it))
+            settle()
+            compose.mainClock.advanceTimeBy(64)
+            testScheduler.runCurrent()
+        }
+        assertTrue(machine.params("timeline.find").isNotEmpty())
+        awaitFind(hasText("message 17") and hasAnyAncestor(hasTestTag("timeline")))
+        timeline.performScrollToKey("u32")
+        text("message 32").assertIsDisplayed()
+        machine.publish("s", row(47).changed { put("text", "also message 17") })
+        settle()
+        awaitFind(hasText("1/2"))
+        repeat(3) { settle() }
+        text("message 32").assertIsDisplayed()
+    }
+
+    @Test
+    fun findWaitsForTheScannedRevisionAndKeepsCounting() = runTest {
+        fun live(revision: Int, words: String) =
+            reply(1, words).changed {
+                put("rev", revision)
+                put("streaming", true)
+            }
+        var count = 1
+        val machine =
+            open(40, { if (it == 1) live(1, "writing") else row(it) }) {
+                drop()
+                features += "timeline-find"
+                connect()
+                answers("timeline.find") {
+                    buildJsonObject {
+                        putJsonArray("matches") {
+                            addJsonObject {
+                                put("item", "a1")
+                                put("seq", 1)
+                                put("rev", 40 + count)
+                                put("count", count)
+                            }
+                        }
+                    }
+                }
+            }
+        await(hasText("message 40"))
+        findWords("reef")
+        awaitFind(hasText("1/1"))
+        repeat(3) { settle() }
+        compose.mainClock.advanceTimeBy(160)
+        text("Search incomplete.").assertDoesNotExist()
+        machine.publish("s", live(41, "first reef"))
+        awaitFind(hasText("first reef"))
+        text("first reef").assertIsDisplayed()
+        count = 2
+        machine.publish("s", live(42, "first reef and second reef"))
+        awaitFind(hasText("1/2"))
+        compose.onNodeWithContentDescription("Next match").performClick()
+        awaitFind(hasText("2/2"))
+        text("Search incomplete.").assertDoesNotExist()
+    }
+
+    @Test
+    fun findReturnsToTheOnlyMatchAfterScrollingAway() = runTest {
+        open(40, { if (it == 1) reply(1, "only reef") else row(it) }) {
+            drop()
+            features += "timeline-find"
+            connect()
+        }
+        await(hasText("message 40"))
+        findWords("reef")
+        awaitFind(hasText("1/1"))
+        awaitFind(hasText("only reef"))
+        for (action in listOf("Next match", "Previous match", "Search")) {
+            timeline.performScrollToKey("u32")
+            text("message 32").assertIsDisplayed()
+            text("only reef").assertIsNotDisplayed()
+            if (action == "Search") compose.onNodeWithTag("find-query").performImeAction()
+            else compose.onNodeWithContentDescription(action).performClick()
+            awaitFind(hasText("only reef"))
+            text("only reef").assertIsDisplayed()
+            text("1/1").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun findEntersAStreamingReplyAndLetsTheReaderScrollAwayDuringTheRescan() = runTest {
+        fun live(revision: Int, words: String) =
+            reply(40, words).changed {
+                put("rev", revision)
+                put("streaming", true)
+            }
+        val machine =
+            open(
+                40,
+                { i ->
+                    when (i) {
+                        1 -> row(i).changed { put("text", "first reef") }
+                        40 -> live(40, "second reef")
+                        else -> row(i)
+                    }
+                },
+            ) {
+                drop()
+                features += "timeline-find"
+                connect()
+            }
+        await(hasText("second reef"))
+        findWords("reef")
+        awaitFind(hasText("1/2"))
+        awaitFind(hasText("first reef"))
+        val rescan = machine.hold("timeline.find")
+        machine.publish("s", live(41, "second reef and third reef"))
+        repeat(3) { settle() }
+        compose.onNodeWithContentDescription("Next match").performClick()
+        awaitFind(hasText("second reef and third reef"))
+        repeat(3) { settle() }
+        text("second reef and third reef").assertIsDisplayed()
+        text("Search incomplete.").assertDoesNotExist()
+        timeline.performScrollToKey("u14")
+        text("message 14").assertIsDisplayed()
+        rescan.complete(Unit)
+        awaitFind(hasText("2/3"))
+        repeat(3) { settle() }
+        text("message 14").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Previous match").performClick()
+        awaitFind(hasText("first reef"))
+    }
+
+    @Test
+    fun findLeavesOlderPagesAvailableOnScroll() = runTest {
+        val machine =
+            open(70) {
+                drop()
+                features += "timeline-find"
+                connect()
+            }
+        await(hasText("message 70"))
+        findWords("absent")
+        awaitFind(hasText("0/0"))
+        timeline.performScrollToKey("u21")
+        settle()
+        assertTrue(machine.params("timeline.fetch").isNotEmpty())
+        timeline.performScrollToKey("u1")
+        text("message 1").assertIsDisplayed()
+        compose.onNodeWithTag("find-query").assertIsDisplayed()
+    }
+
+    @Test
+    fun findPreservesIdentifiersAndClosingRestoresTheReplyParagraphs() = runTest {
+        open(1, { reply(it, "## Heading\n\n_Set_ MAX_RETRY_COUNT in __my_app_config.ts__") }) {
+            drop()
+            features += "timeline-find"
+            connect()
+        }
+        await(hasText("Heading"))
+        findWords("Set MAX_RETRY_COUNT in my_app_config.ts")
+        awaitFind(hasText("1/1"))
+        awaitFind(hasText("Heading\n\nSet MAX_RETRY_COUNT in my_app_config.ts"))
+        compose.onNodeWithContentDescription("Close Find").performClick()
+        settle()
+        awaitFind(hasText("Heading"))
+    }
+
+    @Test
+    fun retryFindAfterTheOlderPageWasInterrupted() = runTest {
+        val machine =
+            open(110) {
+                drop()
+                features += "timeline-find"
+                connect()
+            }
+        await(hasText("message 110"))
+        machine.failNext("timeline.fetch", "busy", "Try later")
+        findWords("message 23")
+        awaitFind(hasText("Search incomplete."))
+        text("Retry").performClick()
+        awaitFind(hasText("message 23") and hasAnyAncestor(hasTestTag("timeline")))
+        text("1/1").assertIsDisplayed()
+    }
+
+    @Test
+    fun olderServerShowsOnlyTheExistingMessageList() = runTest {
+        open(1)
+        await(hasText("message 1"))
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.onNodeWithTag("menu-your-messages").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("menu-find").assertDoesNotExist()
+    }
+
     private val messages
         get() = compose.onNodeWithTag("your-messages")
 

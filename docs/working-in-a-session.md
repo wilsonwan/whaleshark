@@ -249,6 +249,31 @@ You may see an extra update and two **Show steps** controls around a correction.
 On the phone you can also tap the activity line while the agent works. Close the sheet on the phone
 or press **Hide steps** on the desktop to return to the shorter view.
 
+## Find words in the conversation
+
+Choose **Find in conversation** beside **Your messages** in the session menu.
+On the desktop and web you can also press Ctrl+F or ⌘F, including while writing
+a message. In a split view, click in the conversation you want first. Open Find
+again to select the words you already typed. This needs a server that offers Find.
+
+Type up to 200 characters. Spaces and punctuation count and letter case does
+not matter. Find starts with the oldest match, even in an earlier day. The
+counter shows your place among all the matches. For example, 2/5 means the
+second of five. Press Enter or the down arrow to go forward, Shift+Enter or
+the up arrow to go back. Both wrap around. The orange highlight is the current
+match. Other matches are yellow. If loading stops, choose **Retry**.
+
+Find includes sent messages, replies, code, questions and recorded answers,
+reasoning and stored tool details. It can show matches in folded work without
+changing your reading settings. A visual counts once for its current title or
+stored page text. Find outlines its card and leaves content created while the
+page runs out of the search. The current plan comes last.
+
+Find stays in this conversation. It skips drafts, secret requests, attachment
+contents, removed visuals and old versions. It does not open links or follow
+subagents. Clear the field to remove matches. Close Find with **Close Find**,
+Escape or Back on the phone. Your draft stays where you left it.
+
 ## Read a long answer
 
 - The name of a file in an answer is a link when the file is in the folder. A name that several

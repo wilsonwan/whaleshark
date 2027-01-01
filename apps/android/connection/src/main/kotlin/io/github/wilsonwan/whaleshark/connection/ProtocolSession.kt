@@ -170,6 +170,7 @@ import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.TERMINAL_OPEN_PAGE
 import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
+import io.github.wilsonwan.whaleshark.protocol.TIMELINE_FIND
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.USAGE_CHOICE
 import io.github.wilsonwan.whaleshark.protocol.VisualCheck
@@ -309,6 +310,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         CONVERSATION_SEARCH,
         PROJECT_CONVERSATION_SEARCH,
         SESSION_SEARCH,
+        TIMELINE_FIND,
         SPEECH_RECOMMENDATION,
         FOLDER_APPROVALS,
         ANSWER_ATTACHMENTS,

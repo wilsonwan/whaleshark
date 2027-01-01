@@ -61,6 +61,7 @@ import io.github.wilsonwan.whaleshark.protocol.editQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.exportRecord as exportCall
 import io.github.wilsonwan.whaleshark.protocol.fetchTimeline
 import io.github.wilsonwan.whaleshark.protocol.findFiles
+import io.github.wilsonwan.whaleshark.protocol.findTimeline
 import io.github.wilsonwan.whaleshark.protocol.getPullRequest
 import io.github.wilsonwan.whaleshark.protocol.getSessions
 import io.github.wilsonwan.whaleshark.protocol.gitBranchChanges
@@ -305,6 +306,11 @@ class SessionActions(
      * The page of the conversation right before [before], or the last one, apart from what an open
      * store holds.
      */
+    suspend fun timelineFind(connection: Connected, session: String, query: String, before: Long?) =
+        withContext(dispatcher) {
+            client.call(findTimeline(session, query, before), waitForSlotOn = connection)
+        }
+
     suspend fun timelinePage(connection: Connected, session: String, before: Long?) =
         withContext(dispatcher) {
             client.call(fetchTimeline(session, before), waitForSlotOn = connection)
