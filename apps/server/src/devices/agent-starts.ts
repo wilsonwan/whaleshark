@@ -78,6 +78,7 @@ export async function startDevice(
     const wanted = chooseStart(await list, call.device);
     if (wanted.state === "ready") return wanted;
     await call.approve(wanted);
+    devices.requireAndroid();
     call.check();
     const id = await startedId(devices, clock, call, wanted);
     return await devices.uses.run(id, session, "start", signal, async () => {

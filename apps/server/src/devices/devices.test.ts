@@ -26,8 +26,7 @@ const picture = (time: number, isFull = false): DevicePicture => ({
 
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
-function setup() {
-  const platform = new FakePlatform();
+function setup(platform = new FakePlatform()) {
   const clock = new TestClock();
   const logs: string[] = [];
   const devices = new Devices({
@@ -38,9 +37,9 @@ function setup() {
     ...roomy(),
   });
   const handlers = { ...setupHandlers(), ...createDeviceHandlers(devices, noBuilds) };
-  const connect = () => {
+  const connect = (features: string[] = []) => {
     const made = setupConnection({ handlers });
-    made.hello();
+    made.hello(features);
     let id = 0;
     return {
       ...made,
@@ -451,4 +450,130 @@ test("a phone is paired and connected through the handlers, and a refusal says w
       error: { code: "invalid_params" },
     });
   expect(platform.watchers).toBe(0);
+});
+
+test("test changes belong to the Android transfer on the requesting connection", async () => {
+  const { platform, devices, connect } = setup();
+  const features = ["device-test-controls"];
+  const owner = connect(features),
+    other = connect(features);
+  const seen: string[] = [];
+  Object.assign(platform, {
+    conditions: async (device: string, change?: unknown) => {
+      if (change) seen.push(device);
+      return { available: ["fontScale"], fontScale: change ? 1.3 : 1.2 };
+    },
+  });
+  const request = { transfer: 7, change: { kind: "fontScale", value: 1.3 } };
+  await owner.call("devices.attach", attach);
+  expect(await other.call("devices.setCondition", request)).toHaveProperty("error");
+  expect(await owner.call("devices.conditions", { transfer: 7 })).toMatchObject({
+    result: { fontScale: 1.2 },
+  });
+  expect(
+    await owner.call("devices.setCondition", {
+      ...request,
+      change: { kind: "location", latitude: -99, longitude: 0 },
+    }),
+  ).toMatchObject({ error: { code: "invalid_params" } });
+  expect(await owner.call("devices.setCondition", request)).toMatchObject({
+    result: { fontScale: 1.3 },
+  });
+  expect(devices.uses.touches(pixel.id)).toBe(1);
+  await owner.call("devices.detach", { transfer: 7 });
+  expect(await owner.call("devices.setCondition", request)).toHaveProperty("error");
+  expect(seen).toEqual([pixel.id]);
+  expect(await connect().call("devices.conditions", { transfer: 7 })).toMatchObject({
+    error: { code: errorCode.unsupported },
+  });
+});
+test("a helper-aware list distinguishes disabled support from unresponsive tools", async () => {
+  const { platform, connect, devices } = setup();
+  platform.tools = "failed";
+  platform.devices = [];
+  const client = connect(["device-helper-settings"]);
+  const legacy = connect();
+  const failed = { tools: "failed", devices: [] };
+  expect(await client.call("devices.list", { watch: true })).toMatchObject({ result: failed });
+  await legacy.call("devices.list", { watch: true });
+  await client.call("devices.setHelpers", { enabled: false });
+  const off = { ...failed, androidOff: true };
+  expect(client.events("devices.changed").at(-1)).toEqual(off);
+  expect(await client.call("devices.list")).toMatchObject({ result: off });
+  expect(await legacy.call("devices.list")).toMatchObject({
+    error: { message: expect.stringContaining("Android support is off") },
+  });
+  await client.call("devices.setHelpers", { enabled: true });
+  expect(client.events("devices.changed").at(-1)).toEqual(failed);
+  expect(legacy.events("devices.changed")).not.toContainEqual(off);
+  client.connection.closed();
+  legacy.connection.closed();
+  await devices.stop();
+});
+
+test("switching support off ends streams and tracking until explicitly enabled", async () => {
+  const platform = new FakePlatform();
+  const emulators = platform.addEmulators(pixel);
+  const { devices, connect } = setup(platform);
+  const client = connect(["device-helper-settings"]);
+  await client.call("devices.list", { watch: true });
+  await client.call("devices.attach", attach);
+  expect(platform.watchers).toBe(1);
+  expect(await client.call("devices.setHelpers", { enabled: false })).toMatchObject({
+    result: { enabled: false },
+  });
+  expect(platform.watchers).toBe(0);
+  expect(platform.videos[0]?.stopped).toBe(true);
+  expect(emulators.isClosed).toBe(true);
+  expect(client.events("devices.ended")).toEqual([{ transfer: 7, reason: "gone" }]);
+  expect(await connect().call("devices.attach", attach)).toMatchObject({
+    error: { message: expect.stringContaining("off") },
+  });
+  expect(await devices.list()).toMatchObject({ devices: [] });
+  expect(platform.watchers).toBe(0);
+  expect(await client.call("devices.setHelpers", { enabled: true })).toMatchObject({
+    result: { enabled: true },
+  });
+  expect(platform.watchers).toBe(1);
+  client.connection.closed();
+  await devices.stop();
+});
+
+test("cancelling setup with Android off never starts tracking, and shutdown reports a failed cleanup", async () => {
+  const { platform, devices, connect } = setup();
+  const client = connect(["device-helper-settings", "device-tools"]);
+  await client.call("devices.setHelpers", { enabled: false });
+  let busy = false;
+  const offer = { offer: "install-1", terms: "Terms", download: 1, disk: 1 };
+  platform.setup = {
+    get busy() {
+      return busy;
+    },
+    moreVersions: async () => [],
+    offer: async () => offer,
+    install: async () => {
+      busy = true;
+    },
+    cancel: async () => {
+      busy = false;
+    },
+    close: async () => {},
+  };
+  await client.call("devices.list", { watch: true });
+  expect(await client.call("devices.toolsOffer")).toMatchObject({ result: offer });
+  await client.call("devices.installTools", { offer: offer.offer });
+  expect(busy).toBe(true);
+  await client.call("devices.cancelTools");
+  expect(busy).toBe(false);
+  expect(await client.call("devices.helperStatus")).toMatchObject({ result: { enabled: false } });
+  expect(platform.watchers).toBe(0);
+  expect(() => devices.requireAndroid()).toThrow("off");
+  platform.setup.cancel = async () => {
+    throw new Error("failed cleanup");
+  };
+  expect(await client.call("devices.setHelpers", { enabled: false })).toMatchObject({
+    error: { message: expect.stringContaining("could not stop") },
+  });
+  expect(platform.watchers).toBe(0);
+  await devices.stop();
 });

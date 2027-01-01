@@ -137,6 +137,8 @@ describe("compatibility", () => {
       "terminal-read",
       "terminal-open-page",
       "devices",
+      "device-test-controls",
+      "device-helper-settings",
       "device-input",
       "device-pause",
       "device-use",

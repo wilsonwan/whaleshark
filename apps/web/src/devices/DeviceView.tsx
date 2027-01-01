@@ -4,7 +4,9 @@ import {
   devicePairFeature,
   devicePhonesFeature,
   deviceToolsFeature,
+  type Device,
   type DeviceList,
+  deviceHelperSettingsFeature,
 } from "@whaleshark/protocol";
 import { Button } from "@base-ui/react/button";
 import { ChevronDown } from "lucide-react";
@@ -25,6 +27,8 @@ import { chooseDevice, sessionDesktop, useChosenDevice, wholeList } from "./chos
 import { useDeviceSource } from "./context";
 import { DesktopRow } from "./DesktopRow";
 import { DeviceRows } from "./DeviceList";
+import { HelperSettings } from "./ToolsSetup";
+import { useMovedOut, moveDevicesOut } from "./moved-out";
 import { DevicePane } from "./DevicePane";
 import { useShowsDevices } from "./offered";
 import type { DevicePort } from "./source";
@@ -35,6 +39,8 @@ import { systemOf } from "./words";
 interface Place {
   /** Whether it fills a window of its own. */
   isWindow?: boolean;
+  fixed?: string | undefined;
+  popOut?: (device: Device) => ReactNode;
   /** Buttons that move or close it. */
   end?: ReactNode;
 }
@@ -58,7 +64,7 @@ export function DeviceView({ session, ...place }: Place & { session: Session | n
   const source = useDeviceSource();
   const sessions = useSource();
   const connection = connectionId(useConnection());
-  const desktop = useChosenDevice(session) === sessionDesktop;
+  const desktop = useChosenDevice(session) === sessionDesktop && !place.fixed;
   const isShown = useShowsDevices();
   const machine = useMachines().machines.find(({ id }) => id === session?.machine);
   const port = useMemo(
@@ -109,7 +115,14 @@ function Devices({
   const canSetUp = hasFeature(connection, deviceToolsFeature);
   const userOf = useDeviceUser(session);
   const [outcome, setOutcome] = useState<Outcome<DeviceList>>();
-  const choice = useChosenDevice(session);
+  const selectedHere = useChosenDevice(session);
+  const floating = useMovedOut();
+  const away =
+    !place.isWindow && floating?.machine === session.machine && floating.id === session.id
+      ? floating.device
+      : undefined;
+  const choice = place.fixed ?? (away && away === selectedHere ? wholeList : selectedHere);
+  const [off, setOff] = useState(false);
   useEffect(() => port.watch(setOutcome), [port]);
   const desktops = hasFeature(connection, agentDesktopsFeature);
   const desktop =
@@ -119,7 +132,10 @@ function Devices({
   useEffect(() => {
     if (choice === undefined && desktop) chooseDevice(session, sessionDesktop);
   }, [choice, desktop, session]);
-  const choose = (next: Parameters<typeof chooseDevice>[1]) => chooseDevice(session, next);
+  const choose = (next: Parameters<typeof chooseDevice>[1]) => {
+    if (away && next === away) moveDevicesOut(null);
+    chooseDevice(session, next);
+  };
   const [waiting, setWaiting] = useState<{ id: string; name: string; list: DeviceList }>();
   const current = outcome?.ok ? outcome.value : undefined;
   const selected = current?.devices.find(
@@ -146,9 +162,10 @@ function Devices({
     !chosen.waitsFor &&
     !chosen.isStopping;
   useEffect(() => {
+    if (place.fixed) return;
     if (cancelled) chooseDevice(session, wholeList);
     else if (chosen && chosen.id !== choice) chooseDevice(session, chosen.id);
-  }, [choice, chosen, session, cancelled]);
+  }, [choice, chosen, session, cancelled, place.fixed]);
   if (waiting && waiting.id !== choice) setWaiting(undefined);
   if (!outcome) return <Words {...place}>{null}</Words>;
   if (!outcome.ok)
@@ -192,6 +209,14 @@ function Devices({
       ? desktop
       : ready.find(({ id }) => id === chosen?.id)) ??
     (choice === undefined && shown.length === 1 ? shown[0] : undefined);
+  if (!device && place.fixed)
+    return (
+      <Words {...place}>
+        <p role="status" className="m-auto p-4 text-muted">
+          This device is no longer available.
+        </p>
+      </Words>
+    );
   if (!device)
     return (
       <Words {...place}>
@@ -204,7 +229,20 @@ function Devices({
             choose={choose}
           />
         )}
-        <DeviceRows {...{ port, list, session, computer, hasPhones, canPair, canSetUp, choose }} />
+        {hasFeature(connection, deviceHelperSettingsFeature) && (
+          <HelperSettings
+            port={port}
+            computer={computer}
+            list={list}
+            canSetUp={canSetUp}
+            onOff={setOff}
+          />
+        )}
+        {!off && (
+          <DeviceRows
+            {...{ port, list, session, computer, hasPhones, canPair, canSetUp, choose, away }}
+          />
+        )}
       </Words>
     );
   return (
@@ -214,19 +252,25 @@ function Devices({
       device={device}
       session={session}
       isWindow={place.isWindow ?? false}
-      end={place.end}
+      end={place.end ?? place.popOut?.(device)}
     >
-      <Button
-        aria-label={`${device.name}, ${systemOf(device)}. Show all devices`}
-        onClick={() => choose(wholeList)}
-        className="flex min-h-8 min-w-0 items-center gap-1.5 rounded-row px-1.5 text-ui transition-colors hover:bg-hover"
-      >
-        <span className="truncate font-medium">
+      {place.fixed ? (
+        <span className="truncate px-1.5 text-ui font-medium">
           <Revealed text={device.name} />
         </span>
-        {!place.isWindow && <span className="shrink-0 text-muted">{systemOf(device)}</span>}
-        <ChevronDown aria-hidden className="size-4 shrink-0 stroke-[1.75] text-muted" />
-      </Button>
+      ) : (
+        <Button
+          aria-label={`${device.name}, ${systemOf(device)}. Show all devices`}
+          onClick={() => choose(wholeList)}
+          className="flex min-h-8 min-w-0 items-center gap-1.5 rounded-row px-1.5 text-ui transition-colors hover:bg-hover"
+        >
+          <span className="truncate font-medium">
+            <Revealed text={device.name} />
+          </span>
+          {!place.isWindow && <span className="shrink-0 text-muted">{systemOf(device)}</span>}
+          <ChevronDown aria-hidden className="size-4 shrink-0 stroke-[1.75] text-muted" />
+        </Button>
+      )}
     </DevicePane>
   );
 }

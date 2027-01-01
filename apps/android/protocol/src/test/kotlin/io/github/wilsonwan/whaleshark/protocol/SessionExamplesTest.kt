@@ -1108,6 +1108,28 @@ class SessionExamplesTest {
             "terminals.read" -> readTerminalText(target(), p.str("terminal"))
             "terminals.resize" -> resizeTerminal(p.str("terminal"), size())
             "terminals.close" -> closeTerminal(p.str("terminal"))
+            "devices.conditions" -> deviceConditions(p.num("transfer"))
+            "devices.setCondition" -> {
+                val change = p.obj("change")
+                setDeviceCondition(
+                    p.num("transfer"),
+                    when (change.str("kind")) {
+                        "location" ->
+                            DeviceConditionChange.Location(
+                                change.str("latitude").toDouble(),
+                                change.str("longitude").toDouble(),
+                            )
+                        "fontScale" ->
+                            DeviceConditionChange.FontScale(change.str("value").toDouble())
+                        "appearance" -> DeviceConditionChange.Appearance(change.str("value"))
+                        "network" -> DeviceConditionChange.Network(change.str("value"))
+                        "folded" -> DeviceConditionChange.Folded(change.flag("value"))
+                        else -> error("unknown change")
+                    },
+                )
+            }
+            "devices.helperStatus" -> deviceHelperStatus()
+            "devices.setHelpers" -> setDeviceHelpers(p.flag("enabled"))
             "devices.list" -> listDevices("watch" in p)
             "devices.unwatch" -> unwatchDevices()
             "devices.attach" ->
@@ -1871,6 +1893,10 @@ class SessionExamplesTest {
                 "terminals.read",
                 "terminals.resize",
                 "terminals.close",
+                "devices.conditions",
+                "devices.setCondition",
+                "devices.helperStatus",
+                "devices.setHelpers",
                 "devices.list",
                 "devices.unwatch",
                 "devices.attach",
@@ -1916,6 +1942,8 @@ class SessionExamplesTest {
                     is DeletionCheck -> compareFields(raw, result)
                     is WorktreeSetupResult -> compareFields(raw, result)
                     is DeleteResult -> compareFields(raw, result)
+                    is DeviceConditions,
+                    is DeviceHelperStatus -> compareFields(raw, result)
                     is DeviceList -> compareDevices(raw, result)
                     is RepositoryPage ->
                         assertEquals(

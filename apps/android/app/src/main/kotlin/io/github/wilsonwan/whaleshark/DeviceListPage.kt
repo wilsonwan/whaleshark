@@ -129,6 +129,11 @@ internal fun DeviceListPage(
             ) {
                 if (desktops && connection != null)
                     DesktopChoice(book, connection, session, list, choose)
+                if (list.androidOff)
+                    Text(
+                        "Android support is off on $name. Turn it on in Devices on that computer.",
+                        Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    )
                 val emulators = list.emulators
                 emulators?.problem?.let { EmulatorsProblem(it, name) }
                 for (device in list.devices.filter { it.kind != DeviceKind.DESKTOP }) key(
@@ -145,7 +150,7 @@ internal fun DeviceListPage(
                         setup,
                         Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     )
-                if (canMake || setup != null && setup.progress == null)
+                if (!list.androidOff && (canMake || setup != null && setup.progress == null))
                     NewEmulator(setup, enabled = live) {
                         if (canMake) desk.edit(session, null) else isInstalling = true
                     }
@@ -256,7 +261,7 @@ private fun NewEmulator(setup: DeviceSetup?, enabled: Boolean, open: () -> Unit)
 private fun DeviceList?.nothing(computer: String): String? =
     when {
         this == null -> "No device runs on $computer."
-        devices.isNotEmpty() || emulators?.problem != null || setup != null -> null
+        androidOff || devices.isNotEmpty() || emulators?.problem != null || setup != null -> null
         tools == DeviceTools.MISSING -> "There are no Android tools on $computer yet."
         tools == DeviceTools.FAILED -> "The Android tools on $computer do not answer."
         emulators == null -> "No device runs on $computer."

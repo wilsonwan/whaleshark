@@ -36,8 +36,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.DESKTOP_PASTE
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_TEST_CONTROLS
 import io.github.wilsonwan.whaleshark.protocol.Device
 import io.github.wilsonwan.whaleshark.protocol.DeviceConnection
+import io.github.wilsonwan.whaleshark.protocol.DeviceKind
 import io.github.wilsonwan.whaleshark.protocol.DevicePlatform
 import io.github.wilsonwan.whaleshark.protocol.DeviceState
 import io.github.wilsonwan.whaleshark.protocol.DeviceUse
@@ -234,16 +236,30 @@ private fun DevicePage(
                 transmit = shown::act,
             )
         }
+    val conditions =
+        shown.conditionTransfer?.takeIf {
+            active &&
+                held &&
+                connection === it.first &&
+                DEVICE_TEST_CONTROLS in it.first.features &&
+                device?.platform == DevicePlatform.ANDROID
+        }
     val hold =
         if (!takes) null
         else
-            remember(typing, desktop || use != null) {
+            remember(typing, desktop || use != null, conditions, name) {
                 DeviceHold(
                     held,
                     hasAgent = desktop || use != null,
                     take = { sessions.devices.take(shown) },
                     giveBack = giveBack,
                     typing,
+                    conditions =
+                        conditions?.let { (source, transfer) ->
+                            ConditionTarget(name, device?.kind == DeviceKind.EMULATOR) { change ->
+                                sessions.actions.devices.conditions(source, transfer, change)
+                            }
+                        },
                 )
             }
     BackHandler(active && ownsControl, giveBack)

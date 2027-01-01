@@ -19,6 +19,7 @@ import org.junit.Test
 internal fun compareDevices(raw: JsonObject, read: DeviceList) {
     fun JsonObject.text(key: String) = this[key]?.jsonPrimitive?.contentOrNull
     assertEquals(raw.text("tools"), read.tools.name.lowercase())
+    assertEquals("androidOff" in raw, read.androidOff)
     val devices = raw.getValue("devices").jsonArray.map { it.jsonObject }
     assertEquals(devices.size, read.devices.size)
     for ((one, device) in devices.zip(read.devices)) {
@@ -82,6 +83,46 @@ internal fun compareDevices(raw: JsonObject, read: DeviceList) {
 }
 
 class DevicesTest {
+    @Test
+    fun sessionReadersIncludeTheDeviceControlsAndHelperSettings() {
+        for (method in
+            listOf(
+                DeviceMethods.conditions,
+                DeviceMethods.setCondition,
+                DeviceMethods.helperStatus,
+                DeviceMethods.setHelpers,
+            )) assertEquals(method, SessionMethods.readers[method.name])
+    }
+
+    @Test
+    fun conditionsUseTheCurrentTransferAndRejectInvalidPresets() {
+        assertEquals(JsonPrimitive(21L), deviceConditions(21).params["transfer"])
+        val call = setDeviceCondition(21, DeviceConditionChange.Location(-12.0, 90.5))
+        assertEquals("devices.setCondition", call.method.name)
+        val location = call.params.getValue("change").jsonObject
+        assertEquals(JsonPrimitive(-12.0), location["latitude"])
+        assertEquals(JsonPrimitive(90.5), location["longitude"])
+        assertEquals(JsonPrimitive(false), setDeviceHelpers(false).params["enabled"])
+        for (change in
+            listOf(
+                DeviceConditionChange.Appearance("auto"),
+                DeviceConditionChange.FontScale(1.15),
+                DeviceConditionChange.Network("fast"),
+                DeviceConditionChange.Folded(false),
+            )) {
+            assertTrue(
+                "value" in setDeviceCondition(1, change).params.getValue("change").jsonObject
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DeviceConditionChange.Location(Double.NaN, 0.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            DeviceConditionChange.Location(90.0, -181.0)
+        }
+        assertThrows(IllegalArgumentException::class.java) { DeviceConditionChange.FontScale(1.2) }
+    }
+
     private val events = ExportedExamples.table("events")
 
     private fun size(width: Int, height: Int) =

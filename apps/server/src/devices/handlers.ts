@@ -1,8 +1,11 @@
 import {
   agentDesktopsFeature,
   desktopControlFeature,
+  deviceTestControlsFeature,
+  deviceHelperSettingsFeature,
   desktopPasteFeature,
   errorCode,
+  type DeviceList,
 } from "@whaleshark/protocol";
 import type { Builds } from "../builds/builds.ts";
 import { MethodError } from "../method-error.ts";
@@ -13,6 +16,10 @@ import { DeviceRefused } from "./platform.ts";
 
 export type DeviceHandlers = Pick<
   Handlers,
+  | "devices.conditions"
+  | "devices.setCondition"
+  | "devices.helperStatus"
+  | "devices.setHelpers"
   | "devices.list"
   | "devices.unwatch"
   | "devices.control"
@@ -57,22 +64,64 @@ export function createDeviceHandlers(
       throw new MethodError(errorCode.notFound, "This connection has no Linux desktops.");
     return service;
   };
+  const feature = (call: Call, name: string) => {
+    if (!call.features?.includes(name))
+      throw new MethodError(
+        errorCode.unsupported,
+        "This connection does not support that device option.",
+      );
+  };
+  const enabled = () => {
+    if (!devices.enabled)
+      throw new MethodError(
+        errorCode.failed,
+        "Android support is off. Turn it on in Devices on this computer.",
+      );
+  };
+  const setup = (call: Call) => {
+    if (!call.features?.includes(deviceHelperSettingsFeature)) enabled();
+    return devices.setup;
+  };
   const android = (device: string | undefined) => {
+    enabled();
     if (device && desktopId(device))
       throw new MethodError(errorCode.invalidParams, "A Linux desktop is not an Android emulator.");
   };
   return {
+    "devices.conditions": ({ transfer }, call) => {
+      feature(call, deviceTestControlsFeature);
+      return answered(devices.conditions(call.transfers, transfer));
+    },
+    "devices.setCondition": ({ transfer, change }, call) => {
+      feature(call, deviceTestControlsFeature);
+      return answered(devices.conditions(call.transfers, transfer, change));
+    },
+    "devices.helperStatus": (_, call) => {
+      feature(call, deviceHelperSettingsFeature);
+      return answered(devices.helperStatus());
+    },
+    "devices.setHelpers": ({ enabled }, call) => {
+      feature(call, deviceHelperSettingsFeature);
+      return answered(devices.setHelpers(enabled));
+    },
     "devices.list": ({ watch }, call) => {
       const service = desktops(call);
+      const helpers = call.features?.includes(deviceHelperSettingsFeature);
+      if (!service && !helpers) enabled();
       service?.check();
-      if (!watch && !service) return devices.list();
+      const visible = (next: DeviceList) => {
+        if (helpers || !next.androidOff) return next;
+        const { androidOff: _, ...legacy } = next;
+        return legacy;
+      };
+      if (!watch && !service) return devices.list().then(visible);
       const { list, stop } = devices.follow(
-        (next) => call.sendEvent("devices.changed", next),
+        (next) => call.sendEvent("devices.changed", visible(next)),
         !!service,
       );
-      if (!watch) return list.finally(stop);
+      if (!watch) return list.then(visible).finally(stop);
       call.subscribe(stream, stop);
-      return list;
+      return list.then(visible);
     },
     "devices.unwatch": (_params, call) => {
       call.unsubscribe(stream);
@@ -80,6 +129,7 @@ export function createDeviceHandlers(
     },
     "devices.attach": async (params, call) => {
       if (desktopId(params.device)) requireDesktop(call);
+      else enabled();
       await devices.attach(params, call);
       return {};
     },
@@ -107,16 +157,19 @@ export function createDeviceHandlers(
         if (!row?.session) throw new MethodError(errorCode.notFound, "That desktop has stopped.");
         return { device: await answered(service.start(row.session)) };
       }
+      enabled();
       const { device: id } = await answered(devices.starts.start(device));
       return { device: id };
     },
     "devices.stop": async ({ device }, call) => {
+      if (!desktopId(device)) enabled();
       await answered(
         desktopId(device) ? requireDesktop(call).stop(device) : devices.starts.stop(device),
       );
       return {};
     },
     "devices.setAtOnce": ({ count }) => {
+      enabled();
       devices.starts.setAtOnce(count);
       return {};
     },
@@ -138,10 +191,14 @@ export function createDeviceHandlers(
       await answered(devices.starts.delete(device));
       return {};
     },
-    "devices.pair": async ({ code, address }) => ({
-      state: await answered(devices.pairing((phones) => phones.pair(code, address))),
-    }),
+    "devices.pair": async ({ code, address }) => {
+      enabled();
+      return {
+        state: await answered(devices.pairing((phones) => phones.pair(code, address))),
+      };
+    },
     "devices.connect": async ({ address }) => {
+      enabled();
       await answered(devices.pairing((phones) => phones.connect(address)));
       return {};
     },
@@ -149,12 +206,15 @@ export function createDeviceHandlers(
       android(device);
       return { device: await answered(devices.opens.open(builds.find(build), device)) };
     },
-    "devices.moreVersions": async () => ({
-      versions: await answered(async () => devices.setup.moreVersions()),
-    }),
-    "devices.toolsOffer": ({ version }) => answered(async () => devices.setup.offer(version)),
-    "devices.installTools": async ({ offer, emulator }) => {
-      await answered(async () => devices.setup.install(offer, emulator));
+    "devices.moreVersions": async () => {
+      enabled();
+      return {
+        versions: await answered(async () => devices.setup.moreVersions()),
+      };
+    },
+    "devices.toolsOffer": ({ version }, call) => answered(async () => setup(call).offer(version)),
+    "devices.installTools": async ({ offer, emulator }, call) => {
+      await answered(async () => setup(call).install(offer, emulator));
       return {};
     },
     "devices.cancelTools": async () => {

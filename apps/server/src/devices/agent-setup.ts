@@ -34,6 +34,7 @@ function untilAborted(signal: AbortSignal): Promise<never> {
  * false when the person does not want it now or ends it. The installation goes on when the signal fires.
  */
 export async function installTools(devices: Devices, { signal, ask }: SetupCall): Promise<boolean> {
+  devices.requireAndroid();
   let changed = (_list: DeviceList) => {};
   const { list, stop } = devices.follow((next) => changed(next));
   try {
@@ -56,6 +57,7 @@ export async function installTools(devices: Devices, { signal, ask }: SetupCall)
         throw error;
       });
       if (isAccepted === false) return false;
+      devices.requireAndroid();
       if (isAccepted) await devices.setup.install(offer.offer);
     }
     const ended = new Promise<DeviceSetup | undefined>((resolve) => {
