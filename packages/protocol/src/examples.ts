@@ -7330,6 +7330,7 @@ const shownDevices = [
 ];
 const deviceLists = [
   { tools: "ready", devices: shownDevices },
+  { tools: "failed", devices: [], androidOff: true },
   { tools: "missing", devices: [] },
   {
     tools: "ready",
@@ -7393,6 +7394,19 @@ const deviceExamples = {
     ],
     result: [{}, { text: "Hello" }],
   },
+  "devices.conditions": {
+    params: [{ transfer: 1 }],
+    result: [{ available: ["fontScale"], fontScale: 1.24 }],
+  },
+  "devices.setCondition": {
+    params: [{ transfer: 1, change: { kind: "location", latitude: 12.25, longitude: -30.5 } }],
+    result: [{ available: ["location"], location: { latitude: 12.25, longitude: -30.5 } }],
+  },
+  "devices.helperStatus": {
+    params: [{}],
+    result: [{ enabled: true, tools: [{ name: "adb", state: "ready", running: true }] }],
+  },
+  "devices.setHelpers": { params: [{ enabled: false }], result: [{ enabled: false, tools: [] }] },
   "devices.giveBack": { params: [{ device: "emulator-5554" }], result: [{}] },
   "devices.start": {
     params: [{ device: "avd:Pixel_9" }, { device: "avd:Tall_phone" }],

@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.DeviceConditionChange
 import io.github.wilsonwan.whaleshark.protocol.DeviceQuality
 import io.github.wilsonwan.whaleshark.protocol.EmulatorSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
@@ -11,6 +12,7 @@ import io.github.wilsonwan.whaleshark.protocol.connectPhone
 import io.github.wilsonwan.whaleshark.protocol.createEmulator
 import io.github.wilsonwan.whaleshark.protocol.deleteEmulator
 import io.github.wilsonwan.whaleshark.protocol.detachDevice
+import io.github.wilsonwan.whaleshark.protocol.deviceConditions
 import io.github.wilsonwan.whaleshark.protocol.giveDeviceBack
 import io.github.wilsonwan.whaleshark.protocol.installDeviceTools
 import io.github.wilsonwan.whaleshark.protocol.listDevices
@@ -18,6 +20,7 @@ import io.github.wilsonwan.whaleshark.protocol.listMoreVersions
 import io.github.wilsonwan.whaleshark.protocol.offerDeviceTools
 import io.github.wilsonwan.whaleshark.protocol.pairPhone
 import io.github.wilsonwan.whaleshark.protocol.pasteDesktop
+import io.github.wilsonwan.whaleshark.protocol.setDeviceCondition
 import io.github.wilsonwan.whaleshark.protocol.setEmulatorsAtOnce
 import io.github.wilsonwan.whaleshark.protocol.startDesktop
 import io.github.wilsonwan.whaleshark.protocol.startEmulator
@@ -45,6 +48,13 @@ internal constructor(
     /** The screen comes over [MachineLink.terminalOutput], in data frames of [transfer]. */
     suspend fun attach(source: Connected, id: String, transfer: Long, quality: DeviceQuality) =
         on(source, attachDevice(id, transfer, quality))
+
+    suspend fun conditions(source: Connected, transfer: Long, change: DeviceConditionChange?) =
+        on(
+            source,
+            if (change == null) deviceConditions(transfer)
+            else setDeviceCondition(transfer, change),
+        )
 
     suspend fun take(source: Connected, transfer: Long) = on(source, takeDesktop(transfer))
 

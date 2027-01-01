@@ -189,6 +189,8 @@ internal val announcedFeatures =
         "terminal-open-page",
         "queue-actions",
         "devices",
+        "device-test-controls",
+        "device-helper-settings",
         "device-input",
         "device-pause",
         "device-use",

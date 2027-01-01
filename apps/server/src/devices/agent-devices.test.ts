@@ -302,3 +302,14 @@ test("the devices are followed only while the agent works with one", async () =>
   await agent.act(call, { type: "rotate" });
   expect(platform.watchers).toBe(0);
 });
+
+test("an agent cannot restart Android support after the person turns it off", async () => {
+  const { all, agent, call, platform } = setup();
+  await all.setHelpers(false);
+  await expect(agent.list()).rejects.toThrow("off");
+  await expect(agent.read(call)).rejects.toThrow("off");
+  await expect(agent.start(call)).rejects.toThrow("off");
+  expect(platform.watchers).toBe(0);
+  await all.setHelpers(true);
+  expect(await agent.list()).toMatchObject({ devices: [pixel] });
+});

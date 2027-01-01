@@ -7,6 +7,17 @@ import { readJsonFile, writeJsonFile } from "../dictation/json-file.ts";
 const turnSchema = z.object({ itself: z.boolean(), sideways: z.int().min(0).max(3) });
 
 const notesSchema = z.object({
+  enabled: z.boolean().optional().catch(undefined),
+  display: z
+    .record(
+      z.string(),
+      z.object({
+        appearance: z.enum(["light", "dark", "auto"]).optional(),
+        fontScale: z.number().positive().optional(),
+      }),
+    )
+    .optional()
+    .catch(undefined),
   atOnce: z.int().min(1).max(maxEmulatorsAtOnce).default(1).catch(1),
   /** The last crash of the fast way to draw, in milliseconds since 1970. */
   hostCrash: z

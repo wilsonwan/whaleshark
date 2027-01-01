@@ -11,6 +11,8 @@ import {
   type Device,
   type DeviceEnding,
   type DeviceInput,
+  type DeviceConditionChange,
+  type DeviceHelperStatus,
   type DeviceList,
   type DeviceQuality,
 } from "@whaleshark/protocol";
@@ -54,6 +56,7 @@ export interface DevicesOptions {
 
 interface View {
   device: string;
+  mark?: string | undefined;
   /** Where it goes. Undefined for a film. */
   client?: { transfers: Transfers; transfer: number };
   line: VideoWatcher;
@@ -147,6 +150,90 @@ export class Devices {
       });
   }
 
+  #switching = false;
+
+  get enabled() {
+    return this.#options.notes.values.enabled !== false;
+  }
+
+  requireAndroid() {
+    if (!this.enabled || this.#switching)
+      throw new DeviceRefused(
+        "Android device support is off. Turn it on in Devices on this computer.",
+      );
+  }
+
+  async helperStatus(): Promise<DeviceHelperStatus> {
+    const tools = (await this.#options.platform.helpers?.()) ?? [];
+    return { enabled: this.enabled, tools };
+  }
+
+  async setHelpers(enabled: boolean) {
+    if (this.#switching) throw new DeviceRefused("Android support is changing. Try again.");
+    if (enabled && this.enabled) return this.helperStatus();
+    this.#switching = true;
+    try {
+      if (this.enabled !== enabled) this.#options.notes.set({ enabled });
+      if (!enabled) {
+        this.#stopFollowing?.();
+        this.#stopFollowing = undefined;
+        this.#found = { tools: "failed", devices: [] };
+        this.#tell();
+        for (const view of this.#views) if (!desktopId(view.device)) this.#end(view, "gone");
+        this.opens.stop();
+        const results = await Promise.allSettled([
+          this.#care?.release(),
+          this.#options.platform.setup?.cancel(),
+          this.starts.close(),
+        ]);
+        if (results.some((r) => r.status === "rejected"))
+          throw new DeviceRefused(
+            "Android support is off, but a helper could not stop or a phone could not be restored. Check the devices and try again.",
+          );
+      }
+    } finally {
+      this.#switching = false;
+      if (this.#watchers.size || this.#desktopWatchers.size) {
+        if (enabled && this.enabled) {
+          this.#stopFollowing?.();
+          this.#stopFollowing = undefined;
+          this.#list = undefined;
+          this.#desktopList = undefined;
+          this.#found = undefined;
+        }
+        this.#watch();
+      } else this.#unfollow();
+    }
+    return this.helperStatus();
+  }
+
+  async conditions(transfers: Transfers, transfer: number, change?: DeviceConditionChange) {
+    const view = [...this.#views].find(
+      (v) => v.client?.transfers === transfers && v.client.transfer === transfer,
+    );
+    const device = this.#list?.devices.find((d) => d.id === view?.device);
+    if (!view || !device || device.platform !== "android" || !this.platform.conditions)
+      throw new DeviceRefused("This Android screen is no longer available.");
+    const check = () => {
+      this.requireAndroid();
+      const current = this.#list?.devices.find((d) => d.id === device.id);
+      if (
+        !this.#views.has(view) ||
+        !view.video ||
+        current?.state !== "ready" ||
+        current.mark !== view.mark ||
+        current.kind !== device.kind ||
+        (change && view.line instanceof PictureLine && view.line.isPaused)
+      )
+        throw new DeviceRefused("This screen has changed or paused. Open it again.");
+    };
+    check();
+    if (change) this.uses.touched(device.id);
+    const result = await this.platform.conditions(device.id, change, check);
+    check();
+    return result;
+  }
+
   get platform(): DevicePlatform {
     return this.#options.platform;
   }
@@ -163,15 +250,7 @@ export class Devices {
     const first = new Promise<DeviceList>((resolve) => (known = resolve));
     const watcher = (list: DeviceList) => (isKnown ? changed(list) : known(list));
     watchers.add(watcher);
-    this.#stopFollowing ??= this.#options.platform.watch((tools, devices, emulators, setup) => {
-      this.#found = {
-        tools,
-        devices: devices.slice(0, maxDevices),
-        ...(emulators && { emulators: { ...emulators, atOnce: 1, memory: 0 } }),
-        ...(setup && { setup }),
-      };
-      this.#tell();
-    });
+    this.#watch();
     const current = latest();
     if (current) known(current);
     const list = first.then((value) => {
@@ -186,12 +265,36 @@ export class Devices {
     return { list, stop };
   }
 
+  #watch() {
+    if (this.#stopFollowing) return;
+    if (!this.enabled) {
+      const changed = (setup?: DeviceList["setup"]) => {
+        this.#found = { tools: "failed", devices: [], ...(setup && { setup }) };
+        this.#tell();
+      };
+      this.#stopFollowing = this.#options.platform.watchSetup?.(changed) ?? (() => {});
+      if (!this.#found || this.#found.tools !== "failed") changed();
+      return;
+    }
+    this.#stopFollowing = this.#options.platform.watch((tools, devices, emulators, setup) => {
+      if (!this.enabled) return;
+      this.#found = {
+        tools,
+        devices: devices.slice(0, maxDevices),
+        ...(emulators && { emulators: { ...emulators, atOnce: 1, memory: 0 } }),
+        ...(setup && { setup }),
+      };
+      this.#tell();
+    });
+  }
+
   #tell(): void {
     if (!this.#found) return;
     this.#care?.check(this.#found.devices);
     this.opens.keep(new Set(this.#found.devices.map(({ id }) => id)));
     const next = this.starts.shown({
       ...this.#found,
+      ...(!this.enabled && { androidOff: true as const }),
       devices: this.#found.devices.map((device) => {
         const use = this.uses.of(device.id);
         const isAsleep = this.#care?.isAsleep(device.id);
@@ -261,6 +364,7 @@ export class Devices {
       if (own.length >= maxConnectionDeviceViews || this.#views.size >= maxServerViews)
         throw new MethodError(errorCode.limitReached, "Too many devices are shown already.");
       const view = this.#open(params, call, stop);
+      view.mark = device.mark;
       this.#tell();
       call.afterReply(() => this.#begin(view));
     } catch (error) {
@@ -274,6 +378,7 @@ export class Devices {
    * counts as looked at meanwhile.
    */
   film(device: string, sink: FilmSink): () => void {
+    this.requireAndroid();
     if (!this.#options.platform.video)
       throw new DeviceRefused("This computer gets no video from its devices.");
     if (this.#views.size >= maxServerViews)

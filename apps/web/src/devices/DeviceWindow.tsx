@@ -12,7 +12,7 @@ import {
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { OwnWindow } from "../ui/OwnWindow";
-import { sessionDesktop, useChosenDevice } from "./chosen";
+import { chooseDevice, wholeList } from "./chosen";
 import { DeviceProvider } from "./context";
 import { DeviceView } from "./DeviceView";
 import { moveDevicesOut, useMovedOut } from "./moved-out";
@@ -26,7 +26,7 @@ const spareHeight = 80;
 /** The devices of a session beside its conversation. */
 export function DeviceTab({ session, leave }: { session: Session | null; leave: () => void }) {
   const movedOut = useMovedOut();
-  if (session && movedOut === session.id)
+  if (session && movedOut?.id === session.id && !movedOut.device)
     return (
       <div className="m-auto flex flex-col items-center gap-3 p-4 text-center text-muted">
         The device has a window of its own
@@ -36,13 +36,18 @@ export function DeviceTab({ session, leave }: { session: Session | null; leave: 
   return (
     <DeviceView
       session={session}
-      end={
+      popOut={(device) =>
         session && (
           <IconButton
             label="Open in a window of its own"
             icon={<PictureInPicture2 />}
             onClick={() => {
-              moveDevicesOut(session.id);
+              moveDevicesOut({
+                id: session.id,
+                machine: session.machine,
+                ...(device.kind !== "desktop" && { device: device.id }),
+              });
+              if (device.kind !== "desktop") chooseDevice(session, wholeList);
               leave();
             }}
           />
@@ -63,7 +68,9 @@ export function DeviceWindow({
 }) {
   const sessions = useSourceState()?.sessions;
   const movedOut = useMovedOut();
-  const session = sessions?.find(({ id }) => id === movedOut);
+  const session = sessions?.find(
+    ({ id, machine }) => id === movedOut?.id && machine === movedOut.machine,
+  );
   const isGone = movedOut !== null && sessions !== undefined && !session;
   useEffect(() => {
     if (isGone) moveDevicesOut(null);
@@ -73,6 +80,7 @@ export function DeviceWindow({
     <WindowForSession
       key={session.id}
       session={session}
+      device={movedOut?.device}
       devices={devicesOf(session.machine)}
       showTab={showTab}
     />
@@ -81,21 +89,21 @@ export function DeviceWindow({
 
 function WindowForSession({
   session,
+  device,
   devices,
   showTab,
 }: {
   session: Session;
+  device: string | undefined;
   devices: DeviceSource | undefined;
   showTab: () => void;
 }) {
   const source = useSource();
   const { quitKey } = useDesktop();
-  const choice = useChosenDevice(session);
-  const [initialWidth] = useState(() =>
-    choice === sessionDesktop ? Math.min(1280, screen.availWidth) : width,
-  );
+  const [initialWidth] = useState(() => (!device ? Math.min(1280, screen.availWidth) : width));
   const close = () => moveDevicesOut(null);
   const moveBack = () => {
+    if (device) chooseDevice(session, device);
     close();
     openSessionPage(source, session);
     showTab();
@@ -116,6 +124,7 @@ function WindowForSession({
               key={session.id}
               session={session}
               isWindow
+              fixed={device}
               end={
                 <>
                   <IconButton

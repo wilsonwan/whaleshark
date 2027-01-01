@@ -121,6 +121,34 @@ class DeviceToolsTest : ShellFixture(ConversationClock.rule()) {
     private fun answers() =
         fake.params("sessions.answer").map { it.getValue("answer").jsonObject.text("choice") }
 
+    private suspend fun TestScope.enterWithSupportOff(setup: Boolean) {
+        enter {
+            fake.features += "device-helper-settings"
+            if (setup) devices.offerTools()
+            fake.answers("devices.list") {
+                buildJsonObject {
+                    put("tools", "failed")
+                    put("androidOff", true)
+                    putJsonArray("devices") {}
+                    if (setup) putJsonObject("setup") { put("for", "emulators") }
+                }
+            }
+        }
+        list()
+        shows("Android support is off on office. Turn it on in Devices on that computer.")
+        assertEquals(0, count("new-emulator"))
+    }
+
+    @Test
+    fun disabledSupportHasAnExplanationWithoutSetup() = runTest {
+        enterWithSupportOff(setup = false)
+    }
+
+    @Test
+    fun disabledSupportHasAnExplanationEvenWhenSetupIsAvailable() = runTest {
+        enterWithSupportOff(setup = true)
+    }
+
     @Test
     fun theToolsAreInstalledAfterOneYes() = runTest {
         enterWithoutTools()

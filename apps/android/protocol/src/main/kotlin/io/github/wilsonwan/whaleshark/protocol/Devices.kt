@@ -140,6 +140,7 @@ data class DeviceList(
     val emulators: Emulators? = null,
     val setup: DeviceSetup? = null,
     val desktopSetup: DesktopSetup? = null,
+    val androidOff: Boolean = false,
 )
 
 /** What an event says of the devices. */
@@ -230,11 +231,16 @@ private fun readDevices(f: Fields) =
                 setup.isTrue("forVideo"),
             )
         },
+        f.isTrue("androidOff"),
     )
 
 private fun readId(f: Fields) = f.text("device", MAX_DEVICE_ID_LENGTH)
 
 object DeviceMethods {
+    val conditions = SessionMethod("devices.conditions", ::readDeviceConditions)
+    val setCondition = SessionMethod("devices.setCondition", ::readDeviceConditions)
+    val helperStatus = SessionMethod("devices.helperStatus", ::readDeviceHelpers)
+    val setHelpers = SessionMethod("devices.setHelpers", ::readDeviceHelpers)
     val list = SessionMethod("devices.list", ::readDevices)
     val unwatch = SessionMethod("devices.unwatch") { Unit }
     val attach = SessionMethod("devices.attach") { Unit }

@@ -42,12 +42,14 @@ import io.github.wilsonwan.whaleshark.protocol.DESKTOP_CONTROL
 import io.github.wilsonwan.whaleshark.protocol.DESKTOP_PASTE
 import io.github.wilsonwan.whaleshark.protocol.DESKTOP_VIDEO
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_HELPER_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_MAKE
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_PAIR
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_PAUSE
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_PHONES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_START
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_TEST_CONTROLS
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_TOOLS
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.DIAGNOSTICS_FEATURE
@@ -434,6 +436,8 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         TERMINAL_OPEN_PAGE,
         QUEUE_ACTIONS,
         DEVICES,
+        DEVICE_TEST_CONTROLS,
+        DEVICE_HELPER_SETTINGS,
         DEVICE_INPUT,
         DEVICE_PAUSE,
         DEVICE_USE,

@@ -1,6 +1,9 @@
 import type { Readable } from "node:stream";
 import type {
   Device,
+  DeviceConditions,
+  DeviceConditionChange,
+  DeviceHelperStatus,
   DeviceInput,
   DeviceKey,
   DevicePicture,
@@ -171,6 +174,13 @@ export type DevicesChanged = (
 export interface DevicePlatform {
   /** Tells the devices now and after each change, until the returned function is called. */
   watch(changed: DevicesChanged): () => void;
+  conditions?(
+    device: string,
+    change: DeviceConditionChange | undefined,
+    check: () => void,
+  ): Promise<DeviceConditions>;
+  helpers?(): Promise<DeviceHelperStatus["tools"]>;
+  watchSetup?(changed: (setup?: DeviceSetup) => void): () => void;
   emulators?: PlatformEmulators;
   phones?: PlatformPhones;
   pairing?: PlatformPairing;

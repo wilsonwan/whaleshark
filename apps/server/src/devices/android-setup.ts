@@ -122,11 +122,12 @@ export class AndroidSetup implements PlatformSetup {
         emulator: EmulatorSettings | undefined;
         end: AbortController;
         ended: Promise<void>;
+        cleanupProblem?: string;
       }
     | undefined;
   #failed: { version?: string; problem: string } | undefined;
   #changed: () => void = () => {};
-  readonly #closing = new AbortController();
+  #closing = new AbortController();
 
   constructor(options: AndroidSetupOptions) {
     this.#options = options;
@@ -157,7 +158,9 @@ export class AndroidSetup implements PlatformSetup {
   }
 
   async moreVersions(): Promise<MoreVersion[]> {
+    const pending = this.#closing;
     await this.#options.missing();
+    if (pending.signal.aborted) throw new DeviceRefused("Setup was cancelled.");
     const all = await this.#asked((catalogue) => catalogue.versions(this.#host));
     const here = this.#options.versions();
     return all.filter(({ version }) => !here.includes(version)).slice(0, maxEmulatorVersions);
@@ -188,12 +191,14 @@ export class AndroidSetup implements PlatformSetup {
 
   async install(offer: string, emulator?: EmulatorSettings): Promise<void> {
     if (this.#alreadyInstalling(emulator)) return;
+    const request = this.#closing;
     const version = emulator?.version;
     const { parts, tools } = await this.#wanted(version);
     if (nameOf(tools) !== offer)
       throw new DeviceRefused("Google offers something else now. Look at it once more.");
     await this.#checkDisk(tools.packages, kindOf(parts) === "emulators");
     if (this.#alreadyInstalling(emulator)) return;
+    if (request.signal.aborted) throw new DeviceRefused("Setup was cancelled.");
     this.#failed = undefined;
     const end = new AbortController();
     const total = sizeOf(tools.packages);
@@ -209,10 +214,14 @@ export class AndroidSetup implements PlatformSetup {
   }
 
   async cancel(): Promise<void> {
+    this.#closing.abort();
+    this.#closing = new AbortController();
+    this.#catalogue = undefined;
     const run = this.#run;
     if (!run) return;
     run.end.abort(new DownloadCancelled());
     await run.ended;
+    if (run.cleanupProblem) throw new DeviceRefused(run.cleanupProblem);
   }
 
   /** Keeps what is downloaded, so that the next installation goes on there. */
@@ -224,7 +233,9 @@ export class AndroidSetup implements PlatformSetup {
   }
 
   async #wanted(version?: string): Promise<{ parts: ToolPart[]; tools: Tools }> {
+    const pending = this.#closing;
     const parts = await this.#options.missing();
+    if (pending.signal.aborted) throw new DeviceRefused("Setup was cancelled.");
     const isHere = version === undefined || this.#options.versions().includes(version);
     if (!isHere && !parts.includes("system")) parts.push("system");
     if (!parts.length) throw new DeviceRefused("The Android tools are there already.");
@@ -288,12 +299,13 @@ export class AndroidSetup implements PlatformSetup {
       this.#progress({ received: sizeOf(packages), secondsLeft: undefined, isUnpacking: true });
       for (const each of packages) await this.#unpack(folder.path(each), each, signal);
       await rm(this.#downloads, { recursive: true, force: true });
+      signal.throwIfAborted();
       await this.#options.installed(isForEmulators, emulator);
       log("Installed the Android tools");
     } catch (error) {
       if (signal.reason instanceof DownloadCancelled) {
         log("The installation of the Android tools was cancelled");
-        await rm(this.#downloads, { recursive: true, force: true });
+        await this.#clean(this.#downloads);
       } else if (!signal.aborted) {
         log(`The installation of the Android tools failed: ${(error as Error).message}`);
         this.#failed = {
@@ -302,9 +314,20 @@ export class AndroidSetup implements PlatformSetup {
         };
       }
     } finally {
-      await rm(this.#unpacking, { recursive: true, force: true }).catch(() => {});
+      await this.#clean(this.#unpacking);
       this.#run = undefined;
       this.#changed();
+    }
+  }
+
+  async #clean(folder: string) {
+    try {
+      await rm(folder, { recursive: true, force: true });
+    } catch {
+      const problem = "Could not clean up temporary Android tools.";
+      if (this.#run) this.#run.cleanupProblem = problem;
+      this.#failed = { problem };
+      this.#options.log(problem);
     }
   }
 

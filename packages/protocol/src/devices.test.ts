@@ -2,6 +2,7 @@ import { expect, test } from "vite-plus/test";
 import {
   decodeDeviceAnswer,
   decodeDeviceFrame,
+  deviceMethods,
   DevicePictures,
   encodeDeviceAnswer,
   encodeDevicePicture,
@@ -69,4 +70,22 @@ test("the size on the display is told in whole pixels, and never as nothing", ()
     decodeDeviceAnswer(encodeDeviceAnswer({ type: "shown", width, height }));
   expect(read(1279.4, 70_000)).toEqual({ type: "shown", width: 1280, height: 65_535 });
   expect(read(0, 720)).toBeUndefined();
+});
+
+test("device conditions accept custom readings and restrict changes to safe presets and coordinates", () => {
+  const { params, result } = deviceMethods["devices.setCondition"];
+  expect(result.parse({ available: ["fontScale"], fontScale: 1.23 }).fontScale).toBe(1.23);
+  const location = { kind: "location", latitude: -90, longitude: 180 };
+  expect(params.parse({ transfer: 1, change: location }).change).toEqual(location);
+  for (const change of [
+    { ...location, latitude: 91 },
+    { ...location, longitude: -181 },
+    { ...location, latitude: NaN },
+    { ...location, longitude: Infinity },
+    { ...location, command: "run" },
+    { kind: "network", value: "offline" },
+    { kind: "fontScale", value: 1.23 },
+    { kind: "folded", value: "false" },
+  ])
+    expect(params.safeParse({ transfer: 1, change }).success).toBe(false);
 });

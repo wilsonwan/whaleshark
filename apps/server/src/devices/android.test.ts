@@ -504,3 +504,97 @@ describe("the Android devices of a computer", () => {
     stop();
   });
 });
+
+test("conditions read the foreground app and a custom scale, then restore the phone after repeated changes", async () => {
+  let scale = "1.234";
+  let night = "auto";
+  fake.set({
+    serial: "usb-phone",
+    state: "device",
+    shell: (command) => {
+      if (command.startsWith("getprop")) return "\n16\n1\nunit\nMaker\nPocket";
+      if (command === "cmd uimode night") return "Night mode: " + night;
+      if (command === "settings get system font_scale") return scale;
+      if (command === "dumpsys window displays | grep -E 'mCurrentFocus|mFocusedApp'")
+        return "mCurrentFocus=Window{1 u0 org.example.fruit/.Main}";
+      if (command.startsWith("cmd uimode night ")) night = command.split(" ").at(-1)!;
+      if (command.startsWith("settings put system font_scale ")) scale = command.split(" ").at(-1)!;
+      return "";
+    },
+  });
+  const platform = android();
+  const { told, stop } = watching(platform);
+  try {
+    await until(() => !!told.at(-1)?.devices[0], "phone");
+    const id = told.at(-1)!.devices[0]!.id;
+    const set = (change?: Parameters<Android["conditions"]>[1]) =>
+      platform.conditions(id, change, () => {});
+    expect(await set()).toEqual({
+      app: "org.example.fruit",
+      available: ["appearance", "fontScale"],
+      appearance: "auto",
+      fontScale: 1.234,
+    });
+    await expect(set({ kind: "location", latitude: 1, longitude: 2 })).rejects.toThrow(
+      "unavailable",
+    );
+    expect(await set({ kind: "appearance", value: "dark" })).toMatchObject({ appearance: "dark" });
+    await set({ kind: "fontScale", value: 1.15 });
+    await set({ kind: "fontScale", value: 2 });
+    expect([scale, night]).toEqual(["2", "yes"]);
+    await platform.phones.putBack(id);
+    expect([scale, night]).toEqual(["1.234", "auto"]);
+  } finally {
+    stop();
+  }
+});
+
+test.skipIf(process.platform === "win32")(
+  "only the chosen emulator receives location, network and supported posture commands",
+  async () => {
+    const program = join(folder, "adb");
+    writeFileSync(
+      program,
+      `#!/bin/sh
+echo "$@" >> "$ANDROID_HOME/commands"
+case "$*" in
+ *"network status") echo "download speed: $(cat "$ANDROID_HOME/speed") bits/s"; echo "upload speed: $(cat "$ANDROID_HOME/speed") bits/s";;
+ *"speed 256") echo 256000 > "$ANDROID_HOME/speed";;
+esac
+echo OK
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(join(folder, "speed"), "0");
+    let state = 1;
+    const target = emulator("", {
+      shell: (command) => {
+        if (command.startsWith("getprop")) return "Fold\n16\n1";
+        if (command === "cmd device_state print-states")
+          return "DeviceState{identifier=0, name='CLOSED'}\nDeviceState{identifier=1, name='OPENED'}";
+        if (command === "cmd device_state state") return String(state);
+        if (command.startsWith("cmd device_state state ")) state = Number(command.at(-1));
+        return "";
+      },
+    });
+    fake.set(target);
+    const platform = android({ PATH: folder + ":/bin", ANDROID_HOME: folder });
+    const { told, stop } = watching(platform);
+    try {
+      await until(() => !!told.at(-1)?.devices[0], "foldable");
+      const set = (change: Parameters<Android["conditions"]>[1]) =>
+        platform.conditions(target.serial, change, () => {});
+      expect(await set({ kind: "location", latitude: -56, longitude: 18.75 })).toMatchObject({
+        location: { latitude: -56, longitude: 18.75 },
+      });
+      expect(await set({ kind: "network", value: "slow" })).toMatchObject({ network: "slow" });
+      expect(await set({ kind: "folded", value: true })).toMatchObject({ folded: true });
+      expect(await set({ kind: "folded", value: false })).toMatchObject({ folded: false });
+      const calls = readFileSync(join(folder, "commands"), "utf8");
+      expect(calls).toContain("-s emulator-5554 emu geo fix 18.75 -56");
+      expect(calls).toContain("-s emulator-5554 emu network speed 256");
+    } finally {
+      stop();
+    }
+  },
+);

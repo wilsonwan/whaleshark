@@ -28,3 +28,14 @@ test("the notes about devices are kept, and what cannot be read counts as nothin
   expect(notes().values).toEqual({ atOnce: 1, turned: {} });
   expect(logs).toHaveLength(1);
 });
+
+test("the Android preference and the original phone display survive a restart with existing notes", () => {
+  const folder = mkdtempSync(join(tmpdir(), "ws-device-display-"));
+  onTestFinished(() => rmSync(folder, { recursive: true }));
+  const notes = () => new DeviceNotes(folder, () => {});
+  notes().set({ atOnce: 2 });
+  expect(notes().values.enabled).toBeUndefined();
+  const display = { phone: { fontScale: 1.28, appearance: "auto" as const } };
+  notes().set({ enabled: false, display });
+  expect(notes().values).toMatchObject({ atOnce: 2, enabled: false, display });
+});
