@@ -278,6 +278,15 @@ test.each([
   ["They actually need help.", "Need help."],
   ["We should wait no longer.", "We longer."],
   ["Please, wait no longer.", "Longer."],
+  ["The button is red. Change that to blue.", "The button is blue."],
+  ["The timeout is 30 seconds. Make that 60 seconds.", "The timeout is 60 seconds."],
+  ["The title says Welcome. Change that to Hello.", "The title says Hello."],
+  ["The retry count is 3. Change that to 5.", "The retry count is 5."],
+  ["The call is at 3 p.m. change that to 4 p.m.", "The call is at 4 p.m."],
+  ["The label says no. Make that yes.", "The label says yes."],
+  ["There was no wait, everyone got in.", "There was everyone got in."],
+  ["Please wait, Bob.", "Bob."],
+  ["Meet at 3 p.m. Call Alice, no, I mean 4 p.m.", "Meet at 4 p.m. Call Alice."],
 ])("an ordinary statement cannot be shortened at a possible cue in %s", (spoken, answer) => {
   expect(typeof checkFinalRevision(spoken, [], answer)).toBe("string");
 });
@@ -286,13 +295,43 @@ test.each([
   ["Send it to Alice, actually Bob.", "Send it to Bob."],
   ["Send it to Alice, wait, no, Bob.", "Send it to Bob."],
   ["Send it to John, um, no, I mean Jane.", "Send it to Jane."],
+  ["Send it to Alice, no wait, Bob.", "Send it to Bob."],
+  ["Send it to Alice, wait, Bob.", "Send it to Bob."],
+  ["Send it to Alice, I meant Bob.", "Send it to Bob."],
+  ["Send it to Alice, no, actually Bob.", "Send it to Bob."],
+  ["Send it to Alice, oh sorry, I mean Bob.", "Send it to Bob."],
   ["Order four blue folders, no, I mean six.", "Order six blue folders."],
+  ["Order four folders, no, I mean six, and call Bob.", "Order six folders, and call Bob."],
+  ["Order four folders, no, I mean six for Bob.", "Order six folders for Bob."],
+  ["Meet at 3 p.m. tomorrow, no, I mean 4 p.m.", "Meet at 4 p.m. tomorrow."],
+  ["Order twenty four folders, no, I mean thirty six.", "Order thirty six folders."],
+  ["Order twenty four folders, make that six for Bob.", "Order six folders for Bob."],
+  ["Order four folders, change that to thirty six.", "Order thirty six folders."],
   [
     "Keep this. Order four blue folders, make that six. Call Alice, actually Bob.",
     "Keep this. Order six blue folders. Call Bob.",
   ],
 ])("final clean-up follows a short spoken correction in %s", (spoken, revised) => {
   expect(checkFinalRevision(spoken, [], revised)).toEqual({ revised });
+});
+
+test("a short correction keeps the whole new quantity, description and next instruction", () => {
+  const spoken = "Order twenty four blue folders, no, I mean thirty six, and call Bob.";
+  const revised = "Order thirty six blue folders, and call Bob.";
+  expect(checkFinalRevision(spoken, [], revised)).toEqual({ revised });
+  for (const wrong of [
+    "Order twenty six blue folders, and call Bob.",
+    "Order thirty blue folders, and call Bob.",
+    "Order thirty six, and call Bob.",
+    "Order thirty six blue folders.",
+  ])
+    expect(typeof checkFinalRevision(spoken, [], wrong)).toBe("string");
+});
+
+test("a correction followed by a recipient must keep the item and its new count", () => {
+  const spoken = "Order four folders, no, I mean six for Bob.";
+  for (const wrong of ["Order six for Bob.", "Order four six for Bob.", "Order six folders."])
+    expect(typeof checkFinalRevision(spoken, [], wrong)).toBe("string");
 });
 
 test("an explicitly chosen correction phrase works without punctuation", () => {

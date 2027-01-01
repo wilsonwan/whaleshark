@@ -32,15 +32,17 @@ const openers = [
   "as requested",
   "note:",
 ];
-const numbers = new Set(
-  [
-    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen",
-    "fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety",
-    "hundred thousand million billion trillion first second third fourth fifth sixth seventh eighth ninth tenth half dozen",
-  ]
-    .join(" ")
-    .split(" "),
-);
+const cardinals = [
+  "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen",
+  "fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety",
+  "hundred thousand million billion trillion",
+]
+  .join(" ")
+  .split(" ");
+const numbers = new Set([
+  ...cardinals,
+  ..."first second third fourth fifth sixth seventh eighth ninth tenth half dozen".split(" "),
+]);
 const negations = new Set(
   "not no never none nothing nobody nowhere neither nor without cannot".split(" "),
 );
@@ -74,7 +76,12 @@ function unwrap(text: string, answer: string) {
 const tokenPattern = new RegExp(`(${dictationWord.source})|\\S`, "gu");
 const quantity =
   /\p{Sc}?\p{Nd}+(?:[.,:]\p{Nd}+)*(?: ?[ap]\.?m|[kmbt%])?(?![\p{L}\p{Nd}]|['._/-][\p{L}\p{Nd}])/iu;
-const finalTokenPattern = new RegExp(`(${quantity.source}|${dictationWord.source})|\\S`, "giu");
+const cardinal = `(?:${cardinals.join("|")})`;
+const spokenAmount = `${cardinal}(?: +${cardinal})+(?![\\p{L}\\p{Nd}]|['._/-][\\p{L}\\p{Nd}])`;
+const finalTokenPattern = new RegExp(
+  `(${quantity.source}|${spokenAmount}|${dictationWord.source})|\\S`,
+  "giu",
+);
 
 function tokens(text: string, pattern = tokenPattern) {
   const parts = Array.from(text.matchAll(/[\p{L}\p{Nd}]+/gu));
@@ -242,17 +249,21 @@ export function checkRevision(
 }
 
 const correctionCues = [
-  "um no i mean",
-  "uh no i mean",
+  "wait",
   "wait no",
+  "no wait",
   "actually",
+  "no actually",
   "no i mean",
+  "no i meant",
   "no sorry",
   "sorry i mean",
+  "sorry i meant",
   "change that to",
   "or rather",
   "no make that",
   "i mean",
+  "i meant",
   "make that",
   "scratch that",
   "rather",
@@ -281,10 +292,33 @@ function termSpans(words: Token[], start: number, fixed?: Set<number>) {
   return spans;
 }
 
+function clockPeriod(text: string, previous: Token, next: Token) {
+  return (
+    previous.number &&
+    /[ap]\.m$/iu.test(previous.value) &&
+    text.slice(previous.end, next.start).trim() === "." &&
+    /^\p{Ll}/u.test(next.value)
+  );
+}
+
 function sentenceBreak(text: string, previous: Token, next: Token) {
   const gap = text.slice(previous.end, next.start);
   if (/^(?:Dr|Mr|Mrs|Ms|Prof)$/iu.test(previous.value) && gap.trim() === ".") return false;
-  return /[.!?。！？]/u.test(gap);
+  return /[.!?。！？]/u.test(gap) && !clockPeriod(text, previous, next);
+}
+
+function precedingAmount(text: string, source: Token[], at: number) {
+  for (let i = at - 1; i >= 0 && at - i <= maxTermWords + 1; i--) {
+    const word = source[i];
+    if (!word.word || word.negation) break;
+    if (
+      i + 1 < at &&
+      word.index + 1 !== source[i + 1].index &&
+      !clockPeriod(text, word, source[i + 1])
+    )
+      break;
+    if (word.number) return i;
+  }
 }
 
 function accountsForNumbersAndNegations(
@@ -337,31 +371,49 @@ export function checkFinalRevision(
   const cueWords = (cue: string) => content(cue.toLowerCase()).map((t) => t.value);
   const custom = cueWords(phrase);
   const cues = [custom, ...correctionCues.map(cueWords)].filter((cue) => cue.length);
-  for (let at = 1; at < source.length; at++) {
+  for (let pos = 1; pos < source.length; pos++) {
     for (const cue of cues) {
-      const next = at + cue.length;
+      const next = pos + cue.length;
       if (
         next >= source.length ||
-        !cue.every((word, i) => source[at + i].value.toLowerCase() === word)
+        !cue.every((word, i) => source[pos + i].value.toLowerCase() === word)
       )
         continue;
       const cueText = cue.join(" ");
+      const at = pos > 1 && /^(?:um|uh|oh)$/iu.test(source[pos - 1].value) ? pos - 1 : pos;
       const pause = /[,，—]/u.test(text.slice(source[at - 1].end, source[at].start));
       const punctuated = /[,，!—]/u.test(text.slice(source[next - 1].end, source[next].start));
+      if (
+        (cueText === "change that to" || cueText === "make that") &&
+        /[.!?。！？]/u.test(text.slice(source[at - 1].end, source[pos].start))
+      )
+        continue;
+      if (
+        next > pos + 1 &&
+        /[.!?。！？]/u.test(text.slice(source[pos].end, source[next - 1].start))
+      )
+        continue;
       if (cue !== custom) {
-        if (cueText === "actually" && !pause) continue;
-        if (cueText === "wait no" && !(pause && punctuated)) continue;
+        if ((cueText === "actually" || cueText === "no actually") && !pause) continue;
+        if (cue.includes("wait") && !(pause && punctuated)) continue;
       }
       if (cueText === "no") {
         const betweenNumbers = source[at - 1].number && source[next].number;
         if (punctuated ? !pause : !betweenNumbers) continue;
       }
-      const amountOnly =
-        source[next].number &&
-        (!source[next + 1] || sentenceBreak(text, source[next], source[next + 1]));
-      const limit = amountOnly
-        ? Math.min(at, maxTermWords + 1)
-        : Math.min(at, 12, source.length - target.length - cue.length);
+      if (source[next].number) {
+        const start = precedingAmount(text, source, at);
+        if (start !== undefined) continuations[start].push({ from: next, keep: at - start - 1 });
+        const after = source[next + 1];
+        if (
+          !after ||
+          sentenceBreak(text, source[next], after) ||
+          /[,，;]/u.test(text.slice(source[next].end, after.start)) ||
+          /^(?:for|to|with|at|on|in|from|and|then|but)$/iu.test(after.value)
+        )
+          continue;
+      }
+      const limit = Math.min(at, 12, source.length - target.length - (next - at));
       let end = next;
       while (
         end < next + limit &&
@@ -377,16 +429,6 @@ export function checkFinalRevision(
           (removed > 1 && sentenceBreak(text, source[start], source[start + 1]))
         )
           break;
-        if (amountOnly) {
-          if (
-            source[start].negation ||
-            (removed > 1 && source[start].index + 1 !== source[start + 1].index)
-          )
-            break;
-          if (!source[start].number) continue;
-          continuations[start].push({ from: next, keep: removed - 1 });
-          break;
-        }
         const old = source.slice(start, at);
         const replacement = source.slice(next, Math.min(end, next + removed));
         if (!accountsForNumbersAndNegations(old, replacement, same)) continue;
