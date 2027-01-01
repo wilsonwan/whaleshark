@@ -565,6 +565,120 @@ class ConversationRulesTest {
                 }
         )
 
+    private val watch =
+        user.copy(automatic = "watch", automaticId = "42", turn = TurnModel(null, null))
+    private val report =
+        user.copy(
+            text = "Subagent \"Build\" (child) ended its turn: done.",
+            from = "child",
+            turn = TurnModel(null, null),
+        )
+
+    @Test
+    fun earlierReportsKeepTheirWorkAndTheNewestAnswerStaysOutside() {
+        val source = snapshot(report, command, reply, watch, reply, report, reply)
+        for (mode in ReaderMode.entries) {
+            val page = ConversationPage(source, mode = mode, foldReports = true)
+            val rows = page.shown(connected = true, works = false)
+            val closed = rows.withReports(page.reports, emptySet(), null)
+            if (mode == ReaderMode.FULL) {
+                assertEquals(rows, closed)
+                continue
+            }
+            assertEquals("2 earlier reports", closed.first().words)
+            assertEquals(listOf("reports-i0", "i5", "i6"), closed.map { it.key })
+            val opened = rows.withReports(page.reports, setOf("reports-i0"), null)
+            assertTrue(opened.first().opened)
+            assertEquals(rows, opened.drop(1))
+            assertEquals(opened, rows.withReports(page.reports, emptySet(), 4L))
+        }
+        assertTrue(ConversationPage(source).reports.isEmpty())
+        assertTrue(
+            ConversationPage(source, coordinator = true, foldReports = true).reports.isEmpty()
+        )
+    }
+
+    @Test
+    fun loadingOlderReportsKeepsTheGroupOpenAndTheSameAnswerVisible() {
+        val source = snapshot(watch, reply, report, reply, watch, reply, report, reply)
+        val recent = source.copy(items = source.items.drop(2), pageBoundary = 2)
+        val page = ConversationPage(recent, foldReports = true)
+        val rows = page.shown(connected = true, works = false)
+        val button = rows.withReports(page.reports, emptySet(), null).first()
+        assertEquals("2 earlier reports", button.words)
+        val opened = setOf(button.key)
+        assertEquals(rows, rows.withReports(page.reports, opened, null).drop(1))
+
+        val loaded = ConversationPage(source, page.keys, foldReports = true)
+        val all = loaded.shown(connected = true, works = false)
+        val shown = all.withReports(loaded.reports, opened, null)
+        assertEquals("3 earlier reports", shown.first().words)
+        assertTrue(shown.first().opened)
+        assertEquals(all, shown.drop(1))
+        val closed = all.withReports(loaded.reports, opened - shown.first().key, null)
+        assertEquals(listOf("i6", "i7"), closed.drop(1).map { it.key })
+    }
+
+    @Test
+    fun theLimitCountsCodePointsAcrossPartsAndACompleteLongAnswerCanReplaceAShortOne() {
+        val first = reply.copy(text = "  " + "🐟".repeat(199))
+        val last = reply.copy(text = "a ")
+        val long = reply.copy(text = "🐟".repeat(200))
+        val source = snapshot(watch, first, last, report, long, last, watch, reply)
+        assertEquals(
+            listOf(ReportFold(source.items.first(), 3, listOf("reports-i0"))),
+            source.reportFolds(false),
+        )
+    }
+
+    @Test
+    fun reportsNeverCrossUncertainHistoryOrHidePersonalAnswersAndAction() {
+        val correction = user.copy(startsTurn = false, continuesTurn = true)
+        val question =
+            report.copy(text = "Subagent \"Build\" (child) is waiting for an answer to question q")
+        val independent = report.copy(text = report.text.replace("Subagent", "Session"))
+        for (middle in
+            listOf(
+                listOf(user.copy(turn = TurnModel(null, null)), reply, command, reply),
+                listOf(watch, reply, correction, reply),
+                listOf(question, reply),
+                listOf(independent, reply),
+                listOf(report.copy(from = "wrong"), reply),
+                listOf(watch.copy(automaticId = "01"), reply),
+                listOf(watch.copy(turn = null), reply),
+                listOf(ItemContent.Notice(report.text, startsTurn = true), reply),
+                listOf(watch, reply.copy(streaming = true)),
+                listOf(watch, reply.copy(text = "  ")),
+                listOf(watch, reply, thought),
+                listOf(watch, asks(ApprovalSubject.Command("a")), reply),
+                listOf(watch, run(command.tool, ToolStatus.FAILED), reply),
+                listOf(
+                    ItemContent.AgentSwitch(SwitchedAgent("a", "A"), SwitchedAgent("b", "B"), 0)
+                ),
+                listOf(
+                    ItemContent.SessionMove(
+                        MoveDirection.TO,
+                        NamedComputer("desk", "Desk"),
+                        "b",
+                        false,
+                    )
+                ),
+            ) + TurnOutcome.entries.map { listOf(watch, reply, ItemContent.TurnEnd(it, null)) }) {
+            val source = snapshot(report, reply, *middle.toTypedArray(), watch, reply)
+            assertTrue(middle.toString(), source.reportFolds(false).isEmpty())
+        }
+        val away =
+            report.copy(
+                from = "away-for:12345678-1234-1234-1234-123456789012:child",
+                text = report.text.replace("ended", "on Desk ended"),
+            )
+        val source = snapshot(away, reply, watch, reply)
+        assertTrue(source.copy(pageBoundary = 2).reportFolds(false).isEmpty())
+        assertTrue(source.copy(detached = true).reportFolds(false).isEmpty())
+        assertTrue(source.reportFolds(true).isEmpty())
+        assertEquals(1, source.reportFolds(false).single().count)
+    }
+
     @Test
     fun theThreeModesReadTheSameItemsAndOnlyBalancedGroupsAdjacentCalls() {
         val progress = reply.copy(text = "Checking")

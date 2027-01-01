@@ -48,6 +48,10 @@ export interface UserMessage extends ItemFields {
   attachments?: readonly Attachment[];
 }
 
+export function validWatchId(id?: string) {
+  return !!id && /^[1-9][0-9]{0,9}$/.test(id) && Number(id) <= 2 ** 31 - 1;
+}
+
 export interface AgentMessage extends ItemFields {
   kind: "agent";
   /** The agent's display name. */

@@ -178,6 +178,8 @@ internal fun Conversation(
     val threshold = with(density) { 48.dp.roundToPx() }
     val chat = session.chat
     val mode = LocalReading.current.mode
+    val foldReports =
+        session.mission == null && LocalReading.current.foldReports && mode != ReaderMode.FULL
     val hidesSteps =
         chat == ChatKind.COORDINATOR &&
             mode != ReaderMode.MINIMAL &&
@@ -185,7 +187,8 @@ internal fun Conversation(
     var page by remember(store) { mutableStateOf(ConversationPage(TimelineSnapshot())) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var lastRevealed by remember(store) { mutableStateOf<String?>(null) }
-    val revealed = machine.place?.takeIf { it.session == store.session }?.item ?: lastRevealed
+    val destination = machine.place?.takeIf { it.session == store.session }
+    val revealed = destination?.item ?: lastRevealed
     fun showsWork(next: ConversationPage) =
         connected &&
             (session.state == SessionState.WORKING ||
@@ -280,6 +283,8 @@ internal fun Conversation(
     }
     fun rowsOf(next: ConversationPage): List<ConversationRow> {
         val placed = placedOf(next)
+        if (foldReports && next.reports.isNotEmpty())
+            return placed.rows.withReports(next.reports, openedRows.toSet(), destination?.seq)
         if (!hidesSteps) return placed.rows
         return withFailures
             .of(placed, next, runs) {
@@ -323,7 +328,9 @@ internal fun Conversation(
             .first { it }
         opening = false
     }
-    LaunchedEffect(store, list, chat, mode) {
+    val unfinished =
+        foldReports && session.state != SessionState.IDLE && session.state != SessionState.DONE
+    LaunchedEffect(store, list, chat, mode, foldReports, unfinished) {
         store.snapshot
             .runningFold(page) { previous, snapshot ->
                 ConversationPage(
@@ -331,6 +338,8 @@ internal fun Conversation(
                     previous.keys,
                     mode,
                     coordinator = chat == ChatKind.COORDINATOR,
+                    foldReports = foldReports,
+                    unfinished = unfinished,
                 )
             }
             .drop(1)
@@ -380,7 +389,23 @@ internal fun Conversation(
             messagesOf(displayed).rows
         }
     val baseRows =
-        remember(messages, cards?.places, displayed, runs, hidesSteps) { rowsOf(displayed) }
+        remember(
+            messages,
+            cards?.places,
+            displayed,
+            runs,
+            hidesSteps,
+            foldReports,
+            openedRows,
+            destination,
+        ) {
+            rowsOf(displayed)
+        }
+    if (foldReports && destination != null) {
+        val report = displayed.reports.find { it.covers(destination.seq) }
+        if (report != null && report.keys.none { it in openedRows })
+            SideEffect { openedRows = openedRows + report.keys.first() }
+    }
     var lastFound by remember(store) { mutableStateOf<TimelineHit?>(null) }
     var reached by remember(store) { mutableStateOf<FindPlace?>(null) }
     val hits = find?.hits ?: listOfNotNull(lastFound)
@@ -399,7 +424,8 @@ internal fun Conversation(
         }
         onDispose {}
     }
-    if (chat != null) KeepReadingPlace(list, rows, !hidesSteps) { near && !page.snapshot.detached }
+    if (chat != null || foldReports)
+        KeepReadingPlace(list, rows, !hidesSteps) { near && !page.snapshot.detached }
     val shownSnapshot by rememberUpdatedState(state)
     var marked by rememberMarkedAnswer(store)
     val shownRows by rememberUpdatedState(rows)
@@ -1217,6 +1243,7 @@ private val ConversationRow.opensInPlace
     get() =
         when (part) {
             RowPart.NEWS,
+            RowPart.REPORTS,
             RowPart.MADE,
             RowPart.THREADS -> true
             RowPart.ITEM ->

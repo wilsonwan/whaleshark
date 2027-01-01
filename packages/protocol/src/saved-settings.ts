@@ -404,6 +404,7 @@ export const savedSettings = {
   "automations.width": onDevice(pixels(280, 400)),
 
   "reader.mode": onDevice(oneOf(["Minimal", "Balanced", "Full"], "Balanced")),
+  "reader.foldReports": onDevice(yesNo(false)),
   "reader.expandReasoning": onDevice(yesNo(false)),
   "reader.fileLinks": onDevice(oneOf(["dialog", "pane"], "dialog")),
   "reader.gitLinks": onDevice(oneOf(["app", "browser"], "app")),

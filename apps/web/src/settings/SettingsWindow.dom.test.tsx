@@ -556,6 +556,20 @@ describe("General page", () => {
     }
   });
 
+  test("folding reports starts off and is remembered when settings reopen", async () => {
+    const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
+    const open = async () => {
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      return screen.findByRole("switch", { name: "Fold earlier reports" });
+    };
+    const reports = await open();
+    expect(reports.getAttribute("aria-checked")).toBe("false");
+    await user.click(reports);
+    expect(readSavedSetting("reader.foldReports")).toBe(true);
+    await user.keyboard("{Escape}");
+    expect((await open()).getAttribute("aria-checked")).toBe("true");
+  });
+
   test("Minimal disables reasoning without losing the saved choice", async () => {
     const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
     await user.click(screen.getByRole("button", { name: "Settings" }));

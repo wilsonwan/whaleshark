@@ -67,6 +67,11 @@ export const settingsItems: readonly SettingsItem[] = [
     name: "What to show",
     terms: "conversations session mode minimal balanced full progress tool calls",
   },
+  {
+    page: "general",
+    name: "Fold earlier reports",
+    terms: "conversations subagents watched pull requests updates",
+  },
   { page: "general", name: "Expand reasoning", terms: "conversations session thinking summaries" },
   {
     page: "general",

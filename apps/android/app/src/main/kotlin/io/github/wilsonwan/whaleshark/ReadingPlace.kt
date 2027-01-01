@@ -92,9 +92,13 @@ internal fun KeepReadingPlace(
                 return@withoutReadObservation
             }
             val read =
-                staying.firstOrNull { it.contentType !in movingKinds }
-                    ?: staying.firstOrNull()
-                    ?: return@withoutReadObservation
+                staying.firstOrNull {
+                    if (it.contentType != RowPart.REPORTS) it.contentType !in movingKinds
+                    else {
+                        val firstReport = rows[places.getValue(it.key)].item.id
+                        firstReport == old.getOrNull(it.index)?.item?.id
+                    }
+                } ?: staying.firstOrNull() ?: return@withoutReadObservation
             val card = staying.find {
                 it.contentType == RowPart.CARD && rows.movesFrom(read, it, seen, places)
             }

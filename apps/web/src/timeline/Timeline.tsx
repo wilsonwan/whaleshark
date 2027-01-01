@@ -8,6 +8,7 @@ import { useModelList } from "../new-session/models";
 import { GuestEye } from "../guests";
 import { MessageActionsContext, useMessageActions, WentBack } from "../going-back";
 import { composerColumn, machineOf, sessionDraft, SelectionBar, useWordActions } from "../composer";
+import { reportFolds, withReports } from "./report-folds";
 import { conversationRows, withTurnWork } from "./conversation-rows";
 import { readerRows, turnNames } from "./reader";
 import { useSavedSetting } from "../saved-settings";
@@ -216,6 +217,15 @@ export function Timeline({
   const folder = useSessionFolder(session);
   const chatThreads = useChatThreads(session);
   const [mode] = useSavedSetting("reader.mode");
+  const [foldReports] = useSavedSetting("reader.foldReports");
+  const [openedReports, setOpenedReports] = useState<ReadonlySet<string>>(new Set());
+  const toggleReports = useCallback((id: string) => {
+    setOpenedReports((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }, []);
   const hidesSteps = useHidesSteps(chatThreads) && mode !== "Minimal";
   const { view, feed, said, loadOlder, loadTo, agent } = useConversationFeed(
     session,
@@ -531,7 +541,27 @@ export function Timeline({
     hasNewer: !!gap,
     foldedBefore,
   });
-  const groups = useMemo(() => groupRows(rows), [groupRows, rows]);
+  const unfinished =
+    !!gap ||
+    session.state === "error" ||
+    session.state === "stopped" ||
+    (active && (items.at(-1)?.seq ?? 0) > rested);
+  const reports = useMemo(
+    () =>
+      !foldReports || isInProject || mode === "Full"
+        ? []
+        : reportFolds(items, unfinished, requestSeq),
+    [foldReports, isInProject, mode, items, unfinished, requestSeq],
+  );
+  const closedReport = (seq: number) =>
+    reports.find(
+      ({ first, before, ids }) =>
+        seq >= first.seq && seq < before && !ids.some((id) => openedReports.has(id)),
+    );
+  const groups = useMemo(
+    () => groupRows(withReports(rows, reports, openedReports)),
+    [groupRows, rows, reports, openedReports],
+  );
   const greeting = useGreeting(chatThreads);
   const isBeforeHidden = areStepsHidden && items.length > 0 && (hasOlder || !!fold);
   const empty =
@@ -762,10 +792,12 @@ export function Timeline({
       const view = element.getBoundingClientRect();
       const before = motion.before(content.current, view);
       const row = recordAnchor(element.scrollTop - lastTop.current);
-      const workTop = row?.hasAttribute("data-turn-work") ? row.getBoundingClientRect().top : null;
+      const lineTop = row?.matches("[data-turn-work], [data-reports]")
+        ? row.getBoundingClientRect().top
+        : null;
       flushSync(change);
-      if (workTop !== null && row?.isConnected)
-        element.scrollTop += row.getBoundingClientRect().top - workTop;
+      if (lineTop !== null && row?.isConnected)
+        element.scrollTop += row.getBoundingClientRect().top - lineTop;
       else restoreAnchor(element, 0, true);
       if (following.current) {
         if (distanceFromEnd(element) > 0) follow({ kind: "user-away" });
@@ -945,6 +977,8 @@ export function Timeline({
   };
   const goTo = (seq: number) => {
     if (fold && items[0] && seq < items[0].seq) flushSync(() => setEarlierShown(true));
+    const report = closedReport(seq);
+    if (report) flushSync(() => toggleReports(report.first.id));
     scrollTo(entryAt(content.current, seq), targetMargin);
     setTarget(seq);
   };
@@ -962,13 +996,17 @@ export function Timeline({
       scrollTo(host, height + 2 * targetMargin > element.clientHeight ? 0 : targetMargin);
     return true;
   };
+  const foldedReport = place && closedReport(place.seq);
   const isPlaceFolded = !!place && !!fold && !!items[0] && place.seq < items[0].seq;
+  useLayoutEffect(() => {
+    if (foldedReport) setOpenedReports((current) => new Set(current).add(foldedReport.first.id));
+  }, [foldedReport]);
   useLayoutEffect(() => {
     if (isPlaceFolded) setEarlierShown(true);
   }, [isPlaceFolded]);
   const isPlaceHidden = (seq: number) =>
     areStepsHidden && rows.every((row) => (placeOf(row) ?? Infinity) > seq);
-  const arrival = { isFolded: isPlaceFolded, isHidden: isPlaceHidden };
+  const arrival = { isFolded: isPlaceFolded || !!foldedReport, isHidden: isPlaceHidden };
   const retryArrival = useArrival(session.id, view, loadTo, arrival, (seq, answer) => {
     const shownAt = answer
       ? entryAt(content.current, seq)
@@ -1216,6 +1254,7 @@ export function Timeline({
       <RowGroupView
         key={group.key}
         group={group}
+        toggleReports={toggleReports}
         {...look}
         cards={hasCard(group) ? cards : null}
         target={target !== null && holds(group, (item) => item.seq === target) ? target : null}

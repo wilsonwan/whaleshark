@@ -60,7 +60,9 @@ data class SubagentWord(val title: String, val question: Boolean)
 private val wordStarts = listOf("Subagent \"", "Session \"")
 
 /** Null for every other entry. */
-fun QueueEntry.subagentWord(): SubagentWord? {
+fun QueueEntry.subagentWord(): SubagentWord? = subagentWord(from, text)
+
+fun subagentWord(from: String?, text: String): SubagentWord? {
     val start = wordStarts.find(text::startsWith)
     if (from == null || start == null) return null
     val closing = "\" ($from) "
