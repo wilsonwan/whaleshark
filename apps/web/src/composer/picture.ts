@@ -55,7 +55,7 @@ export async function smallerPicture(file: File, limit: number, signal: AbortSig
     while (!signal.aborted && scale * Math.max(image.width, image.height) >= 1) {
       canvas.width = Math.max(1, Math.round(image.width * scale));
       canvas.height = Math.max(1, Math.round(image.height * scale));
-      context.fillStyle = "#fff";
+      context.fillStyle = "white";
       context.fillRect(0, 0, canvas.width, canvas.height);
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
       const copy = await new Promise<Blob | null>((done) =>

@@ -1,7 +1,7 @@
 import { envNameSchema, messageSecretsFeature } from "@whaleshark/protocol";
 import { useState, useRef, useEffect } from "react";
 import { LockKeyhole } from "lucide-react";
-import { useConnection, hasFeature, useSource, useSourceState } from "../sessions";
+import { useConnection, hasFeature, useSource, useFromSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
@@ -48,7 +48,8 @@ export function useSecretReview(
   const [error, fail] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const state = draft.secrets;
-  const names = useSourceState()?.projects.find((row) => row.id === project)?.env ?? [];
+  const names =
+    useFromSource((state) => state?.projects.find((row) => row.id === project)?.env) ?? [];
   const rows = batch?.rows ?? [];
   const keys = rows.filter((row) => typeof row !== "string" && !row.literal) as ReviewKey[];
   const key = index === null ? undefined : keys[index];

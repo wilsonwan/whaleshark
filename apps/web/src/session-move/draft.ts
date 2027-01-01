@@ -2,8 +2,7 @@ import {
   hideKeys,
   mediaPageBytes,
   moveProposalsFeature,
-  maxFileBytes,
-  maxImageBytes,
+  legacyAttachmentLimits,
 } from "@whaleshark/protocol";
 import { commentsOf, placeName } from "../changes";
 import { pendingMarks } from "../browser";
@@ -24,11 +23,13 @@ export function hasNotes(id: string) {
   return commentsOf(id).waiting().length > 0 || pendingMarks(id).length > 0;
 }
 
+/** A move carries files within the limits every server takes, whatever the destination allows. */
 function fits(chip: Chip, others: readonly Chip[]) {
+  const { imageBytes, fileBytes } = legacyAttachmentLimits;
   return (
     chip.state === "ready" &&
-    chip.file.size <= (chip.file.kind === "image" ? maxImageBytes : maxFileBytes) &&
-    !attachmentLimit(others, chip.file.size)
+    chip.file.size <= (chip.file.kind === "image" ? imageBytes : fileBytes) &&
+    !attachmentLimit(others, chip.file.size, legacyAttachmentLimits)
   );
 }
 

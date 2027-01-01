@@ -40,6 +40,8 @@ export const initialSettings: MachineSettings = {
   updateByItself: true,
   continueAfterLimit: false,
   snoozeUntilLimit: false,
+  agentBrowserAccess: true,
+  modelAliases: [],
   allowPortForwardStreams: true,
   discoverSessionPorts: true,
   archiveAfterMerge: "off",

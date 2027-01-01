@@ -1,7 +1,7 @@
 import { folderCommandId } from "../commands";
 import { handledShortcut } from "../test/keys";
 import { useBackground } from "../background";
-import { maxMessageAttachments, pageProperties, type PageMarkCommand } from "@whaleshark/protocol";
+import { legacyAttachmentLimits, pageProperties, type PageMarkCommand } from "@whaleshark/protocol";
 import { sessionDraft } from "../composer";
 import { writeSavedSetting } from "../saved-settings";
 import { useState } from "react";
@@ -1403,7 +1403,7 @@ test("a selected phone preview keeps its shape until the comment is cancelled", 
 test("a full message keeps the mark and comment until there is room", async () => {
   const { current, user, remote, emit } = await startMark();
   const draft = sessionDraft(remote, target.machine + "/" + current.session);
-  const chips = Array.from({ length: maxMessageAttachments }, (_, i) => ({
+  const chips = Array.from({ length: legacyAttachmentLimits.count }, (_, i) => ({
     state: "ready" as const,
     file: {
       kind: "image" as const,

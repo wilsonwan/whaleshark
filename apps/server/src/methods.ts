@@ -2435,7 +2435,7 @@ function serverHandlers(
       }),
     "sessions.start": async (params, call?: Call) => {
       await checkAcp(params, call);
-      return start(params);
+      return start(params, call);
     },
     "sessions.startComparison": (params, call) => {
       if (!call.features?.includes(modelComparisonFeature))

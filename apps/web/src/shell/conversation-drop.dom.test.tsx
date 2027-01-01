@@ -176,7 +176,7 @@ test("a drop without a file, and one that the agent does not take, say so under 
   await act(async () => {});
   expect(signs()).toHaveLength(0);
   fireEvent.drop(screen.getByText("Earlier"), of(notes));
-  expect(await screen.findByText("The agent does not take attachments.")).toBeTruthy();
+  expect(await screen.findByText("notes.txt: The agent does not take files.")).toBeTruthy();
   fireEvent.drop(screen.getByText("Earlier"), of());
   expect(await screen.findByText("What was dropped has no file that can be read.")).toBeTruthy();
   expect(draft.read().chips).toEqual([]);

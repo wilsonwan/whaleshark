@@ -1118,7 +1118,8 @@ test("Find opens folded files in order, wraps both ways and gives focus back", a
   const panel = await showChanges();
   const collapse = within(panel).getByRole("button", { name: "Collapse all" });
   await user.click(collapse);
-  expect(fireEvent.keyDown(document.body, { key: "f", ctrlKey: true })).toBe(true);
+  fireEvent.keyDown(document.body, { key: "f", ctrlKey: true });
+  expect(within(panel).queryByRole("textbox", { name: "Find in changes" })).toBeNull();
   const input = openFind(panel);
   await user.type(input, "one");
   const current = () => panel.querySelector("mark");
@@ -1858,7 +1859,7 @@ test("answer links open the exact commit, replace it, and return to the branch l
   const read = vi.spyOn(git, "commits");
   await user.click(await screen.findByRole("link", { name: "First" }));
   await screen.findByText("Welcome!");
-  expect(read).toHaveBeenCalledWith("s1", 0, "aaaaaaa");
+  expect(read).toHaveBeenCalledWith("s1", 0, undefined, "aaaaaaa");
   expect(screen.getByText("aaaaaaaa")).toBeTruthy();
   read.mockResolvedValueOnce({
     ok: true,

@@ -14,6 +14,7 @@ import { draftFor, newSessionKey, messageReturnListeners, savedPlaces } from "..
 import {
   useSource,
   useSourceState,
+  useFromSource,
   type SessionSource,
   moving,
   type Session,
@@ -304,7 +305,18 @@ export function MoveStatus({
   const { id, move } = session;
   const source = useSource();
   const moves = useContext(Moves);
-  const state = useSourceState();
+  const computer = session.moveProposal?.computer;
+  const names = useFromSource(
+    (state) => {
+      const here = state?.machines.find((m) => m.id === session.machine);
+      return {
+        here: here?.name,
+        proposes: !!here && hasFeature(here.connection, moveProposalsFeature),
+        destination: state?.machines.find((m) => m.serverId === computer)?.name,
+      };
+    },
+    (a, b) => a.here === b.here && a.proposes === b.proposes && a.destination === b.destination,
+  );
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   if (move?.step === "done" && session.archivedAt !== null) return null;
@@ -325,12 +337,9 @@ export function MoveStatus({
     setError(result.ok ? undefined : result.failure.message);
     setBusy(false);
   }
-  const here = state?.machines.find((m) => m.id === session.machine);
-  const proposal =
-    here && hasFeature(here.connection, moveProposalsFeature) ? session.moveProposal : undefined;
+  const proposal = names.proposes ? session.moveProposal : undefined;
   const waiting = moves?.preparing.get(id);
   const accepted = proposal?.state === "accepted";
-  const destination = state?.machines.find((m) => m.serverId === proposal?.computer);
   async function cancel() {
     moves?.cancel(id);
     if (!proposal) return;
@@ -378,8 +387,8 @@ export function MoveStatus({
           {proposal && (
             <>
               <strong>
-                Move from {here?.name} to{" "}
-                {proposal.computer ? (destination?.name ?? proposal.computer) : "another computer"}
+                Move from {names.here} to{" "}
+                {proposal.computer ? (names.destination ?? proposal.computer) : "another computer"}
               </strong>
               <p className="wrap-anywhere">{proposal.reason}</p>
             </>
