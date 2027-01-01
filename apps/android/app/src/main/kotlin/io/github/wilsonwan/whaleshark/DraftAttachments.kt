@@ -72,6 +72,7 @@ internal fun DraftAttachments(input: MessageInput, draft: Draft, busy: Boolean) 
                     target
                         ?.takeIf { it.connection != null || chip.saved?.local == null }
                         ?.let { { input.retry(it, chip) } },
+                    input.machine,
                     { input.remove(draft, chip) },
                 )
                 val ready = chip.state as? ChipState.Ready
@@ -91,13 +92,16 @@ internal fun DraftAttachment(
     busy: Boolean,
     putIn: () -> Unit,
     retry: (() -> Unit)?,
+    machine: MachineSessions? = null,
     remove: () -> Unit,
 ) {
     val state = chip.state
     val pasted = chip.pasted
-    val name = if (pasted == null) chip.name else "Pasted text"
+    val note = chip.pageNote
+    val name = if (pasted != null) "Pasted text" else note?.substringBefore('\n') ?: chip.name
     val size = fileSize(chip.size)
     var open by remember { mutableStateOf(false) }
+    if (open && note != null) PagePicture(machine, chip, note) { open = false }
     if (open && pasted != null) {
         AlertDialog(
             onDismissRequest = { open = false },
@@ -159,7 +163,10 @@ internal fun DraftAttachment(
             )
             Column(
                 Modifier.weight(1f)
-                    .then(if (pasted == null) Modifier else Modifier.clickable { open = true })
+                    .then(
+                        if (pasted == null && note == null) Modifier
+                        else Modifier.heightIn(min = 48.dp).clickable { open = true }
+                    )
                     .padding(horizontal = 10.dp, vertical = 8.dp)
                     .semantics(mergeDescendants = true) {
                         if (state !is ChipState.Waiting) liveRegion = LiveRegionMode.Polite

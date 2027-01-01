@@ -1072,10 +1072,25 @@ On the computer, open **Page size and colour** in the browser bar to try a phone
 own size, turn the page on its side or see it in light or dark. The page shrinks to fit, and the agent
 sees the size and colours you chose until you close the tab.
 
-In **Browser** on the desktop, choose **Point at something**, press a place and write what should be
-different. You can switch tools or lose the connection without losing the picture or your words.
-If the agent’s page closes, choose **Picture note** in **Browser** to finish your comment.
-Press Enter to add the picture and comment to your message, or Escape to discard them.
+In **Browser** on the desktop, choose **Point at something** on your page or the agent’s page.
+Use **Pick** to select several things without pressing the buttons or following links. Drag with
+**Box** to select what fits inside, or to mark an empty gap. Use **Draw** to sketch on the page.
+**Erase** removes one mark at a time. **Undo** brings it back.
+
+Write one note for all the marks. Drag the handle to move the note out of the way. **Style** shows
+the selected elements’ values. **Mixed** means they differ. Try a font size of 40 to see both
+buttons with larger lettering. If an edit moves a button out of view, its outline disappears but
+the note keeps the change. Reset a row to restore each element’s own value. The preview ends when
+you leave the page, cancel or attach the picture. Your project files stay as they were.
+
+Press Enter to **Add to message**, Shift+Enter for a new line or Escape to cancel. During dictation,
+Escape stops dictation first. If you switch tools or lose the connection, you can finish the note
+on the saved picture. If the agent’s page closes, choose **Picture note** in **Browser**.
+
+The picture shows the visible page with your marks and proposed styles. Open its chip to check the
+picture, title, note and counts before sending. The agent also gets the page address without its query
+or fragment, the places you marked and the original and proposed style values. Remove the chip to
+remove its note too. Adding a picture leaves the rest of your draft in place and waits for **Send**.
 
 The agent can film a page you opened only while you share it for use.
 Everything on the page is in the film, and nothing else of the app or of your screen. While it films, the
@@ -1283,6 +1298,11 @@ computer.
 2. The buttons below the page go back, go forward, load it again and show it as wide as on a desktop.
 3. If something is wrong, press the camera. A picture of the page goes into the message box, and you
    write what to change.
+4. To point out several places, choose **Mark page** instead. Tap for numbered points and drag for
+   rectangles, even on a page shown at desktop width. Use **Erase** and **Undo** to correct a mark.
+   Write one note and press **Add to message**. **Back** returns to the page. Choose **Picture note**
+   to continue an unfinished note on its saved picture. **Mark page** always takes a fresh picture.
+   In a short window, look in the Browser menu for the camera and **Mark page**.
 
 Only what comes from that one port loads. Fonts and scripts from the internet, other ports, pages with
 https, downloads and choosing a file do not work here. What the page stored on the phone is deleted

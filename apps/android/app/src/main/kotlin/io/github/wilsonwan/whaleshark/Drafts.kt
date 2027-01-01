@@ -24,6 +24,9 @@ internal class ReturnedMessage(
     val item: String?,
 )
 
+internal fun pictureNote(name: String, note: String) =
+    Excerpt(ExcerptKind.COMMENTS, "Browser picture", "$name · $note")
+
 internal class Draft(
     val text: String = "",
     val attempted: Int? = null,
@@ -64,12 +67,17 @@ internal class Draft(
 
     /** What goes to the agent. */
     val message
-        get() = excerpts.with(text, command)
+        get() =
+            (excerpts +
+                    chips.mapNotNull { chip ->
+                        if (chip.gone) null else chip.pageNote?.let { pictureNote(chip.name, it) }
+                    })
+                .with(text, command)
 
     /** Whether the excerpts leave no room for the [text]. */
     val overfull
         get() =
-            excerpts.isNotEmpty() &&
+            (excerpts.isNotEmpty() || chips.any { it.pageNote != null }) &&
                 message.let { it.codePointCount(0, it.length) } > ProtocolLimits.MAX_MESSAGE_LENGTH
 
     fun edit(

@@ -1,5 +1,13 @@
 import type { Mark } from "./reviews";
 
+type Place = { x: number; y: number };
+type Box = Place & { width: number; height: number };
+interface PageMarks {
+  elements: Box[];
+  regions: Box[];
+  drawings: Place[][];
+}
+
 const maxSide = 1600;
 
 /** The colours of a mark. A canvas does not read custom properties itself. */
@@ -23,7 +31,7 @@ async function pictureAt(url: string): Promise<HTMLImageElement> {
 
 /** The picture that was marked, with the mark and its number on it. */
 export async function markedPicture(
-  { frame, x, y }: Mark,
+  { frame, x, y, page }: Mark & { page?: PageMarks },
   number: number,
   region?: { x: number; y: number; width: number; height: number },
 ): Promise<File> {
@@ -42,11 +50,42 @@ export async function markedPicture(
   context.fillStyle = "white";
   context.fillRect(0, 0, width, height);
   context.drawImage(image, left, top, across, down, 0, 0, width, height);
-  drawPin(
-    context,
-    { x: ((x * w - left) * width) / across, y: ((y * h - top) * height) / down },
-    number,
-  );
+  if (page) {
+    const ink = pinColours();
+    const size = Math.max(14, Math.round(Math.max(width, height) / 65));
+    context.strokeStyle = ink.fill;
+    context.lineWidth = Math.max(2, size / 6);
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    for (const box of [...page.elements, ...page.regions])
+      if (box.width && box.height)
+        context.strokeRect(box.x * width, box.y * height, box.width * width, box.height * height);
+    for (const drawing of page.drawings) {
+      context.beginPath();
+      drawing.forEach(({ x, y }, i) => {
+        if (!i) context.moveTo(x * width, y * height);
+        context.lineTo(x * width, y * height);
+      });
+      context.stroke();
+    }
+    page.elements.forEach(({ x, y, width: w, height: h }, i) => {
+      if (!w || !h) return;
+      const left = Math.min(width - size, x * width),
+        top = Math.max(0, y * height - size);
+      context.fillStyle = ink.fill;
+      context.fillRect(left, top, size, size);
+      context.fillStyle = ink.text;
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.font = `700 ${Math.round(size * 0.65)}px sans-serif`;
+      context.fillText(String(i + 1), left + size / 2, top + size / 2);
+    });
+  } else
+    drawPin(
+      context,
+      { x: ((x * w - left) * width) / across, y: ((y * h - top) * height) / down },
+      number,
+    );
   const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.9));
   if (!blob) throw new Error("The canvas gave no picture");
   return new File([blob], `note-${number}.jpg`, { type: blob.type });

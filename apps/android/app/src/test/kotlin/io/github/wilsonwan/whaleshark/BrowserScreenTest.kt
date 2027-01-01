@@ -12,10 +12,15 @@ import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.junit.Assert.*
@@ -393,6 +398,136 @@ class BrowserScreenTest : ShellFixture() {
         }
         tag("browser-page").assertIsDisplayed()
         tag("browser-notice").assertTextContains("Only 10 attachments", substring = true)
+    }
+
+    @Test
+    fun backDoesNotKeepAnUntouchedPicture() = runTest {
+        enter()
+        go("5173/product?id=1")
+        tap("browser-mark")
+        tap("back")
+        tag("browser-page").assertExists()
+        tag("browser-resume-note").assertDoesNotExist()
+    }
+
+    @Test
+    fun markPageCapturesAgainAfterReloadOrQueryChangeAndOnlyPictureNoteResumes() = runTest {
+        enter()
+        go("5173/product?id=1")
+        val browser = shell.machines.value!!.single().sessions!!.browser("s1")
+        tap("browser-mark")
+        tag("mark-page").performTouchInput { click() }
+        tag("mark-note").performTextInput("First product")
+        val original = compose.runOnIdle { checkNotNull(browser.marking) }
+        tap("back")
+        tap("browser-reload")
+        tap("browser-mark")
+        compose.runOnIdle {
+            val fresh = checkNotNull(browser.marking)
+            assertNotSame(original.bitmap, fresh.bitmap)
+            assertTrue(fresh.marks.isEmpty())
+            assertTrue(fresh.words.isEmpty())
+        }
+        tap("back")
+        go("5173/product?id=2")
+        tap("browser-mark")
+        compose.runOnIdle {
+            val fresh = checkNotNull(browser.marking)
+            assertNotSame(original.bitmap, fresh.bitmap)
+            assertEquals("http://localhost:5173/product", fresh.url)
+            assertTrue(fresh.marks.isEmpty())
+        }
+        tap("back")
+        tap("browser-resume-note")
+        tag("mark-note").assertTextContains("First product")
+        compose.runOnIdle {
+            assertSame(original, browser.marking)
+            assertEquals(1, original.marks.size)
+        }
+    }
+
+    @Test
+    fun onePictureKeepsThePointsBoxAndNoteWithTheDraftOnAWidePage() = runTest {
+        enter()
+        go("5173/cart?token=1#private")
+        fake.uploadMediaType = "image/png"
+        val input = shell.machines.value!!.single().sessions!!.composer!!.input
+        compose.runOnIdle {
+            input.put(Draft("Already here"))
+            page.facts.title = "Basket"
+            page.facts.canGoBack = true
+        }
+        tap("browser-width")
+        tag("browser-mark").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        tap("browser-mark")
+        tag("mark-add").assertIsNotEnabled()
+        tag("mark-page").performTouchInput {
+            click(percentOffset(.25f, .25f))
+            click(percentOffset(.75f, .25f))
+            swipe(percentOffset(.8f, .9f), percentOffset(.2f, .5f))
+        }
+        tap("mark-erase")
+        tag("mark-page").performTouchInput { click(percentOffset(.25f, .25f)) }
+        tap("mark-undo")
+        tag("mark-note").performTextInput("Move these")
+        tap("back")
+        tag("browser-page").assertExists()
+        assertFalse("back" in page.did)
+        tap("browser-resume-note")
+        tag("mark-note").assertTextContains("Move these")
+        tap("mark-add")
+        compose.waitUntil(5000) {
+            flush()
+            input.draft.chips.singleOrNull()?.ready != null
+        }
+        val draft = input.draft
+        assertEquals("Already here", draft.text)
+        assertEquals(1, fake.uploaded.size)
+        val note = checkNotNull(draft.chips.single().pageNote)
+        assertTrue(note.startsWith("Move these" + PAGE_DATA))
+        assertFalse(note.contains("token"))
+        assertFalse(note.contains("private"))
+        val data = Json.parseToJsonElement(note.lines().dropLast(1).last()).jsonObject
+        assertEquals("Basket", data.text("title"))
+        assertEquals("http://localhost:5173/cart", data.text("url"))
+        assertEquals("40", data.getValue("viewport").jsonObject.text("width"))
+        val points = data.getValue("points").jsonArray
+        assertEquals(2, points.size)
+        assertEquals(.25f, points[0].jsonObject.getValue("x").jsonPrimitive.float, .02f)
+        assertEquals(.75f, points[1].jsonObject.getValue("x").jsonPrimitive.float, .02f)
+        val box = data.getValue("regions").jsonArray.single().jsonObject
+        assertEquals(.2f, box.getValue("x").jsonPrimitive.float, .02f)
+        assertEquals(.5f, box.getValue("y").jsonPrimitive.float, .02f)
+        assertEquals(.6f, box.getValue("width").jsonPrimitive.float, .02f)
+        assertEquals(.4f, box.getValue("height").jsonPrimitive.float, .02f)
+        assertEquals(draft.message, UnsentMessage("m", 1, draft.saved()).text)
+        assertEquals(draft.message, draft.saved().draft().message)
+        compose.onNodeWithText("Move these").performClick()
+        compose.onNodeWithText("Basket").assertExists()
+        tap("close-picture-note")
+        tap("remove-attachment-0")
+        assertEquals("Already here", input.draft.message)
+    }
+
+    @Test
+    fun shortWindowKeepsControlsReachableAndBackLeavesTheNoteBeforeThePage() = runTest {
+        enter()
+        go("5173")
+        tap("browser-mark")
+        org.robolectric.RuntimeEnvironment.setQualifiers("w600dp-h320dp")
+        compose.activityRule.scenario.recreate()
+        settle()
+        tag("mark-page").performTouchInput { click() }
+        tag("mark-note").performTextInput("Keep this")
+        tag("mark-add").performScrollTo().assertHeightIsAtLeast(48.dp).assertIsEnabled()
+        tag("mark-cancel").performScrollTo().assertIsDisplayed()
+        systemBack()
+        settle()
+        tag("browser-page").assertExists()
+        tap("browser-resume-note")
+        tag("mark-note").assertTextContains("Keep this")
+        tap("mark-cancel")
+        tag("browser-resume-note").assertDoesNotExist()
     }
 
     @Test

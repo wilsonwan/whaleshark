@@ -2417,3 +2417,45 @@ test.each([
   expect(b.last().refused).toBe(code === -102 ? true : undefined);
   expect(JSON.stringify(b.last())).not.toContain("private");
 });
+
+test("only the placed page can start marking and only its current load and token can edit it", async () => {
+  const b = setup();
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  wc.finish();
+  const run = wc.executeJavaScriptInIsolatedWorld;
+  run.mockClear();
+  const token = "a".repeat(36);
+  const start = { token, command: { kind: "start" } };
+  await b.command("mark", start);
+  expect(run).not.toHaveBeenCalled();
+  await b.command("place", { rect });
+  await b.command("mark", start);
+  expect(run).toHaveBeenCalledOnce();
+  await b.command("place", { rect: null });
+  run.mockClear();
+  const command = { kind: "style", property: "font-size", value: "40px" };
+  for (const extra of [
+    { token, command: { ...command, script: "doSomething()" } },
+    { token, command: { ...command, value: "url(x)" } },
+    { token, command: { ...command, property: "background" } },
+    { token: "b".repeat(36), command },
+    { token, command, view: 999 },
+    { token, command, load: 999 },
+    { token, command, route: 999 },
+    { token, command, machine: "000000000001" },
+    { token, command, session: "other" },
+  ])
+    await b.command("mark", extra);
+  expect(run).not.toHaveBeenCalled();
+  run.mockResolvedValueOnce({ hit: null });
+  const pending = b.command("mark", { token, command: { kind: "hover", x: 0.1, y: 0.4 } });
+  wc.url = origin + "/new";
+  wc.emit("did-navigate-in-page", {}, wc.url, true);
+  expect(await pending).toBeUndefined();
+  expect(wc.setBackgroundThrottling).toHaveBeenLastCalledWith(true);
+  run.mockClear();
+  await b.command("mark", { token, command });
+  expect(run).not.toHaveBeenCalled();
+});

@@ -40,6 +40,8 @@ private constructor(
     val again: Boolean = false,
     val pasted: String? = source?.pasted,
     private var copy: SavedFile? = null,
+    val pageNote: String? = source?.pageNote,
+    val pagePicture: ByteArray? = source?.pagePicture,
     private val local: InterruptedFile? = source?.let {
         InterruptedFile(it.name, it.kind, it.size)
     },
@@ -70,6 +72,7 @@ private constructor(
         saved.again,
         saved.pasted,
         saved.takeIf { it.local != null }?.pending(),
+        saved.pageNote,
     )
 
     var state by mutableStateOf(initial)
@@ -105,8 +108,8 @@ private constructor(
         get() =
             when (val state = state) {
                 is ChipState.Ready ->
-                    SavedFile(state.attachment, state.since, again, pasted, copy?.local)
-                is ChipState.Gone -> SavedFile(state.attachment, 0)
+                    SavedFile(state.attachment, state.since, again, pasted, copy?.local, pageNote)
+                is ChipState.Gone -> SavedFile(state.attachment, 0, pageNote = pageNote)
                 else -> copy ?: expired
             }
 

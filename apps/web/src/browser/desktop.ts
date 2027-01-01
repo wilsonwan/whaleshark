@@ -2,6 +2,10 @@ import { callable } from "../desktop/callable";
 import {
   browserPreview,
   websiteAddress,
+  pageMarkCommand,
+  pageMarkResult,
+  type PageMarkCommand,
+  type PageMarkResult,
   type BrowserPreview,
   agentIdSchema,
   entityIdSchema,
@@ -237,6 +241,7 @@ export interface View extends Target {
   /** The agent films the page. */
   filming?: true;
   pointing?: true;
+  liveMarks?: true;
 }
 type Control = "stopFilm" | "focus" | "dismiss" | "reload" | "back" | "forward";
 type Rect = Pick<DOMRect, "x" | "y" | "width" | "height">;
@@ -254,6 +259,12 @@ interface Pane {
   find?: (view: View, text: string, direction: Direction) => Promise<Hits | undefined>;
   closeTab(target: Target): void;
   preview(view: View, preview: BrowserPreview, app: "light" | "dark"): void;
+  mark?(
+    this: void,
+    view: View,
+    token: string,
+    command: PageMarkCommand,
+  ): Promise<PageMarkResult | undefined>;
   picture?(this: void, view: View): Promise<string | undefined>;
   point?(
     this: void,
@@ -312,6 +323,7 @@ function isView(value: unknown, target: Target): value is View {
     Array.from(v.title).length <= 120 &&
     (v.find === undefined || v.find === true) &&
     (v.actions === undefined || v.actions === true) &&
+    (v.liveMarks === undefined || v.liveMarks === true) &&
     (v.pointing === undefined || v.pointing === true) &&
     (v.filming === undefined || v.filming === true) &&
     (v.sharing === undefined || ["starting", "shared", "failed", "stopped"].includes(v.sharing)) &&
@@ -386,6 +398,29 @@ function readPane(
       const target = scope(v);
       if (target && isView(v, target) && v.preview && browserPreview.safeParse(preview).success)
         void send({ ...target, action: "preview", view: v.view, load: v.load, preview, app });
+    },
+    async mark(v, token, command) {
+      const target = scope(v);
+      if (
+        !target ||
+        !isView(v, target) ||
+        !v.pointing ||
+        !v.liveMarks ||
+        v.state !== "loaded" ||
+        !/^[a-f0-9-]{36}$/.test(token) ||
+        !pageMarkCommand.safeParse(command).success
+      )
+        return;
+      const answer = await send({
+        ...target,
+        view: v.view,
+        load: v.load,
+        action: "mark",
+        token,
+        command,
+      });
+      const result = pageMarkResult.safeParse(answer);
+      if (result.success) return result.data;
     },
     async picture(v) {
       const target = scope(v);

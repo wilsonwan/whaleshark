@@ -38,7 +38,7 @@ internal enum class ExcerptKind(val icon: ImageVector, val write: (Excerpt) -> S
 }
 
 /** In a fence that nothing in [text] can close. */
-private fun fenced(text: String): String {
+internal fun fenced(text: String): String {
     val longest = Regex("`+").findAll(text).maxOfOrNull { it.value.length } ?: 0
     val fence = "`".repeat(maxOf(longest, 2) + 1)
     return "$fence\n$text\n$fence"

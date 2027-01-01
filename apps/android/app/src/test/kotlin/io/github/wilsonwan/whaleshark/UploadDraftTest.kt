@@ -119,6 +119,31 @@ class UploadDraftTest {
     }
 
     @Test
+    fun savedPageNoteTravelsOnlyWithItsPicture() = runTest {
+        open()
+        fake.uploadMediaType = "image/png"
+        input.put(Draft("My draft"))
+        val note = "Move this" + PAGE_DATA + fenced("{}")
+        val image =
+            PickedFile("note-1.png", 1L, true, pageNote = note) { byteArrayOf(42).inputStream() }
+        assertTrue(input.add(image))
+        testScheduler.runCurrent()
+        val files = DraftFiles { phone.root }
+        val key = DraftKey("test", "s")
+        val saved = input.draft.saved()
+        files.write(SavedDraft(key, saved.text, files = saved.files))
+        val restored = Drafts(files)
+        restored.load()
+        val draft = restored[key]
+        assertEquals(note, draft.chips.single().pageNote)
+        assertEquals("note-1.png · $note\n\nMy draft", draft.message)
+        assertEquals(draft.message, UnsentMessage("one", 1, draft.saved()).text)
+        assertEquals("My draft", draft.withChips(emptyList()).message)
+        draft.chips.single().lose()
+        assertEquals("My draft", draft.message)
+    }
+
+    @Test
     fun savedPasteSurvivesRestartAndCanUploadAgainAfterExpiry() = runTest {
         open()
         val long = "x".repeat(5001)

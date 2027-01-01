@@ -1,17 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { BrowserPreview } from "@whaleshark/protocol";
-import type { Draft } from "../composer";
-import type { PageElement } from "./desktop";
-
-export interface BrowserMark {
-  frame: string;
-  address: string;
-  size: BrowserPreview["size"] | undefined;
-  place: { x: number; y: number };
-  element: PageElement;
-  comment: Draft;
-  adding: boolean;
-}
+import type { BrowserMark } from "./page-note";
 
 const marks = new Map<string, ReadonlyMap<string | undefined, BrowserMark>>();
 const listeners = new Set<() => void>();

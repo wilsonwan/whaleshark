@@ -54,7 +54,12 @@ internal data class UnsentMessage(
     }
 
     val text
-        get() = content.excerpts.with(content.text, content.command)
+        get() =
+            (content.excerpts +
+                    content.files.mapNotNull { file ->
+                        file.pageNote?.let { pictureNote(file.attachment.name, it) }
+                    })
+                .with(content.text, content.command)
 
     /** Whether the server has it as this. A server without keys gives it an id itself. */
     fun isAs(id: String, text: String, at: Long, attachments: List<Attachment>) =
