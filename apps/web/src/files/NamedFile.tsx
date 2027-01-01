@@ -69,9 +69,9 @@ function FileButton({
       >
         <Icon aria-hidden className="mr-1 inline-block size-[1em] align-[-0.15em]" />
         {children}
-        {showLine && `:${line}`}
+        {showLine && <span data-reading-length={0}>:{line}</span>}
         {parent && (
-          <span className="text-muted">
+          <span data-reading-length={0} className="text-muted">
             {" "}
             · <PathText text={parent} />
           </span>

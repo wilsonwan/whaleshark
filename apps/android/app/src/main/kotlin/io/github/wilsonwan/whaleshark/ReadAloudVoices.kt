@@ -155,10 +155,17 @@ private fun sound(audio: String): Sound {
  * thread. A piece asked for goes on being made when nobody waits for it any more.
  */
 internal class SpokenPart(
-    private val text: String,
+    text: String,
     private val voice: Voice,
     private val scope: CoroutineScope,
 ) {
+    private val requests =
+        if (text.length <= ProtocolLimits.MAX_READ_ALOUD_TEXT_LENGTH) listOf(text)
+        else
+            speechParts(text, ProtocolLimits.MAX_READ_ALOUD_TEXT_LENGTH) { window ->
+                if (window.last().isHighSurrogate()) window.length - 1 else window.length
+            }
+    private var request = 0
     private val pieces = mutableListOf<Sound>()
     private var utterance: Utterance? = null
     private var making: Deferred<Unit>? = null
@@ -181,11 +188,12 @@ internal class SpokenPart(
     }
 
     private suspend fun make() {
-        val from = utterance ?: voice.say(text).also { utterance = it }
+        val from = utterance ?: voice.say(requests[request]).also { utterance = it }
         val next = from.next()
         if (next != null) pieces += next
         else {
-            whole = true
+            request++
+            whole = request == requests.size
             utterance = null
             from.close()
         }

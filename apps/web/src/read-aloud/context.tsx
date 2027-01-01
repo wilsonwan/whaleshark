@@ -29,3 +29,17 @@ export function usePlayerState(): PlayerState | null {
     tools?.player.state ?? idleState,
   );
 }
+
+export function useReading(session: string | undefined, item: string) {
+  const player = useReadAloud()?.player;
+  const reading = () => {
+    const state = player?.state();
+    return (
+      !!state?.target &&
+      state.status !== "idle" &&
+      state.target.session === session &&
+      state.target.item === item
+    );
+  };
+  return useSyncExternalStore(player?.subscribe ?? noPlayer, reading, reading);
+}

@@ -434,6 +434,15 @@
   -webkit-app-region: drag;
 }
 
+::highlight(spoken-word) {
+  color: var(--text-primary);
+  background-color: color-mix(in srgb, var(--accent) 32%, var(--accent-soft));
+}
+
+::highlight(reading-pointer) {
+  text-decoration: underline;
+}
+
 [data-reading] {
   border-radius: var(--radius-mark);
   background-color: var(--accent-soft);

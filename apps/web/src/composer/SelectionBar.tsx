@@ -65,6 +65,7 @@ export function SelectionBar({
   root,
   ask,
   askAside,
+  readFrom,
   floating = false,
   page,
   dismiss,
@@ -73,6 +74,7 @@ export function SelectionBar({
   onComment,
 }: {
   root: HTMLElement | null;
+  readFrom?: (range: Range) => (() => void) | undefined;
   floating?: boolean;
   page?: SelectedWords;
   dismiss?: () => void;
@@ -202,8 +204,23 @@ export function SelectionBar({
       if (beforeAsk) beforeAsk(run);
       else run();
     });
+  const read = readFrom && range instanceof Range ? readFrom(range) : undefined;
   const toolbar = (
-    <WordsBar key={excerpt.text} ref={bar} copy={copy} ask={then(ask)} askAside={then(askAside)} />
+    <WordsBar
+      key={excerpt.text}
+      ref={bar}
+      copy={copy}
+      read={
+        read &&
+        (() => {
+          document.getSelection()?.removeAllRanges();
+          setSelected(null);
+          read();
+        })
+      }
+      ask={then(ask)}
+      askAside={then(askAside)}
+    />
   );
   return floating
     ? createPortal(toolbar, root.closest('[role="dialog"]') ?? document.body)

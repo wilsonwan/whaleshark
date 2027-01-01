@@ -673,7 +673,11 @@ internal class PhoneSpeaker(private val context: Context) : Speaker {
 /**
  * Splits [text] into parts of at most [limit] characters, at a sentence end or a space if it can.
  */
-internal fun speechParts(text: String, limit: Int): List<String> {
+internal fun speechParts(
+    text: String,
+    limit: Int,
+    cutWord: (String) -> Int = { it.length },
+): List<String> {
     val parts = mutableListOf<String>()
     var rest = text.trim()
     while (rest.length > limit) {
@@ -683,7 +687,7 @@ internal fun speechParts(text: String, limit: Int): List<String> {
             when {
                 sentence >= limit / 2 -> sentence + 1
                 window.lastIndexOf(' ') > 0 -> window.lastIndexOf(' ')
-                else -> limit
+                else -> cutWord(window)
             }
         parts += rest.substring(0, cut).trim()
         rest = rest.substring(cut).trim()

@@ -24,7 +24,7 @@ export function ProjectLink(props: ProjectLinkProps) {
   );
 }
 
-function Leading({ id, isBare, children }: ProjectLinkProps) {
+function Leading({ id, isBare, addressLength, children }: ProjectLinkProps) {
   const project = useKnownProject(id);
   const [missed, setMissed] = useState(0);
   if (project && missed) setMissed(0);
@@ -33,6 +33,7 @@ function Leading({ id, isBare, children }: ProjectLinkProps) {
     <>
       <button
         type="button"
+        data-reading-length={addressLength}
         title={title === undefined ? undefined : `Open the project “${plainText(title)}”`}
         onClick={() =>
           project ? openMission(project.machine, id) : setMissed((count) => count + 1)
@@ -47,7 +48,12 @@ function Leading({ id, isBare, children }: ProjectLinkProps) {
         {isBare && title !== undefined ? <FoundName text={title} /> : children}
       </button>
       {missed > 0 && (
-        <span key={missed} role="alert" className="ml-1 text-small text-muted">
+        <span
+          key={missed}
+          role="alert"
+          data-reading-length={0}
+          className="ml-1 text-small text-muted"
+        >
           (This project is not on a computer that this app reaches now)
         </span>
       )}

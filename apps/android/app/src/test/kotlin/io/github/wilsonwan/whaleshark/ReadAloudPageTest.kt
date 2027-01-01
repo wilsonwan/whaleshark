@@ -305,6 +305,36 @@ class ReadAloudPageTest : ShellFixture() {
         awaitTag("read-aloud")
     }
 
+    private fun marked(words: String) =
+        SemanticsMatcher("Reading $words") { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text ->
+                text.text == words &&
+                    text.spanStyles.any {
+                        it.item.background != androidx.compose.ui.graphics.Color.Unspecified
+                    }
+            }
+        }
+
+    @Test
+    fun theParagraphRemainsMarkedThroughPauseAndReturningFromAnotherPage() = runTest {
+        connected()
+        openSession()
+        press("read-aloud")
+        awaitSound()
+        awaitReading { shown(marked("Done")) }
+        press("reading-pause")
+        compose.onNode(marked("Done")).assertExists()
+        press("reading-pause")
+        systemBack()
+        flush()
+        tag("sessions").assertExists()
+        assertEquals(ReadingPhase.PLAYING, player.phase)
+        press("reading-words")
+        awaitReading { shown(marked("Done")) }
+        press("reading-stop")
+        compose.onNode(marked("Done")).assertDoesNotExist()
+    }
+
     @Test
     fun theLastAnswerOffersItAndTheBarGoesAlongToOtherPages() = runTest {
         connected()
@@ -348,7 +378,10 @@ class ReadAloudPageTest : ShellFixture() {
         awaitReading { shown(hasText("1 of 2")) }
         assertEquals("a1", player.target?.item)
         assertEquals(2, player.parts)
+        awaitReading { shown(marked("The build passed.")) }
         press("reading-forward")
+        awaitReading { shown(marked("Two tests were slow.")) }
+        compose.onNode(marked("The build passed.")).assertDoesNotExist()
         compose.onNodeWithText("2 of 2").assertExists()
         press("reading-forward")
         tag("reading").assertDoesNotExist()

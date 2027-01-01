@@ -1,7 +1,8 @@
 import { messageKeysFeature } from "@whaleshark/protocol";
-import { appFailures, failed, newKey } from "../sessions";
+import { appFailures, failed, newKey, openSessionAt } from "../sessions";
 import { draftFor, machineOf, newSessionKey, readUnsent, writeUnsent } from "../composer";
-import { createAgentSource, deferred, done } from "../test/agents";
+import { agentItem, userItem } from "../test/timeline";
+import { createAgentSource, deferred, done, startApp } from "../test/agents";
 import type { Desktop, DesktopBackground } from "../desktop";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -18,6 +19,7 @@ import { createWorkspace } from "../machines/workspace";
 import { createMockSource } from "../sessions/mock";
 import type { MockAgent } from "../sessions/mock-agent";
 import { getOverlays, openSettings } from "../shell/overlays";
+import { markWords } from "../test/selection";
 import { renderApp } from "../test/app";
 import { setRestarting } from "../update";
 import { machinesConnected } from "../test/connections";
@@ -947,6 +949,91 @@ describe("the ports", () => {
   });
 });
 
+test("only readable selections in a finished answer start at the selected occurrence and continue", async () => {
+  const { user } = startApp({
+    sessions: [session("a")],
+    timelines: {
+      a: [
+        userItem(1, "My question"),
+        agentItem(2, "~~~\nskipped\n~~~\n\n**Again** and *Again* here.\n\nLast paragraph."),
+        agentItem(3, "Still writing", { streaming: true }),
+      ],
+    },
+  });
+  await openSession("a");
+  const draft = await screen.findByLabelText<HTMLTextAreaElement>("Message");
+  await user.type(draft, "Unsent");
+  const action = () => screen.queryByRole("button", { name: "Read from here" });
+  for (const words of ["My question", "skipped", "Still writing"]) {
+    markWords((await screen.findAllByText(words))[0]!);
+    expect(action()).toBeNull();
+  }
+  const repeats = await screen.findAllByText("Again");
+  markWords(repeats[1]!);
+  await user.click(action()!);
+  expect(spoken).toEqual(["Again here."]);
+  expect(draft.value).toBe("Unsent");
+  expect(screen.queryByRole("toolbar", { name: "Selected words" })).toBeNull();
+  await act(async () => ending.shift()?.());
+  expect(spoken.at(-1)).toBe("Last paragraph.");
+  expect(document.querySelector("[data-reading]")?.textContent).toBe("Last paragraph.");
+  await act(async () => ending.shift()?.());
+  expect(document.querySelector("[data-reading]")).toBeNull();
+});
+
+test.each(["opening a search result", "sending a message"])(
+  "%s suspends following while the next paragraph is read and marked",
+  async (action) => {
+    const chat = session("a");
+    const { user, source } = startApp({
+      sessions: [chat],
+      timelines: { a: [userItem(1, "My question"), agentItem(2, "First.\n\nSecond.")] },
+    });
+    await openSession("a");
+    await user.click(await screen.findByRole("button", { name: "Read aloud" }));
+    expect(spoken).toEqual(["First."]);
+    if (action === "opening a search result") {
+      act(() => openSessionAt(source, chat, 1));
+      expect(document.querySelector("[data-target]")?.textContent).toContain("My question");
+    } else {
+      await user.type(screen.getByLabelText("Message"), "More{Enter}");
+      expect(source.send).toHaveBeenCalledOnce();
+    }
+    const next = screen.getByText("Second.");
+    const scroll = vi.fn();
+    next.scrollIntoView = scroll;
+    await act(async () => ending.shift()?.());
+    expect(spoken).toEqual(["First.", "Second."]);
+    expect(document.querySelector("[data-reading]")).toBe(next);
+    expect(scroll).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Follow reading" }));
+    expect(scroll).toHaveBeenCalledOnce();
+  },
+);
+
+test("reading the last paragraph allows a selection ending just beyond the answer", async () => {
+  const { user } = startApp({
+    sessions: [session("a")],
+    timelines: { a: [agentItem(1, "First.\n\nLast paragraph."), userItem(2, "Another message")] },
+  });
+  await openSession("a");
+  const last = await screen.findByText("Last paragraph.");
+  const other = await screen.findByText("Another message");
+  markWords(last, other);
+  expect(screen.queryByRole("button", { name: "Read from here" })).toBeNull();
+  const range = document.createRange();
+  range.getBoundingClientRect = () => new DOMRect();
+  range.setStart(last, 0);
+  range.setEndAfter(last.closest("[data-body]")!);
+  const selection = document.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  fireEvent(document, new Event("selectionchange"));
+  const bar = await screen.findByRole("toolbar", { name: "Selected words" });
+  await user.click(within(bar).getByRole("button", { name: "Read from here" }));
+  expect(spoken).toEqual(["Last paragraph."]);
+});
+
 describe("reading a reply aloud", () => {
   class FakeAudioContext {
     static made: FakeAudioContext[] = [];
@@ -1019,6 +1106,92 @@ describe("reading a reply aloud", () => {
     return { ...app, workspace, button: buttons.at(-1)! };
   }
 
+  test("page keys on the focused playback button suspend following but Space does not", async () => {
+    const { user, button } = await openReply();
+    await user.click(button);
+    expect(document.activeElement).toBe(button);
+    fireEvent.keyDown(button, { key: " " });
+    expect(screen.queryByRole("button", { name: "Follow reading" })).toBeNull();
+    fireEvent.keyDown(button, { key: "PageUp" });
+    expect(screen.getByRole("button", { name: "Follow reading" })).toBeTruthy();
+  });
+
+  test("a selection starts reading, paused words stay marked and following can be restored separately", async () => {
+    const marks = new Map<string, { range: Range }>();
+    vi.stubGlobal(
+      "Highlight",
+      class {
+        range: Range;
+        constructor(range: Range) {
+          this.range = range;
+          range.getBoundingClientRect = () => new DOMRect(0, 800, 45, 20);
+        }
+      },
+    );
+    vi.stubGlobal(
+      "CSS",
+      Object.assign(Object.create(globalThis.CSS ?? null), { highlights: marks }),
+    );
+    const { button, user } = await openReply();
+    const article = button.closest("article")!;
+    const leaf = article.querySelector("[data-body] [data-leaf]")!;
+    const original = leaf.textContent;
+    markWords(leaf);
+    const toolbar = await screen.findByRole("toolbar", { name: "Selected words" });
+    expect(within(toolbar).getByRole("button", { name: "Copy" })).toBeTruthy();
+    await user.click(within(toolbar).getByRole("button", { name: "Read from here" }));
+    expect(screen.queryByRole("toolbar", { name: "Selected words" })).toBeNull();
+    await waitFor(() => expect(marks.get("spoken-word")?.range.toString()).toBeTruthy());
+    expect(leaf.textContent).toBe(original);
+    const player = within(screen.getByRole("group", { name: "Reading aloud" }));
+    await user.click(player.getByRole("button", { name: "Pause" }));
+    const range = marks.get("spoken-word")!.range;
+    const region = screen.getByRole("region", { name: "Conversation" });
+    const scroll = vi.fn();
+    region.scrollBy = scroll;
+    vi.spyOn(region, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 400));
+    fireEvent.wheel(region);
+    expect(scroll).not.toHaveBeenCalled();
+    expect(marks.get("spoken-word")!.range.toString()).toBe(range.toString());
+    await user.click(player.getByRole("button", { name: "Follow reading" }));
+    expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ top: 610 }));
+    expect(player.queryByRole("button", { name: "Follow reading" })).toBeNull();
+    expect(player.getByText("Paused")).toBeTruthy();
+    const block = article.querySelector("[data-reading]")!;
+    const caret = Object.getOwnPropertyDescriptor(document, "caretPositionFromPoint");
+    Object.defineProperty(document, "caretPositionFromPoint", {
+      configurable: true,
+      value: () => ({ offsetNode: range.startContainer, offset: range.startOffset }),
+    });
+    try {
+      fireEvent.pointerMove(block);
+      expect(marks.get("reading-pointer")?.range.toString()).toBe(range.toString());
+      fireEvent.pointerDown(block, { clientX: 2, buttons: 1 });
+      fireEvent.pointerMove(block, { clientX: 50, buttons: 1 });
+      fireEvent.pointerUp(block);
+      fireEvent.click(block);
+      expect(FakeAudioContext.made).toHaveLength(1);
+      fireEvent.pointerDown(block);
+      markWords(block);
+      fireEvent.click(block);
+      expect(FakeAudioContext.made).toHaveLength(1);
+      document.getSelection()?.removeAllRanges();
+      fireEvent.keyDown(region, { key: "PageUp" });
+      expect(player.getByRole("button", { name: "Follow reading" })).toBeTruthy();
+      fireEvent.click(block);
+      expect(player.queryByRole("button", { name: "Follow reading" })).toBeNull();
+      expect(FakeAudioContext.made).toHaveLength(2);
+      expect(marks.has("spoken-word")).toBe(false);
+      await waitFor(() => expect(marks.get("spoken-word")?.range.toString()).toBeTruthy());
+      await user.click(player.getByRole("button", { name: "Stop" }));
+      expect(marks.size).toBe(0);
+      expect(article.querySelector("[data-reading]")).toBeNull();
+    } finally {
+      if (caret) Object.defineProperty(document, "caretPositionFromPoint", caret);
+      else Reflect.deleteProperty(document, "caretPositionFromPoint");
+    }
+  });
+
   test('a finished reply is read aloud with a player above the message box, keeps "Jump to latest" to when the end is out of view, and stops on leaving the session', async () => {
     const { user, button } = await openReply();
     const region = screen.getByRole("region", { name: "Conversation" });
@@ -1036,7 +1209,9 @@ describe("reading a reply aloud", () => {
     sizes.scrollHeight = 2000;
     region.scrollTop = 600;
     fireEvent.scroll(region);
-    expect(screen.getByRole("button", { name: /Jump to latest/ })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Jump to latest/ }));
+    expect(within(player).getByRole("button", { name: "Follow reading" })).toBeTruthy();
+    expect(document.querySelector("[data-reading]")).not.toBeNull();
     region.scrollTop = 1500;
     fireEvent.scroll(region);
     expect(screen.queryByRole("button", { name: /Jump to latest/ })).toBeNull();

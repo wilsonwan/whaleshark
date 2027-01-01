@@ -10,7 +10,9 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.PlaybackParams
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val speech: AudioAttributes =
     AudioAttributes.Builder()
@@ -57,6 +59,16 @@ internal class Speakers : SoundOutput {
     }
 
     private fun params() = PlaybackParams().setSpeed(speed.toFloat()).setPitch(1f)
+
+    override fun onNext(scope: CoroutineScope, heard: () -> Unit) {
+        val output = track ?: return heard()
+        val start = written
+        if (output.playbackHeadPosition >= start) return heard()
+        scope.launch {
+            while (track === output && output.playbackHeadPosition < start) delay(LOOK_MS)
+            heard()
+        }
+    }
 
     override suspend fun play(sound: Sound) {
         if (track != null && track?.sampleRate != sound.rate) {

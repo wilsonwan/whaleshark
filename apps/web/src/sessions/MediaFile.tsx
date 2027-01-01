@@ -123,6 +123,7 @@ function Player({
   return (
     <span
       {...actions.events}
+      data-reading-length={0}
       className={`my-1 flex ${version ? "w-full" : "w-96"} max-w-full min-w-0 flex-col gap-1 text-small first:mt-0 last:mb-0`}
     >
       {children}

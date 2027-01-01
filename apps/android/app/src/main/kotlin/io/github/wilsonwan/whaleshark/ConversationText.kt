@@ -188,6 +188,15 @@ private fun Monospace(text: AnnotatedString, reveal: Boolean) {
     }
 }
 
+internal val LocalReadingPart = compositionLocalOf<Int?> { null }
+
+@Composable
+private fun AnnotatedString.withReadingMark(): AnnotatedString {
+    val part = LocalReadingPart.current ?: return this
+    val color = MaterialTheme.colorScheme.primaryContainer
+    return remember(this, part, color) { markReading(part, color) }
+}
+
 internal class ParsedMarkdown(val source: MarkdownSource, val blocks: List<MarkdownBlock>)
 
 @Composable
@@ -326,6 +335,7 @@ internal fun CodeBlock(
     tag: String = "code",
 ) {
     val context = LocalContext.current
+    val words = block.words.withReadingMark()
     Surface(
         Modifier.fillMaxWidth(),
         MaterialTheme.shapes.medium,
@@ -355,14 +365,14 @@ internal fun CodeBlock(
             Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
                 if (wrap)
                     Text(
-                        remember(block, reveal) {
-                            if (reveal) markedText(block.words) else block.words
+                        remember(words, reveal) {
+                            if (reveal) markedText(words) else words
                         },
                         Modifier.testTag(tag),
                         inlineContent = marks,
                         style = codeStyle(MaterialTheme.typography.bodyMedium),
                     )
-                else Monospace(block.words, reveal = reveal)
+                else Monospace(words, reveal = reveal)
             }
         }
     }
@@ -551,9 +561,10 @@ private fun RichText(
             .toMap()
     val threads = LocalChatThreads.current
     val linked = rememberLinkedThreads(original, threads)
+    val marked = original.withReadingMark()
     val text =
-        remember(original, reveal, places, linked) {
-            original
+        remember(marked, reveal, places, linked) {
+            marked
                 .withoutPathsOf(places.keys)
                 .let { if (reveal) markedText(it) else it }
                 .withSigns(linked.keys)

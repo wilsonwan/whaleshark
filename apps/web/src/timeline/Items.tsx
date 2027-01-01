@@ -24,7 +24,7 @@ import { memo, useContext, useState, useEffect, type ReactElement, type ReactNod
 import { PlainText } from "../markdown";
 import { SentParts } from "./SentParts";
 import { MessageMenu } from "../going-back";
-import { ReadAloudButton } from "../read-aloud";
+import { ReadAloudButton, registerAnswer } from "../read-aloud";
 import { cx } from "../ui/classes";
 import {
   outcomeLabel,
@@ -279,6 +279,9 @@ function AgentMessageView({
       aria-label={agent?.replyName?.(item) ?? item.author}
       data-item={item.id}
       data-answer={item.seq}
+      ref={(node) => {
+        if (node && !item.streaming) return registerAnswer(node, item.text);
+      }}
       className="group/message flex min-w-0 flex-col gap-1"
     >
       <div data-body data-quote-body="" className="conversation-text min-w-0">

@@ -9,12 +9,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 
 /** Plays sounds one after another, without a gap. */
 internal interface SoundOutput {
+    /** Calls [heard] when the next sound reaches the speaker, within [scope]. */
+    fun onNext(scope: CoroutineScope, heard: () -> Unit) = heard()
+
     /** Returns once [sound] is on its way to the speaker, which may be a little before its end. */
     suspend fun play(sound: Sound)
 
@@ -86,6 +92,9 @@ internal class ReadAloudPlayer(
     var parts by mutableIntStateOf(0)
         private set
 
+    var markedPart by mutableStateOf<Int?>(null)
+        private set
+
     var missing by mutableStateOf<SpeechProblem?>(null)
         private set
 
@@ -93,7 +102,7 @@ internal class ReadAloudPlayer(
         private set
 
     private var paused by mutableStateOf(false)
-    private var sounding by mutableStateOf(false)
+    private var sounding by mutableStateOf<Int?>(null)
 
     /** Null while nothing is read. */
     val phase: ReadingPhase?
@@ -102,7 +111,7 @@ internal class ReadAloudPlayer(
                 target == null -> null
                 failure != null -> ReadingPhase.FAILED
                 paused -> ReadingPhase.PAUSED
-                sounding -> ReadingPhase.PLAYING
+                sounding != null -> ReadingPhase.PLAYING
                 else -> ReadingPhase.STARTING
             }
 
@@ -111,28 +120,40 @@ internal class ReadAloudPlayer(
     private var reading: Reading? = null
     private var preparing: Job? = null
 
-    private inner class Reading(val prepared: Prepared) {
+    private inner class Reading(val prepared: Prepared, start: ReadingStart) {
         val sound = output()
         private val making = scope + SupervisorJob(scope.coroutineContext.job)
         private val spoken = mutableMapOf<Int, SpokenPart>()
         private var playing: Job? = null
         private var heardMs = 0L
 
-        fun from(first: Int) {
+        private var partial = start.takeIf { it.offset > 0 }
+        private var generation = 0
+
+        fun from(first: Int, offset: Int = 0) {
             playing?.cancel()
+            generation++
+            partial?.let { drop(it.part) }
+            partial = if (offset == 0) null else ReadingStart(first, offset)
+            if (offset > 0) drop(first)
             sound.flush()
             sound.speed(speed())
-            sounding = false
+            sounding = null
+            markedPart = null
             playing = making.launch {
                 try {
                     for (index in first until prepared.parts.size) play(index)
                     sound.finish()
+                    ensureActive()
                     stop()
                 } catch (e: ReadingFailed) {
+                    ensureActive()
                     fail(e.message)
                 }
             }
         }
+
+        fun retry() = from(part, partial?.takeIf { it.part == part }?.offset ?: 0)
 
         fun back() = from(if (heardMs > RESTART_AFTER_MS || part == 0) part else part - 1)
 
@@ -147,21 +168,35 @@ internal class ReadAloudPlayer(
             var at = 0
             while (true) {
                 val sound = part(index).piece(at++) ?: return
+                currentCoroutineContext().ensureActive()
                 makeAhead(index, at)
-                sounding = true
+                if (at == 1) {
+                    val run = generation
+                    this.sound.onNext(CoroutineScope(currentCoroutineContext())) {
+                        if (run == generation && reading === this && failure == null) {
+                            sounding = index
+                            if (!paused) markedPart = index
+                        }
+                    }
+                }
                 this.sound.play(sound)
                 heardMs += sound.ms
             }
         }
 
         private fun part(index: Int) =
-            spoken.getOrPut(index) { SpokenPart(prepared.parts[index], prepared.voice, making) }
+            spoken.getOrPut(index) {
+                val offset = partial?.takeIf { it.part == index }?.offset ?: 0
+                SpokenPart(prepared.parts[index].drop(offset), prepared.voice, making)
+            }
 
         private fun makeAhead(index: Int, at: Int) {
             if (index !in prepared.parts.indices) return
+            val run = generation
             making.launch {
+                if (run != generation) return@launch
                 try {
-                    if (part(index).piece(at) == null) makeAhead(index + 1, 0)
+                    if (part(index).piece(at) == null && run == generation) makeAhead(index + 1, 0)
                 } catch (_: ReadingFailed) {}
             }
         }
@@ -192,18 +227,30 @@ internal class ReadAloudPlayer(
      * Reads what [prepare] gives, in place of what is read now. It gives null for nothing, and
      * throws [ReadingFailed].
      */
-    fun read(target: ReadTarget, prepare: suspend () -> Prepared?) {
+    fun read(
+        target: ReadTarget,
+        start: ReadingStart = ReadingStart(0, 0),
+        prepare: suspend () -> Prepared?,
+    ) {
         stop()
         this.target = target
         preparing = scope.launch {
             try {
-                val prepared = prepare() ?: return@launch stop()
-                reading = Reading(prepared)
+                val prepared = prepare()
+                if (!isActive) {
+                    prepared?.voice?.close()
+                    prepared?.release?.invoke()
+                    return@launch
+                }
+                if (prepared == null) return@launch stop()
+                reading = Reading(prepared, start)
                 parts = prepared.parts.size
+                part = start.part
                 if (!takeTurn()) return@launch
                 if (paused) reading?.sound?.pause()
-                reading?.from(0)
+                reading?.retry()
             } catch (e: ReadingFailed) {
+                ensureActive()
                 missing = e.missing
                 fail(e.message)
             }
@@ -228,6 +275,7 @@ internal class ReadAloudPlayer(
     private fun fail(message: String) {
         turn.leave()
         reading?.sound?.flush()
+        markedPart = null
         failure = message
     }
 
@@ -251,11 +299,20 @@ internal class ReadAloudPlayer(
             paused = false
             if (!takeTurn()) return
             reading.sound.resume()
-            reading.from(part)
+            reading.retry()
         } else if (paused && takeTurn()) {
             paused = false
             reading.sound.resume()
+            markedPart = sounding
         }
+    }
+
+    fun jump(target: ReadTarget, start: ReadingStart): Boolean {
+        val current = reading ?: return false
+        if (target != this.target || start.part !in current.prepared.parts.indices) return false
+        if (start.offset !in current.prepared.parts[start.part].indices) return false
+        move { from(start.part, start.offset) }
+        return true
     }
 
     fun toggle() = if (paused || failure != null) resume() else pause()
@@ -289,7 +346,8 @@ internal class ReadAloudPlayer(
         missing = null
         failure = null
         paused = false
-        sounding = false
+        sounding = null
+        markedPart = null
         part = 0
         parts = 0
         turn.leave()

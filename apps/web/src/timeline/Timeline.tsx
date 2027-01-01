@@ -3,7 +3,7 @@ import { AgentToolsProgress } from "../devices";
 import { PageHeader } from "../shell";
 import { CitationIcons, cachedIcons } from "../markdown";
 import { PicturesSession, ThreadLinks } from "../pictures";
-import { ReadingSession, ReadingFollower } from "../read-aloud";
+import { ReadingSession, ReadingFollower, useReadAloud, useReadFromHere } from "../read-aloud";
 import { useModelList } from "../new-session/models";
 import { GuestEye } from "../guests";
 import { MessageActionsContext, useMessageActions, WentBack } from "../going-back";
@@ -424,6 +424,11 @@ export function Timeline({
     () => ({ session: session.id, machine: session.machine }),
     [session.id, session.machine],
   );
+  const readFrom = useReadFromHere(reading);
+  const player = useReadAloud()?.player;
+  const stopFollowingReading = useCallback(() => {
+    if (player?.state().target?.session === session.id) player.follow(false);
+  }, [player, session.id]);
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
   const scrollerRef = useCallback((element: HTMLElement | null) => {
     scroller.current = element;
@@ -898,6 +903,7 @@ export function Timeline({
   const scrollTo = (entry: HTMLElement | null, margin: number) => {
     const element = scroller.current;
     if (!element || !entry) return;
+    stopFollowingReading();
     returning.current = null;
     follow({ kind: "user-away" });
     element.scrollTop +=
@@ -966,6 +972,7 @@ export function Timeline({
   });
 
   const jumpToLatest = () => {
+    stopFollowingReading();
     if (place) arrivedAt(place);
     feed?.returnToLatest();
     const element = scroller.current;
@@ -984,6 +991,7 @@ export function Timeline({
     handle,
     () => ({
       followEnd() {
+        stopFollowingReading();
         if (place) arrivedAt(place);
         feed?.returnToLatest();
         clearNew();
@@ -1004,6 +1012,7 @@ export function Timeline({
       folder,
     }),
     [
+      stopFollowingReading,
       follow,
       feed,
       place,
@@ -1275,7 +1284,7 @@ export function Timeline({
         {chatThreads && cardStore && <NewCards threads={chatThreads} cards={cardStore} />}
         {chatThreads && <SuggestedNews chat={chatThreads} />}
         {chatThreads && <ThreadCard chat={chatThreads} list={scroller} />}
-        <SelectionBar root={scrollRoot} ask={ask} askAside={askAside} />
+        <SelectionBar readFrom={readFrom} root={scrollRoot} ask={ask} askAside={askAside} />
         <ReadingFollower scroller={scroller} session={session.id} leaveEnd={leaveEnd} />
         <div aria-live="polite" className="sr-only">
           {said.map((entry) => (
