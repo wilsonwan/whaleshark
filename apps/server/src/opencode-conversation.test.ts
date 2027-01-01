@@ -204,13 +204,7 @@ test("ordered file references and data URLs on an empty steer, including base64 
     ],
   });
   const large = { ...file, ...image(maxFileBytes), kind: "file", mediaType: null } as const;
-  expect(
-    openCodeInput("id", "", [
-      large,
-      large,
-      { ...large, ...image(10 * 1024 * 1024), kind: "file", mediaType: null },
-    ]).files,
-  ).toHaveLength(3);
+  expect(openCodeInput("id", "", [large, large]).files).toHaveLength(2);
   expect(() => openCodeInput("id", "", [large, large, large])).toThrow("attachment");
 });
 
@@ -224,7 +218,7 @@ test("attachment, message and name limits, invalid paths, mismatched sizes and l
   writeFileSync(join(folder, "actual", "test"), "ok");
   const send = (...files: AdapterAttachment[]) => openCodeInput("id", "", files);
   expect(send(...Array(10).fill(png))).toBeDefined();
-  expect(() => send(...Array(11).fill(png))).toThrow();
+  expect(() => send(...Array(101).fill(png))).toThrow();
   expect(() => send()).toThrow();
   expect(openCodeInput("id", "🐋".repeat(100000), [])).toBeDefined();
   expect(() => openCodeInput("id", "🐋".repeat(100001), [])).toThrow();
@@ -254,7 +248,11 @@ test("attachment, message and name limits, invalid paths, mismatched sizes and l
 test.each([true, false])(
   "the complete encoded body fits at 16 MiB, one more byte fails before reading (steer %s)",
   (steer) => {
-    const files = [image(maxImageBytes), image(maxImageBytes), image(2 * 1024 * 1024 - 2048)];
+    const files = [
+      image(maxImageBytes / 2),
+      image(maxImageBytes / 2),
+      image(2 * 1024 * 1024 - 2048),
+    ];
     const input = (text: string) => openCodeInput("id", text, files, undefined, steer);
     const escaped = '🐋"\\\n';
     const text = escaped + "a".repeat(maxEventBytes - jsonBytes(input(escaped)));

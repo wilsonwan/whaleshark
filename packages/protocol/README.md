@@ -799,7 +799,7 @@ A later version adds a state by growth. A client that meets a `state` it does no
 - A thread is named by “@” and its title, to the letter. When several threads of the mission have the title, the name is the title, a space and the first four characters of the id in brackets, such as `@Cups page (x7Kd)`. That form is always understood, the title alone only for exactly one thread; `names` has no entry for an unclear one. Before the “@” stands the beginning of the text, white space, or an opening bracket or quotation mark. After the name comes the end, white space, an apostrophe, or a sign that no letter or digit follows, but never `_`, `/` or `\`. The longest name that fits wins. Code between backticks, fenced blocks and lines that begin with `>` name nothing. `thread-names.ts` has these rules, and `thread-name-examples.ts` a list of cases for other clients.
 - `suggestion` stands on the first message of a thread of a mission that began as a suggestion, on a `user` item with `from`. `text` is its task. `changed`: `true` when the person changed the task before the start.
 - `sessions.start` creates a session as `idle`, with no items. It starts no agent. It takes the optional `model` and `thinkingLevel`, see [Model and thinking level](#model-and-thinking-level). It fails with `not_found` for an unknown project, `unknown_agent` for an agent the server does not offer, `agent_unavailable` for an agent that is not `ready`, and `too_many_sessions` when the server already holds 2,000 sessions that are not archived.
-- `sessions.send` takes `text` of 1 to 100,000 characters, counted as Unicode code points, that is not only white space; other text fails with `invalid_params`. With at least one attachment, `text` may be empty or only white space, and the optional `attachments` holds 0 to 10 attachment ids, see [Attachments](#attachments). With no turn running, it adds a `user` item with the text, sets `lastActivity` to now and the state to `working`, and then starts the turn. A successful send unarchives the session in the same transaction as the message. If this would pass the cap, it fails with `too_many_sessions` and changes nothing. A person’s send also marks the session as read and wakes it. The agent tool `session_send` leaves the read mark and snooze alone. For the optional `delivery` field, see [The follow-up queue](#the-follow-up-queue). While a turn runs, `sessions.send` with `delivery` omitted or set to `start` fails with `session_busy`.
+- `sessions.send` takes `text` of 1 to 100,000 characters, counted as Unicode code points, that is not only white space; other text fails with `invalid_params`. With at least one attachment, `text` may be empty or only white space, and the optional `attachments` holds 0 to 100 attachment ids (10 without `large-attachments`), see [Attachments](#attachments). With no turn running, it adds a `user` item with the text, sets `lastActivity` to now and the state to `working`, and then starts the turn. A successful send unarchives the session in the same transaction as the message. If this would pass the cap, it fails with `too_many_sessions` and changes nothing. A person’s send also marks the session as read and wakes it. The agent tool `session_send` leaves the read mark and snooze alone. For the optional `delivery` field, see [The follow-up queue](#the-follow-up-queue). While a turn runs, `sessions.send` with `delivery` omitted or set to `start` fails with `session_busy`.
 - `sessions.stop` on a `working` or `needs-you` session asks the agent to end its turn. Stop includes running descendants, deepest first, even through idle sessions. Each turn has five seconds to end before the server closes its agent. The target receives one notice summarising the descendants stopped with it.
 - The end of a turn sets `lastActivity` to now. A tool that the agent reports as failed after `sessions.stop`, or a command that then ends with an exit code other than 0, is stored as `cancelled`.
 - Each change to a session is one directory change, made before the reply, so a subscriber on the same connection sees it first.
@@ -3212,18 +3212,33 @@ The name is shown to people and given to the agent, and is never used alone as a
 
 ### Limits
 
+The table applies to session messages when both sides announce `large-attachments`.
+Otherwise one message takes 10 attachments, each image up to 5 MiB, each file up to 20 MiB
+and up to 50 MiB together. A recording stays at 5 MiB. The limits for question answers and
+mission library files stay the same.
+
+The client can prepare a smaller copy of a still picture of up to 50 MiB. The sizes below
+count the bytes sent. The client keeps selection order in the attachment IDs, including on
+`sessions.editQueued`. A phone may save the files and message locally and upload on reconnect.
+It reuses the message key and the IDs of successful uploads. A missing upload can be replaced
+from the local copy before retrying the message. An agent can have a smaller input limit.
+
+Without the feature, queue and timeline replies and events show the first ten attachments and
+say how many more there are in the text. This view leaves the stored text and order intact.
+A client with that view cannot replace the message or remove the queue entry for editing.
+
 | Limit                                                          | Value                                           |
 | -------------------------------------------------------------- | ----------------------------------------------- |
-| An image                                                       | at most 5 MiB                                   |
-| A file                                                         | at most 20 MiB                                  |
-| Attachments on one message                                     | at most 10                                      |
-| All attachments on one message together                        | at most 50 MiB                                  |
+| An image                                                       | at most 10 MiB                                  |
+| A file                                                         | at most 50 MiB                                  |
+| Attachments on one message                                     | at most 100                                     |
+| All attachments on one message together                        | at most 100 MiB                                 |
 | Uploads open at once on one connection                         | at most 4                                       |
 | Uploads open at once on the server                             | at most 16                                      |
 | One upload                                                     | done within 10 minutes of its request's arrival |
 | Everything stored on the machine, uploads in progress included | at most 2 GiB                                   |
 
-- A request whose `size` passes the file limit fails at once with `invalid_params`. Bytes that turn out to be an image larger than 5 MiB fail with `invalid_params` once the kind is known, and its message names the limit.
+- A request whose `size` passes the file limit fails at once with `invalid_params`. Bytes that turn out to be an image larger than the negotiated picture limit fail with `invalid_params` once the kind is known, and its message names the limit.
 - A request over the open uploads limits fails at once with `too_many_uploads`, and its frames are skipped.
 - More bytes than declared fail the upload with `invalid_params`.
 - An upload not done within 10 minutes fails with `timed_out`.
@@ -3246,7 +3261,7 @@ Attachments live in `attachments/` in the server's data folder. An attachment ha
 ### Sending with attachments
 
 - `sessions.send` takes an optional `again`, which can only be `true`: it sends an earlier message again, as after a sign-in. Its attachments may be those that are already on that message. An older server ignores it and refuses them with `already_sent`.
-- `sessions.send` takes an optional `attachments`: 0 to 10 attachment ids. With at least one, `text` may be empty or only white space.
+- `sessions.send` takes an optional `attachments`: 0 to 100 attachment ids (10 without `large-attachments`). With at least one, `text` may be empty or only white space.
 - The server checks every attachment before it changes anything: each id names a stored attachment, else `not_found`; each is `pending`, or already sent when `again` is `true`, else `already_sent`; the limits on count and total size hold, else `invalid_params`; and the session's agent takes each kind, else `unsupported`.
 - Each attachment then becomes `queued` or `sent`, as the message goes to the queue or to the agent.
 - The `user` item and the queue entry gain the field `attachments`, present only when the message has at least one: each with `id`, `kind`, `name`, `size` and `mediaType`, in the order sent.

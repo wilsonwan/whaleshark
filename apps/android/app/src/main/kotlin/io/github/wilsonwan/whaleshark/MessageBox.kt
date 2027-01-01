@@ -148,7 +148,13 @@ internal fun MessageBox(
     val window = LocalWindowInfo.current.containerSize.height
     val limit = with(LocalDensity.current) { window.toDp() } * WINDOW_SHARE
     Surface(
-        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier
+            .then(
+                if (owner is ComposerState && enabled && !busy && !recording) pictureDrop(input)
+                else Modifier
+            )
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         shape = boxShape,
         color = LocalLookColors.current.box,
         border =

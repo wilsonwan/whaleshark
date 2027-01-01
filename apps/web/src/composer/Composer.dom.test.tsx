@@ -1760,7 +1760,10 @@ describe("suggestions", () => {
   const selected = () =>
     document.getElementById(messageField().getAttribute("aria-activedescendant")!);
   const startTwo = () =>
-    startApp({ sessions: [session("a"), session("b")], features: [skillsFeature] });
+    startApp({
+      sessions: [session("a"), session("b")],
+      features: [skillsFeature, "large-attachments"],
+    });
   afterEach(() => {
     for (const { id } of savedPrompts()) removePrompt(id);
   });
@@ -2583,7 +2586,10 @@ describe("attachments", () => {
     id: "dot",
   };
   const startTwo = () =>
-    startApp({ sessions: [session("a"), session("b")], features: [skillsFeature] });
+    startApp({
+      sessions: [session("a"), session("b")],
+      features: [skillsFeature, "large-attachments"],
+    });
   afterEach(() => {
     for (const { id } of savedPrompts()) removePrompt(id);
   });
@@ -2774,7 +2780,7 @@ describe("attachments", () => {
     const { source } = startTwo();
     const upload = vi.spyOn(source, "upload");
     await openSession();
-    const sizes = [maxFileBytes, maxFileBytes, maxMessageAttachmentBytes - 2 * maxFileBytes - 6000];
+    const sizes = [maxFileBytes, maxMessageAttachmentBytes - maxFileBytes - 6000];
     act(() =>
       sessionDraft(source, "a").update({
         chips: uploaded(sizes.map((size, index) => ({ ...stored, size, id: String(index) }))),
@@ -2871,9 +2877,54 @@ describe("attachments", () => {
     expect(upload).toHaveBeenCalledOnce();
   });
 
-  test("ten files upload four at a time and send in selection order", async () => {
+  test("prepares a still picture locally and rejects oversized files before upload", async () => {
+    const { source } = startTwo();
+    const upload = vi.spyOn(source, "upload").mockResolvedValue(ok(picture));
+    const close = vi.fn();
+    vi.stubGlobal("createImageBitmap", vi.fn().mockResolvedValue({ width: 80, height: 40, close }));
+    const drawImage = vi.fn();
+    const canvas = HTMLCanvasElement.prototype;
+    const context = vi
+      .spyOn(canvas, "getContext")
+      .mockReturnValue({ drawImage, fillRect: vi.fn() } as unknown as CanvasRenderingContext2D);
+    const blob = vi.spyOn(canvas, "toBlob").mockImplementation((done) => done(new Blob(["fit"])));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      context.mockRestore();
+      blob.mockRestore();
+    });
+    await openSession();
+    fireEvent.change(field(), { target: { value: "keep" } });
+    const photo = new File([new Uint8Array([255, 216, 255])], "large.jpg", { type: "image/jpeg" });
+    Object.defineProperty(photo, "size", { value: 11 * 1024 * 1024 });
+    const movie = note("movie.mp4", "video/mp4");
+    Object.defineProperty(movie, "size", { value: maxFileBytes + 1 });
+    drop(movie, photo);
+    await chip(/dot.png.*ready/);
+    expect(screen.getByText(/movie.mp4:.*50 MiB/)).toBeTruthy();
+    expect(field().value).toBe("keep");
+    expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 80, 40);
+    expect(close).toHaveBeenCalledOnce();
+    expect(upload).toHaveBeenCalledOnce();
+    const [name, bytes] = upload.mock.calls[0]!;
+    expect(name).toBe("large.jpg");
+    expect(bytes instanceof Uint8Array && Array.from(bytes)).toEqual([102, 105, 116]);
+  });
+
+  test("an older connection refuses the eleventh file and files over 20 MiB", async () => {
+    const { source } = startApp({ sessions: [session("a")], features: [] });
+    const upload = vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
+    await openSession();
+    const big = note("movie");
+    Object.defineProperty(big, "size", { value: 21 * 1024 * 1024 });
+    drop(big, ...Array.from({ length: 11 }, (_, i) => note(String(i))));
+    expect(screen.getByText(/movie:.*20 MiB.*10:.*10 attachments/)).toBeTruthy();
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(10));
+  });
+
+  test("thirty files upload four at a time and send in selection order", async () => {
     const { source, user } = startTwo();
-    const replies = Array.from({ length: 10 }, () => deferred<void>());
+    const replies = Array.from({ length: 30 }, () => deferred<void>());
     const bytes = new Uint8Array(2 * 1024 * 1024);
     const files = replies.map((_, index) => new File([bytes], String(index)));
     const names = files.map((file) => file.name);
@@ -3065,7 +3116,7 @@ describe("attachments", () => {
     expect(control("Send").getAttribute("aria-description")).toMatch(/Choose an agent/);
   });
 
-  test("a failed send restores chips and text in an empty draft and marks the expired chips, which the next message goes without", async () => {
+  test("a failed send restores chips and text in an empty draft and blocks sending until missing files are removed", async () => {
     const { source, user } = startTwo();
     vi.spyOn(source, "upload")
       .mockResolvedValueOnce(ok(picture))
@@ -3088,6 +3139,9 @@ describe("attachments", () => {
     await chip(/extra.txt.*ready/);
     expect(messageField().value).toBe("A");
     expect(screen.getAllByText(expiredAttachmentText).length).toBeGreaterThan(0);
+    enter();
+    expect(source.send).toHaveBeenCalledOnce();
+    await user.click(control("Remove dot.png"));
     enter();
     expect(source.send).toHaveBeenLastCalledWith("a", "A", "start", ["notes", "extra"]);
     await chip(/notes.txt.*no longer on the server/);

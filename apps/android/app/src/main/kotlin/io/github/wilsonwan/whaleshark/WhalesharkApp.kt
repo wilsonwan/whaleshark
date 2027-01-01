@@ -386,6 +386,7 @@ open class WhalesharkApp : Application() {
             drafts.load()
             launch { drafts.keep() }
             drafts.outbox.load()
+            drafts.cleanCopies()
             drafts.automations.load()
             launch { drafts.automations.keep() }
             forgeForms.load(drafts.forge)

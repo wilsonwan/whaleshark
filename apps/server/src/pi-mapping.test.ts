@@ -181,12 +181,12 @@ test("image data, file paths and escaped text fit exactly at 16 MiB, one more by
       { name: "a".repeat(256) },
     ])
       expect(() => input("", [{ ...image, ...change }])).toThrow();
-    expect(() => input("", Array(11).fill(image))).toThrow();
+    expect(() => input("", Array(101).fill(image))).toThrow();
     expect(() => input("a".repeat(100001), [])).toThrow();
     expect(
       input("🐋".repeat(100000), Array(10).fill({ ...file, name: "n".repeat(255) })).message,
     ).toContain(path);
-    const images = [maxImageBytes, maxImageBytes, 2 * 1024 * 1024 - 500].map((size, i) => {
+    const images = [maxImageBytes / 2, maxImageBytes / 2, 2 * 1024 * 1024 - 500].map((size, i) => {
       const file = join(folder, String(i));
       writeFileSync(file, Buffer.alloc(size));
       return { ...image, path: file, size };
@@ -211,14 +211,14 @@ test("file and aggregate limits are inclusive, including on a file-only message"
       return { kind: "file", name: "file", path, size, mediaType: null };
     };
     const mib = 1024 * 1024;
-    const first = file(20 * mib);
+    const first = file(45 * mib);
     const last = file(10 * mib);
     const input = (...attachments: AdapterAttachment[]) =>
       piInput("13", "prompt", "", attachments, false);
     expect(input(first, first, last)).toEqual({
       message: [first, first, last].map((f) => "Attached file: " + f.path).join("\n"),
     });
-    expect(() => input(file(20 * mib + 1))).toThrow();
+    expect(() => input(file(50 * mib + 1))).toThrow();
     expect(() => input(first, first, file(10 * mib + 1))).toThrow();
   } finally {
     rmSync(folder, { recursive: true, force: true });

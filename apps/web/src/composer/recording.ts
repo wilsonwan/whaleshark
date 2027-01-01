@@ -9,7 +9,7 @@ import type { DictationSource } from "../dictation/source";
 import { sampleRateHz } from "../dictation/pcm";
 import { decodeWav, durationOf, encodeWav, levelsOf } from "../dictation/wav";
 import { type SessionSource, newKey, appFailures } from "../sessions";
-import { attachmentLimit, withUploadSlot } from "./attachments";
+import { attachmentLimit, limitsFor, withUploadSlot } from "./attachments";
 import type { SpeechTarget } from "../dictation/place";
 import { activeRecording, dictate, micBusy } from "./dictate";
 import { boxInFront, boxInFrontLayer, draftInFrontIn, isComposing, startInBox } from "./ongoing";
@@ -69,6 +69,7 @@ async function uploadClip(
   const reason = attachmentLimit(
     chips.filter((item) => item !== previous),
     file.size,
+    limitsFor(source),
   );
   if (reason) {
     draft.update({
@@ -103,7 +104,11 @@ export function recordClip(
 ) {
   const { taking, dictation, chips } = draft.read();
   if (!readSavedSetting("dictation.enabled") || taking || micBusy(dictation)) return;
-  const reason = attachmentLimit(chips, wavHeaderBytes + Int16Array.BYTES_PER_ELEMENT);
+  const reason = attachmentLimit(
+    chips,
+    wavHeaderBytes + Int16Array.BYTES_PER_ELEMENT,
+    limitsFor(sessions),
+  );
   if (reason) {
     draft.update({ dictation: { kind: "error", message: reason } });
     return;

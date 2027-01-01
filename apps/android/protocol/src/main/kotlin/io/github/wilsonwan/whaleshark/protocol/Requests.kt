@@ -369,7 +369,8 @@ fun QuestionAnswer.fits(question: Question): Boolean {
     return count > 0 &&
         (question.minItems == null || count >= question.minItems) &&
         (question.maxItems == null || count <= question.maxItems) &&
-        (attachments.isEmpty() || question.written && validAttachments(attachments)) &&
+        (attachments.isEmpty() ||
+            question.written && validAttachments(attachments, legacyAttachments)) &&
         (written == null ||
             question.written &&
                 written.codePointCount(0, written.length) in 1..Limits.MAX_WRITTEN_LENGTH) &&

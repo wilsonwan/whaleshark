@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.hideKeys
+import io.github.wilsonwan.whaleshark.protocol.legacyAttachments
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -393,7 +394,7 @@ class SharingShellTest : ComputersFixture() {
         flush()
         val first = shell.machines.value!!.single().sessions!!.newSession
         val store = ShareFiles(app, app.scope)
-        val limit = ProtocolLimits.MAX_MESSAGE_ATTACHMENTS
+        val limit = legacyAttachments.count
         val pictures = List(limit) { PickedFile("$it.png", 3, true) { "png".byteInputStream() } }
         val full = store.save(Shared("", pictures, emptyList()))
         compose.runOnIdle { assertTrue(first.take(full)) }
@@ -458,12 +459,12 @@ class SharingShellTest : ComputersFixture() {
     @Test
     fun aPictureTooLargeOnItsOwnDoesNotWaitForRoom() {
         val file =
-            PickedFile("view.png", ProtocolLimits.MAX_IMAGE_BYTES + 1L, true) {
+            PickedFile("view.png", ProtocolLimits.MAX_FILE_BYTES + 1L, true) {
                 error("An oversized picture must not be opened")
             }
         val saved = ShareFiles(app, app.scope).save(Shared("", listOf(file), emptyList()))
         assertTrue(saved.files.isEmpty())
-        assertEquals("Images are limited to 5 MiB.", saved.problems.single())
+        assertEquals("Images are limited to 50 MiB before resizing.", saved.problems.single())
     }
 
     @Test
@@ -475,7 +476,7 @@ class SharingShellTest : ComputersFixture() {
         flush()
         val form = shell.machines.value!!.single().sessions!!.newSession
         val input = form.input
-        val limit = ProtocolLimits.MAX_MESSAGE_ATTACHMENTS
+        val limit = legacyAttachments.count
         compose.runOnIdle { input.add(*Array(limit) { picked("note-$it.txt") }) }
         flush()
         assertEquals(limit, input.draft.chips.size)

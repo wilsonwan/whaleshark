@@ -159,6 +159,13 @@ internal class ComposerState(
             { !reserved && !(dictating && conversation != null) && !savingDraft },
             { session()?.agent },
             { place?.project },
+            offlineTarget = {
+                if (shown || besides)
+                    session()?.let {
+                        SuggestionTarget(FileTarget.Session(id), it.agent, epoch.orEmpty())
+                    }
+                else null
+            },
             mission = { session()?.takeIf { it.ofProject && it.coordinates }?.mission?.id },
             go = { machine.place = SessionPlace(id, it.item, it.seq, mark = true) },
         ) { connection ->
@@ -330,6 +337,7 @@ internal class ComposerState(
             fun eligible(row: EntityData.Session) =
                 editing == entry &&
                     ready(row) &&
+                    sent.chips.all { it.ready != null } &&
                     sent.attachmentProblem(machine.agents.agent(checkNotNull(connection), agent)) ==
                         null
             return connection != null &&
@@ -370,7 +378,7 @@ internal class ComposerState(
         }
         input.invalidatePicker()
         machine.dictation.closeFirstTalk(this)
-        val content = sent.withChips(sent.chips.filter { it.ready != null }).saved()
+        val content = sent.saved()
         if (entry != null) {
             val found =
                 machine.unsent.replace(id, entry, content) {

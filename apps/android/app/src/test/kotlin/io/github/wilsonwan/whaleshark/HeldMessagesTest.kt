@@ -151,16 +151,16 @@ class HeldMessagesTest : ConversationFixture() {
     }
 
     @Test
-    fun filesCannotBeAttachedWithoutAConnectionAndTheAppSaysSo() = runTest {
+    fun offlinePlusOffersTheLastKnownAttachmentKinds() = runTest {
         val machine = openWithKeys { capabilities("files") }
         machine.drop()
         settle()
         tag("message").performClick()
         tag("attach").performClick()
         settle()
-        tag("attach-file").performClick()
-        settle()
-        text("Files can be attached when test is connected.").assertExists()
+        tag("attach-file").assertExists()
+        tag("attach-camera").assertDoesNotExist()
+        tag("attach-photo").assertDoesNotExist()
     }
 
     @Test

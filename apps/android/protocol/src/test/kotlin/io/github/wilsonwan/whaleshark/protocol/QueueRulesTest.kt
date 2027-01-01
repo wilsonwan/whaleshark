@@ -41,12 +41,12 @@ class QueueRulesTest {
             entry
                 .with("kind", kind)
                 .with("at", JsonPrimitive(MAX_SAFE_INTEGER))
-                .with("attachments", JsonArray(List(11) { file.with("id", "$it") }))
+                .with("attachments", JsonArray(List(101) { file.with("id", "$it") }))
         val entries = SessionMethods.queue.result(result(List(21) { row.with("id", "e$it") }))
         assertEquals(List(21) { "e$it" }, entries.map { it.id })
         assertEquals(kind, entries.last().kind)
         assertEquals(MAX_SAFE_INTEGER, entries.last().at)
-        assertEquals(11, entries.last().attachments.size)
+        assertEquals(101, entries.last().attachments.size)
         assertFalse(validAttachments(entries.last().attachments))
         invalid(row.with("kind", kind + "x"))
         invalid(row.with("kind", ""))
@@ -83,7 +83,7 @@ class QueueRulesTest {
                 sendMessage("s", "x", attachments = listOf(id))
             }
         }
-        for (ids in listOf(listOf("a", "a"), List(11) { "$it" }, emptyList())) {
+        for (ids in listOf(listOf("a", "a"), List(101) { "$it" }, emptyList())) {
             assertThrows(IllegalArgumentException::class.java) {
                 sendMessage("s", " ", attachments = ids)
             }
@@ -172,21 +172,22 @@ class QueueRulesTest {
     @Test
     fun outgoingSizesAndTotals() {
         val mib = 1024L * 1024
-        val image = Attachment("I", AttachmentKind.IMAGE, "name", 5 * mib, "image/png")
-        val doc = Attachment("D", AttachmentKind.FILE, "name", 20 * mib, null)
+        val image = Attachment("I", AttachmentKind.IMAGE, "name", 10 * mib, "image/png")
+        val doc = Attachment("D", AttachmentKind.FILE, "name", 50 * mib, null)
         for (one in listOf(image, doc)) {
             assertTrue(validAttachments(listOf(one)))
             assertFalse(validAttachments(listOf(one.copy(size = one.size + 1))))
             assertFalse(validAttachments(listOf(one.copy(size = -1))))
         }
-        val ten = List(10) { image.copy(id = "$it") }
-        assertTrue(validAttachments(ten))
-        assertFalse(validAttachments(ten + doc.copy(size = 0)))
+        val hundred = List(100) { image.copy(id = "$it", size = mib) }
+        assertTrue(validAttachments(hundred))
+        assertFalse(validAttachments(hundred + doc.copy(size = 0)))
         assertFalse(validAttachments(listOf(image, image)))
         assertFalse(validAttachments(listOf(image.copy(id = "?"))))
+        assertFalse(validAttachments(hundred, legacyAttachments))
         val pair = listOf(doc, doc.copy(id = "B"))
-        assertTrue(validAttachments(pair + doc.copy(id = "C", size = 10 * mib)))
-        assertFalse(validAttachments(pair + doc.copy(id = "C", size = 10 * mib + 1)))
+        assertTrue(validAttachments(pair + doc.copy(id = "C", size = 0)))
+        assertFalse(validAttachments(pair + doc.copy(id = "C", size = 1)))
     }
 
     @Test

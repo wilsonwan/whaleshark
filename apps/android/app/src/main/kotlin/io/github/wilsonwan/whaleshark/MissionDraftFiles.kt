@@ -9,7 +9,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.protocol.LibraryLimits
 import io.github.wilsonwan.whaleshark.protocol.LibraryRoom
-import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -24,7 +23,7 @@ private val room =
         LibraryLimits.FILES.toLong(),
         LibraryLimits.FOLDERS.toLong(),
         LibraryLimits.BYTES,
-        ProtocolLimits.MAX_FILE_BYTES.toLong(),
+        20L * 1024 * 1024,
     )
 
 /** A file that the form of a new project holds, or the copy of a whole [folder]. */

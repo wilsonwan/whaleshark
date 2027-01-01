@@ -89,6 +89,7 @@ import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.HubMcp
 import io.github.wilsonwan.whaleshark.protocol.IMAGE_READ
 import io.github.wilsonwan.whaleshark.protocol.KEEP_RUNS
+import io.github.wilsonwan.whaleshark.protocol.LARGE_ATTACHMENTS
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
@@ -434,6 +435,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         CANCEL_UPLOAD,
         MODEL_COMPARISON,
         MESSAGE_KEYS,
+        LARGE_ATTACHMENTS,
         SKILLS,
         SKILL_TEXT,
         visuals?.let { VisualChecks.FEATURE },

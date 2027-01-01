@@ -50,8 +50,11 @@ internal class UnsentMessages(private val machine: MachineSessions) {
                     machine.link.directory.activity,
                     machine.selected,
                     snapshotFlow {
-                        outbox.places(machine.machineId) to
-                            machine.drafts.waitingSessions(machine.machineId)
+                        Triple(
+                            machine.agents.current(machine.connection),
+                            outbox.places(machine.machineId),
+                            machine.drafts.waitingSessions(machine.machineId),
+                        )
                     },
                 ) { _, _, _, _, _ ->
                 }
@@ -140,7 +143,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
                     },
                 sentWithKey = sentWithKey,
             )
-        if (!offline || state != UnsentState.WAITING) {
+        if ((!offline && !message.localFiles) || state != UnsentState.WAITING) {
             if (offline || lastRemovedAt > 0 || outbox[place].isNotEmpty()) waited += key
             val tried = state != UnsentState.WAITING
             if (tried || lastRemovedAt > 0 || !outbox[place].all { onItsWay(place, it) })
@@ -151,9 +154,13 @@ internal class UnsentMessages(private val machine: MachineSessions) {
             change(place) { it + message }
             return
         }
+        if (connection != null && accepted != null)
+            afterSend[key] = { if (machine.connection === connection) accepted() }
         store(place, { it + message }) {
-            waited += key
-            held += key
+            if (offline || lastRemovedAt > 0 || outbox[place].size > 1) {
+                waited += key
+                held += key
+            }
             queued()
         }
     }
@@ -299,7 +306,91 @@ internal class UnsentMessages(private val machine: MachineSessions) {
             return giveBack(place, message, ARCHIVED)
         if (switched)
             return giveBack(place, message, "The agent changed. Check the message before sending.")
+        if (message.localFiles && !tried) {
+            if (message.project != null && message.project != row.project)
+                return giveBack(
+                    place,
+                    message,
+                    "The project changed. Check the message before sending.",
+                )
+            val files = message.content.files
+            val limits = attachmentLimits(connection.features)
+            val agents = machine.agents.current(connection)
+            if (agents == null) {
+                machine.agents.refresh(connection)
+                return hold(place)
+            }
+            if (agents is Failure) return giveBack(place, message, agents.message)
+            val agent = machine.agents.agent(connection, row.agent)
+            val checked = mutableListOf<UploadChip>()
+            for (file in files) {
+                val chip = UploadChip(file)
+                val reason = chip.rejection(checked, agent, limits)
+                if (reason != null) return giveBack(place, message, "${chip.name} · $reason")
+                checked.add(chip)
+            }
+            val index = files.indexOfFirst {
+                it.local != null &&
+                    (it.onPhone || System.currentTimeMillis() - it.since >= KEPT_BY_SERVER_MS)
+            }
+            if (index >= 0) return upload(place, message, connection, index)
+        }
         return hand(place, message, connection, row)
+    }
+
+    private suspend fun upload(
+        place: DraftKey,
+        message: UnsentMessage,
+        connection: Connected,
+        index: Int,
+    ): Boolean {
+        val saved = message.content.files[index]
+        val file =
+            machine.drafts.copies?.source(saved)
+                ?: return giveBack(
+                    place,
+                    message,
+                    "${saved.attachment.name} is missing from this phone.",
+                )
+        machine.uploads++
+        val result =
+            try {
+                machine.actions.upload(connection, file.name, file.size, { file.open() }) {
+                    outbox.progress[message.key] =
+                        "${file.name} · Uploading ${fileSize(it)} of ${fileSize(file.size)}"
+                }
+            } finally {
+                outbox.progress.remove(message.key)
+                machine.uploads--
+            }
+        if (message !in outbox[place] || machine.drafts.edits(place) == message.key) return true
+        if (result is Failure) {
+            if (reachable() !== connection || result.replyLost) {
+                hold(place)
+                if (reachable() === connection) delay(PAUSE)
+                return true
+            }
+            val draft = message.content.draft()
+            draft.chips[index].failed(result.message)
+            return giveBack(place, message, "${file.name} · ${result.message}", draft = draft)
+        }
+        val attachment = (result as Success).value
+        val ready = saved.copy(attachment = attachment, since = System.currentTimeMillis())
+        return rememberFile(place, message, message.withFile(index, ready))
+    }
+
+    private suspend fun rememberFile(
+        place: DraftKey,
+        previous: UnsentMessage,
+        next: UnsentMessage,
+    ): Boolean {
+        fun replaceCurrent(all: List<UnsentMessage>) = all.map {
+            if (it.key == previous.key && it.content == previous.content) next else it
+        }
+        if (outbox.store(place, ::replaceCurrent)) return true
+        machine.drafts.warnings[place] = SAVE_FAILED_MESSAGE
+        hold(place)
+        return false
     }
 
     /** Empties the box of a message that was opened to change it, and left as it was. */
@@ -498,6 +589,20 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         connection: Connected,
         failure: Failure,
     ) {
+        if (failure.code == ErrorCodes.NOT_FOUND) {
+            val index =
+                message.content.files.indexOfFirst {
+                    it.local != null &&
+                        !it.onPhone &&
+                        "No attachment has the id \"${it.attachment.id}\"" in failure.message
+                }
+            if (index >= 0) {
+                val pending = message.content.files[index].pending()
+                val next = message.withFile(index, pending).copy(state = UnsentState.WAITING)
+                if (!rememberFile(place, message, next)) delay(PAUSE)
+                return
+            }
+        }
         val draft = message.content.draft()
         failure.markLost(draft)
         giveBack(place, message, failure.sendFailure(draft), draft = draft)

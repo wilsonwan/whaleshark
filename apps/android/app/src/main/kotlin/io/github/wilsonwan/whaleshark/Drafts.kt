@@ -124,20 +124,24 @@ internal class Draft(
         get() =
             attempted == null &&
                 !overfull &&
-                chips.all { it.ready != null || it.gone } &&
+                chips.all { it.ready != null || it.availableOnPhone } &&
                 validMessage(
                     text,
-                    attachments.isNotEmpty() || excerpts.any { it.comment != null },
+                    chips.isNotEmpty() || excerpts.any { it.comment != null },
                 ) &&
-                validAttachments(attachments)
+                validAttachments(chips.mapNotNull { it.saved?.attachment })
 
     fun attachmentProblem(agent: Agent?): String? =
         when {
-            chips.any { it.state is ChipState.Waiting || it.state is ChipState.Uploading } ->
-                "Waiting for uploads"
+            chips.any { it.gone } -> "Reattach or remove the missing files."
+            chips.any { it.state is ChipState.Preparing } -> "Preparing attachments"
+            chips.any {
+                !it.availableOnPhone &&
+                    (it.state is ChipState.Waiting || it.state is ChipState.Uploading)
+            } -> "Waiting for uploads"
             chips.any { it.state is ChipState.Failed } -> "Remove the attachments that failed"
-            !validAttachments(attachments) ->
-                "Check attachment sizes, duplicates and the 10 attachment limit."
+            !validAttachments(chips.mapNotNull { it.saved?.attachment }) ->
+                "Check attachment sizes, duplicates and the 100 attachment limit."
             chips.any { !it.gone && !agent.takes(it.kind) } -> INCOMPATIBLE
             else -> null
         }
@@ -198,6 +202,9 @@ internal class Drafts(
     val outbox: Outbox = Outbox(),
     private val storage: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    val copies
+        get() = files?.copies
+
     fun proofFile(machine: String, session: String, item: String) = files?.let {
         ProofDraftFile(it.proofs(machine).resolve(draftFileName(DraftKey(session, item))), storage)
     }
@@ -585,6 +592,23 @@ internal class Drafts(
                 uncertainRemoval = now.uncertainRemoval,
             )
         setOrdinary(key, remaining)
+    }
+
+    suspend fun cleanCopies() {
+        val storageFiles = copies ?: return
+        val keep = outbox.copies().toMutableSet()
+        for ((key, draft) in written) {
+            if (
+                draft.edits == null &&
+                    draft.files.any { it.local != null } &&
+                    outbox[key].any { it.content == this[key].saved() }
+            )
+                this[key] = Draft()
+            keep.addAll(draft.files.mapNotNull { it.local })
+            keep.addAll(draft.aside?.files.orEmpty().mapNotNull { it.local })
+            keep.addAll(draft.kept.flatMap { it.body.files }.mapNotNull { it.local })
+        }
+        withContext(storage) { storageFiles.clean(keep) }
     }
 
     suspend fun load() {

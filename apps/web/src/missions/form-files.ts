@@ -1,4 +1,4 @@
-import { maxFileBytes, missionLimits } from "@whaleshark/protocol";
+import { legacyAttachmentLimits, missionLimits } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { plainText } from "../git";
 import type { Chosen, ChosenFile } from "./chosen-files";
@@ -34,7 +34,7 @@ const limits: Held["limits"] = {
   files: missionLimits.library,
   folders: missionLimits.libraryFolders,
   bytes: missionLimits.libraryBytes,
-  fileBytes: maxFileBytes,
+  fileBytes: legacyAttachmentLimits.fileBytes,
 };
 
 const noFiles = "There are no files in what you chose.";

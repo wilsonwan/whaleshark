@@ -64,13 +64,13 @@ internal class ShareFiles(context: Context, private val scope: CoroutineScope) {
             val reason =
                 when {
                     unassigned.size >= ProtocolLimits.MAX_MESSAGE_ATTACHMENTS ->
-                        "Only 10 attachments fit in a message."
-                    file.image && file.size > ProtocolLimits.MAX_IMAGE_BYTES ->
-                        "Images are limited to 5 MiB."
-                    file.size > ProtocolLimits.MAX_FILE_BYTES -> "Files are limited to 20 MiB."
+                        "Only 100 attachments fit in a message."
+                    file.image && file.size > ProtocolLimits.MAX_FILE_BYTES ->
+                        "Images are limited to 50 MiB before resizing."
+                    file.size > ProtocolLimits.MAX_FILE_BYTES -> "Files are limited to 50 MiB."
                     unassigned.sumOf { it.length() } + file.size >
                         ProtocolLimits.MAX_MESSAGE_ATTACHMENT_BYTES ->
-                        "Attachments are limited to 50 MiB altogether."
+                        "Attachments are limited to 100 MiB altogether."
                     else -> null
                 }
             if (reason != null) {

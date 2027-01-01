@@ -866,14 +866,14 @@ class KeptDraftsTest {
     }
 
     @Test
-    fun aFileTheServerNoLongerKeepsDoesNotStopTheMessage() {
+    fun missingFilesBlockSendingUntilRemoved() {
         val old = SavedFile(file("old"), System.currentTimeMillis() - 61 * 60_000)
         val fresh = SavedFile(file("fresh"), System.currentTimeMillis() - 30 * 60_000)
         val draft = Draft("text", chips = listOf(old, fresh).map(::UploadChip))
         assertEquals(listOf(true, false), draft.chips.map { it.gone })
         assertEquals(listOf(file("fresh")), draft.attachments)
         assertEquals("old.txt", draft.chips.first().name)
-        assertTrue(draft.sendable)
+        assertFalse(draft.sendable)
         assertFalse(Draft("", chips = listOf(UploadChip(old))).sendable)
     }
 

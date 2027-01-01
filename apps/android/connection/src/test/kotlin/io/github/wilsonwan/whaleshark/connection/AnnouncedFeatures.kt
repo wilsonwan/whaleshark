@@ -198,6 +198,7 @@ internal val announcedFeatures =
         "cancel-upload",
         "model-comparison",
         "message-keys",
+        "large-attachments",
         "skills",
         "skill-text",
     )

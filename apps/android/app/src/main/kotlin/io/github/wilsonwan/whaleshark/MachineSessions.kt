@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
+import kotlinx.coroutines.withContext
 
 /** An item in the conversation of a session, and how many pixels of it are above the page. */
 internal data class SessionPlace(
@@ -155,6 +156,9 @@ internal class MachineSessions(
 
     var folderApprovalsSupported by
         mutableStateOf(FOLDER_APPROVALS in connection?.features.orEmpty())
+        private set
+
+    var lastAttachmentLimits by mutableStateOf(attachmentLimits(connection?.features.orEmpty()))
         private set
 
     var restartSupported by mutableStateOf(RESTART_AGENT in connection?.features.orEmpty())
@@ -339,10 +343,21 @@ internal class MachineSessions(
 
     init {
         unsent.follow()
+        drafts.copies?.let { copies ->
+            scope.launch {
+                val (large, previous) =
+                    withContext(worker) { copies.previous(machineId) } ?: return@launch
+                if (connection == null && agents.cached.isEmpty()) {
+                    agents.restore(previous)
+                    lastAttachmentLimits = if (large) largeAttachments else legacyAttachments
+                }
+            }
+        }
         scope.launch {
             combine(selected, link.directory.snapshot, link.state, ::Triple).collect {
                 (id, snapshot, state) ->
                 if (state is Connected) {
+                    lastAttachmentLimits = attachmentLimits(state.features)
                     restartSupported = RESTART_AGENT in state.features
                     folderApprovalsSupported = FOLDER_APPROVALS in state.features
                 }
@@ -506,6 +521,10 @@ internal class AgentList(private val machine: MachineSessions, private val clock
     var cached by mutableStateOf(emptyList<Agent>())
         private set
 
+    private var offline by mutableStateOf(emptyList<Agent>())
+
+    fun last(id: String) = (if (source == null) offline else cached).find { it.id == id }
+
     private var removed by mutableStateOf(emptyMap<String, String>())
 
     fun removedName(id: String) = removed[id]?.let { "$it (removed)" }
@@ -533,6 +552,10 @@ internal class AgentList(private val machine: MachineSessions, private val clock
     private var previousSession: String? = null
     private var previousDirectory = machine.link.directory.snapshot.value
     private var nextExtra = clock.markNow()
+
+    fun restore(agents: List<Agent>) {
+        offline = agents
+    }
 
     fun observe(id: String?, snapshot: DirectorySnapshot, connection: Connected?) {
         val opened = id != null && id != previousSession
@@ -594,6 +617,16 @@ internal class AgentList(private val machine: MachineSessions, private val clock
         if (read is SessionResult.Success) {
             removed = read.value.removed
             cached = read.value
+            val large = machine.lastAttachmentLimits == largeAttachments
+            machine.drafts.copies?.let { copies ->
+                machine.scope.launch(machine.worker) {
+                    try {
+                        copies.remember(machine.machineId, read.value, large)
+                    } catch (_: java.io.IOException) {
+                        return@launch
+                    }
+                }
+            }
             machine.newSession.updateAgents(read.value)
         }
         result = read

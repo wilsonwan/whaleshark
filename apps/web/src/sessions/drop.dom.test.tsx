@@ -112,7 +112,11 @@ test("an agent without attachments gives the message field's reason", async () =
   );
   renderApp({ source, desktop });
   fireEvent.drop(row(), files);
-  expect(await screen.findByText("The agent does not take attachments.")).toBeTruthy();
+  expect(
+    await screen.findByText(
+      "notes.txt: The agent does not take files. map.txt: The agent does not take files.",
+    ),
+  ).toBeTruthy();
   expect(sessionDraft(source, "a").read().chips).toHaveLength(0);
 });
 

@@ -1,3 +1,4 @@
+import { attachmentLimits, attachmentsUploadParamsSchema, uploadLimit } from "./attachments.ts";
 import { describe, expect, test } from "vite-plus/test";
 import { itemContentSchema } from "./timeline.ts";
 import { queueEntrySchema, sessionsSendParamsSchema } from "./sessions.ts";
@@ -38,4 +39,32 @@ describe("a user item and a queue entry with attachments", () => {
       true,
     );
   });
+});
+
+test("large selections require both peers and recordings stay at five MiB", () => {
+  const mib = 1024 * 1024;
+  const large = ["large-attachments"];
+  expect(attachmentLimits([])).toEqual({
+    count: 10,
+    imageBytes: 5 * mib,
+    fileBytes: 20 * mib,
+    messageBytes: 50 * mib,
+  });
+  expect(attachmentLimits(large)).toEqual({
+    count: 100,
+    imageBytes: 10 * mib,
+    fileBytes: 50 * mib,
+    messageBytes: 100 * mib,
+  });
+  expect(uploadLimit({ audio: true }, large)).toBe(5 * mib);
+  expect(uploadLimit({ asFile: true }, large)).toBe(20 * mib);
+  const request = { name: "clip", size: 50 * mib, transfer: 1 };
+  expect(accepts(attachmentsUploadParamsSchema, request)).toBe(true);
+  expect(accepts(attachmentsUploadParamsSchema, { ...request, size: request.size + 1 })).toBe(
+    false,
+  );
+  const attachments = Array.from({ length: 100 }, (_, i) => String(i));
+  expect(accepts(sessionsSendParamsSchema, { session, text: "", attachments })).toBe(true);
+  attachments.push("extra");
+  expect(accepts(sessionsSendParamsSchema, { session, text: "", attachments })).toBe(false);
 });

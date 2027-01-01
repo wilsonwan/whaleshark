@@ -19,6 +19,8 @@ import {
   errorCode,
   maxAudioBytes,
   maxConnectionUploads,
+  largeAttachmentLimits,
+  legacyAttachmentLimits,
   maxAttachmentNameLength,
   maxFileBytes,
   maxImageBytes,
@@ -103,6 +105,7 @@ export interface AttachmentsOptions {
 }
 
 export interface SessionAttachments {
+  checkLimits(ids: readonly string[], limits: typeof largeAttachmentLimits): void;
   importImages(data: readonly string[]): { index: number; attachment: Attachment }[];
   removeFiles(ids: readonly string[]): void;
   /**
@@ -144,6 +147,7 @@ export interface SessionAttachments {
 type PruneReason = "pending" | "sent" | "orphaned" | "missing";
 
 interface Upload {
+  imageBytes: number;
   id: string;
   name: string;
   size: number;
@@ -407,8 +411,13 @@ export class Attachments implements SessionAttachments {
   upload(
     params: ParsedParams<"attachments.upload">,
     transfers: Transfers,
+    negotiated = largeAttachmentLimits,
   ): Promise<Result<"attachments.upload">> {
     const limits = this.#limits;
+    const agreed = params.asFile ? legacyAttachmentLimits : negotiated;
+    const fileBytes = Math.min(limits.fileBytes, agreed.fileBytes);
+    if (params.size > fileBytes)
+      throw new MethodError(errorCode.invalidParams, `A file is at most ${mebibytes(fileBytes)}`);
     const audio = params.audio === true;
     if (audio && params.size > limits.audioBytes) {
       throw new MethodError(
@@ -429,6 +438,7 @@ export class Attachments implements SessionAttachments {
       settle = { resolve, reject };
     });
     const upload: Upload = {
+      imageBytes: Math.min(limits.imageBytes, agreed.imageBytes),
       id,
       name: attachmentName(params.name),
       size: params.size,
@@ -492,6 +502,36 @@ export class Attachments implements SessionAttachments {
         return;
       }
     }
+  }
+
+  checkLimits(ids: readonly string[], limits = largeAttachmentLimits) {
+    if (ids.length > limits.count)
+      throw new MethodError(
+        errorCode.invalidParams,
+        `A message takes at most ${limits.count} attachments.`,
+      );
+    let total = 0;
+    for (const id of ids) {
+      const file = this.#store.get(id);
+      if (!file) continue;
+      const max =
+        file.kind === "image"
+          ? limits.imageBytes
+          : file.kind === "audio"
+            ? this.#limits.audioBytes
+            : limits.fileBytes;
+      if (file.size > max)
+        throw new MethodError(
+          errorCode.invalidParams,
+          `An attachment exceeds the limit of ${mebibytes(max)}.`,
+        );
+      total += file.size;
+    }
+    if (total > limits.messageBytes)
+      throw new MethodError(
+        errorCode.invalidParams,
+        `The attachments of a message are at most ${mebibytes(limits.messageBytes)} together`,
+      );
   }
 
   check(
@@ -863,13 +903,13 @@ export class Attachments implements SessionAttachments {
       return false;
     }
     upload.kind = kindOf(upload.head);
-    if (upload.kind.kind !== "image" || upload.size <= this.#limits.imageBytes) return true;
+    if (upload.kind.kind !== "image" || upload.size <= upload.imageBytes) return true;
     this.#fail(
       upload,
       "it is an image over the limit",
       new MethodError(
         errorCode.invalidParams,
-        `An image is at most ${mebibytes(this.#limits.imageBytes)}`,
+        `An image is at most ${mebibytes(upload.imageBytes)}`,
       ),
     );
     return false;

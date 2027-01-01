@@ -4,7 +4,7 @@ import {
   maxMachineNameLength,
   maxTitleInputLength,
   maxMessageLength,
-  maxMessageAttachments,
+  legacyAttachmentLimits,
   maxAttachmentNameLength,
   maxQueueEntryIdLength,
   queueEntryIdSchema,
@@ -422,7 +422,11 @@ function failure(
 }
 
 const id = textInput(maxEntityIdLength);
-const paths = z.array(z.string().min(1).max(4096)).min(1).max(maxMessageAttachments).optional();
+const paths = z
+  .array(z.string().min(1).max(4096))
+  .min(1)
+  .max(legacyAttachmentLimits.count)
+  .optional();
 const titleInput = sessionTitleSchema.meta({ maxLength: maxTitleInputLength }).optional();
 export const branchName = (bytes: number) =>
   z

@@ -629,7 +629,7 @@ describe("the limits", () => {
 test("a large photo is refused as a picture for a message and added as a file", async () => {
   const l = openLibrary();
   const { id } = await begin(l.h);
-  const photo = Buffer.concat([pictures["image/jpeg"], randomBytes(8 * 1024 * 1024)]);
+  const photo = Buffer.concat([pictures["image/jpeg"], randomBytes(maxImageBytes)]);
   expect(photo.length).toBeGreaterThan(maxImageBytes);
   expect((await l.uploading(photo, {})).error?.code).toBe("invalid_params");
   const attachment = await l.upload(photo);

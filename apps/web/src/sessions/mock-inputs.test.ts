@@ -145,7 +145,7 @@ describe("sample uploads", () => {
       kind: "image",
     });
     expect(await source.upload(name, bytes.subarray(0, maxImageBytes + 1), signal)).toMatchObject({
-      failure: { code: "invalid_params", message: "An image is at most 5 MiB" },
+      failure: { code: "invalid_params", message: "An image is at most 10 MiB" },
     });
   });
 
@@ -194,7 +194,7 @@ describe("sample messages with attachments", () => {
     expect(await source.send("a", "", "start", [...ids, extra])).toMatchObject({
       failure: {
         code: "invalid_params",
-        message: "The attachments of a message are at most 50 MiB together",
+        message: "The attachments of a message are at most 100 MiB together",
       },
     });
     expect(await source.send("a", "", "start", [extra, extra])).toMatchObject({

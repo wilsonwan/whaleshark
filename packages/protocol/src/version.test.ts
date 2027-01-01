@@ -30,6 +30,7 @@ describe("compatibility", () => {
       "voice-replies",
       "question-field-start",
       "audio-attachments",
+      "large-attachments",
       "favorites",
       "read-aloud",
       "automation-notifications",

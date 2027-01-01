@@ -20,6 +20,7 @@ import {
   deleteSessionFeature,
   fileViewsFeature,
   answerAttachmentsFeature,
+  attachmentLimits,
   grownItemsFeature,
   quickRepliesFeature,
   worktreeRestoreFeature,
@@ -1544,6 +1545,7 @@ function serverHandlers(
           params.quickReply && call?.features?.includes(quickRepliesFeature)
             ? { ...params, [quickMessage]: true }
             : params,
+          call && attachmentLimits(call.features),
         ).pending ?? {},
     );
     if (
@@ -2367,8 +2369,10 @@ function serverHandlers(
       );
     },
     "sessions.queue": (params) => sessions.queue(params),
-    "sessions.unqueue": (params) => sessions.unqueue(params),
-    "sessions.editQueued": (params) => sessions.editQueued(params),
+    "sessions.unqueue": (params, call?: Call) =>
+      sessions.unqueue(params, call && attachmentLimits(call.features)),
+    "sessions.editQueued": (params, call) =>
+      sessions.editQueued(params, attachmentLimits(call.features)),
     "sessions.moveQueued": (params) => sessions.moveQueued(params),
     "sessions.sendQueued": (params, call) =>
       sessions.inWorktree(
@@ -2757,6 +2761,7 @@ function serverHandlers(
       attachments.upload(
         { ...params, audio: params.audio === true && !!call.features?.includes(audioFeature) },
         call.transfers,
+        attachmentLimits(call.features),
       ),
     "attachments.cancelUpload": ({ transfer }, call) => {
       attachments.cancelUpload(transfer, call.transfers);

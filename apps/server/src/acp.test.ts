@@ -163,7 +163,7 @@ describe("the adapter's members", () => {
         steer: false,
         commands: hooks === copilot,
         images: hooks === antigravity,
-        files: false,
+        files: hooks === antigravity,
         audio: false,
       });
       expect(adapter.tools).toBe(
