@@ -65,6 +65,7 @@ import io.github.wilsonwan.whaleshark.protocol.GIT_CREATE_BRANCH
 import io.github.wilsonwan.whaleshark.protocol.GIT_INIT
 import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_CHECKOUT
 import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_EXPECTED
+import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_HOOKS
 import io.github.wilsonwan.whaleshark.protocol.GIT_STATUS_PAGES
 import io.github.wilsonwan.whaleshark.protocol.GIT_SWITCH
 import io.github.wilsonwan.whaleshark.protocol.GIT_TEXT_RULES
@@ -244,6 +245,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         GIT_COMMIT_CHECKOUT,
         GIT_COMMIT_INDEX,
         GIT_PUSH_CHECKOUT,
+        GIT_PUSH_HOOKS,
         IMAGE_READ,
         SESSION_PORTS,
         SESSION_SERVERS,

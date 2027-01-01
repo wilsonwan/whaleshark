@@ -7,7 +7,7 @@ import {
   StreamableHTTPError,
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
-import { fakeAuthor, fakeModel, type Player } from "./fake-scripts.ts";
+import { fakeAuthor, fakeModel, floodRequests, questions, type Player } from "./fake-scripts.ts";
 import { secretRefusedText } from "./tools/ask-for-secret.ts";
 
 export const sinkVariable = "WHALESHARK_FAKE_SINK";
@@ -425,6 +425,23 @@ export const toolScripts: Record<string, ToolScript> = {
     await tools.call("issue_link", { url: "https://github.com/acme/widget/issues/7" });
     await tools.call("pull_request_unlink", { url: "https://github.com/acme/widget/pull/42" });
     await tools.call("pull_request_unlink", { number: 42 });
+    await player.emit(done);
+  },
+
+  async "tools-forge-push"(player, tools, interrupted) {
+    await tools.call("find_tools", { query: "pull_request_create" });
+    const call = tools.call("pull_request_create", { title: "Publish", body: "", push: true });
+    const result = await Promise.race([call, interrupted.then(() => undefined)]);
+    await player.emit(result ? done : { type: "turn-ended", outcome: "interrupted" });
+  },
+
+  async "tools-forge-push-busy"(player, tools) {
+    await tools.call("find_tools", { query: "pull_request_create" });
+    const keys = Array.from({ length: floodRequests - 1 }, () => player.key());
+    for (const key of keys)
+      await player.emit({ type: "request", key, details: { kind: "question", questions } });
+    await tools.call("pull_request_create", { title: "Publish", body: "", push: true });
+    for (const key of keys) await player.emit({ type: "request-withdrawn", key });
     await player.emit(done);
   },
 

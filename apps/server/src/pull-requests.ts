@@ -23,12 +23,14 @@ import {
   checkCommit,
   onlyLeftOut,
   checkNoOperation,
+  prePushHooks,
+  toolPushDestination,
   refCommit,
   writeBusyMessage,
   type GitWriter,
   type GitWriteSlots,
 } from "./git-write.ts";
-import { writeResolver, type ToolWrite } from "./forge-write.ts";
+import { ToolPushError, writeResolver, type ToolPush, type ToolWrite } from "./forge-write.ts";
 import type { ItemReading, PullRequest } from "./forge.ts";
 import {
   isOpen,
@@ -81,6 +83,19 @@ type ToolTarget = Pick<ParsedParams<"forge.createIssue">, "repository" | "login"
   target: { session: string };
   tool: ToolWrite;
 };
+async function inspectPush(location: ForgeLocation, remote: string, signal: AbortSignal) {
+  try {
+    const destination = await toolPushDestination(location, remote);
+    const hooks = await prePushHooks(location, signal);
+    return { destination, hooks };
+  } catch {
+    throw new ToolPushError(
+      errorCode.gitFailed,
+      "Cannot inspect the pre-push hook or confirm a single push destination. Nothing was pushed.",
+    );
+  }
+}
+
 type GenerationCheckout = { location: ForgeLocation; branch: string; head: string | null };
 type Generate = ParsedParams<"pullRequests.generate">;
 type Proposal = Result<"pullRequests.generate">;
@@ -521,18 +536,76 @@ export class PullRequests {
     return pullRequest;
   }
 
+  async #pushFromTool(
+    params: ToolTarget,
+    push: ToolPush,
+    {
+      location,
+      remote,
+      request,
+    }: { location: ForgeLocation; remote: string; request: ForgeRequest },
+    branch: string,
+  ) {
+    const { tool } = params;
+    const { head, gitDir } = tool.checkout;
+    if (!head) throw new ToolPushError(errorCode.gitFailed, "There is no commit to push.");
+    const { writer, slots, forges } = this.#options;
+    const expected = await inspectPush(location, remote, request.signal);
+    const paths = expected.hooks?.map((hook) => hook.path) ?? null;
+    await push.approve(branch, remote, paths);
+    push.check();
+    await slots.hold(gitDir, async () => {
+      const current = await writeResolver(forges)(params);
+      const {
+        location: checkout,
+        forge,
+        repo,
+        request: { signal },
+      } = current;
+      const before = (await readStatus(checkout.run, checkout.folder, checkout.repository))
+        .repository;
+      checkCheckout(before, { root: location.repository.root, branch, head });
+      checkNoOperation(before);
+      await writer.publish(checkout, {
+        signal,
+        branch,
+        remote,
+        upstream: before.upstream !== null,
+        commit: undefined,
+        committed: () => {},
+        expected: undefined,
+        tool: {
+          check: push.check,
+          pushed: () => {
+            tool.outcome.pushed = true;
+            forge.cache.invalidate(repo);
+          },
+        },
+        verify: async () => {
+          if (
+            (await forges.branch(checkout)) !== branch ||
+            (await refCommit(checkout, `refs/heads/${branch}`, "exact")) !== head ||
+            !isDeepStrictEqual(expected, await inspectPush(checkout, remote, signal))
+          )
+            throw new ToolPushError(
+              errorCode.forgeConflict,
+              "The checkout, destination or pre-push hook changed. Try again.",
+            );
+          tool.checkSecrets(branch, remote, paths);
+          push.check();
+          return head;
+        },
+      });
+    });
+    return writeResolver(forges)(params);
+  }
+
   async createFromTool(
     params: ToolTarget,
     input: { title: string; body: string; base?: string; draft: boolean },
   ) {
-    const {
-      forge,
-      repo,
-      location,
-      remote,
-      branch: head,
-      request,
-    } = await writeResolver(this.#options.forges)(params);
+    const resolved = await writeResolver(this.#options.forges)(params);
+    const { location, remote, branch: head } = resolved;
     if (!head)
       throw new MethodError(
         errorCode.noBranch,
@@ -543,10 +616,10 @@ export class PullRequests {
       (await this.#suggest(
         params.target.session,
         { ...location, branch: head },
-        { forge, repository: repo, remote },
+        { forge: resolved.forge, repository: resolved.repo, remote },
       )) ??
-      (await forge.defaultBranch(repo, request));
-    request.signal.throwIfAborted();
+      (await resolved.forge.defaultBranch(resolved.repo, resolved.request));
+    resolved.request.signal.throwIfAborted();
     if (
       !pullRequestBranchSchema.safeParse(head).success ||
       !pullRequestBranchSchema.safeParse(base).success
@@ -554,6 +627,9 @@ export class PullRequests {
       throw new MethodError(errorCode.invalidParams, "Invalid branch.");
     params.tool.checkSecrets(head, base);
     if (head === base) throw new MethodError(errorCode.sameBranch, "The branch is the base.");
+    const { forge, repo, request } = params.tool.push
+      ? await this.#pushFromTool(params, params.tool.push, resolved, head)
+      : resolved;
     const match = await forge.findPullRequest(repo, head, request, base);
     request.signal.throwIfAborted();
     const { existing, ...pull } =

@@ -50,6 +50,7 @@ export const create = z.strictObject({
   body,
   base: pullRequestBranchSchema.meta({ maxLength: 255 }).optional(),
   draft: z.boolean().optional(),
+  push: z.boolean().optional(),
 });
 export const review = z
   .strictObject({

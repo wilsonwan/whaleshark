@@ -140,6 +140,7 @@ export const gitStatusPagesFeature = "git-status-pages";
 export const gitInitFeature = "git-init";
 export const gitCommitIndexFeature = "git-commit-index";
 export const gitCommitCheckoutFeature = "git-commit-checkout";
+export const gitPushHooksFeature = "git-push-hooks";
 export const gitPushCheckoutFeature = "git-push-checkout";
 export const gitPushExpectedFeature = "git-push-expected";
 export const gitCommitsFeature = "git-commits";
@@ -232,6 +233,7 @@ export const supportedFeatures: readonly string[] = [
   gitCommitCheckoutFeature,
   gitCommitIndexFeature,
   gitPushCheckoutFeature,
+  gitPushHooksFeature,
   "review-requests",
   "pull-chains",
   gitHubRepositoriesFeature,
@@ -420,6 +422,7 @@ export const androidAppName = "whaleshark-android";
  * `git-init`: it can start Git in a working folder.
  * `git-commit-index`: staging, committing and publishing can check the reviewed index.
  * `git-commit-checkout`: a commit checks the displayed checkout before staging.
+ * `git-push-hooks`: an agent can push before opening a pull request, with one-use hook approval.
  * `git-push-checkout`: an ordinary push checks the displayed checkout.
  * `git-push-expected`: it checks the repository, branch and commit before a push.
  * `git-commits`: it lists branch commits and reads their changes.
@@ -665,6 +668,7 @@ export const serverFeatures: readonly string[] = [
   gitCommitCheckoutFeature,
   gitCommitIndexFeature,
   gitPushCheckoutFeature,
+  gitPushHooksFeature,
   "review-requests",
   "pull-chains",
   gitHubRepositoriesFeature,
