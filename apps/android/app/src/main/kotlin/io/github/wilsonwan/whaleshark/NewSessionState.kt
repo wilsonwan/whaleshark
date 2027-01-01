@@ -162,7 +162,10 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     }
 
     fun mayShare(sent: StartChoices) =
-        conversation == null && sent.canShare() && (proposal == null || proposedFrom == null)
+        comparison.rows == null &&
+            conversation == null &&
+            sent.canShare() &&
+            (proposal == null || proposedFrom == null)
 
     private var selection: Job? = null
     var choosing by mutableStateOf<String?>(null)
@@ -189,6 +192,11 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         }
 
     val worktree = WorktreeChoice(machine)
+    val comparison = ComparisonState(this, key)
+
+    fun openComparison(id: String) {
+        destination = id
+    }
 
     var fetchFailed by mutableStateOf(false)
         private set
@@ -774,13 +782,14 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         }
         retryAt = null
         startingOn = null
+        fetchFailed = false
+        if (comparison.rows != null) return comparison.start(connection, sent)
         input.invalidatePicker()
         val origin = visit
         input.focus(false)
         pending = sent
         machine.dictation.closeFirstTalk(this)
         failure = null
-        fetchFailed = false
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val source = machine.drafts.Start(key)
             var remote: Drafts.Start? = null

@@ -30,6 +30,7 @@ import { boundedText, safeCount } from "./messages.ts";
 import { permissionModeSchema } from "./permissions.ts";
 import { listedRepositorySchema } from "./github-repositories.ts";
 import {
+  worktreeBaseSchema,
   refPartSchema,
   listedPathsSchema,
   copyResultSchema,
@@ -120,6 +121,40 @@ export const sessionsStartParamsSchema = z.object({
     .refine(({ kind, source }) => !source || kind === "pullRequest")
     .optional(),
 });
+
+const comparisonChoiceSchema = sessionsStartParamsSchema
+  .pick({ agent: true, mode: true, model: true, thinkingLevel: true, fast: true })
+  .required({ model: true });
+export const startComparisonSchema = z.object({
+  key: z.uuid(),
+  project: entityIdSchema,
+  base: worktreeBaseSchema,
+  text: messageTextSchema,
+  choices: z
+    .array(comparisonChoiceSchema)
+    .min(2)
+    .max(4)
+    .refine(
+      (rows) =>
+        new Set(rows.map((row) => JSON.stringify([row.agent, row.model]))).size === rows.length,
+      "Choose different models.",
+    ),
+});
+const comparisonError = z.object({ code: z.string(), message: z.string() });
+export const comparisonResultSchema = z.object({
+  results: z
+    .array(
+      z.discriminatedUnion("state", [
+        z.object({ state: z.literal("started"), session: entityIdSchema }),
+        z.object({ state: z.literal("not-started"), error: comparisonError }),
+        z.object({ state: z.literal("not-sent"), session: entityIdSchema, error: comparisonError }),
+      ]),
+    )
+    .min(2)
+    .max(4),
+});
+export type ComparisonRequest = z.output<typeof startComparisonSchema>;
+export type ComparisonResult = z.output<typeof comparisonResultSchema>;
 
 export const sessionsStartResultSchema = z.object({
   session: sessionSchema,

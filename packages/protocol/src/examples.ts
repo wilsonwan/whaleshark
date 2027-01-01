@@ -9794,6 +9794,28 @@ export const methodExamples: Record<
   "agents.models": agentsModels,
   "sessions.cli": cliList,
   "sessions.continueCli": cliTake,
+  "sessions.startComparison": {
+    params: [
+      {
+        key: sessionId,
+        project: apiId,
+        base: { kind: "current" },
+        text: "Try this",
+        choices: [
+          { agent: "fake", model: "one" },
+          { agent: "fake", model: "two", mode: "ask" },
+        ],
+      },
+    ],
+    result: [
+      {
+        results: [
+          { state: "started", session: sessionId },
+          { state: "not-started", error: { code: "failed", message: "Not available" } },
+        ],
+      },
+    ],
+  },
   "sessions.start": sessionsStart,
   "sessions.send": sessionsSend,
   "sessions.stop": sessionsStop,

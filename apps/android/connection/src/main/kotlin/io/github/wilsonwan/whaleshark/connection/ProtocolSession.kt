@@ -105,6 +105,7 @@ import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_ITEMS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_NAMES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_USAGE
+import io.github.wilsonwan.whaleshark.protocol.MODEL_COMPARISON
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER_COMMIT
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
@@ -400,6 +401,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         DEVICE_PAIR,
         DEVICE_TOOLS,
         CANCEL_UPLOAD,
+        MODEL_COMPARISON,
         MESSAGE_KEYS,
         SKILLS,
         SKILL_TEXT,

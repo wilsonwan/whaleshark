@@ -69,6 +69,7 @@ internal fun ColumnScope.ModelOptions(
     models: List<AgentModel>,
     choice: ModelChoice,
     marked: Boolean,
+    compared: List<String>? = null,
     star: @Composable (AgentModel) -> Unit,
     choose: (AgentModel?) -> Unit,
 ) {
@@ -88,13 +89,14 @@ internal fun ColumnScope.ModelOptions(
         items(rows, key = { it.key }) { row ->
             when (row) {
                 ModelRow.AgentDefault ->
-                    SheetRow(
-                        AGENT_DEFAULT,
-                        "model-default",
-                        chooses(marked && choice.model == null) { choose(null) },
-                        selected = marked && choice.model == null,
-                        plain = true,
-                    )
+                    if (compared == null)
+                        SheetRow(
+                            AGENT_DEFAULT,
+                            "model-default",
+                            chooses(marked && choice.model == null) { choose(null) },
+                            selected = marked && choice.model == null,
+                            plain = true,
+                        )
                 is ModelRow.Gone ->
                     SheetRow(
                         row.id.oneLine(),
@@ -111,11 +113,12 @@ internal fun ColumnScope.ModelOptions(
                     }
                 is ModelRow.Offered -> {
                     val model = row.model
-                    val runs = marked && model == running
+                    val runs = compared?.contains(model.id) ?: (marked && model == running)
                     SheetRow(
                         model.name.oneLine(),
                         "model-id-${model.id}",
-                        chooses(runs) { choose(model) },
+                        if (compared != null) toggles(runs) { choose(model) }
+                        else chooses(runs) { choose(model) },
                         selected = runs,
                         plain = true,
                         mark = DEFAULT_MARK.takeIf { model.default },

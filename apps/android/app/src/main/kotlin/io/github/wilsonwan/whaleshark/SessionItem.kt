@@ -397,6 +397,9 @@ internal fun SessionItem(
                         number,
                         selecting,
                     )
+                    row.comparisonLabel?.let {
+                        Text(revealHidden(it).text, style = MaterialTheme.typography.bodySmall)
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Sentence(
                             row,

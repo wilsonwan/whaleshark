@@ -3,8 +3,11 @@ package io.github.wilsonwan.whaleshark
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.SearchLink
+import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.SessionSearch
 import io.github.wilsonwan.whaleshark.protocol.SessionState.*
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -12,6 +15,40 @@ internal fun DirectorySnapshot.home(now: Long = 0) =
     homeList(sessions().map { HomeRow("m", it) }, now)
 
 class SessionListTest {
+    @Test
+    fun reloadedRowsKeepTheirOriginalModelsAndTitlesSeparate() {
+        fun reload(id: String, agent: String, title: String, model: String) =
+            SessionMethods.start
+                .result(
+                    buildJsonObject {
+                        put(
+                            "session",
+                            FakeMachine.session(id).sessionData {
+                                put("title", title)
+                                put("model", model)
+                                putJsonObject("comparison") {
+                                    put("id", "01324567-89ab-4123-9123-456789abcdef")
+                                    put("agent", agent)
+                                    put("model", "small")
+                                }
+                            },
+                        )
+                    }
+                )
+                .data
+        val first = reload("a", "fake", "Read the file", "small")
+        val second = reload("b", "other", "Trace the call", "small")
+        val before = snapshot("a" to first, "b" to second).sessions().associateBy { it.id }
+        val after =
+            snapshot("a" to reload("a", "fake", "Revised", "large"), "b" to second)
+                .sessions()
+                .associateBy { it.id }
+        assertEquals("Compare 01324567 · fake / small", after.getValue("a").comparisonLabel)
+        assertEquals("Compare 01324567 · other / small", after.getValue("b").comparisonLabel)
+        assertEquals(before.getValue("a").comparisonLabel, after.getValue("a").comparisonLabel)
+        assertEquals("Revised", after.getValue("a").title)
+    }
+
     @Test
     fun selectionKeepsMatchingIdsOnDifferentComputersSeparate() {
         val selection = SessionSelection()

@@ -681,6 +681,9 @@ export const entityKinds = {
     data: z
       .object({
         project: entityIdSchema,
+        comparison: z
+          .object({ id: z.uuid(), agent: agentIdSchema, model: modelIdSchema })
+          .optional(),
         move: sessionMoveSchema.optional(),
         startedBy: entityIdSchema.nullable().optional(),
         /** The automation whose run started it. It stays after the automation was deleted. */

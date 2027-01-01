@@ -168,6 +168,7 @@ export const backgroundRequestsFeature = "background-requests";
 export const goOnFeature = "go-on";
 export const sessionsGoOnFeature = "sessions-go-on";
 export const quotePlacesFeature = "quote-places";
+export const modelComparisonFeature = "model-comparison";
 export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
@@ -304,6 +305,7 @@ export const supportedFeatures: readonly string[] = [
   fileViewsFeature,
   mediaFeature,
   cancelUploadFeature,
+  modelComparisonFeature,
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,
@@ -705,6 +707,7 @@ export const serverFeatures: readonly string[] = [
   queueActionRevisionsFeature,
   heldMessagesFeature,
   queuedFileReuseFeature,
+  modelComparisonFeature,
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,

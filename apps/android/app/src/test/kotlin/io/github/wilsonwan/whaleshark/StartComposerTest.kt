@@ -129,6 +129,108 @@ class StartComposerTest : ComputersFixture() {
     }
 
     @Test
+    fun comparingAcrossAgentsKeepsTheNextTaskAndRecoversOnlyTheRefusedMessage() = runTest {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    buildJsonObject {
+                        put("id", "server")
+                        put("seq", 5)
+                        put("kind", "machine")
+                        putJsonObject("data") {
+                            put("name", "office")
+                            put("hostName", "office")
+                            put("icon", "")
+                            put("serverId", "01324567-89ab-4123-9123-456789abcdef")
+                        }
+                    },
+                    FakeMachine.project(),
+                    FakeMachine.session("one"),
+                    FakeMachine.session("two"),
+                ),
+            )
+        fake.features = listOf("model-comparison")
+        fake.agents = catalogue(capable("fake", "models"), capable("other", "models"))
+        fake.models["fake"] = fullList
+        fake.models["other"] = listing(model("o", default = true), model("p"))
+        fake.bases["p"] = PlaceSheetTest.bases(byDefault = false)
+        fake.answers("sessions.startComparison") {
+            buildJsonObject {
+                putJsonArray("results") {
+                    addJsonObject {
+                        put("state", "started")
+                        put("session", "one")
+                    }
+                    addJsonObject {
+                        put("state", "not-sent")
+                        put("session", "two")
+                        putJsonObject("error") {
+                            put("code", "failed")
+                            put("message", "Turn refused")
+                        }
+                    }
+                }
+            }
+        }
+        openList(fake)
+        tap("new-session")
+        flush()
+        inBox("model").performClick()
+        flush()
+        tap("compare-models")
+        tap("all-models")
+        flush()
+        tag("model-id-a").assertIsOn()
+        tap("agent-other")
+        flush()
+        tap("model-id-p")
+        tag("model-id-p").assertIsOn()
+        tap("compare-done")
+        flush()
+        tap("new-place")
+        tag("place-folder").assertDoesNotExist()
+        tag("comparison-fetch").assertIsOn().performClick()
+        dismissSheet("Where to work")
+        inBox("message").performTextInput("Compare this")
+        val reply = fake.hold("sessions.startComparison")
+        tap("start")
+        compose.waitUntil(10_000) {
+            testScheduler.runCurrent()
+            fake.params("sessions.startComparison").isNotEmpty()
+        }
+        val request = fake.params("sessions.startComparison").single()
+        assertEquals("Compare this", request["text"]?.jsonPrimitive?.content)
+        assertEquals(PlaceSheetTest.remote("main", fetch = false), request["base"])
+        assertEquals(
+            listOf("a", "p"),
+            request.getValue("choices").jsonArray.map {
+                it.jsonObject.getValue("model").jsonPrimitive.content
+            },
+        )
+        inBox("message").performTextInput("Next task")
+        fake.restart()
+        reply.cancel()
+        flush()
+        val check = "compare-check-" + request.getValue("key").jsonPrimitive.content
+        loaded(check)
+        tag(check).performScrollTo().performClick()
+        compose.waitUntil(10_000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithTag("compare-recover-two").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(listOf(request, request), fake.params("sessions.startComparison"))
+        fake.restart()
+        flush()
+        inBox("message").assertTextContains("Next task")
+        tag("compare-recover-two").performScrollTo().performClick()
+        flush()
+        loaded("conversation")
+        tag("message").assertTextContains("Compare this")
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
     fun physicalReturnCanStartASessionOnlyWithASendableMessage() = runTest {
         val fake = openList()
         tap("new-session")

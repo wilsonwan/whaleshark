@@ -75,17 +75,27 @@ internal fun PlaceChip(choice: PlaceChoice, enabled: Boolean) {
 @Composable
 private fun PlaceSheet(choice: PlaceChoice, close: () -> Unit) {
     Sheet("Where to work", close, tall = choice.worktree) {
-        Segments(
-            listOf(
-                Segment(NEW_WORKTREE, "place-worktree", LineIcons.gitBranch),
-                Segment(PROJECT_FOLDER, "place-folder", LineIcons.folder),
-            ),
-            if (choice.worktree) 0 else 1,
-            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        ) {
-            choice.choose(worktree = it == 0)
-        }
+        if (choice is WorktreeChoice && choice.comparing) GitNote("New worktree for each model")
+        else
+            Segments(
+                listOf(
+                    Segment(NEW_WORKTREE, "place-worktree", LineIcons.gitBranch),
+                    Segment(PROJECT_FOLDER, "place-folder", LineIcons.folder),
+                ),
+                if (choice.worktree) 0 else 1,
+                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                choice.choose(worktree = it == 0)
+            }
         val bases = choice.bases
+        val remote = choice.base as? Base.Remote
+        if (choice is WorktreeChoice && choice.comparing && remote != null)
+            SwitchRow(
+                "Fetch first",
+                "comparison-fetch",
+                remote.fetch,
+                change = choice::setFetchFirst,
+            )
         val failure = choice.failure
         when {
             bases?.needsFirstCommit == true -> GitNote(FIRST_COMMIT)

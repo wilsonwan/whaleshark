@@ -221,6 +221,8 @@ import {
   sessionsSnoozeParamsSchema,
   sessionsSnoozeResultSchema,
   sessionTitleSchema,
+  startComparisonSchema,
+  comparisonResultSchema,
   sessionsStartParamsSchema,
   sessionsStartResultSchema,
   sessionsStopParamsSchema,
@@ -403,6 +405,8 @@ export const methods = {
     params: z.object({ id: z.string().uuid(), confirmed: z.boolean().optional() }),
     result: z.object({ session: entityIdSchema }),
   },
+  /** Resolves one base and returns each model’s start and delivery result in request order. */
+  "sessions.startComparison": { params: startComparisonSchema, result: comparisonResultSchema },
   /** Starts a session in a project, with an agent. It starts no process. */
   "sessions.start": { params: sessionsStartParamsSchema, result: sessionsStartResultSchema },
   /** Sends a message to a session, which starts a turn. */

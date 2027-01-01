@@ -1467,3 +1467,36 @@ test("command line choices and the resumed session stay on the chosen computer",
   expect(await remote.continueCli("choice", true)).toEqual(ok(key));
   expect(resume).toHaveBeenCalledWith("choice", true);
 });
+
+test("routes every comparison member through the selected computer and qualifies created sessions", async () => {
+  const { source, parts } = await mock();
+  const wrong = vi.spyOn(parts[0]!, "startComparison");
+  const error = { code: "failed", message: "Missing model" };
+  const right = vi.spyOn(parts[1]!, "startComparison").mockResolvedValue(
+    ok({
+      results: [
+        { state: "started", session: "one" },
+        { state: "not-started", error },
+        { state: "not-sent", session: raw, error },
+      ],
+    }),
+  );
+  const request = {
+    key: "63394994-92e2-43cc-b6ae-f23592533580",
+    project: forgeId + "/p1",
+    base: { kind: "current" as const },
+    text: "Task",
+    choices: ["a", "b", "c"].map((model) => ({ model, agent: "fake" })),
+  };
+  expect(await source.forMachine(forgeId).startComparison(request)).toEqual(
+    ok({
+      results: [
+        { state: "started", session: forgeId + "/one" },
+        { state: "not-started", error },
+        { state: "not-sent", session: key, error },
+      ],
+    }),
+  );
+  expect(right).toHaveBeenCalledExactlyOnceWith({ ...request, project: "p1" });
+  expect(wrong).not.toHaveBeenCalled();
+});

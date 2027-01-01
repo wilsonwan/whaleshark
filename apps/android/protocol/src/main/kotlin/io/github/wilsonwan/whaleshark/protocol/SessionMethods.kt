@@ -279,6 +279,7 @@ object SessionMethods {
     val cli = SessionMethod("sessions.cli", ::readCli)
     val continueCli =
         SessionMethod("sessions.continueCli") { it.text("session", Limits.MAX_ENTITY_ID_LENGTH) }
+    val startComparison = SessionMethod("sessions.startComparison", ::readComparisonResult)
     val start =
         SessionMethod("sessions.start") {
             val session = it.fields("session")
@@ -539,6 +540,7 @@ object SessionMethods {
                 compact,
                 cli,
                 continueCli,
+                startComparison,
                 start,
                 upload,
                 send,

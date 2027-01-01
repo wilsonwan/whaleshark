@@ -1,5 +1,6 @@
 import type { BuiltInSsh } from "./phones/built-in-ssh.ts";
 import type { DataDir } from "./data-dir.ts";
+import { comparisons } from "./model-comparisons.ts";
 import { createHash } from "node:crypto";
 import { ComputerMoves, noMoves } from "./session-moves.ts";
 import type { MovePacking, MovePackingOptions } from "./session-move-pack.ts";
@@ -18,6 +19,7 @@ import {
   worktreeRestoreFeature,
   sideChatListFeature,
   restartAgentFeature,
+  modelComparisonFeature,
   usageChoiceFeature,
   quickReplyDefault,
   maxFilePageBytes,
@@ -1457,6 +1459,11 @@ function serverHandlers(
       params,
     );
   }
+  const compareModels = comparisons(parts.db, {
+    resolve: (project, base) => worktrees.comparisonCommit(project, base),
+    start,
+    send,
+  });
   const missions: Missions = new Missions({
     db: parts.db,
     directory: parts.directory,
@@ -2148,6 +2155,11 @@ function serverHandlers(
         );
       }),
     "sessions.start": start,
+    "sessions.startComparison": (params, call) => {
+      if (!call.features?.includes(modelComparisonFeature))
+        throw new MethodError(errorCode.unsupported, "Update the app to compare models.");
+      return compareModels(params);
+    },
     "sessions.switchAgent": (params) => {
       refuseTurnedOff(params.agent);
       return sessions.switchAgent(params, checks);

@@ -335,6 +335,16 @@ export function routed(
         }),
       );
     },
+    startComparison: (request) =>
+      entity(request.project, async (s, project, target) => {
+        const outcome = await s.startComparison({ ...request, project });
+        if (!outcome.ok) return outcome;
+        return ok({
+          results: outcome.value.results.map((r) =>
+            r.state === "not-started" ? r : { ...r, session: target.translate.key(r.session) },
+          ),
+        });
+      }),
     async startSession(request) {
       const parsed = splitId(request.project);
       const target = parsed && part(parsed.machine);

@@ -109,6 +109,7 @@ function showSelected(list: HTMLDivElement | null) {
 }
 
 interface Props {
+  comparison?: { rows: ModelRow[] | null; set: (rows: ModelRow[] | null) => void };
   register?: typeof registerAgentPicker;
   list: AgentList;
   agent: Agent | undefined;
@@ -199,6 +200,7 @@ function agentRows(
 }
 
 export function ComposerPicker({
+  comparison,
   register,
   list,
   agent,
@@ -281,7 +283,15 @@ export function ComposerPicker({
   const isReading =
     (connection.source !== "server" || ready(connection)) &&
     (list.status === "loading" || (!!agent?.capabilities.models && models.status === "loading"));
-  const title = label ?? titleOf();
+  const selectedRows = comparison?.rows;
+  const [browse, setBrowse] = useState<string>();
+  const browsing = selectedRows && browse ? (agents.find((a) => a.id === browse) ?? agent) : agent;
+  const full = selectedRows?.map((r) => r.agent + " / " + r.name).join(", ");
+  const title = selectedRows
+    ? selectedRows.length
+      ? selectedRows[0]!.name + (selectedRows.length > 1 ? " + " + (selectedRows.length - 1) : "")
+      : "Choose models"
+    : (label ?? titleOf());
   function titleOf() {
     if (model) return named ? named.name : isReading ? "Loading models" : model;
     if (shownAgent) return named ? named.name : agentName(shownAgent);
@@ -341,6 +351,7 @@ export function ComposerPicker({
     ? agentRows(agent, models, choices, model ?? current?.id ?? null, writer)
     : [];
   const modelsOf = useModelLists(source);
+  const shownModels = browsing && browsing !== agent ? modelsOf(browsing.id) : models;
   const items: ModelRow[] = stars
     ? listedFavorites.map((item) => {
         const active = item.agent === agent?.id;
@@ -351,7 +362,9 @@ export function ComposerPicker({
           provider: active ? (providers.get(item.model) ?? item.provider) : item.provider,
         };
       })
-    : ownRows;
+    : browsing && browsing !== agent
+      ? agentRows(browsing, shownModels, choices, null)
+      : ownRows;
   const searching = query.trim() !== "";
   const found = searchModels(items, query);
   const beyond = opened && stars && searching && !found.length;
@@ -368,7 +381,7 @@ export function ComposerPicker({
   useRefreshModelLists(
     source,
     others.map((item) => item.id),
-    beyond,
+    beyond || (opened && !!selectedRows),
   );
   const filtered = beyond
     ? searchModels(
@@ -385,11 +398,20 @@ export function ComposerPicker({
       others.some((item) => modelsOf(item.id).status === "loading"));
   const sections = stars || searching ? undefined : modelSections(items);
   const selectedModel = model ?? current?.id ?? "";
-  if (opened && !stars && items.length > 0 && spread?.of !== agentId)
-    setSpread({ of: agentId ?? "", open: !modelSections(items) || items.length <= openAllLimit });
+  if (opened && !stars && items.length > 0 && spread?.of !== browsing?.id)
+    setSpread({
+      of: browsing?.id ?? "",
+      open: !modelSections(items) || items.length <= openAllLimit,
+    });
   const isOpen = ({ provider, rows }: { provider?: string; rows: readonly ModelRow[] }) =>
     provider === undefined ||
-    (toggled[provider] ?? (spread?.open || rows.some((row) => row.model === selectedModel)));
+    (toggled[provider] ??
+      (spread?.open ||
+        rows.some((row) =>
+          selectedRows
+            ? selectedRows.some((r) => r.agent === row.agent && r.model === row.model)
+            : row.model === selectedModel,
+        )));
   function setOpened(open: boolean) {
     setActive(open ? "model" : null);
   }
@@ -431,7 +453,10 @@ export function ComposerPicker({
   }
   function modelRow(item: ModelRow, withProvider: boolean) {
     const owner = agents.find((candidate) => candidate.id === item.agent);
-    const selected = agent?.id === item.agent && selectedModel === item.model;
+    const matches = (row: ModelRow) => row.agent === item.agent && row.model === item.model;
+    const selected = selectedRows
+      ? selectedRows.some(matches)
+      : agent?.id === item.agent && selectedModel === item.model;
     const runsUnchosen = agent?.id === item.agent && defaultModel(models)?.id === item.model;
     const saved = isFavorite(favorites, item);
     const hears = owner === agent && !!findModel(models, toChoice(item.model))?.audio;
@@ -451,10 +476,21 @@ export function ComposerPicker({
         <button
           data-model-stop
           className={rowButton}
-          disabled={disabled || !available}
+          disabled={
+            disabled ||
+            (selectedRows
+              ? !selected && (!available || !item.model || selectedRows.length >= 4)
+              : !available)
+          }
           aria-pressed={selected}
           title={[owner && agentName(owner), item.name, item.provider].filter(Boolean).join(" · ")}
           onClick={() => {
+            if (selectedRows) {
+              comparison?.set(
+                selected ? selectedRows.filter((row) => !matches(row)) : [...selectedRows, item],
+              );
+              return;
+            }
             setOpened(false);
             choose(item.agent, toChoice(item.model));
           }}
@@ -574,15 +610,19 @@ export function ComposerPicker({
         id={controls?.id}
         data-picker="model"
         disabled={disabled}
-        aria-label={[
-          `${pickerName},`,
-          shownAgent && !writer ? agentName(shownAgent) : "",
-          displayTitle + (provider ? `, ${provider}` : ""),
-          effort?.name ?? "",
-        ]
-          .filter(Boolean)
-          .join(" ")}
-        title={[displayTitle, provider].filter(Boolean).join(" · ")}
+        aria-label={
+          selectedRows
+            ? pickerName + ", " + (full || title)
+            : [
+                `${pickerName},`,
+                shownAgent && !writer ? agentName(shownAgent) : "",
+                displayTitle + (provider ? `, ${provider}` : ""),
+                effort?.name ?? "",
+              ]
+                .filter(Boolean)
+                .join(" ")
+        }
+        title={full || [displayTitle, provider].filter(Boolean).join(" · ")}
         className={cx(
           triggerStyle,
           "min-w-0 overflow-hidden",
@@ -593,14 +633,30 @@ export function ComposerPicker({
         )}
       >
         {shownAgent && <AgentMark agent={shownAgent.id} size="size-3.5" />}
-        <span className={cx("truncate", composer && agent && "@max-[19rem]/pickers:hidden")}>
+        <span
+          className={cx(
+            "truncate",
+            !selectedRows && composer && agent && "@max-[19rem]/pickers:hidden",
+          )}
+        >
           {writerName && (
             <>
               <Revealed text={writerName} />
               <span className="px-0.5"> · </span>
             </>
           )}
-          <Revealed text={title} />
+          {selectedRows?.length ? (
+            <>
+              <span className="@max-[30rem]/pickers:hidden">
+                <Revealed text={selectedRows.map((row) => row.name).join(", ")} />
+              </span>
+              <span className="@min-[30rem]/pickers:hidden">
+                <Revealed text={title} />
+              </span>
+            </>
+          ) : (
+            <Revealed text={title} />
+          )}
         </span>
         {arrow && <ChevronDown aria-hidden className="ml-1 size-3.5 shrink-0 text-muted" />}
       </Popover.Trigger>
@@ -615,6 +671,47 @@ export function ComposerPicker({
             }
             className="floating-layer flex max-h-[min(27.5rem,var(--available-height))] w-[min(492px,var(--available-width))] flex-col overflow-hidden rounded-card text-small"
           >
+            {comparison && (
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2">
+                {selectedRows ? (
+                  <>
+                    <span role="status">
+                      {selectedRows.length} selected
+                      {selectedRows.length === 4
+                        ? " · Four is the limit. Uncheck one to change models."
+                        : ""}
+                    </span>
+                    <button
+                      className="text-accent"
+                      disabled={selectedRows.length < 2}
+                      onClick={() => setOpened(false)}
+                    >
+                      Done
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    className="text-accent"
+                    onClick={() => {
+                      setBrowse(undefined);
+                      comparison.set(
+                        agent && selectedModel
+                          ? [
+                              {
+                                agent: agent.id,
+                                model: selectedModel,
+                                name: named ? named.name : selectedModel,
+                              },
+                            ]
+                          : [],
+                      );
+                    }}
+                  >
+                    Compare models
+                  </button>
+                )}
+              </div>
+            )}
             <div className="flex min-h-0 flex-1">
               <div
                 className={cx(
@@ -663,10 +760,14 @@ export function ComposerPicker({
                     }
                     aria-label={agentName(item)}
                     disabled={disabled || (!!controls?.switchReason && item.id !== agent?.id)}
-                    aria-pressed={view === "agent" && item.id === agent?.id}
+                    aria-pressed={view === "agent" && item.id === browsing?.id}
                     aria-current={!writer && item.id === agent?.id ? "true" : undefined}
                     onClick={() => {
                       show("agent");
+                      if (selectedRows) {
+                        setBrowse(item.id);
+                        return;
+                      }
                       if (item.id === agent?.id) return;
                       const previous = draftModels?.get(item.id);
                       choose(
@@ -729,9 +830,9 @@ export function ComposerPicker({
                       />
                     </label>
                   )}
-                  {agent && !canRun(agent) && (
+                  {browsing && !canRun(browsing) && (
                     <AgentProblem
-                      agent={agent}
+                      agent={browsing}
                       retry={() => {
                         retryAgents();
                         retryModels();
@@ -742,7 +843,7 @@ export function ComposerPicker({
                     key={
                       stars
                         ? `favorites ${query}`
-                        : [view, agent?.id, query, models.status].join(" ")
+                        : [view, browsing?.id, query, shownModels.status].join(" ")
                     }
                     ref={openList}
                     data-show-selected={sections || stars ? "" : undefined}
@@ -767,13 +868,24 @@ export function ComposerPicker({
                       <Failure message={list.message} retry={retryAgents} />
                     ) : list.status === "loading" ? (
                       "Loading agents…"
-                    ) : !stars && agent?.capabilities.models && models.status === "failed" ? (
-                      !canRun(agent) && models.message === agent.message ? null : (
-                        <Failure message={models.message} retry={retryModels} />
+                    ) : !stars &&
+                      browsing?.capabilities.models &&
+                      shownModels.status === "failed" ? (
+                      !canRun(browsing) && shownModels.message === browsing.message ? null : (
+                        <Failure
+                          message={shownModels.message}
+                          retry={
+                            browsing === agent
+                              ? retryModels
+                              : () => void listModels(source, browsing.id, "recent")
+                          }
+                        />
                       )
                     ) : !view ||
                       (reading && !filtered.length) ||
-                      (!stars && agent?.capabilities.models && models.status === "loading") ? (
+                      (!stars &&
+                        browsing?.capabilities.models &&
+                        shownModels.status === "loading") ? (
                       "Loading models…"
                     ) : showDefault && !searching && !filtered.length ? null : !filtered.length ? (
                       <p className="p-2 text-muted">

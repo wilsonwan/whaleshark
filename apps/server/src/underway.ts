@@ -14,6 +14,7 @@ const changing = [
   "sessions.moveToWorktree",
   "sessions.continueWithoutFolder",
   "sessions.start",
+  "sessions.startComparison",
   "worktrees.cleanUp",
   "worktrees.remove",
 ] as const satisfies readonly MethodName[];

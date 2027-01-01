@@ -1084,6 +1084,24 @@ class SessionExamplesTest {
             "sessions.retryWorktreeSetup" -> retryWorktreeSetup(session(), p.str("attempt"))
             "sessions.cli" -> listCli()
             "sessions.continueCli" -> continueCli(p.str("id"))
+            "sessions.startComparison" ->
+                startComparison(
+                    p.str("key"),
+                    p.str("project"),
+                    Base.Current,
+                    p.str("text"),
+                    p.objects("choices").map { row ->
+                        ComparisonChoice(
+                            row.str("agent"),
+                            row.str("model"),
+                            row["mode"]?.let { mode ->
+                                PermissionMode.entries.single {
+                                    it.wire == mode.jsonPrimitive.content
+                                }
+                            },
+                        )
+                    },
+                )
             "sessions.start" ->
                 if ("worktree" in p) null
                 else
@@ -1540,6 +1558,7 @@ class SessionExamplesTest {
                 "pages.restore",
                 "sessions.cli",
                 "sessions.continueCli",
+                "sessions.startComparison",
                 "sessions.start",
                 "sessions.send",
                 "sessions.queue",
@@ -1664,6 +1683,7 @@ class SessionExamplesTest {
             assertEquals(name, method in plansOfSchedules, calls.isEmpty())
             for (raw in table.objects("result")) {
                 when (val result = method.result(raw.with("later", "field"))) {
+                    is ComparisonResult -> compareFields(raw, result)
                     is AcpResult -> compareFields(raw, result)
                     is CliListing -> compareFields(raw, result)
                     is DeletionCheck -> compareFields(raw, result)

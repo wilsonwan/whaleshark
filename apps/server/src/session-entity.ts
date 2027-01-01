@@ -16,6 +16,7 @@ export function session(
     data: {
       project: record.project,
       agent: record.agent,
+      ...(record.comparison && { comparison: record.comparison }),
       ...(record.earlierAgents && { earlierAgents: [...record.earlierAgents] }),
       title: record.title,
       startedBy: record.startedBy ?? null,

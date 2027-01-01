@@ -1244,7 +1244,7 @@ export class Sessions implements ToolSessions {
    * `ready` in the transaction that inserts the session.
    */
   start(
-    params: ParsedParams<"sessions.start">,
+    params: ParsedParams<"sessions.start"> & { comparison?: { id: string; position: number } },
     worktree?: SessionWorktree,
     history?: CliConversation,
   ): Result<"sessions.start"> {
@@ -1261,6 +1261,9 @@ export class Sessions implements ToolSessions {
       schedule: schedule?.id,
       parent: source?.childStart?.parent ?? null,
       agent: params.agent,
+      ...(params.comparison && {
+        comparison: { id: params.comparison.id, agent: params.agent, model: params.model! },
+      }),
       title: history?.title ?? "",
       state: history ? "done" : "idle",
       created: now,
@@ -1300,6 +1303,10 @@ export class Sessions implements ToolSessions {
     }
     inDurableTransaction(this.#options.db, () => {
       this.#store.insertSession(record);
+      if (params.comparison)
+        this.#options.db
+          .prepare("UPDATE model_comparisons SET session=? WHERE batch=? AND position=?")
+          .run(record.id, params.comparison.id, params.comparison.position);
       if (history) {
         this.usage.takeOver(record.agent, history.reference, record.created);
         if (adapter.usesInheritedModel) this.#store.inheritModel(record.id, history.reference);

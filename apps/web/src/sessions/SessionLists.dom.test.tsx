@@ -3261,3 +3261,13 @@ describe("a session back from a snooze", () => {
     expect(mark("Rested")).toEqual(["unread", "New"]);
   });
 });
+
+test("different session titles retain the same comparison code and their original agents", () => {
+  const comparison = { id: "6248dc7b-457a-4029-9ca5-e5c6d28ab3c5", agent: "first", model: "small" };
+  start([
+    session("a", { title: "Trace the request", comparison }),
+    session("b", { title: "Follow the call", comparison: { ...comparison, agent: "second" } }),
+  ]);
+  expect(row("Trace the request").textContent).toContain("Compare 6248dc7b · first / small");
+  expect(row("Follow the call").textContent).toContain("Compare 6248dc7b · second / small");
+});

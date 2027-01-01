@@ -71,7 +71,14 @@ internal fun ColumnScope.ModelPage(
                     selected = automatic.on,
                     detail = automatic.detail,
                 )
-            for (ref in rows) ShortRow(choices, running, ref, ref == current) { pick(ref) }
+            for (ref in rows) ShortRow(
+                choices,
+                running,
+                ref,
+                choices.comparison?.rows?.contains(ref) ?: (ref == current),
+            ) {
+                pick(ref)
+            }
             ListState(choices)
             SheetRow(
                 "All models",
@@ -109,7 +116,8 @@ private fun ShortRow(
     SheetRow(
         choices.nameOf(ref),
         listOfNotNull("short", ref.agent, ref.model).joinToString("-"),
-        chooses(runs, !gone, pick),
+        if (choices.comparison?.rows != null) toggles(runs, ref.model != null) { pick() }
+        else chooses(runs, !gone, pick),
         selected = runs,
         detail =
             if (gone) NO_LONGER_OFFERED

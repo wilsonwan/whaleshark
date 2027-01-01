@@ -178,6 +178,7 @@ internal val announcedFeatures =
         "device-pair",
         "device-tools",
         "cancel-upload",
+        "model-comparison",
         "message-keys",
         "skills",
         "skill-text",

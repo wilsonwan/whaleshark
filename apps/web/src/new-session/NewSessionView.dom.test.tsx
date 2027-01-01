@@ -1695,3 +1695,136 @@ test("retry a failed refresh during trust without losing search or position", as
   await user.click(current);
   expect(take).toHaveBeenLastCalledWith("new20", false);
 });
+
+describe("comparing models", () => {
+  function setup(older = false) {
+    const source = createMockSource(
+      { projects: [project("p1")], sessions: [], bases: { p1: sampleBases() } },
+      { ...quiet, agents: [agentWith("sample-ready", allCapabilities)] },
+    );
+    if (older)
+      vi.spyOn(source, "getConnection").mockReturnValue({
+        source: "server",
+        live: true,
+        machine: "test machine",
+        tooOld: false,
+        state: connectedState(1, undefined, []),
+      });
+    return { ...renderApp({ source }), source };
+  }
+  test("checks an uncertain start with the original key and leaves new words untouched", async () => {
+    const { user, source } = setup();
+    const compare = vi
+      .spyOn(source, "startComparison")
+      .mockResolvedValueOnce(failed("Connection lost"))
+      .mockResolvedValueOnce(
+        ok({
+          results: [
+            { state: "started", session: "first" },
+            { state: "not-started", error: { code: "failed", message: "Model gone" } },
+          ],
+        }),
+      );
+    await listed();
+    const popup = await openPicker(user);
+    await user.click(popup.getByText("Compare models"));
+    await user.click(popup.getByText("Sample small"));
+    await user.click(popup.getByText("Done"));
+    const draft = draftFor(newSessionKey, "local");
+    act(() =>
+      draft.update({
+        chips: uploaded([{ id: "file", kind: "file", name: "notes", size: 5, mediaType: null }]),
+      }),
+    );
+    expect(screen.getByText(/Remove attachments to compare/)).toBeTruthy();
+    expect(send().getAttribute("aria-disabled")).toBe("true");
+    await user.click(send());
+    expect(compare).not.toHaveBeenCalled();
+    act(() => draft.update({ chips: [] }));
+    await user.type(field(), "Plan{Enter}");
+    await screen.findByText("Check results");
+    expect(draft.read().kept[0]?.text).toBe("Plan");
+    await user.type(field(), "Other work");
+    await user.click(screen.getByText("Check results"));
+    await screen.findByText("1 of 2 sessions started");
+    expect(screen.getByText("Model gone")).toBeTruthy();
+    expect(compare.mock.calls[1]).toEqual(compare.mock.calls[0]);
+    expect(field().value).toBe("Other work");
+    expect(draft.read().kept[0]?.text).toBe("Plan");
+  });
+  test("counts pairs across agents and search and lets the fourth selection be changed", async () => {
+    const source = createMockSource(
+      { projects: [project("p1")], sessions: [], bases: { p1: sampleBases() } },
+      {
+        ...quiet,
+        agents: [agentWith("left", allCapabilities), agentWith("right", allCapabilities)],
+      },
+    );
+    vi.spyOn(source, "listModels").mockResolvedValue(ok(mockModels["sample-ready"]!));
+    const { user } = renderApp({ source });
+    await listed();
+    const picker = await openPicker(user);
+    await user.click(picker.getByText("Compare models"));
+    await user.click(picker.getByText("Sample small"));
+    await user.click(picker.getByRole("button", { name: "right" }));
+    await user.click(picker.getByText("Sample large"));
+    await user.click(picker.getByText("Sample small"));
+    expect(picker.getByText(/Four is the limit/)).toBeTruthy();
+    await user.type(picker.getByRole("searchbox"), "large");
+    const large = picker.getByText("Sample large");
+    expect(large.closest("button")?.getAttribute("aria-pressed")).toBe("true");
+    await user.click(large);
+    expect(picker.getByText("3 selected")).toBeTruthy();
+    await user.click(picker.getByText("Done"));
+    expect(pickerName()).toContain("left / Sample small");
+    expect(pickerName()).toContain("right / Sample small");
+  });
+  test("the older server retains its ordinary picker", async () => {
+    const { user } = setup(true);
+    await listed();
+    expect((await openPicker(user)).queryByText("Compare models")).toBeNull();
+  });
+  test("checks the current model, toggles with mouse and keyboard and restores the folder", async () => {
+    const { user, source } = setup();
+    const start = vi.spyOn(source, "startComparison").mockResolvedValue(
+      ok({
+        results: [
+          { state: "started", session: "one" },
+          { state: "not-sent", session: "two", error: { code: "failed", message: "Turn refused" } },
+        ],
+      }),
+    );
+    await listed();
+    const popup = await openPicker(user);
+    await user.click(popup.getByText("Compare models"));
+    expect(popup.getByText("1 selected")).toBeTruthy();
+    await user.click(popup.getByText("Sample small"));
+    expect(popup.getByText("2 selected")).toBeTruthy();
+    await user.keyboard(" ");
+    expect(popup.getByText("1 selected")).toBeTruthy();
+    await user.keyboard("{Enter}");
+    await user.click(popup.getByText("Done"));
+    expect(pickerName()).toContain("Sample small");
+    expect(screen.getByText("New worktree for each model")).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Folder or worktree" })).toBeNull();
+    await user.type(field(), "Count");
+    await user.click(screen.getByRole("button", { name: "Send options" }));
+    await user.click(await screen.findByText("Send and start another"));
+    await screen.findByText("2 of 2 sessions started");
+    expect(start.mock.calls[0]?.[0]).toMatchObject({
+      text: "Count",
+      project: "p1",
+      choices: [{ model: "sample-large" }, { model: "sample-small" }],
+    });
+    expect(field().value).toBe("");
+    await user.type(field(), "Next");
+    await user.click(screen.getByText("Use one model"));
+    expect(screen.getByRole("combobox", { name: "Folder or worktree" }).textContent).toContain(
+      "In the folder",
+    );
+    expect(screen.getByText("Turn refused")).toBeTruthy();
+    await user.click(screen.getByText(/Recover message in/));
+    expect(draftFor("two", "local").read().text).toBe("Count");
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+});

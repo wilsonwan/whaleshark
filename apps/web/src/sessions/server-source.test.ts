@@ -2274,3 +2274,33 @@ test.each([false, true])(
     await queued;
   },
 );
+
+test("sends only one comparison request to a server that announced it", async () => {
+  const request = {
+    key: "04831db0-66b1-4cb9-9ba0-5e89fe772901",
+    project: "p1",
+    base: { kind: "current" as const },
+    text: "Read",
+    choices: ["one", "two"].map((model) => ({ agent: "fake", model })),
+  };
+  const older = await liveSource({ state: connectedState(1, "1", []) });
+  expect((await older.source.startComparison(request)).ok).toBe(false);
+  expect(older.fake.waiting()).not.toContain("sessions.startComparison");
+  const { source, fake } = await liveSource({
+    state: connectedState(1, "1", ["model-comparison"]),
+  });
+  const answer = source.startComparison(request);
+  expect(fake.requests.at(-1)).toMatchObject({
+    method: "sessions.startComparison",
+    params: request,
+  });
+  const result = {
+    results: [
+      { state: "started", session: "one" },
+      { state: "started", session: "two" },
+    ],
+  };
+  fake.replyTo("sessions.startComparison", resultOf(result));
+  expect(await answer).toEqual({ ok: true, value: result });
+  expect(fake.waiting()).not.toContain("sessions.send");
+});

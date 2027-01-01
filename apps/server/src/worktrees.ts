@@ -143,6 +143,7 @@ export interface PlannedWorktree extends WorktreeRecord {
 }
 
 export interface WorktreeCreation {
+  pinnedCommit?: string;
   id: string;
   measured?: (step: WorktreeSetupStep) => void;
   check?: () => void;
@@ -639,6 +640,16 @@ export class Worktrees {
     return { commit, recreated: tip === null };
   }
 
+  async comparisonCommit(project: string, base: WorktreeBase) {
+    const budget = this.#budget(createTimeLimitMs, "The base could not be prepared in time.");
+    const located = await this.#locate(budget, project);
+    return this.#turns.take(located.common, budget.end, budget.timedOut, async () => {
+      if (base.kind === "remote" && base.fetch !== false)
+        await this.#fetch(budget, located, base.remote, base.branch);
+      return this.#baseCommit(budget, located, base);
+    });
+  }
+
   async #createInTurn(
     budget: Budget,
     located: Located,
@@ -648,7 +659,7 @@ export class Worktrees {
   ) {
     const { base, comparison, measured } = params;
     const { clock } = this.#options;
-    if (base.kind === "remote" && base.fetch !== false) {
+    if (!params.pinnedCommit && base.kind === "remote" && base.fetch !== false) {
       const beforeFetch = clock.now();
       if (comparison && (comparison.remote !== base.remote || comparison.base !== base.branch))
         await this.#fetch(budget, located, comparison.remote, comparison.base);
@@ -659,7 +670,7 @@ export class Worktrees {
         elapsedMs: Math.max(0, clock.now() - beforeFetch),
       });
     }
-    const commit = await this.#baseCommit(budget, located, params.base);
+    const commit = params.pinnedCommit ?? (await this.#baseCommit(budget, located, params.base));
     const branch =
       params.branch === undefined
         ? await this.#formBranch(budget, located, params.id, params.hint ?? "")

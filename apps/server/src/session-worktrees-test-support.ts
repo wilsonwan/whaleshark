@@ -19,6 +19,7 @@ import {
   type WorktreeBase,
 } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, vi } from "vite-plus/test";
+import type { RunGit } from "./git-run.ts";
 import type { AgentAdapter } from "./adapter.ts";
 import { Directory } from "./directory.ts";
 import {
@@ -85,6 +86,7 @@ export function useWorktreeScene(): void {
 }
 
 export interface SceneOptions {
+  runGit?: RunGit;
   branchName?: AgentAdapter["branchName"];
   writer?: AgentAdapter;
   grant?: boolean;
@@ -106,6 +108,7 @@ export async function open(options: SceneOptions = {}) {
   let toolOptions!: Omit<ToolCallsOptions, "log">;
   const recover = vi.spyOn(SessionWorktrees.prototype, "recover");
   const handlers = setupHandlers({
+    runGit: options.runGit,
     onTools: (tools) => {
       toolOptions = tools;
     },

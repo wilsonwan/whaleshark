@@ -1,5 +1,11 @@
 import { registerAgentPicker } from "../agent-line";
-import { cliConversationsFeature, noFolderFeature } from "@whaleshark/protocol";
+import { comparisonsFor, ComparisonRows } from "./ComparisonRows";
+import { modeName } from "../permissions";
+import {
+  modelComparisonFeature,
+  cliConversationsFeature,
+  noFolderFeature,
+} from "@whaleshark/protocol";
 import { ArrowRight, ArrowUp, ChevronDown, FolderPlus, MessageSquare } from "lucide-react";
 import { commandById, registerSendNext } from "../commands";
 import { useSpeechTarget } from "../dictation/place";
@@ -71,6 +77,7 @@ import {
 import { MessageField } from "../composer/MessageField";
 import {
   archivedFolderText,
+  newKey,
   entryOf,
   hasFeature,
   projectOn,
@@ -296,7 +303,24 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const switchedNote = [modelNote, modeNote].filter(Boolean).join(" ") || null;
   const hears = !!chosenAgent?.capabilities.audio || !!running?.audio;
   const offline = live || !target ? undefined : `${target.name} is not connected`;
+  const comparison = comparisonsFor(inputs);
+  const selection = useSyncExternalStore(comparison.subscribe, comparison.selected);
+  const selected = automation ? null : selection;
+  const supportsComparison = !automation && hasFeature(connection, modelComparisonFeature);
+  const permission = mode ?? "ask";
+  const comparisonProblem = !selected
+    ? undefined
+    : !supportsComparison || !live || !ready(connection)
+      ? "Choose one connected computer that supports model comparison."
+      : chips.length
+        ? "Only text can be shared across models. Remove attachments to compare."
+        : !project || withoutFolder
+          ? "Choose a Git folder with a first commit to compare models."
+          : selected.length < 2
+            ? "Choose two to four models to compare."
+            : undefined;
   const reason =
+    comparisonProblem ??
     (archivedDraft ? archivedFolderText : undefined) ??
     offline ??
     (unable ? `${chosenAgent.name} cannot make automations` : undefined) ??
@@ -307,6 +331,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     withoutFolder ? null : project,
     starting,
     from && from.project === project ? (proposedBase ?? null) : undefined,
+    !!selected,
   );
   const fast = !!(choice?.fast && modelEntry?.fast);
   const ultracode = agent === "claudecode" && !!prepared.ultracode;
@@ -350,6 +375,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const sendable = message !== "" || hasComment(excerpts) || usableChips(chips).length > 0;
   const startable =
     live &&
+    (!selected || (!isAutomatic && !!tree.worktree)) &&
     (!source.forMachine || !offersModels || models.status !== "loading") &&
     (withoutFolder || tree.ready) &&
     !reason &&
@@ -361,6 +387,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const conversing = useConversationSession() === beforeSession;
   const startConversation = useStartConversation(beforeSession);
   const talks =
+    !selected &&
     !!startConversation &&
     !!target &&
     startable &&
@@ -418,6 +445,33 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       ...(fast && { fast }),
       ...(ultracode && { ultracode }),
     };
+    if (selected) {
+      if (!isShown || !tree.worktree || !isCurrentDraft(machine, newSessionKey, inputs))
+        return notReadyText;
+      const sent = comparison.start(
+        source,
+        machine,
+        draft,
+        {
+          key: newKey(),
+          project,
+          text: written.text,
+          base: tree.worktree.base,
+          choices: selected.map((row) => {
+            const same = row.agent === agent && row.model === running?.id;
+            return {
+              agent: row.agent,
+              model: row.model,
+              mode: permission,
+              ...(same && level && { thinkingLevel: level }),
+              ...(same && fast && { fast }),
+            };
+          }),
+        },
+        selected,
+      );
+      return sent ? null : notReadyText;
+    }
     const seat =
       again ?? (isAutomatic ? await automatic.find(written) : { source, request: written });
     if (
@@ -459,7 +513,15 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     return message;
   };
 
-  const destination = [project, agent, isAutomatic, tree.choice, tree.connection] as const;
+  const destination = [
+    project,
+    agent,
+    isAutomatic,
+    tree.choice,
+    tree.connection,
+    selected,
+    selected && permission,
+  ] as const;
   const [due, setDue] = useState<{
     inputs: Draft;
     destination: typeof destination;
@@ -577,6 +639,17 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
               <>
                 {live && (
                   <ComposerPicker
+                    comparison={
+                      supportsComparison
+                        ? {
+                            rows: selected,
+                            set: (rows) => {
+                              comparison.select(rows);
+                              if (rows && isAutomatic) remember({ named: true });
+                            },
+                          }
+                        : undefined
+                    }
                     register={registerAgentPicker}
                     key={machine}
                     list={list}
@@ -600,9 +673,11 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                       );
                     }}
                     onPickMode={(mode) => pickMode(mode, state?.settings, chosenProject)}
-                    ultracode={ultracode}
-                    toggleUltracode={() =>
-                      remember({ prepared: { ...prepared, ultracode: !ultracode } })
+                    ultracode={!selected && ultracode}
+                    toggleUltracode={
+                      selected
+                        ? undefined
+                        : () => remember({ prepared: { ...prepared, ultracode: !ultracode } })
                     }
                     disabled={starting}
                     retryAgents={reload}
@@ -687,6 +762,22 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
               </Button>
             )}
           </div>
+          {selected && (
+            <div className="flex flex-wrap items-center gap-2 px-3 text-small">
+              <Button size="small" onClick={() => comparison.select(null)}>
+                Use one model
+              </Button>
+              <span>Permissions · {modeName(permission)}</span>
+              {(comparisonProblem || isAutomatic || (!tree.ready && !tree.bases)) && (
+                <span role="status">
+                  {comparisonProblem ??
+                    (isAutomatic
+                      ? "Choose one connected computer."
+                      : "Comparison requires a Git folder with a usable base.")}
+                </span>
+              )}
+            </div>
+          )}
           {archivedDraft && (
             <p role="alert" className="px-3 pt-2 text-small text-error">
               {archivedFolderText}
@@ -762,6 +853,14 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
         )}
       >
         <div className="flex flex-col pb-4">
+          {!automation && (
+            <ComparisonRows
+              draft={inputs}
+              source={source}
+              machine={machine}
+              connected={supportsComparison && live}
+            />
+          )}
           <StartRows
             box={box}
             blocked={

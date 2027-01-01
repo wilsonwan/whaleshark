@@ -234,3 +234,6 @@ internal fun HomeList.byFolder(folders: List<JoinedProject>): FolderSections {
         copy(recent = recentGroups[null].orEmpty(), earlier = earlierGroups[null].orEmpty()),
     )
 }
+
+internal val SessionRow.comparisonLabel: String?
+    get() = session.comparison?.let { "Compare ${it.id.take(8)} · ${it.agent} / ${it.model}" }
