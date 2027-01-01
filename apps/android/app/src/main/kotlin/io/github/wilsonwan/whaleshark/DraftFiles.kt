@@ -31,6 +31,7 @@ internal data class SavedFile(
     val again: Boolean = false,
     val pasted: String? = null,
     val local: String? = null,
+    val pageNote: String? = null,
 ) {
     val onPhone
         get() = local != null && since < 0
@@ -94,7 +95,13 @@ internal data class SavedText(
         copy(
             text = hideKeys(text),
             pending = pending.map(::hideKeys),
-            files = files.map { it.copy(pasted = it.pasted?.let(::hideKeys)) },
+            files =
+                files.map {
+                    it.copy(
+                        pasted = it.pasted?.let(::hideKeys),
+                        pageNote = it.pageNote?.let(::hideKeys),
+                    )
+                },
             excerpts =
                 excerpts.map {
                     it.copy(text = hideKeys(it.text), comment = it.comment?.let(::hideKeys))
@@ -374,7 +381,7 @@ private fun encodeExcerpts(excerpts: List<Excerpt>) = buildJsonArray {
 }
 
 private fun encodeFiles(files: List<SavedFile>) = buildJsonArray {
-    for ((attachment, since, again, pasted, local) in files) addJsonObject {
+    for ((attachment, since, again, pasted, local, pageNote) in files) addJsonObject {
         put("id", attachment.id)
         put("kind", attachment.kind.name)
         put("name", attachment.name)
@@ -385,6 +392,7 @@ private fun encodeFiles(files: List<SavedFile>) = buildJsonArray {
         put("again", again)
         pasted?.let { put("pasted", it) }
         local?.let { put("local", it) }
+        pageNote?.let { put("pageNote", it) }
     }
 }
 
@@ -410,6 +418,7 @@ private fun files(row: JsonObject) =
             file["again"]?.jsonPrimitive?.booleanOrNull == true,
             file.text("pasted"),
             file.text("local"),
+            file.text("pageNote"),
         )
     }
 

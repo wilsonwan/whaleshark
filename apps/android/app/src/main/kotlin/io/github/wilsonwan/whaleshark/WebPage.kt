@@ -362,6 +362,10 @@ private class WebPage(
     }
 
     private inner class Chrome : WebChromeClient() {
+        override fun onReceivedTitle(view: WebView, title: String?) {
+            facts.title = title.orEmpty().take(240)
+        }
+
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             facts.progress = newProgress.takeIf { it < 100 }
         }

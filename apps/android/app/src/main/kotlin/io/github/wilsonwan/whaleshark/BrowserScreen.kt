@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -101,6 +102,11 @@ internal fun BrowserScreen(
     back: () -> Unit,
     showMessage: () -> Unit,
 ) {
+    val marking = browser.marking
+    if (marking != null) {
+        MarkPageScreen(browser, marking, showMessage)
+        return
+    }
     browser.needs?.let {
         Page("Browser", back, Modifier.testTag("browser")) { Stopped(it) }
         return
@@ -140,6 +146,15 @@ internal fun BrowserScreen(
     ) {
         AddressField(browser.address.orEmpty(), view?.facts?.progress, browser::go)
         Lines(browser, sessions, view?.facts, connection)
+        if (browser.notes.isNotEmpty())
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                browser.notes.forEachIndexed { index, note ->
+                    val extra = if (index == 0) "" else "-$index"
+                    val label =
+                        if (browser.notes.size == 1) "Picture note" else "Picture note ${index + 1}"
+                    Action(label, "browser-resume-note$extra") { browser.resume(note) }
+                }
+            }
         when {
             view != null -> OpenPage(browser, view, sessions, connection)
             browser.opening != null -> Quiet(LineIcons.globe, "Opening…", Modifier.weight(1f))
@@ -171,6 +186,13 @@ private fun browserActions(browser: SessionBrowser, view: PageView, showMessage:
             "browser-width",
             active = browser.wide,
             onClick = browser::widen,
+        ),
+        HeaderAction(
+            LineIcons.pencil,
+            "Mark page",
+            "browser-mark",
+            enabled = !browser.drawing && view.facts.problem == null && !view.facts.ended,
+            onClick = browser::mark,
         ),
         HeaderAction(
             LineIcons.camera,

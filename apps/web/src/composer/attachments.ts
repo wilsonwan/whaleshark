@@ -1,4 +1,6 @@
 import type { PastedText } from "./paste";
+import { withNotes } from "./excerpts";
+import { tooLong } from "./length";
 import { begin } from "../update/current";
 import {
   type Attachment,
@@ -239,6 +241,19 @@ export function addFiles(
       reason = `A message takes at most ${limits.count} attachments.`;
     if (!reason && (picture ? 1 : info.size) + pictures.length > remaining)
       reason = `The limit for a message is ${sizeText(limits.messageBytes)}.`;
+    if (!reason && note) {
+      const others = draft.read().chips.filter((chip) => !paste || chip.paste !== paste);
+      const { text, excerpts, command } = draft.read();
+      reason =
+        tooLong(
+          text,
+          withNotes(excerpts, [
+            ...usableChips(others).map(({ file }) => ({ ...file, id: "" })),
+            { name: file.name, id: "", note },
+          ]),
+          command,
+        ) || null;
+    }
     if (reason) {
       if (errors.length < maxMessageAttachments)
         errors.push(`${cut(file.name, maxAttachmentNameLength)}: ${reason}`);
@@ -257,6 +272,7 @@ export function addFiles(
     const chip = {
       state: "uploading",
       file: info,
+      ...(note && { picture: file }),
       controller: new AbortController(),
       paste,
     } as const;

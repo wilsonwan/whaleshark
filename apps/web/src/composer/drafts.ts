@@ -57,7 +57,7 @@ export interface Clip {
   wav: Uint8Array;
 }
 
-export type Chip = { paste?: PastedText; pasteId?: string } & (
+export type Chip = { picture?: File; paste?: PastedText; pasteId?: string } & (
   | { state: "uploading"; file: FileInfo; controller: AbortController; clip?: Clip }
   | {
       state: "ready";
@@ -1014,6 +1014,7 @@ export class Draft {
     }
     const completed = {
       ...result,
+      ...(chip.picture && { picture: chip.picture }),
       ...(chip.paste && { paste: chip.paste }),
       ...(result.state === "ready" && { since: Date.now() }),
       announcement: ++this.#announcement,

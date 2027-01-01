@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import android.graphics.Bitmap
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -85,6 +86,91 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
 
     var drawing by mutableStateOf(false)
         private set
+
+    var marking by mutableStateOf<PageMarks?>(null)
+        private set
+
+    val notes = mutableStateListOf<PageMarks>()
+
+    fun resume(note: PageMarks) {
+        notice = null
+        marking = note
+    }
+
+    fun leaveMarks() {
+        if (drawing) return
+        val note = marking ?: return
+        if (note.marks.isEmpty() && note.words.isBlank() && !note.canUndo) notes.remove(note)
+        marking = null
+    }
+
+    fun mark() {
+        val page = page ?: return
+        val address = page.current.url.substringBefore('?').substringBefore('#')
+        val picture =
+            try {
+                page.view.picture()
+            } catch (_: RuntimeException) {
+                null
+            }
+        if (picture == null) {
+            notice = "Could not capture the page. Try again."
+            return
+        }
+        val note = PageMarks(picture, page.view.facts.title, address)
+        notes.add(note)
+        resume(note)
+    }
+
+    fun cancelMarks() {
+        if (drawing) return
+        marking?.let { notes.remove(it) }
+        marking = null
+        notice = null
+    }
+
+    fun addMarks(colors: MarkColors, placed: () -> Unit) {
+        val marks = marking ?: return
+        if (drawing || marks.words.isBlank() || marks.marks.isEmpty()) return
+        drawing = true
+        notice = null
+        val note = marks.note()
+        machine.scope.launch {
+            try {
+                val (bytes, type) = withContext(machine.worker) { marks.picture(colors).encoded() }
+                check(bytes.isNotEmpty())
+                val input = machine.composer?.takeIf { machine.selected.value == session }?.input
+                val target = input?.attachmentTarget()
+                if (target == null) {
+                    notice = "The message box takes no picture now. Try again in a moment."
+                    return@launch
+                }
+                val names = input.draft.chips.map { it.name }.toSet()
+                val number = generateSequence(1) { it + 1 }.first { "note-$it.$type" !in names }
+                val file =
+                    PickedFile(
+                        "note-$number.$type",
+                        bytes.size.toLong(),
+                        image = true,
+                        pageNote = note,
+                        pagePicture = bytes,
+                    ) {
+                        ByteArrayInputStream(bytes)
+                    }
+                if (input.attach(target, listOf(file), emptyList())) {
+                    marking = null
+                    notes.remove(marks)
+                    placed()
+                } else notice = input.attachmentErrors.firstOrNull() ?: "Could not add the picture."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                notice = "Could not make the picture. Your note is still here. Try again."
+            } finally {
+                drawing = false
+            }
+        }
+    }
 
     val address: String?
         get() = (page?.current ?: opening)?.shown

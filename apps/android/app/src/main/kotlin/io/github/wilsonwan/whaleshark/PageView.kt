@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 
 /** What the browser knows of the page it shows. */
 internal class PageFacts {
+    var title by mutableStateOf("")
     var address by mutableStateOf("")
     /** In percent, or null when nothing loads. */
     var progress by mutableStateOf<Int?>(null)

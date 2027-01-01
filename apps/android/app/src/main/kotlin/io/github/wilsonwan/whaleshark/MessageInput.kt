@@ -182,7 +182,9 @@ internal class MessageInput(
             val resize = prepare && file.image
             val reason =
                 chip.rejection(accepted, shown.agent, limits, prepare)
-                    ?: if ((if (resize) 1L else file.size) + pictures.size > remaining)
+                    ?: if (chip.pageNote != null && draft.withChips(accepted + chip).overfull)
+                        "The message with this note is too long. Shorten it and try again."
+                    else if ((if (resize) 1L else file.size) + pictures.size > remaining)
                         "Attachments are limited to ${limits.total / 1048576} MiB altogether."
                     else null
             if (reason == null) {

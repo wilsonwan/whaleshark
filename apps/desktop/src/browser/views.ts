@@ -2,6 +2,7 @@ import {
   websiteAddress,
   agentIdSchema,
   browserPreview,
+  pageMarkCommand,
   browserOpenInput,
   type BrowserPreview,
   BrowserReadError,
@@ -13,7 +14,7 @@ import {
   type BrowserOpenResult,
   type BrowserReadResult,
 } from "@whaleshark/protocol";
-import { picture, pointedAt } from "./point";
+import { markPicture, picture, pointedAt } from "./point";
 import { readPage, metadata, perform, settled, documentCurrent, discard } from "./reader";
 import {
   screen,
@@ -86,6 +87,7 @@ interface View {
   committed?: number;
   address: string;
   title: string;
+  marking?: string;
   timer?: ReturnType<typeof setTimeout>;
   wc?: WebContents;
   search?: {
@@ -195,6 +197,7 @@ export function browsers(
       sharing: row.sharing,
       actions: row.actions,
       pointing: true,
+      liveMarks: true,
       filming: row.film && !row.film.ending ? true : undefined,
       address: row.address,
       attempted: row.state !== "empty" && (row.pending || !row.address) ? row.attempted : undefined,
@@ -460,9 +463,17 @@ export function browsers(
     }
     send(row);
   }
+  function stopMarking(row: View) {
+    const token = row.marking;
+    row.marking = undefined;
+    if (!token || !row.wc || row.wc.isDestroyed()) return;
+    void markPicture(row.wc, token, { kind: "stop" }).catch(() => undefined);
+    if (!row.agentPage) row.wc.setBackgroundThrottling(true);
+  }
   function end(row: View, state: State, by: "person" | "retry" | "app" = "app") {
     const id = key(row.target, row.agentPage?.id);
     if (live.get(id) !== row) return;
+    stopMarking(row);
     stopFind(row);
     live.delete(id);
     row.stopNetwork?.();
@@ -525,6 +536,7 @@ export function browsers(
     if (row.wc && !row.wc.isDestroyed()) row.wc.stopFindInPage("clearSelection");
   }
   function start(row: View, url: string, attempted = url) {
+    stopMarking(row);
     stopFind(row);
     row.reading?.cancel();
     row.document = undefined;
@@ -544,6 +556,7 @@ export function browsers(
   }
   function report(row: View, state: "blocked" | "certificate" | "login") {
     if (!current(row)) return;
+    stopMarking(row);
     row.agentPage?.opening?.failed(new BrowserReadError("not_allowed"));
     row.reading?.cancel();
     row.action?.cancel("not_allowed");
@@ -708,6 +721,7 @@ export function browsers(
         });
         return;
       }
+      if (row.address !== url) stopMarking(row);
       row.address = url;
       row.title = Array.from(wc.getTitle().slice(0, 240)).slice(0, 120).join("");
       send(row);
@@ -1150,7 +1164,7 @@ export function browsers(
         row.search = { request, finish };
       });
     }
-    if (action === "picture" || action === "point") {
+    if (action === "picture" || action === "point" || action === "mark") {
       if (
         !row ||
         !row.wc ||
@@ -1171,6 +1185,24 @@ export function browsers(
         allowed(row, address);
       if (!valid() || (action === "picture" && !readable(row))) return;
       try {
+        if (action === "mark") {
+          const { token } = data;
+          const parsed = pageMarkCommand.safeParse(data.command);
+          if (typeof token !== "string" || !/^[a-f0-9-]{36}$/.test(token) || !parsed.success)
+            return;
+          const command = parsed.data;
+          if (command.kind === "start") {
+            if (!row.placement?.visible()) return;
+            stopMarking(row);
+            row.marking = token;
+            if (!row.agentPage) wc.setBackgroundThrottling(false);
+          }
+          if (row.marking !== token) return;
+          if (command.kind === "stop") return stopMarking(row);
+          const result = await markPicture(wc, token, command);
+          if (valid() && row.marking === token) return result;
+          return;
+        }
         const result = await (action === "picture" ? picture(wc) : pointedAt(wc, data.x, data.y));
         if (valid()) return result;
       } catch {

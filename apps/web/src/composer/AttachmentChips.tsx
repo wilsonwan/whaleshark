@@ -12,6 +12,7 @@ import { Revealed } from "../ui/Revealed";
 import { Tooltip } from "../ui/Tooltip";
 import { sizeText } from "./attachments";
 import type { Chip } from "./drafts";
+import { PagePicture } from "./PagePicture";
 import { chipLength, Levels, PlayButton } from "./RecordingParts";
 
 const iconLabels: Partial<Record<Chip["state"], string>> = {
@@ -90,6 +91,19 @@ function AttachmentChip({
               <Revealed text={paste.text} />
             </pre>
           </Dialog>
+        </>
+      ) : file.note && file.kind === "image" ? (
+        <>
+          <BaseButton
+            className="flex min-w-0 cursor-pointer items-center gap-1"
+            onClick={() => setOpen(true)}
+          >
+            <Image aria-hidden className="size-3.5 shrink-0" />
+            <span className="truncate">
+              <Revealed text={name} />
+            </span>
+          </BaseButton>
+          {open && <PagePicture chip={chip} close={() => setOpen(false)} />}
         </>
       ) : recording ? (
         <>

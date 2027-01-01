@@ -1,5 +1,5 @@
 import { folderCommandId } from "../commands";
-import { useBrowserMark } from "../browser";
+import { readBrowser, useBrowserMark } from "../browser";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import {
   act,
@@ -22,7 +22,7 @@ import { plan, proposal } from "../test/cleanup";
 import { allSummary, directorySummary } from "../connection";
 import { getMemory, newMachine, remember, resetNewSession } from "../new-session/memory";
 import { chooseTarget, startNewSession } from "../new-session/start";
-import { Draft, keepTried } from "../composer";
+import { keepTried } from "../composer";
 import { currentView, getHistory, showView } from "../history/history";
 import { appFailures, ok, failed, missingMachine, openPlaceKey } from "../sessions";
 import { renderApp } from "../test/app";
@@ -212,9 +212,15 @@ async function desktopApp(
   features: string[] = [],
   commands?: { name: string; line: string }[],
   both = false,
+  browser?: Desktop["browser"],
 ) {
   const local = localSummary(both ? connectedState(1, "1", features) : undefined);
-  const remote = sshSummary(forgeId, "Forge", connectedState(1, "1", features, forgeId));
+  const remote = sshSummary(
+    forgeId,
+    "Forge",
+    connectedState(1, "1", features, forgeId),
+    browser ? { route: 1 } : {},
+  );
   const machines = fakeMachines([local, remote]);
   const a = fakeServer(local.state),
     b = fakeServer(remote.state);
@@ -229,7 +235,7 @@ async function desktopApp(
     element: vi.fn(),
     onChange: () => () => {},
   };
-  const desktop = { server: a.server, machines: machines.part, pages };
+  const desktop = { server: a.server, machines: machines.part, pages, browser };
   const workspace = createWorkspace(desktop);
   const { user } = renderApp({ desktop, workspace });
   await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
@@ -511,21 +517,57 @@ test("a commit message survives disconnect and reconnect until the computer is r
 });
 
 test("reconnecting checks a missing browser mark before discarding it", async () => {
-  const { machines, local, remote, b, workspace } = await desktopApp();
+  const browser = readBrowser({
+    onChange: () => {},
+    onView: () => {},
+    request({ action }: { action: string }) {
+      if (action === "picture") return "data:image/jpeg;base64,AAAA";
+      if (action === "status")
+        return {
+          machine: forgeId,
+          session: raw,
+          route: 1,
+          view: 1,
+          load: 1,
+          state: "loaded",
+          address: "http://localhost:5173/",
+          title: "Shop",
+          back: false,
+          forward: false,
+          pointing: true,
+        };
+    },
+  });
+  const { machines, local, remote, b, workspace, user } = await desktopApp(
+    [],
+    undefined,
+    false,
+    browser,
+  );
   const { result: saved } = renderHook(() => useBrowserMark(key));
-  const comment = new Draft();
-  comment.update({ text: "Move up" });
-  const place = { x: 0.5, y: 0.5 };
+  await user.click(row(key)!);
+  act(() => showToolsTab("browser"));
+  await act(async () => {
+    for (const method of b.waiting()) {
+      if (method === "agents.list")
+        b.replyTo(
+          method,
+          result({
+            agents: [{ ...agent("fake", "Fake"), capabilities: { steer: false, images: true } }],
+          }),
+        );
+    }
+  });
+  await user.click(await screen.findByRole("button", { name: "Point at something" }));
+  await screen.findByRole("button", { name: "Mark a place" });
+  const mark = saved.current.mark!;
+  const box = { x: 0.5, y: 0.5, width: 0.1, height: 0.1 };
   act(() => {
-    saved.current.save({
-      frame: "data:image/jpeg;base64,AAAA",
-      address: "http://localhost:5173/",
-      size: null,
-      place,
-      element: { ...place, width: 0.1, height: 0.1, role: "button", text: "Buy", selector: "#buy" },
-      comment,
-      adding: false,
-    });
+    mark.comment.update({ text: "Move up" });
+    mark.replace([
+      { element: { ...box, id: 1, role: "button", text: "Buy", selector: "#buy", changes: [] } },
+      { region: { ...box, y: 0.7 } },
+    ]);
   });
   act(() => machines.set([local, { ...remote, active: false }]));
   act(() => machines.set([local, remote]));
@@ -535,6 +577,7 @@ test("reconnecting checks a missing browser mark before discarding it", async ()
   );
   await machinesConnected(workspace.source, 2);
   expect(saved.current.mark?.comment.read().text).toBe("Move up");
+  expect(saved.current.mark?.marks).toHaveLength(2);
   expect(b.waiting()).toContain("sessions.get");
   await act(async () =>
     b.replyTo("sessions.get", result({ epoch: "e", sessions: [], missing: [raw] })),

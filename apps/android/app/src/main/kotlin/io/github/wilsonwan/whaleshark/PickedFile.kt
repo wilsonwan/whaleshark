@@ -46,6 +46,8 @@ internal class PickedFile(
     val waitOn: (String) -> Unit = {},
     val finishShare: (discard: Boolean) -> Unit = {},
     val pasted: String? = null,
+    val pageNote: String? = null,
+    val pagePicture: ByteArray? = null,
     private val source: () -> InputStream,
 ) {
     fun open(retry: Boolean = false): InputStream {
