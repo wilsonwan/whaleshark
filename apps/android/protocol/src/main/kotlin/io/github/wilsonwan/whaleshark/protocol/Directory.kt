@@ -242,6 +242,8 @@ sealed interface EntityData {
          * answered. Null for an older server.
          */
         val usageSources: Map<String, Boolean>? = null,
+        val priceOverrides: List<PriceRow>? = null,
+        val modelAliases: List<ModelAlias>? = null,
         /** What the person chose for agents by their ids. Null for an older server. */
         val agentDetails: Map<String, AgentDetail>? = null,
         val titleInstructions: String? = null,
@@ -574,6 +576,8 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                             ?.limitedTo(data.optional("onlyModels", ::readOnlyModels).orEmpty()),
                     quickReplies = data.optional("quickReplies", ::readAgentSwitches),
                     usageSources = data.optional("usageSources", ::readAgentSwitches),
+                    priceOverrides = data.optional("priceOverrides", ::readPrices),
+                    modelAliases = data.optional("modelAliases", ::readAliases),
                     agentDetails =
                         data.optional("agentDetails") { value, _ -> readAgentDetails(value) },
                     onlyHere =

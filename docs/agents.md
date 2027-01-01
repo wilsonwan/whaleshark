@@ -222,6 +222,32 @@ a window or a custom agent yourself keeps the session on the current computer.
 Start another conversation to choose a different agent. You can still change the context window
 during the conversation. If Copilot cannot confirm the change, check the message before retrying.
 
+## Fast mode and model prices
+
+Open **Usage** and choose **Cost**. When a turn used fast mode, **Cost by speed** splits
+spending between standard and fast answers. **Extra for fast mode** estimates the difference
+for the same tokens at the two rates. It is already in the total. **Partial** means some
+answers could not be compared. **Unknown** means none could be compared. A cost reported
+by an agent always takes priority. If a model has no separate fast rate, Usage estimates
+fast spending at its standard or personal price and leaves the extra unknown for those
+answers. Older history without a speed keeps its usual estimate.
+
+Choose 24 hours, 7 days, 30 days or 90 days and filter by computer or agent. Open a model
+for its tokens, cache hit rate and costs. On desktop, press Enter on the selected row.
+While Usage has focus, C, T and L switch between Cost, Tokens and Limits.
+
+Use **Price overrides** on desktop or **Model prices** on the phone. Or open a model and
+choose **Edit price** or **Set price**. Check the computer and choose one agent or
+**Any agent**. Enter input and output prices in US dollars per million tokens. A blank
+cache price uses the input price. Zero means free. **Personal price** marks your rates.
+
+If two names mean the same model, enter the name to combine and type or choose the other
+name under **Count as**. Give the final name its price. For example, two names with
+840,000 input tokens each now show 1.68 million tokens together. At $2 per million that
+costs $3.36. This changes past and future reports when you save. The original history and
+the model the agent runs stay the same. **Reset** brings back the separate names and any
+price you gave the first name. You can undo a reset before saving or discard the draft.
+
 ## Usage outside Whaleshark
 
 **Usage** can also count what an agent did without Whaleshark, and show the limits of your plan. It

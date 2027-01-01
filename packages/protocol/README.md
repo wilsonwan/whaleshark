@@ -1288,7 +1288,7 @@ The machine's default settings are one entity of the kind `settings`, with the i
 Some settings of a server are the same on every computer of the person. `followedSettings` in `src/server-settings.ts` lists them:
 
 - `newSessionAgent`, `branchPrefix`, `branchNaming`, `branchInstructions`, `titleInstructions`, `gitTextStyle`, `gitTextRules`, `pullRequestTemplate`, `dropAgentCredit`, `promptSuggestions`, `continueAfterLimit`, `snoozeUntilLimit`, `worktreeSweep`, `worktreeIdleDays` and `updateByItself`, each as one value.
-- `priceOverrides` price by price and `onlyModels` agent by agent.
+- `priceOverrides` price by price, `modelAliases` by source model and agent, and `onlyModels` agent by agent.
 - Of `agentDetails`, `name` and `colour` agent by agent. `removed` stays with the computer. The apps never give this setting the scope `here`.
 - Of `agentPreferences`, only which models an agent shows: `hidden` and `order` agent by agent, and `added` model by model. `off`, `startWith` and `env` stay with the computer.
 
@@ -3422,6 +3422,34 @@ within each group. `unpricedTokens` counts tokens with neither a reported cost
 nor a price. A group with more than one source, including unpriced usage, has
 `priced` set to `mixed`. The optional `priceOverrides` setting holds up to 200
 distinct prices. Missing or empty overrides use the shipped table.
+
+With `usage-pricing`, figures containing explicitly fast usage include an optional
+`speed` object. `standardCostMicros` and `fastCostMicros` split known spending.
+History without a recorded speed retains its standard estimate. The server prices
+the four token kinds separately by speed before rounding. For comparable fast
+requests, `extraCostMicros` is the difference between the fast and standard
+estimates for the same tokens, already included in estimated spending. It is
+null when no comparison is possible. `partial` marks incomplete comparisons.
+All three amounts use the same integer or decimal string encoding as costs.
+Reported amounts keep their value. A missing speed breakdown from an older
+server provides no evidence of a zero premium. Model rows may have
+`customPrice: true` when a personal rate contributes. Trend tuples and the
+number of price overrides in `overridden` keep their existing meanings.
+
+A machine announcing `usage-pricing` accepts the optional setting `modelAliases`
+in `settings.update`. Its up to 200 entries each have `agent` (an agent id or
+null for any agent), `model` and `countAs` (model ids). Missing or empty settings
+mean no mappings. A write omitting the setting leaves existing mappings alone.
+Use `changed.modelAliases` to merge by source, using the same agent, slash and
+lowercase model key as `priceEntryName`. Prices and mappings can be saved
+atomically with the same sharing scope. Duplicate sources, self references and
+cycles across general and specific entries are invalid, including after merging.
+
+Reports follow agent-specific then general mappings at each step, ignoring
+model id case, before grouping and ranking. Only the final model supplies rates.
+The same rule applies to permitted outside usage and `missions.usage`.
+Unidentified models and original records are unchanged. A mapping leaves the
+source price available after reset. Send only ordinary price fields to older servers.
 
 With `scope: "all"` the report also counts what agents saved by themselves on
 that computer, outside Whaleshark. A server that announces `usage-choice` opens

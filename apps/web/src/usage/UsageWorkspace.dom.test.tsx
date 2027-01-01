@@ -1,3 +1,4 @@
+import { summary } from "./test-usage";
 import { connectionId } from "./usage";
 import { createWorkspace } from "../machines/workspace";
 import { Bar } from "./Bar";
@@ -625,7 +626,7 @@ test("reopening halfway through a rename keeps the existing price with the same 
 
 test("a matching remote removal ends the draft before the price is recreated", async () => {
   const { source, click, reef, kelp } = await editPrices();
-  await click("Remove row 1");
+  await click("Reset row 1");
   await act(async () => {
     await source.updateSettings({ priceOverrides: [kelp] });
   });
@@ -641,4 +642,175 @@ test("a matching remote removal ends the draft before the price is recreated", a
     { ...kelp, model: "Kelp2" },
     recreated,
   ]);
+});
+
+test.each(["Set price", "Edit price"])(
+  "%s only saves a prefilled row after an edit",
+  async (action) => {
+    const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
+    const kelp = { agent: null, model: "Kelp", input: 1, output: 3, cacheRead: 2, cacheWrite: 1 };
+    const inherited = action === "Edit price";
+    const prices = inherited ? [kelp, { ...kelp, model: "Reef", input: 4 }] : [kelp];
+    await source.updateSettings({ priceOverrides: prices });
+    const report = summary("Reef", 0);
+    report.rows = [
+      {
+        ...report.totals,
+        agent: "codex",
+        model: "Reef",
+        priced: inherited ? "estimated" : "unpriced",
+        ...(inherited && { customPrice: true as const }),
+      },
+    ];
+    vi.spyOn(source, "usageReport").mockResolvedValue(ok(report));
+    const { user } = renderApp({ source });
+    const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+    await click("Usage");
+    (await screen.findByRole("grid")).focus();
+    await user.keyboard("{Enter}");
+    await click(action);
+    expect((await screen.findByLabelText<HTMLInputElement>("Row 1 Input")).value).toBe(
+      inherited ? "4" : "",
+    );
+    expect(screen.queryByRole("button", { name: "Discard draft" })).toBeNull();
+    if (!inherited) {
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await click("Price overrides");
+      expect((await screen.findByLabelText<HTMLInputElement>("Row 1 Model")).value).toBe("Kelp");
+    }
+    fireEvent.change(screen.getByLabelText(inherited ? "Row 2 Input" : "Row 1 Input"), {
+      target: { value: "9" },
+    });
+    await click("Save");
+    expect(source.getState()?.settings?.priceOverrides).toEqual([
+      { ...kelp, input: 9 },
+      ...prices.slice(1),
+    ]);
+  },
+);
+
+test("keyboard model detail shows fast spending and opens its price, retaining a failed save", async () => {
+  const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
+  const report = summary("Reef", 3.27);
+  const speed = {
+    standardCostMicros: 1090000,
+    fastCostMicros: 2180000,
+    extraCostMicros: 1090000,
+    partial: false,
+  };
+  report.totals.speed = speed;
+  report.rows = [{ ...report.totals, agent: "codex", model: "Reef", customPrice: true }];
+  vi.spyOn(source, "usageReport").mockResolvedValue(ok(report));
+  const { user } = renderApp({ source });
+  const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+  await click("Usage");
+  const grid = await screen.findByRole("grid");
+  expect(screen.getByText("Fast $2.18")).toBeTruthy();
+  expect(within(grid).getByText("Personal price")).toBeTruthy();
+  grid.focus();
+  await user.keyboard("l");
+  expect(screen.queryByRole("grid")).toBeNull();
+  await user.keyboard("t");
+  const tokenGrid = await screen.findByRole("grid");
+  expect(screen.queryByText("Cost by speed")).toBeNull();
+  tokenGrid.focus();
+  await user.keyboard("c{Enter}");
+  const detail = within(await screen.findByRole("dialog", { name: "Reef" }));
+  expect(detail.getByText("Extra for fast mode")).toBeTruthy();
+  expect(detail.getByText("Personal price")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(tokenGrid));
+  await user.keyboard("{Enter}");
+  await click("Edit price");
+  await screen.findByDisplayValue("Reef");
+  expect(screen.getByLabelText("Row 1 Agent").textContent).toMatch(/codex/i);
+  const change = (field: string, value: string) =>
+    fireEvent.change(screen.getByLabelText("Row 1 " + field), { target: { value } });
+  change("Input", "1");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await click("Price overrides");
+  expect((await screen.findByLabelText<HTMLInputElement>("Row 1 Input")).value).toBe("1");
+  change("Output", "2");
+  change("Count as", "Bay");
+  expect(screen.queryByLabelText("Row 1 Input")).toBeNull();
+  const save = vi.spyOn(source, "updateSettings").mockResolvedValueOnce(failed("Try later"));
+  await click("Save");
+  await screen.findByText(/Save failed.*Try later/);
+  expect(screen.getByDisplayValue("Bay")).toBeTruthy();
+  await click("Save");
+  expect(save).toHaveBeenLastCalledWith(
+    expect.objectContaining({ modelAliases: [{ agent: "codex", model: "Reef", countAs: "Bay" }] }),
+  );
+  await screen.findByText("Saved.");
+  await click("Reset row 1");
+  expect(screen.getByLabelText<HTMLInputElement>("Row 1 Input").value).toBe("1");
+  await click("Undo reset");
+  expect(screen.getByDisplayValue("Bay")).toBeTruthy();
+});
+
+test("mapping two 840K names survives reopening and resets to independent prices", async () => {
+  const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
+  const rate = { agent: null, model: "Reef", input: 1, output: 1, cacheRead: 1, cacheWrite: 1 };
+  await source.updateSettings({ priceOverrides: [rate] });
+  vi.spyOn(source, "usageReport").mockImplementation(async () => {
+    const settings = source.getState()?.settings;
+    const mapped = settings?.modelAliases?.find((r) => r.model === "Reef")?.countAs;
+    const report = summary("Bay");
+    const models = mapped ? [mapped] : ["Reef", "Bay"];
+    report.rows = models.map((model) => {
+      const price = settings?.priceOverrides?.find((r) => r.model === model);
+      const input = mapped ? 1680000 : 840000;
+      return {
+        ...report.totals,
+        model,
+        agent: "codex",
+        input,
+        output: 0,
+        reportedCostMicros: 0,
+        estimatedCostMicros: input * (price?.input ?? 0),
+        priced: price ? ("estimated" as const) : ("unpriced" as const),
+        ...(price && { customPrice: true as const }),
+      };
+    });
+    return ok(report);
+  });
+  const { user } = renderApp({ source });
+  const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+  const field = async (name: string, value: string) =>
+    fireEvent.change(await screen.findByLabelText(name), { target: { value } });
+  const save = async () => {
+    await click("Save");
+    await screen.findByText("Saved.");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  };
+  await click("Usage");
+  await click("Price overrides");
+  await field("Row 1 Count as", "Bay");
+  await click("Add override");
+  await field("Row 2 Model", "Bay");
+  await field("Row 2 Input", "2");
+  await field("Row 2 Output", "1");
+  await save();
+  const check = async () => {
+    const grid = within(await screen.findByRole("grid"));
+    expect(await grid.findByText("$3.36")).toBeTruthy();
+    expect(grid.getAllByRole("row")).toHaveLength(1);
+  };
+  await check();
+  await click("Automations");
+  await click("Usage");
+  await check();
+  await click("Tokens");
+  expect(within(screen.getByRole("grid")).getByText("1.68M")).toBeTruthy();
+  await click("Cost");
+  await click("Price overrides");
+  await click("Reset row 1");
+  await save();
+  const grid = within(await screen.findByRole("grid"));
+  expect(await grid.findByText("$0.84")).toBeTruthy();
+  expect(grid.getByText("$1.68")).toBeTruthy();
+  expect(grid.getAllByRole("row")).toHaveLength(2);
 });

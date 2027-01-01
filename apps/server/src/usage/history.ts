@@ -13,6 +13,7 @@ type Session = Pick<SessionRecord, "id" | "project" | "agent">;
 export interface UsageTurn {
   seq: number;
   at: number | null;
+  fast?: boolean;
   pending?: UsageEvent[];
 }
 
@@ -59,6 +60,8 @@ export class UsageHistory {
       agent TEXT NOT NULL, agent_reference TEXT NOT NULL, created INTEGER NOT NULL,
       PRIMARY KEY(agent,agent_reference)
     ) STRICT, WITHOUT ROWID`);
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('usage') WHERE name='fast'").get())
+      db.exec("ALTER TABLE usage ADD COLUMN fast INTEGER");
     this.#clock = clock;
     this.#fail = fail;
     this.#trustedTime = Number(
@@ -239,8 +242,16 @@ export class UsageHistory {
     } else {
       this.db
         .prepare(`INSERT INTO usage (session_id,project_id,agent,turn_seq,at,model,input,output,
-        cache_read,cache_write,reasoning,cost_micros) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
-        .run(session.id, session.project, session.agent, turn.seq, turn.at, ...values);
+        cache_read,cache_write,reasoning,cost_micros,fast) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(
+          session.id,
+          session.project,
+          session.agent,
+          turn.seq,
+          turn.at,
+          ...values,
+          turn.fast === undefined ? null : Number(turn.fast),
+        );
     }
     return !row;
   }

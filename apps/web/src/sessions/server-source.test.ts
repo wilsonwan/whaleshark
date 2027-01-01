@@ -6,6 +6,7 @@ import {
   folderCustomIconsFeature,
   projectChoicesFeature,
   usageChoiceFeature,
+  usagePricingFeature,
   gitTextRulesFeature,
   sessionTitleInstructionsFeature,
   settingsEntityId,
@@ -1715,6 +1716,31 @@ describe("answering and the other actions", () => {
       );
       for (const outcome of known ? outcomes.slice(2) : outcomes)
         expect(await outcome).toMatchObject({ ok: false, failure: { code: "unsupported" } });
+    }
+  });
+
+  test("model names require usage-pricing and ordinary prices still reach an older server", async () => {
+    for (const modern of [true, false]) {
+      const fake = fakeServer(
+        connectedState(
+          1,
+          "0.0.0",
+          modern ? [usagePricingFeature, changedSettingsFeature] : [changedSettingsFeature],
+        ),
+      );
+      const source = createServerSource(fake.server);
+      await flush();
+      const prices = { priceOverrides: [], changed: { priceOverrides: ["/reef"] } };
+      const names = {
+        modelAliases: [{ agent: null, model: "reef", countAs: "bay" }],
+        changed: { modelAliases: ["/reef"] },
+      };
+      void source.updateSettings(prices);
+      void source.updateSettings(names);
+      await flush();
+      expect(
+        fake.requests.filter((row) => row.method === "settings.update").map((row) => row.params),
+      ).toEqual(modern ? [prices, names] : [prices]);
     }
   });
 

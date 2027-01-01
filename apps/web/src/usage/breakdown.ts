@@ -23,7 +23,14 @@ function grouped(reports: readonly Report[], projects: readonly Project[]) {
     }
   return Array.from(groups, ([key, rows]) => ({
     key,
-    row: rows.length === 1 ? rows[0]! : { ...rows[0]!, ...combine(rows) },
+    row:
+      rows.length === 1
+        ? rows[0]!
+        : {
+            ...rows[0]!,
+            ...combine(rows),
+            ...(rows.some((r) => "model" in r && r.customPrice) && { customPrice: true as const }),
+          },
   }));
 }
 

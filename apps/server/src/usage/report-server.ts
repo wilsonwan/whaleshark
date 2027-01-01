@@ -6,7 +6,7 @@ class Turns {
   #at?: bigint;
   #sessions = new Map<string, { seq: bigint; seen: Share[] }>();
 
-  record(row: UsageRow, share: Share, previous: StatementSync) {
+  record(row: UsageRow, share: Share, previous: StatementSync, block: Block) {
     const [at, id, session, seq] = row;
     if (at !== this.#at) {
       this.#at = at;
@@ -26,15 +26,21 @@ class Turns {
     if (!others.length) share.countTurn();
     else {
       let agent = false,
-        project = false;
+        project = false,
+        both = false;
+      const earlier: string[] = [];
       for (const other of others) {
-        if (other.agent === share.agent && other.project === share.project) return;
-        agent ||= other.agent === share.agent;
-        project ||= other.project === share.project;
+        const sameAgent = other.agent === share.agent;
+        const sameProject = other.project === share.project;
+        if (sameAgent && typeof other.model === "string") earlier.push(other.model);
+        both ||= sameAgent && sameProject;
+        agent ||= sameAgent;
+        project ||= sameProject;
       }
+      if (share.model && earlier.length) block.bytes += share.countOverlap(earlier);
       if (!agent) share.byAgent++;
       if (!project) share.byProject++;
-      share.byBoth++;
+      if (!both) share.byBoth++;
     }
     seen?.push(share);
   }
@@ -75,7 +81,8 @@ export class StoredUsage {
     this.#bounds = db.prepare(`SELECT
       (SELECT at FROM usage WHERE at IS NOT NULL ORDER BY at LIMIT 1) AS first,
       (SELECT at FROM usage WHERE at IS NOT NULL ORDER BY at DESC LIMIT 1) AS last`);
-    this.#earlier = db.prepare(`SELECT agent,project_id AS project FROM usage INDEXED BY usage_turn
+    this.#earlier =
+      db.prepare(`SELECT agent,project_id AS project,model FROM usage INDEXED BY usage_turn
       WHERE session_id=? AND turn_seq=? AND at=? AND id<?`);
     this.#query = db.prepare(`SELECT ${usageFields} FROM usage WHERE at = ? AND id > ?
       UNION ALL SELECT ${usageFields} FROM usage WHERE at > ? AND at < ?
@@ -195,15 +202,18 @@ export class StoredUsage {
             block = new Block();
           }
           last = time;
-          const [, , session, , project, agent, model, input, output, read, write, cost] = row;
+          const [, , session, , project, agent, model, input, output, read, write, cost, fast] =
+            row;
           const part = block.group(time, agent, model, session, project);
-          turns.record(row, part, this.#earlier);
+          turns.record(row, part, this.#earlier, block);
+          if (fast === 1n && !part.fast) block.bytes += 192;
           part.add(
             countOf(input),
             countOf(output),
             countOf(read),
             countOf(write),
             cost === null ? null : countOf(cost),
+            fast === 1n,
           );
           if (this.#bytes + block.bytes > this.#budget) {
             for (const part of block.shares) include(part);

@@ -20,7 +20,7 @@ import { waitingAgents, type ChoiceComputer } from "./choice";
 import { Counted } from "./Counted";
 import { providers } from "./dashboard";
 import { useAgentNames } from "./looks";
-import { PriceEditor } from "./PriceDialog";
+import { PriceEditor, EditPrice, type SelectedModel } from "./PriceDialog";
 import { periods } from "./read-ahead";
 import { machineSettings, type Directory } from "./usage";
 import {
@@ -174,6 +174,11 @@ export const UsageWorkspace = memo(function UsageWorkspace() {
     [by, group] = useState<Query["by"]>("model"),
     [pricing, setPricing] = useState(false),
     [refresh, reload] = useState(0);
+  const [selectedModel, selectModel] = useState<SelectedModel>();
+  const editPrice = useCallback((selected: SelectedModel) => {
+    selectModel(selected);
+    setPricing(true);
+  }, []);
   const single = singleId(connection);
   const shown =
     filter === undefined && single
@@ -207,8 +212,35 @@ export const UsageWorkspace = memo(function UsageWorkspace() {
     filter,
   });
   const figures = useRef<HTMLDivElement>(null);
+  const [, setMetric] = useSavedSetting("usage.figures");
   return (
-    <div className="@container min-h-0 flex-1 overflow-auto">
+    <div
+      className="@container min-h-0 flex-1 overflow-auto"
+      onKeyDown={(event) => {
+        if (
+          event.defaultPrevented ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.metaKey ||
+          event.nativeEvent.isComposing ||
+          !(event.target instanceof HTMLElement) ||
+          !event.currentTarget.contains(event.target) ||
+          event.target.closest(
+            'input, textarea, select, [contenteditable], [role="textbox"], [role="combobox"], [role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [aria-expanded="true"]',
+          )
+        )
+          return;
+        const metric = metrics.find(
+          (option) => option.label.toLowerCase()[0] === event.key.toLowerCase(),
+        );
+        if (metric) {
+          event.preventDefault();
+          if (metric.value === "Limits")
+            figures.current?.querySelectorAll("button")[metrics.indexOf(metric)]?.focus();
+          setMetric(metric.value);
+        }
+      }}
+    >
       <div className="mx-auto flex w-full max-w-372 flex-col gap-6 px-4 pt-3 pb-12 @xl:px-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div ref={figures} className="contents">
@@ -248,10 +280,14 @@ export const UsageWorkspace = memo(function UsageWorkspace() {
             <Dialog
               size="large"
               title="Price overrides"
-              onOpenChange={setPricing}
+              open={pricing}
+              onOpenChange={(open) => {
+                if (!open) selectModel(undefined);
+                setPricing(open);
+              }}
               trigger={<IconButton label="Price overrides" icon={<CircleDollarSign />} />}
             >
-              <PriceEditor machines={active} />
+              <PriceEditor machines={active} selected={selectedModel} />
             </Dialog>
             <IconButton
               label="Refresh usage"
@@ -280,20 +316,22 @@ export const UsageWorkspace = memo(function UsageWorkspace() {
               ?.focus({ preventScroll: true })
           }
         />
-        <UsagePanel
-          key={machine}
-          selected={ids.length}
-          idle={!pricing && !asking && !waiting}
-          machines={active}
-          days={Number(days)}
-          agent={agent}
-          refresh={refresh}
-          by={by}
-          group={group}
-          answers={answers}
-          held={held}
-          asking={asking}
-        />
+        <EditPrice.Provider value={editPrice}>
+          <UsagePanel
+            key={machine}
+            selected={ids.length}
+            idle={!pricing && !asking && !waiting}
+            machines={active}
+            days={Number(days)}
+            agent={agent}
+            refresh={refresh}
+            by={by}
+            group={group}
+            answers={answers}
+            held={held}
+            asking={asking}
+          />
+        </EditPrice.Provider>
         {!asking && !held && (
           <Counted
             computers={computers}

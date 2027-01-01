@@ -29,6 +29,7 @@ import {
   onlyModelsSchema,
   permissionModeSchema,
   priceOverridesSchema,
+  modelAliasesSchema,
   projectTrustSchema,
   newSessionAgentUpdateSchema,
   titleWriterUpdateSchema,
@@ -129,6 +130,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   displayName: displayNameSchema,
   displayIcon: displayIconSchema,
   priceOverrides: priceOverridesSchema,
+  modelAliases: modelAliasesSchema,
   ...subagentSettings,
   continueAfterLimit: z.boolean(),
   archiveAfterMerge: archiveAfterMergeSchema,
@@ -166,6 +168,7 @@ const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
   "displayName",
   "displayIcon",
   "priceOverrides",
+  "modelAliases",
   "agentPreferences",
   "onlyModels",
   "agentDetails",
@@ -194,6 +197,7 @@ const settingAccess: Record<Name, Rule> = {
   dropAgentCredit: { access: "agent", confirm: true },
   displayName: { access: "agent", confirm: true },
   displayIcon: { access: "agent", confirm: true },
+  modelAliases: { access: "person", confirm: false },
   priceOverrides: { access: "agent", confirm: false },
   worktreeIdleDays: { access: "agent", confirm: false },
   newSessionAgent: { access: "agent", confirm: true },
@@ -353,7 +357,7 @@ export class Settings {
     const { db, log } = this.#options;
     const rows = db
       .prepare(
-        `SELECT name, CASE WHEN name IN ('priceOverrides','allowPortForwardStreams','discoverSessionPorts') AND octet_length(value) > ?
+        `SELECT name, CASE WHEN name IN ('priceOverrides','modelAliases','allowPortForwardStreams','discoverSessionPorts') AND octet_length(value) > ?
            THEN NULL ELSE value END AS value
          FROM settings WHERE name IN (${names.map(() => "?").join(", ")})`,
       )
@@ -471,7 +475,7 @@ export class Settings {
   }
 
   #value(name: Name) {
-    if (name === "priceOverrides") return this.#values.priceOverrides ?? [];
+    if (name === "priceOverrides" || name === "modelAliases") return this.#values[name] ?? [];
     if (name === "displayName" || name === "displayIcon") return this.#values[name] ?? "";
     return this.#values[name];
   }

@@ -191,6 +191,7 @@ enum class FollowedSetting(val wire: String) {
     WORKTREE_IDLE_DAYS("worktreeIdleDays"),
     UPDATE_BY_ITSELF("updateByItself"),
     PRICE_OVERRIDES("priceOverrides"),
+    MODEL_ALIASES("modelAliases"),
     ONLY_MODELS("onlyModels"),
     AGENT_PREFERENCES("agentPreferences"),
     AGENT_DETAILS("agentDetails");
@@ -229,6 +230,7 @@ fun settingOfParts(
     details: Map<String, AgentDetail> = emptyMap(),
 ): JsonElement? =
     when (setting) {
+        FollowedSetting.MODEL_ALIASES,
         FollowedSetting.PRICE_OVERRIDES -> JsonArray(parts.toSortedMap().values.toList())
         FollowedSetting.ONLY_MODELS -> JsonObject(parts.toSortedMap())
         FollowedSetting.AGENT_PREFERENCES -> agentPreferencesOf(parts, preferences)

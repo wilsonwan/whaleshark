@@ -40,6 +40,14 @@ export const usageFiguresSchema = z.object({
    * at the cache read price, in millionths of a US dollar. Missing from older servers.
    */
   cacheSavingsMicros: amount.optional(),
+  speed: z
+    .object({
+      standardCostMicros: amount,
+      fastCostMicros: amount,
+      extraCostMicros: amount.nullable(),
+      partial: z.boolean(),
+    })
+    .optional(),
   cacheHitRate: z.number().min(0).max(1).nullable(),
   priced: z.enum(["reported", "estimated", "mixed", "unpriced"]),
 });
@@ -56,7 +64,11 @@ export const usageReportResultSchema = z.object({
   rows: z
     .array(
       z.union([
-        usageFiguresSchema.extend({ agent: agentIdSchema, model: modelIdSchema.nullable() }),
+        usageFiguresSchema.extend({
+          agent: agentIdSchema,
+          model: modelIdSchema.nullable(),
+          customPrice: z.literal(true).optional(),
+        }),
         usageFiguresSchema.extend({
           project: entityIdSchema,
           name: boundedText(maxProjectNameLength),

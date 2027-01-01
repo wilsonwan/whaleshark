@@ -183,6 +183,7 @@ internal class MachineSessions(
     val listChanges = ListChanges(this)
     val identity = IdentityChange(this)
     val serverSettings = ServerSettings(this)
+    val priceEdits = PriceEdits()
     val outside = OutsideSources(this)
     val agentPreferences = AgentPreferenceStore(this)
     val reads = ReadMarks(this)

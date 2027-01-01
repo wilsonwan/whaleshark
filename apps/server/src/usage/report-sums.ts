@@ -43,8 +43,10 @@ class Tokens {
 class Amounts {
   reported?: Tokens;
   unknown?: Tokens;
+  fast?: Amounts;
 
-  merge({ reported, unknown }: Amounts) {
+  merge({ reported, unknown, fast }: Amounts) {
+    if (fast) (this.fast ??= new Amounts()).merge(fast);
     if (reported)
       (this.reported ??= new Tokens()).add(
         reported.input,
@@ -78,6 +80,28 @@ export class Share extends Amounts {
   byAgent = 0;
   byProject = 0;
   byBoth = 0;
+  #overlaps?: Map<string, { names: string[]; count: number }>;
+
+  countOverlap(names: string[]) {
+    const key = JSON.stringify(names);
+    const previous = this.#overlaps?.get(key);
+    if (previous) {
+      previous.count++;
+      return 0;
+    }
+    (this.#overlaps ??= new Map()).set(key, { names, count: 1 });
+    return 96 + key.length * 4;
+  }
+
+  modelTurns(
+    model: string | null,
+    resolve: (agent: string, model: string | null) => string | null,
+  ) {
+    let turns = this.rows;
+    for (const { names, count } of this.#overlaps?.values() ?? [])
+      if (names.some((name) => resolve(this.agent, name) === model)) turns -= count;
+    return turns;
+  }
 
   constructor(at: number, agent: string, model: string | null, session: string, project: string) {
     super();
@@ -89,15 +113,19 @@ export class Share extends Amounts {
     this.project = project;
   }
 
-  add(input: Count, output: Count, read: Count, write: Count, cost: Count | null) {
+  add(input: Count, output: Count, read: Count, write: Count, cost: Count | null, fast = false) {
+    const bucket = fast ? (this.fast ??= new Amounts()) : this;
     const target =
-      cost === null ? (this.unknown ??= new Tokens()) : (this.reported ??= new Tokens());
+      cost === null ? (bucket.unknown ??= new Tokens()) : (bucket.reported ??= new Tokens());
     target.add(input, output, read, write, cost ?? 0);
     this.rows++;
   }
 
   get size() {
-    return plus(this.reported?.size ?? 0, this.unknown?.size ?? 0);
+    return plus(
+      plus(this.reported?.size ?? 0, this.unknown?.size ?? 0),
+      plus(this.fast?.reported?.size ?? 0, this.fast?.unknown?.size ?? 0),
+    );
   }
 
   countTurn() {
@@ -143,13 +171,13 @@ export class Sums {
   size: Count = 0;
   #models = new Map<string, { agent: string; model: string | null; amounts: Amounts }>();
 
-  include(part: Share, turns: number) {
+  include(part: Share, turns: number, model = part.model, key = part.modelKey) {
     this.turns += turns;
     this.size = plus(this.size, part.size);
-    const key = part.modelKey;
+
     let item = this.#models.get(key);
     if (!item) {
-      item = { agent: part.agent, model: part.model, amounts: new Amounts() };
+      item = { agent: part.agent, model, amounts: new Amounts() };
       this.#models.set(key, item);
     }
     item.amounts.merge(part);
@@ -160,27 +188,32 @@ export class Sums {
     figures.turns = this.turns;
     for (const [key, { agent, model, amounts }] of this.#models) {
       const rates = model === null ? undefined : price(agent, model);
-      const { reported, unknown } = amounts;
-      if (reported)
-        figures.record(
-          key,
-          BigInt(reported.input),
-          BigInt(reported.output),
-          BigInt(reported.read),
-          BigInt(reported.write),
-          BigInt(reported.cost),
-          rates,
-        );
-      if (unknown)
-        figures.record(
-          key,
-          BigInt(unknown.input),
-          BigInt(unknown.output),
-          BigInt(unknown.read),
-          BigInt(unknown.write),
-          null,
-          rates,
-        );
+      for (const bucket of [amounts, amounts.fast]) {
+        if (!bucket) continue;
+        const { reported, unknown } = bucket;
+        if (reported)
+          figures.record(
+            key,
+            BigInt(reported.input),
+            BigInt(reported.output),
+            BigInt(reported.read),
+            BigInt(reported.write),
+            BigInt(reported.cost),
+            rates,
+            bucket === amounts.fast,
+          );
+        if (unknown)
+          figures.record(
+            key,
+            BigInt(unknown.input),
+            BigInt(unknown.output),
+            BigInt(unknown.read),
+            BigInt(unknown.write),
+            null,
+            rates,
+            bucket === amounts.fast,
+          );
+      }
     }
     return figures;
   }

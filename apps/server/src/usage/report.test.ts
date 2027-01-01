@@ -610,3 +610,153 @@ test("reading the usage of a project ends after five seconds", async () => {
     message: "The usage of this project could not be read within 5 seconds. Try again.",
   });
 });
+
+test("fast rates price all four token kinds and late reported costs stay authoritative", async () => {
+  const { history, db, open } = setup();
+  const row = {
+    ...event,
+    model: "claude-opus-5.5",
+    input: 100000,
+    output: 30000,
+    cacheRead: 200000,
+    cacheWrite: 10000,
+  };
+  history.record(session, { seq: 1, at: 10, fast: false }, row);
+  expect((await usageReport(history, params)).totals.speed).toBeUndefined();
+  const turn = { seq: 2, at: 11, fast: true };
+  history.record(session, turn, row);
+  const result = await usageReport(open(), params);
+  const speed = {
+    standardCostMicros: 1090000,
+    fastCostMicros: 2180000,
+    extraCostMicros: 1090000,
+    partial: false,
+  };
+  expect(result.totals).toMatchObject({
+    estimatedCostMicros: 3270000,
+    speed,
+    cacheSavingsMicros: 2280000,
+  });
+  expect(result.rows[0]?.speed).toEqual(speed);
+  history.record(session, { seq: 3, at: 12, fast: true }, { ...row, model: "unknown" });
+  history.record(
+    session,
+    { seq: 4, at: 13, fast: true },
+    { ...row, model: "claude-opus-5-5", cost: 123 },
+  );
+  const mixed = await usageReport(history, params);
+  expect(mixed.totals).toMatchObject({
+    reportedCostMicros: 123,
+    unpricedTokens: 340000,
+    speed: { partial: true, fastCostMicros: 2180123, extraCostMicros: 2180000 },
+  });
+  expect(mixed.rows.find((r) => "model" in r && r.model === "unknown")).toMatchObject({
+    priced: "unpriced",
+    speed: { partial: true, extraCostMicros: null },
+  });
+  db.close();
+});
+
+test.each([
+  { input: null, estimatedCostMicros: 5_000_000 },
+  { input: 7, estimatedCostMicros: 7_000_000 },
+  { input: 0, estimatedCostMicros: 0 },
+])(
+  "fast usage without a fast rate keeps the base estimate and an unknown premium (override $input)",
+  async ({ input, estimatedCostMicros }) => {
+    const { history, db } = setup();
+    const agent = "codex";
+    const model = "gpt-5.5";
+    history.record(
+      { ...session, agent },
+      { seq: 1, at: 11, fast: true },
+      { ...event, model, input: 1_000_000 },
+    );
+    const overrides = input === null ? [] : [{ ...rate, agent, model, input }];
+    const report = await usageReport(history, params, overrides);
+    const figures = {
+      priced: "estimated",
+      estimatedCostMicros,
+      unpricedTokens: 0,
+      speed: {
+        standardCostMicros: 0,
+        fastCostMicros: estimatedCostMicros,
+        extraCostMicros: null,
+        partial: true,
+      },
+    };
+    expect(report.totals).toMatchObject(figures);
+    expect(report.rows).toMatchObject([{ ...figures, agent, model }]);
+    if (input === null) expect(report.rows[0]).not.toHaveProperty("customPrice");
+    else expect(report.rows[0]).toHaveProperty("customPrice", true);
+    db.close();
+  },
+);
+
+test("two names share one rate until reset, including in mission summaries and trends", async () => {
+  const { history, db, open } = setup();
+  const prices = [
+    { ...rate, input: 1 },
+    { ...rate, model: "target", input: 2 },
+  ];
+  const aliases = [
+    { agent: null, model: "M", countAs: "other" },
+    { agent: "fake", model: "other", countAs: "target" },
+  ];
+  for (const [seq, model] of ["m", "TARGET"].entries())
+    history.record(session, { seq, at: 11 }, { ...event, model, input: 840000 });
+  for (const reader of [history, open()]) {
+    const report = await usageReport(
+      reader,
+      { ...params, buckets: [10] },
+      prices,
+      1,
+      undefined,
+      aliases,
+    );
+    expect(report.rows).toMatchObject([
+      {
+        model: "target",
+        input: 1680000,
+        estimatedCostMicros: 3360000,
+        customPrice: true,
+        turns: 2,
+      },
+    ]);
+    expect(report.trend?.[0]?.values).toEqual([[1680000, 3360000]]);
+    expect(report.sessions).toBe(1);
+    const mission = await missionUsageReport(
+      reader,
+      { sessions: [{ session: "s", part: null }], threads: [], aliases },
+      prices,
+    );
+    expect(mission.coordinator.models).toMatchObject([
+      { model: "target", tokens: { input: 1680000 } },
+    ]);
+    expect(mission.totals.estimatedCostMicros).toBe(3360000);
+    expect((await usageReport(reader, params, prices)).rows).toMatchObject([
+      { model: "m", estimatedCostMicros: 840000 },
+      { model: "TARGET", estimatedCostMicros: 1680000 },
+    ]);
+  }
+  db.close();
+});
+
+test("names on a single turn count once at the target and stay separate for other agents", async () => {
+  const { history, db } = setup();
+  for (const model of ["m", "n", "p"])
+    history.record(session, { seq: 1, at: 11 }, { ...event, model });
+  history.record({ ...session, id: "t", agent: "other" }, { seq: 2, at: 11 }, event);
+  const aliases = [
+    { agent: null, model: "m", countAs: "p" },
+    { agent: "fake", model: "m", countAs: "n" },
+  ];
+  const report = await usageReport(history, params, [], 1, undefined, aliases);
+  expect(report.rows).toMatchObject([
+    { agent: "fake", model: "n", turns: 1, input: 2 },
+    { agent: "fake", model: "p", turns: 1 },
+    { agent: "other", model: "p", turns: 1 },
+  ]);
+  expect(report.totals.turns).toBe(2);
+  db.close();
+});

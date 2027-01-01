@@ -2491,7 +2491,15 @@ function serverHandlers(
         history: usageHistory,
         check: (adapter) => checks.get(adapter),
       }),
-    "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
+    "usage.report": (params) =>
+      usageReport(
+        sessions.usage,
+        params,
+        settings.values.priceOverrides,
+        undefined,
+        undefined,
+        settings.values.modelAliases,
+      ),
     "settings.follow": ({ names }) => {
       settings.follow(names);
       return {};
@@ -2785,7 +2793,8 @@ function serverHandlers(
     "missions.update": (params) => missions.update(params),
     "missions.get": (params) => missions.get(params),
     "missions.threads": (params) => missions.threads(params),
-    "missions.usage": (params) => missions.usage(params, settings.values.priceOverrides),
+    "missions.usage": (params) =>
+      missions.usage(params, settings.values.priceOverrides, settings.values.modelAliases),
     "missions.changeThread": (params) => missions.changeThread(params),
     "missions.startThreads": (params) => missions.startThreads(params),
     "missions.changeTask": (params) => missions.changeTask(params),

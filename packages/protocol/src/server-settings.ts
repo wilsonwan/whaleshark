@@ -14,6 +14,8 @@ import {
   maxPriceOverrides,
   modelIdSchema,
   priceRowSchema,
+  modelAliasSchema,
+  type ModelAlias,
   type AgentPreference,
   type AgentPreferences,
   type OnlyModels,
@@ -63,7 +65,7 @@ const ofAgents = (parts: Iterable<[string, unknown]>) =>
   [...parts].filter(([key]) => agentIdSchema.safeParse(key.split("/", 1)[0]).success);
 
 /** What names a price among the others: no two prices of a list have the same. */
-export const priceEntryName = ({ agent, model }: PriceRow) =>
+export const priceEntryName = ({ agent, model }: Pick<PriceRow, "model" | "agent">) =>
   `${agent ?? ""}/${model.toLowerCase()}`;
 
 const prices: Followed<PriceRow[] | undefined> = {
@@ -172,6 +174,13 @@ export const followedSettings = {
   worktreeIdleDays: whole,
   updateByItself: whole,
   priceOverrides: prices,
+  modelAliases: {
+    parts: (rows = []) => new Map(rows.map((row) => [priceEntryName(row), row])),
+    value: (parts, now = []) =>
+      inOrder(parts, now.map(priceEntryName), modelAliasSchema).flatMap(([key, row]) =>
+        priceEntryName(row) === key ? [row] : [],
+      ),
+  } satisfies Followed<ModelAlias[] | undefined>,
   onlyModels,
   agentPreferences,
   agentDetails,

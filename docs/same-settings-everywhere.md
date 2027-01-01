@@ -29,7 +29,7 @@ Someone who only ever used one computer sees no difference.
   use that folder.
 - The list of [your computers](your-computers-everywhere.md).
 - Which computer is [the hub](hub.md). Each device asks you before it uses one that you chose elsewhere.
-- Your own prices, the suggested next message, and what happens when a limit stops an agent.
+- Your own prices and the model names you count together, the suggested next message, and what happens when a limit stops an agent.
 - Whether servers [update by themselves](connect-your-phone.md#updates-of-the-server).
 
 If you change the same setting on two devices, the later change counts. You can change settings
@@ -148,7 +148,10 @@ the phone one computer instead of **All computers**. What you change then is for
 and the setting says **Only on this computer**. Changes for all computers leave it alone. **Use the
 shared value** makes it the same as on the others again.
 
-On an agent's page and for prices, **Keep for this computer only** does the same.
+On an agent's page and in the Usage price editor, **Keep for this computer only** does the same.
+Check the selected computer before saving. Each price and each **Count as** rule travels separately,
+so editing one model preserves changes to another. A rule applies within an agent. A choice for that
+agent wins over **Any agent**. Older servers still accept prices. Update them to combine names.
 
 When an agent changes one of these settings, it does so for its own computer only.
 

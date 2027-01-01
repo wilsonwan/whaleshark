@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.protocol.CUSTOM_LIMITS
 import io.github.wilsonwan.whaleshark.protocol.RESET_ID
 import io.github.wilsonwan.whaleshark.protocol.USAGE_CHOICE
+import io.github.wilsonwan.whaleshark.protocol.USAGE_PRICING
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -424,6 +425,103 @@ class UsageScreenTest : ShellFixture() {
             compose.waitForIdle()
             testScheduler.runCurrent()
         }
+    }
+
+    @Test
+    fun pricesCombineTwoNamesAndResetRestoresBothRows() = runTest {
+        val fake = usage {
+            features = listOf(USAGE_PRICING)
+            change(
+                FakeMachine.settings(
+                    "priceOverrides" to
+                        Json.parseToJsonElement(
+                            """[{"agent":null,"model":"reef","input":1,"output":1,"cacheRead":1,"cacheWrite":1}]"""
+                        )
+                )
+            )
+            usage.report = {
+                val update = params("settings.update").lastOrNull()
+                val mapped = update?.get("modelAliases")?.jsonArray?.isNotEmpty() == true
+                fun row(name: String, input: Long, cost: Long) =
+                    JsonObject(
+                        usage.figures(input = input, cost = cost) +
+                            buildJsonObject {
+                                put("model", name)
+                                put("agent", "codex")
+                                put("customPrice", true)
+                            }
+                    )
+                usage.report(
+                    usage.figures(input = 1680000, cost = if (mapped) 3360000 else 2520000),
+                    null,
+                    if (mapped) listOf(row("bay", 1680000, 3360000))
+                    else listOf(row("reef", 840000, 840000), row("bay", 840000, 1680000)),
+                )
+            }
+        }
+        fun field(name: String, text: String) {
+            tag("price-list").performScrollToNode(hasTestTag(name))
+            tag(name).performTextReplacement(text)
+        }
+        fun action(name: String) {
+            tag("price-list").performScrollToNode(hasTestTag(name))
+            tap(name)
+            settle()
+        }
+        tap("usage-prices")
+        settle()
+        field("price-0-target", "bay")
+        action("price-add")
+        field("price-1-model", "bay")
+        field("price-1-rate-0", "2")
+        field("price-1-rate-1", "1")
+        action("price-save")
+        val saved = fake.params("settings.update").last()
+        assertEquals(
+            "bay",
+            saved
+                .getValue("modelAliases")
+                .jsonArray
+                .single()
+                .jsonObject
+                .getValue("countAs")
+                .jsonPrimitive
+                .content,
+        )
+        assertEquals(2, saved.getValue("priceOverrides").jsonArray.size)
+        tap("back")
+        settle()
+        total("$3.36")
+        tap("place-SESSIONS")
+        settle()
+        tap("place-USAGE")
+        settle()
+        total("$3.36")
+        tag("usage-main").performScrollToNode(hasTestTag("usage-row-0"))
+        holds("usage-row-0", "Personal price")
+        tap("usage-row-0")
+        text("1.68M tokens").assertExists()
+        tap("usage-edit-price")
+        settle()
+        tag("price-list").performScrollToNode(hasTestTag("price-save"))
+        tag("price-save").assertIsNotEnabled()
+        tag("price-discard").assertDoesNotExist()
+        tap("back")
+        settle()
+        tap("usage-prices")
+        settle()
+        action("price-0-reset")
+        action("price-undo")
+        action("price-0-reset")
+        action("price-save")
+        assertTrue(
+            fake.params("settings.update").last().getValue("modelAliases").jsonArray.isEmpty()
+        )
+        tap("back")
+        settle()
+        tag("usage-main").performScrollToNode(hasTestTag("usage-row-1"))
+        holds("usage-row-1", "reef")
+        holds("usage-row-0", "bay")
     }
 
     private fun FakeMachine.lastReport() = params("usage.report").last()

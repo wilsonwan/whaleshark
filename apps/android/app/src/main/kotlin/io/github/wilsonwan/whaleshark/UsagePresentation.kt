@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.Immutable
 import io.github.wilsonwan.whaleshark.protocol.LimitState
+import io.github.wilsonwan.whaleshark.protocol.USAGE_PRICING
 import io.github.wilsonwan.whaleshark.protocol.UsageFigures
 import io.github.wilsonwan.whaleshark.protocol.UsagePriced
 import io.github.wilsonwan.whaleshark.protocol.UsageRow
@@ -38,6 +39,7 @@ internal data class BreakdownRow(
     val color: String?,
     val amount: String,
     val share: Float,
+    val model: UsageRow.Model?,
 )
 
 @Immutable
@@ -64,6 +66,7 @@ internal class UsageSummary(
     val cost: UsageAmounts,
     val tokens: UsageAmounts,
     val more: String?,
+    val figures: UsageFigures,
 )
 
 internal fun UsageRow.label() =
@@ -82,6 +85,7 @@ private val UsageRow.key
         }
 
 private class RankedRow(val key: String, row: UsageRow, val figures: UsageFigures) {
+    val model = (row as? UsageRow.Model)?.copy(figures = figures)
     val label = row.label()
     val agent =
         when (row) {
@@ -107,6 +111,7 @@ private fun List<RankedRow>.ranked(tokens: Boolean, oneAgent: String?): List<Bre
             row.agent ?: oneAgent,
             amount(row.figures, tokens),
             (size(row).toDouble() / high).toFloat().coerceIn(0f, 1f),
+            row.model,
         )
     }
 }
@@ -129,7 +134,14 @@ internal fun summarizeUsage(
 ): UsageSummary? {
     if (answers.none { it.used }) return null
     val reports = answers.map { it.report }
-    val total = checkNotNull(combine(reports.map { it.totals }))
+    val standardOnly =
+        java.util.Collections.newSetFromMap(java.util.IdentityHashMap<UsageFigures, Boolean>())
+    for (answer in answers) {
+        if (USAGE_PRICING !in answer.connection.features) continue
+        standardOnly.add(answer.report.totals)
+        answer.report.rows.forEach { standardOnly.add(it.figures) }
+    }
+    val total = checkNotNull(combine(reports.map { it.totals }, standardOnly))
     val buckets = answers.maxBy { it.at }.buckets
     val time = TimeWords(labels.zone, labels.hours24)
     val date = DateTimeFormatter.ofPattern("d MMM")
@@ -146,8 +158,15 @@ internal fun summarizeUsage(
                 val first = group.first()
                 val figures =
                     if (group.size == 1) first.figures
-                    else checkNotNull(combine(group.map { it.figures }))
-                RankedRow(key, first, figures)
+                    else checkNotNull(combine(group.map { it.figures }, standardOnly))
+                val marked =
+                    if (
+                        first is UsageRow.Model &&
+                            group.any { it is UsageRow.Model && it.customPrice }
+                    )
+                        first.copy(customPrice = true)
+                    else first
+                RankedRow(key, marked, figures)
             }
     val oneAgent = reports.flatMap { it.trend.orEmpty() }.map { it.agent }.distinct().singleOrNull()
 
@@ -204,6 +223,7 @@ internal fun summarizeUsage(
         amounts(true),
         if (rows.size > SHOWN_ROWS) "Showing the first $SHOWN_ROWS of ${"%,d".format(rows.size)}"
         else null,
+        total,
     )
 }
 

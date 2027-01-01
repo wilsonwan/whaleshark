@@ -43,6 +43,7 @@ function sameAnswer(a: NativeUsage, b: NativeUsage) {
     a.output === b.output &&
     a.read === b.read &&
     a.write === b.write &&
+    a.fast === b.fast &&
     a.cost === b.cost
   );
 }
@@ -101,7 +102,7 @@ function reusable(index: Index, cuts: Map<number, Map<string, number>>) {
 }
 
 export function addNative(part: Share, row: NativeUsage) {
-  part.add(row.input, row.output, row.read, row.write, row.cost);
+  part.add(row.input, row.output, row.read, row.write, row.cost, row.fast);
   part.countTurn();
 }
 
