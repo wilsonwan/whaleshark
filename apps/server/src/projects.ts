@@ -109,6 +109,10 @@ export type StoredProject = Pick<Project, "id" | "name" | "path"> & {
   shared?: SharedAs | undefined;
 };
 
+type Binding = ParsedParams<"sessions.continueWithoutFolder"> & {
+  worktree?: { id: string; sessionFolder: string } | null;
+};
+
 /**
  * Every change is one transaction, and the directory changes only after it committed. Everything
  * here is synchronous, so two requests never interleave inside a change.
@@ -377,7 +381,7 @@ export class Projects {
     realPath: string,
     trust: ProjectTrust = this.#options.defaultTrust(),
     privateId?: string,
-    recovery?: ParsedParams<"sessions.continueWithoutFolder">,
+    recovery?: Binding,
   ): StoredProject {
     this.checkAdd(realPath, privateId !== undefined);
     const project = {
@@ -395,26 +399,39 @@ export class Projects {
         project.path,
         project.trust,
       );
-      if (recovery) {
-        const previous = this.get(recovery.project);
-        const changed = db
-          .prepare(`UPDATE sessions SET project_id = ?
-          WHERE id = ? AND project_id = ? AND archived_at IS NULL
-          AND worktree_id IS NULL AND parent_id IS NULL`)
-          .run(project.id, recovery.session, recovery.project);
-        if (!previous || changed.changes !== 1)
-          throw new MethodError(
-            errorCode.notAllowed,
-            "The session's folder changed. Check it again.",
-          );
-        inheritPreviousFolders(db, project.id, previous);
-      }
+      if (recovery) this.#bindSession(db, project.id, recovery);
     });
     this.#remember(project);
     this.#put(project);
     this.#options.log(`Added the project ${project.id} at ${quote(realPath, maxPathLength)}`);
     this.#listChanged?.();
     return project;
+  }
+
+  bindSession(destination: string, binding: Binding) {
+    this.#transaction((db) => this.#bindSession(db, destination, binding));
+  }
+
+  #bindSession(db: DatabaseSync, destination: string, { session, project, worktree }: Binding) {
+    const previous = this.get(project);
+    const changed = db
+      .prepare(`UPDATE sessions SET project_id = ?, checkout = NULL, worktree_id = NULL
+      WHERE id = ? AND project_id = ? AND archived_at IS NULL
+      AND worktree_id IS ? AND parent_id IS NULL`)
+      .run(destination, session, project, worktree?.id ?? null);
+    if (!previous || changed.changes !== 1)
+      throw new MethodError(errorCode.notAllowed, "The session's folder changed. Check it again.");
+    const history = worktree === undefined ? destination : "session/" + session;
+    inheritPreviousFolders(db, history, previous);
+    if (worktree) {
+      const detached = db
+        .prepare(`UPDATE worktrees SET session_id = NULL
+        WHERE id = ? AND session_id = ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE worktree_id = ?)`)
+        .run(worktree.id, session, worktree.id);
+      if (detached.changes !== 1)
+        throw new MethodError(errorCode.notAllowed, "Another session uses this worktree.");
+      rememberPreviousFolder(db, history, worktree.sessionFolder);
+    }
   }
 
   /**

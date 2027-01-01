@@ -916,6 +916,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
   setProjectArchived: (id: string, archived: boolean) => Promise<Outcome<void>>;
   projectMissing: (id: string) => Promise<Outcome<boolean>>;
+  moveToFolder: (session: string, project: string, destination: string) => Promise<Outcome<string>>;
   continueWithoutFolder: (session: string, project: string) => Promise<Outcome<string>>;
   relocateProject: (
     id: string,

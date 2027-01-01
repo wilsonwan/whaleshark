@@ -19,7 +19,14 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { agoText, hasFeature, useConnection, useSource, type Outcome } from "../sessions";
+import {
+  agoText,
+  hasFeature,
+  useFromSource,
+  useConnection,
+  useSource,
+  type Outcome,
+} from "../sessions";
 import { useSavedSetting } from "../saved-settings";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
@@ -94,7 +101,10 @@ function useCommands(
   const lists = hasFeature(connection, skillsFeature);
   const [known, setKnown] = useState<Known>();
   const session = target?.session;
-  const project = target?.project;
+  const folder = useFromSource(
+    (state) => session && state?.sessions.find((row) => row.id === session)?.project,
+  );
+  const project = target?.project ?? folder;
   useLayoutEffect(() => {
     if (!open || (!session && !project)) return;
     let current = true;
@@ -151,7 +161,10 @@ function useFiles(target: GitTarget | null, query: string | undefined) {
   const source = useSource();
   const [found, setFound] = useState<Found>();
   const session = target?.session;
-  const project = target?.project;
+  const folder = useFromSource(
+    (state) => session && state?.sessions.find((row) => row.id === session)?.project,
+  );
+  const project = target?.project ?? folder;
   const searching = useRef(false);
   const open = query !== undefined;
   useLayoutEffect(() => {

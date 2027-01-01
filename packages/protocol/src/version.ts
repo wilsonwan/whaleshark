@@ -94,6 +94,7 @@ import {
   projectPlacesFeature,
   projectRelocationFeature,
   sessionFolderRecoveryFeature,
+  sessionFolderMoveFeature,
 } from "./project-places.ts";
 import { sharedProjectsFeature, folderPinsFeature, folderOrderFeature } from "./shared-projects.ts";
 import {
@@ -335,6 +336,7 @@ export const supportedFeatures: readonly string[] = [
   projectPlacesFeature,
   projectRelocationFeature,
   sessionFolderRecoveryFeature,
+  sessionFolderMoveFeature,
   skillsFeature,
   skillTextFeature,
   projectChoicesFeature,
@@ -561,6 +563,8 @@ export const androidAppName = "whaleshark-android";
  * with `projects.relocate`.
  * `session-folder-recovery`: `sessions.continueWithoutFolder` lets one session whose folder
  * is missing continue in a new private folder.
+ * `session-folder-move`: `sessions.moveToFolder` changes where the next turn runs on the same
+ * computer and leaves files behind. `no-folder` requests a fresh private folder.
  * `skills`: it finds the skills of an agent before it starts with `skills.list`.
  * `skill-text`: it offers local skill instructions as editable text with `skills.read`.
  * `repository-defaults`: folder defaults and per-command review for whaleshark.json.
@@ -799,6 +803,7 @@ export const serverFeatures: readonly string[] = [
   projectPlacesFeature,
   projectRelocationFeature,
   sessionFolderRecoveryFeature,
+  sessionFolderMoveFeature,
   skillsFeature,
   skillTextFeature,
   projectChoicesFeature,

@@ -76,6 +76,8 @@ import { usePinMoves } from "./PinMoves";
 import { useFolderMoves } from "./FolderMoves";
 import { joinProjects } from "./joined";
 import { openSession } from "./open";
+import { useSessionDrag } from "./session-drag";
+import { folderPickerOpen } from "./SessionFeedback";
 import { useActionDrag } from "./action-drag";
 import {
   applyToList,
@@ -1211,6 +1213,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         ? [entry.group]
         : [],
     );
+  const draggingSession = useSessionDrag(source);
   const visibleFolders = folderIds(lists.sessions);
   const moves = useFolderMoves(visibleFolders, order, () =>
     limits || workingOnly || state?.filter ? folderIds(unfiltered()) : visibleFolders,
@@ -1226,7 +1229,11 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         </GroupHeading>
       );
     if (grouping === "project" && group === withoutFolderGroup)
-      return <GroupHeading key={group}>Without a folder</GroupHeading>;
+      return (
+        <GroupHeading key={group} drag={draggingSession.heading()}>
+          Without a folder
+        </GroupHeading>
+      );
     const named = groupNames.get(group);
     if (named) return <GroupHeading key={group}>{named}</GroupHeading>;
     const entry = grouping === "project" ? entries.byId.get(group) : undefined;
@@ -1238,6 +1245,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         <ProjectGroupHeading
           key={group}
           entry={entry}
+          drop={draggingSession.heading(entry)}
           move={moves.heading(group)}
           pinned={order.pinned.ranks.has(group)}
           pinKeys={order.pinned.keys.get(group)}
@@ -1308,6 +1316,17 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       return (
         <ListedRow
           key={key}
+          folderDrag={
+            grouping === "project" &&
+            !chosen.length &&
+            !depth &&
+            !acting &&
+            !busy.has(session.id) &&
+            !moving(session) &&
+            rename?.id !== session.id
+              ? draggingSession.row(session)
+              : undefined
+          }
           list={list}
           session={session}
           label={label}
@@ -1661,7 +1680,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           anchor={menu.anchor}
           onClose={() => setMenu((current) => (current ? { ...current, open: false } : null))}
           finalFocus={() =>
-            menu.renaming || document.activeElement?.closest('[role="dialog"]')
+            menu.renaming ||
+            folderPickerOpen() ||
+            document.activeElement?.closest('[role="dialog"]')
               ? false
               : (focusTarget(menu.id, menu.index) ?? true)
           }

@@ -141,6 +141,7 @@ internal val announcedFeatures =
         "project-places",
         "project-relocation",
         "session-folder-recovery",
+        "session-folder-move",
         "project-choices",
         "folder-custom-icons",
         "project-removal-count",

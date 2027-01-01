@@ -59,7 +59,8 @@ internal fun FilesRoute(
     val directory = machine.directory()
     val row = directory.entities[EntityKey("session", id)]?.let(directory::sessionRow)
     val title = row?.title ?: "Session"
-    val shown = remember { mutableStateOf<Pair<SessionFiles, SessionChanges>?>(null) }
+    val folder = row?.session?.project
+    val shown = remember(folder) { mutableStateOf<Pair<SessionFiles, SessionChanges>?>(null) }
     fun left() =
         shown.value?.let { (files, changes) ->
             if (changes.history) return@let null
@@ -69,18 +70,20 @@ internal fun FilesRoute(
                 changes.choosing,
                 changes.left,
                 files.left,
+                folder,
             )
         }
-    val before = (rememberLeftOff { left()?.saved() } as List<*>?)?.let(FilesLeft::of)
+    val saved = (rememberLeftOff { left()?.saved() } as List<*>?)?.let(FilesLeft::of)
+    val before = saved?.takeIf { it.project == null || it.project == folder }
     val files =
-        retain(sessions, id, directory.cursor?.epoch) {
+        retain(sessions, id, directory.cursor?.epoch, folder) {
             val first = sessions.fileToOpen
             sessions.fileToOpen = null
             val from = before?.let { left() ?: it }
             SessionFiles(sessions, id, first, from?.files ?: FolderPlace())
         }
     val changes =
-        retain(sessions, id, directory.cursor?.epoch) {
+        retain(sessions, id, directory.cursor?.epoch, folder) {
             sessions.changes(id).also { it.enter(before?.let { left() ?: it }) }
         }
     SideEffect { shown.value = files to changes }

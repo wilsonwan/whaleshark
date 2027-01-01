@@ -22,7 +22,7 @@ import { sectionOf } from "./model";
 import { actAsRow, showingFailure } from "./open-actions";
 import { useMakeFolder } from "./MakeFolder";
 import { RowMenuItems } from "./RowMenu";
-import { restartAction, restartAgent, useAgentRestarts } from "./SessionFeedback";
+import { folderPickerOpen, restartAction, restartAgent, useAgentRestarts } from "./SessionFeedback";
 
 /**
   The menu in the header of a session: what its row in the sidebar offers, and `children`, the
@@ -63,6 +63,7 @@ export function SessionMenu({ children }: { children?: ReactNode }) {
           toSideChat.current = false;
           toPane.current = false;
           if (
+            folderPickerOpen() ||
             document.activeElement?.closest('[role="dialog"], [data-conversation-find]') ||
             opened ||
             headerRename() === id

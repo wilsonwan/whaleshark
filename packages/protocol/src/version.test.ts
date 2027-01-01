@@ -152,6 +152,7 @@ describe("compatibility", () => {
       "project-places",
       "project-relocation",
       "session-folder-recovery",
+      "session-folder-move",
       "skills",
       "skill-text",
       "project-choices",

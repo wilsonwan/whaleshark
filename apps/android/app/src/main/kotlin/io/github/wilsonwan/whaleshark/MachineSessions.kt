@@ -170,6 +170,7 @@ internal class MachineSessions(
     val automations = AutomationBook(this)
     val missions = MissionBook(this)
     val projectMoves = ProjectMoves(this)
+    val folderMoves = mutableStateMapOf<String, Unit>()
     val projectUsage = ProjectUsage(this)
     val cards = CardBook(this, keptCards)
     val library = LibraryBook(this)
@@ -228,10 +229,14 @@ internal class MachineSessions(
         }
     }
 
-    private val changeViews = mutableMapOf<String, SessionChanges>()
+    private val changeViews = mutableMapOf<String, Pair<String?, SessionChanges>>()
 
     /** The changes of a session, with what was typed for its next commit. */
-    fun changes(id: String) = changeViews.getOrPut(id) { SessionChanges(this, id) }
+    fun changes(id: String): SessionChanges {
+        val project = (shownDirectory().session(id)?.data as? EntityData.Session)?.project
+        changeViews[id]?.let { if (it.first == project) return it.second }
+        return SessionChanges(this, id).also { changeViews[id] = project to it }
+    }
 
     private val sideChats = mutableMapOf<String, SideChatState>()
     private val chatBooks = mutableMapOf<String, SideChatBook>()
@@ -359,6 +364,7 @@ internal class MachineSessions(
                 val shown = last?.until(snapshot) ?: snapshot
                 icons.observe(shown)
                 fun session(key: String) = shown.session(key)?.data as? EntityData.Session
+                worktreeFolders.keys.removeAll { session(it)?.worktree == null }
                 fun waiting(row: EntityData.Session?) =
                     row?.request?.takeIf { row.state == SessionState.NEEDS_YOU }
                 val answers = drafts.answers

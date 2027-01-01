@@ -148,6 +148,7 @@ import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULE_DELIVERY
 import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
+import io.github.wilsonwan.whaleshark.protocol.SESSION_FOLDER_MOVE
 import io.github.wilsonwan.whaleshark.protocol.SESSION_FOLDER_RECOVERY
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE
@@ -372,6 +373,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         PROJECT_PLACES,
         PROJECT_RELOCATION,
         SESSION_FOLDER_RECOVERY,
+        SESSION_FOLDER_MOVE,
         PROJECT_CHOICES,
         FOLDER_CUSTOM_ICONS,
         PROJECT_REMOVAL_COUNT,

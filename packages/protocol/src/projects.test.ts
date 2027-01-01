@@ -30,6 +30,28 @@ test("projects.setArchived takes an id and a boolean and keeps the project live"
   expect(projectsAddResultSchema.parse({ project })).toEqual({ project });
 });
 
+test("moving one session accepts folder ids and the private sentinel, never paths", () => {
+  const { params, result } = projectPlacesMethods["sessions.moveToFolder"];
+  const move = { session: "s", project: id, destination: "no-folder" };
+  expect(params.parse(move)).toEqual(move);
+  expect(params.parse({ ...move, destination: "other" }).destination).toBe("other");
+  expect(result.parse({ project: id })).toEqual({ project: id });
+  for (const bad of [
+    undefined,
+    "",
+    "/tmp/shop",
+    "C:\\work",
+    "../shop",
+    "./shop",
+    "~/shop",
+    "a".repeat(201),
+  ]) {
+    for (const field of Object.keys(move))
+      expect(params.safeParse({ ...move, [field]: bad }).success).toBe(false);
+    expect(result.safeParse({ project: bad }).success).toBe(false);
+  }
+});
+
 test("leaving a missing folder requires the session and its expected project and returns a project", () => {
   const { params, result } = projectPlacesMethods["sessions.continueWithoutFolder"];
   const request = { session: "s", project: id };

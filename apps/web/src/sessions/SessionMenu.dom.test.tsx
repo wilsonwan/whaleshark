@@ -117,6 +117,7 @@ test("the header offers what the row in the sidebar offers, and the items of its
     "Restart agent",
     "Start the agent anew",
     "Side chatCtrl+Shift+S",
+    "Move to folder…",
     "Move to worktree…",
     "Move into a project…",
     "Details",

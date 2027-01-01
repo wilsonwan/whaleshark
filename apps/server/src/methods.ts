@@ -21,6 +21,7 @@ import {
   worktreeRestoreFeature,
   sideChatListFeature,
   folderApprovalsFeature,
+  sessionFolderMoveFeature,
   restartAgentFeature,
   modelComparisonFeature,
   usageChoiceFeature,
@@ -78,6 +79,7 @@ import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import {
   cleanPrivateFolders,
+  moveToFolder,
   continueWithoutFolder,
   movePrivateFolder,
   privateProject,
@@ -2228,6 +2230,14 @@ function serverHandlers(
     "sessions.compact": (params) =>
       sessions.inWorktree(params.session, () => sessions.compact(params).pending ?? {}),
     "sessions.commands": (params) => sessions.commands(params),
+    "sessions.moveToFolder": (params, call) => {
+      if (!call.features?.includes(sessionFolderMoveFeature))
+        throw new MethodError(
+          errorCode.unsupported,
+          "This connection cannot move sessions to folders.",
+        );
+      return moveToFolder(parts.dataDir, projects, sessions, params);
+    },
     "sessions.continueWithoutFolder": (params) =>
       continueWithoutFolder(parts.dataDir, projects, sessions, params),
     "sessions.send": send,

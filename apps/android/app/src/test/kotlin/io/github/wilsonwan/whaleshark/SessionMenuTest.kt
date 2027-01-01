@@ -9,6 +9,7 @@ import io.github.wilsonwan.whaleshark.protocol.AUTOMATIC_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.RESTART_AGENT
+import io.github.wilsonwan.whaleshark.protocol.SESSION_FOLDER_MOVE
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.archiveSession
 import io.github.wilsonwan.whaleshark.saved.Settings
@@ -94,6 +95,7 @@ class SessionMenuTest : ComputersFixture() {
         tag("message").performTextReplacement("Keep writing")
         more(other)
         tag("menu-restart-agent").assertDoesNotExist()
+        tag("move-folder").assertDoesNotExist()
         tag("menu-your-messages").assertDoesNotExist()
         tag("menu-copy-session-id").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         flush()
@@ -301,6 +303,104 @@ class SessionMenuTest : ComputersFixture() {
         tag("add-prompt").assertExists()
         tap("close-sheet")
         tag("add-prompt").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun moveAnotherRowThenTheOpenConversationWithoutLosingTheDraft() = runTest {
+        val method = "sessions.moveToFolder"
+        val other =
+            FakeMachine.session("s2").sessionData {
+                putJsonObject("worktree") {
+                    put("branch", "topic")
+                    put("state", "ready")
+                }
+            }
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    FakeMachine.project("other", "Second", "/work/second"),
+                    FakeMachine.project("old", archived = true),
+                    FakeMachine.session("s1"),
+                    other,
+                ),
+            )
+        fake.features = listOf(SESSION_FOLDER_MOVE)
+        fake.answers(method) { buildJsonObject { put("project", "fresh") } }
+        openList(fake)
+        tap("session-s1")
+        loaded("message")
+        tag("message").performTextReplacement("Keep writing")
+        more("s2")
+        tag("move-folder").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        tag("move-folder-p").assertIsNotEnabled().assertTextContains("Current")
+        tag("move-folder-old").assertDoesNotExist()
+        compose.onNodeWithText("uncommitted changes", substring = true).assertExists()
+        dialogBack()
+        flush()
+        assertTrue(fake.params(method).isEmpty())
+        tag("move-folder").performScrollTo().performClick()
+        tag("move-folder-search").performTextReplacement("/work/second")
+        tag("move-folder-no-folder").assertDoesNotExist()
+        val held = fake.hold(method)
+        fake.failNext(method, "session_busy", "A turn just started.")
+        tag("move-folder-other").assertHeightIsAtLeast(48.dp).performClick()
+        flush()
+        tag("move-folder-other").assertIsNotEnabled()
+        text("Moved to Second.").assertDoesNotExist()
+        held.complete(Unit)
+        flush()
+        text("A turn just started.").assertExists()
+        tag("move-folder-search").performTextReplacement("")
+        tap("move-folder-no-folder")
+        flush()
+        tag("move-folder-search").assertDoesNotExist()
+        val requests = fake.params(method)
+        assertEquals(2, requests.size)
+        assertEquals(JsonPrimitive("other"), requests.first()["destination"])
+        assertEquals(JsonPrimitive(NO_FOLDER), requests.last()["destination"])
+        assertEquals(JsonPrimitive("s2"), requests.last()["session"])
+        assertEquals(JsonPrimitive("p"), requests.last()["project"])
+        assertFalse(fake.timelineCalls().contains("timeline.subscribe s2"))
+        tag("message").assertTextContains("Keep writing")
+        compose
+            .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("conversation")))
+            .performClick()
+        tag("move-folder").performScrollTo().performClick()
+        tap("move-folder-other")
+        flush()
+        assertEquals(JsonPrimitive("s1"), fake.params(method).last()["session"])
+        tag("message").assertTextContains("Keep writing")
+    }
+
+    @Test
+    fun movingWaitsForWorkAndLeavesMakeFolderSeparate() = runTest {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(withoutFolder = true),
+                    FakeMachine.session("s1").sessionData { put("state", "working") },
+                    FakeMachine.session("s2"),
+                ),
+            )
+        fake.features = listOf(NO_FOLDER, SESSION_FOLDER_MOVE)
+        openList(fake)
+        more("s1")
+        tag("move-folder")
+            .assertIsNotEnabled()
+            .assertTextContains("Wait for the agent to finish or stop it first.")
+        dismissSheet()
+        flush()
+        tap("earlier")
+        more("s2")
+        tag("make-folder").assertExists()
+        tap("move-folder")
+        tag("move-folder-no-folder").assertIsNotEnabled().assertTextContains("Current")
+        dismissSheet()
+        assertTrue(fake.params("sessions.moveToFolder").isEmpty())
     }
 
     @Test

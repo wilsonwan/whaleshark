@@ -86,6 +86,19 @@ describe("browsing", () => {
     expect(files.list).toHaveBeenCalledTimes(1);
   });
 
+  test("moving the open session reloads Files at the new root and closes the old file", async () => {
+    const { source, files } = await start({ "old.txt": { text: "left behind" } });
+    await click(item(/^old.txt/));
+    expect(viewer("old.txt").textContent).toContain("left behind");
+    files.list.mockResolvedValueOnce(ok(listing([])));
+    await act(async () => {
+      await source.moveToFolder("s1", "p1", "no-folder");
+    });
+    expect(files.list).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("region", { name: "old.txt" })).toBeNull();
+    expect(screen.queryByRole("treeitem", { name: /^old.txt/ })).toBeNull();
+  });
+
   test("Files requires a session and returns from another tab to the tree", async () => {
     const { files } = setup({ a: { text: "A" } });
     act(() => showToolsTab("files"));

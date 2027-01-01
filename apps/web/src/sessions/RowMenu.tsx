@@ -11,6 +11,7 @@ import {
   ArchiveRestore,
   Clock,
   Copy,
+  FolderInput,
   FolderPlus,
   Info,
   Link,
@@ -42,7 +43,8 @@ import type { Outcome } from "./project-actions";
 import { useNameWriter } from "./name-writer";
 import { actAsRow } from "./open-actions";
 import { hasFeature } from "./ready";
-import { copySessionId } from "./SessionFeedback";
+import { copySessionId, canMoveFolder, waitForAgent } from "./SessionFeedback";
+import { pickFolder } from "./FolderPicker";
 import { ownerOf } from "./owner";
 import { families } from "./subagents";
 import { SnoozeItems } from "./SnoozeItems";
@@ -223,6 +225,18 @@ export function RowMenuItems({
       </MenuItem>
       {children}
       <ShareItem session={session} invoker={invoker} />
+      {own && canMoveFolder(session, source) && (
+        <MenuItem
+          icon={<FolderInput />}
+          disabled={busy}
+          refusal={
+            waitForAgent(session) ? "Wait for the agent to finish or stop it first." : undefined
+          }
+          onClick={() => pickFolder({ session, source, focus: invoker })}
+        >
+          Move to folder…
+        </MenuItem>
+      )}
       {withoutFolder ? (
         own &&
         section !== "archived" &&

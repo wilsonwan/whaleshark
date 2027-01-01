@@ -67,6 +67,28 @@ async function mock(count = 2, size = 1) {
   return { source, parts, rows, machines };
 }
 
+test("moving a session checks both folders on its computer and translates its new private id", async () => {
+  const { source, parts } = await mock();
+  const localMove = vi.spyOn(parts[0]!, "moveToFolder");
+  const move = vi.spyOn(parts[1]!, "moveToFolder").mockResolvedValue(ok("fresh"));
+  const owner = source.forMachine(forgeId);
+  const here = forgeId + "/p1";
+  const next = forgeId + "/p2";
+  for (const [old, destination] of [
+    ["local/p1", next],
+    [here, "local/p2"],
+    [here, "p2"],
+    [here, "local/no-folder"],
+  ] as const)
+    expect(await owner.moveToFolder(key, old, destination)).toEqual(failed(missingMachine));
+  expect(move).not.toHaveBeenCalled();
+  await owner.moveToFolder(key, here, next);
+  expect(move).toHaveBeenCalledExactlyOnceWith(raw, "p1", "p2");
+  expect(await owner.moveToFolder(key, here, "no-folder")).toEqual(ok(forgeId + "/fresh"));
+  expect(move).toHaveBeenLastCalledWith(raw, "p1", "no-folder");
+  expect(localMove).not.toHaveBeenCalled();
+});
+
 test("a missing folder and the session leaving it must belong to the same computer", async () => {
   const { source, parts } = await mock();
   const localMove = vi.spyOn(parts[0]!, "continueWithoutFolder");

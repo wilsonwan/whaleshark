@@ -15,7 +15,7 @@ export function useSessionGitStatus(session: Session, enabled = true): GitStatus
   const source = useGitSource();
   const connection = useGitConnection();
   const worktree = useFromSource((state) => folderOwner(session, state?.sessions).worktree);
-  const store = enabled ? gitStoreFor(source, session.id, worktree?.branch) : null;
+  const store = enabled ? gitStoreFor(source, session.id, session.project, worktree?.branch) : null;
   const running = agentRunning(session);
   useEffect(() => {
     if (!store || connection === null) return;

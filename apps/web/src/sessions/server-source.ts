@@ -87,6 +87,7 @@ import {
   sessionsStopSubagentParamsSchema,
   archiveAfterMergeFeature,
   automaticArchiveFeature,
+  sessionFolderMoveFeature,
   quickRepliesFeature,
   skillTextFeature,
   customLimitMethods,
@@ -2577,6 +2578,16 @@ export function createServerSource(
     },
     requestDetails: requestDetailsOf,
     setMode: (session, mode) => call("sessions.setMode", { session, mode }, () => undefined),
+    moveToFolder: (session, project, destination) =>
+      hasFeature(status, sessionFolderMoveFeature)
+        ? call(
+            "sessions.moveToFolder",
+            { session, project, destination },
+            (result) => result.project,
+          )
+        : Promise.resolve(
+            failed("This server cannot move sessions to folders.", errorCode.unsupported),
+          ),
     continueWithoutFolder: (session, project) =>
       call("sessions.continueWithoutFolder", { session, project }, (result) => result.project),
     projectMissing: (project) => call("projects.missing", { project }, (result) => result.missing),

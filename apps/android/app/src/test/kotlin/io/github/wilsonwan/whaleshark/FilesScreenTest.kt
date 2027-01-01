@@ -47,6 +47,27 @@ class FilesScreenTest : ShellFixture() {
     }
 
     @Test
+    fun movingTheSessionOnAnotherDeviceReloadsTheOpenFolder() = runTest {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    FakeMachine.project("second", "Plants", "/work/plants"),
+                    FakeMachine.session("s1"),
+                ),
+            )
+        fake.files.list = { fake.files.listing("", listOf("before.txt")) }
+        openList(fake)
+        enter()
+        tag("entry-0").assertTextContains("before.txt")
+        fake.files.list = { fake.files.listing("", listOf("after.txt")) }
+        fake.change(FakeMachine.session("s1", "second"))
+        flush()
+        tag("entry-0").assertTextContains("after.txt")
+    }
+
+    @Test
     fun tableChoiceStaysWithItsKindAndFindingALineUsesRaw() = runTest {
         val fake =
             FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))

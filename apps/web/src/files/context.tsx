@@ -1,7 +1,7 @@
 import { createContext, useContext, useMemo, useLayoutEffect, type ReactNode } from "react";
 import { createMockFilesSource } from "./mock-source";
 import { machineOf } from "../composer/drafts";
-import { connectionId, folderOwner, useConnection, useSource } from "../sessions";
+import { connectionId, folderOwner, useFromSource, useConnection, useSource } from "../sessions";
 import { openedSession } from "../sessions/current";
 import { overlayOpen } from "../shell/overlays";
 import { showToolsTab } from "../shell/tools-tab";
@@ -10,13 +10,14 @@ import { FilesStore, Transfers } from "./store";
 
 function storesFor(source: FilesSource) {
   const transfers = new Transfers();
-  const stores = new Map<string, { branch?: string; store: FilesStore }>();
-  return (machine: string, id: string, branch?: string) => {
+  const stores = new Map<string, { place: string; store: FilesStore }>();
+  return (machine: string, id: string, project?: string, branch?: string) => {
     const key = JSON.stringify([machine, id]);
+    const place = JSON.stringify([project, branch]);
     const saved = stores.get(key);
-    if (saved && saved.branch === branch) return saved.store;
+    if (saved && saved.place === place) return saved.store;
     const store = new FilesStore(source, id, transfers);
-    stores.set(key, { branch, store });
+    stores.set(key, { place, store });
     return store;
   };
 }
@@ -43,7 +44,11 @@ export function FilesProvider({ source, children }: { source?: FilesSource; chil
 export function useFiles(id: string, branch: string | undefined) {
   const status = useConnection();
   const stores = useContext(FilesContext)!;
-  return { store: stores(machineOf(status), id, branch), connection: connectionId(status) };
+  const project = useFromSource((state) => state?.sessions.find((row) => row.id === id)?.project);
+  return {
+    store: stores(machineOf(status), id, project, branch),
+    connection: connectionId(status),
+  };
 }
 function opened() {
   const session = openedSession();
@@ -52,6 +57,7 @@ function opened() {
     current?.(
       machineOf(session.source.getConnection()),
       session.session.id,
+      session.session.project,
       folderOwner(session.session, session.source.getState()?.sessions).worktree?.branch,
     )
   );

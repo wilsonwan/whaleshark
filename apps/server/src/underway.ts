@@ -12,6 +12,7 @@ const changing = [
   "pullRequests.publish",
   "sessions.delete",
   "sessions.moveToWorktree",
+  "sessions.moveToFolder",
   "sessions.continueWithoutFolder",
   "sessions.start",
   "sessions.startComparison",
