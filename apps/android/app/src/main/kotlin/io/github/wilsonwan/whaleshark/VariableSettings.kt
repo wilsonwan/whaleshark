@@ -125,7 +125,7 @@ internal fun VariableSettings(
     suspend fun secret(name: String, value: String?, replace: String? = null) =
         write(
             if (agent != null) setAgentSecret(agent.id, name, value, replace)
-            else setProjectSecret(checkNotNull(project), name, value, replace)
+            else setProjectSecret(checkNotNull(project), name, value, replace = replace)
         )
 
     fun submit(change: suspend () -> Boolean) {
