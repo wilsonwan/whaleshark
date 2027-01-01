@@ -638,6 +638,100 @@ class SameSettingsTest : ShellFixture() {
         }
     }
 
+    @Test fun copyPowerOnOnce() = runTest { copyPower(true) }
+
+    @Test fun copyPowerOffOnce() = runTest { copyPower(false) }
+
+    private suspend fun TestScope.copyPower(wanted: Boolean) {
+        val forge = computer("keepAwake" to JsonPrimitive(true))
+        val kiln = computer("keepAwake" to JsonPrimitive(false))
+        val moon = computer("keepAwake" to JsonPrimitive(!wanted))
+        open("forge" to forge, "kiln" to kiln, "moon" to moon)
+        moon.drop()
+        flush()
+        openSettings("new-sessions")
+        flush()
+        tag("compare-power").performScrollTo().assert(hasText("Values differ")).performClick()
+        compose.onNodeWithText("Moon · Not connected").assertExists()
+        tag("compare-power-true")
+            .assertContentDescriptionEquals("Use this on all connected computers · On")
+        tag("compare-power-false")
+            .assertContentDescriptionEquals("Use this on all connected computers · Off")
+        dismissSheet()
+        flush()
+        assertTrue(listOf(forge, kiln, moon).all { it.updates().isEmpty() })
+        tap("compare-power")
+        val target = if (wanted) kiln else forge
+        val held = target.stall("settings.update")
+        tap("compare-power-$wanted")
+        flush()
+        tag("compare-power-$wanted").assertIsNotEnabled()
+        held.complete(Unit)
+        flush()
+        tag("compare-power-true").assertDoesNotExist()
+        tag("compare-power-false").assertDoesNotExist()
+        tap("compare-power-done")
+        flush()
+        tag("compare-power").assert(hasText(onOff(wanted)))
+        assertEquals(listOf(change("keepAwake" to wanted)), target.updates())
+        moon.connect()
+        flush()
+        tag("compare-power").assert(hasText("Values differ"))
+        tag("choose-connection").performScrollTo().performClick()
+        tap("connection-kiln")
+        flush()
+        tag("keep-awake").performScrollTo().performClick()
+        flush()
+        assertEquals(listOf(change("keepAwake" to !wanted)), kiln.updates().takeLast(1))
+        assertEquals(if (wanted) 0 else 1, forge.updates().size)
+        assertTrue(moon.updates().isEmpty())
+    }
+
+    @Test
+    fun aLostPowerReplyIsUnconfirmedAndIsNeverRetriedOnReconnect() = runTest {
+        val forge = computer()
+        val kiln = computer("keepAwake" to JsonPrimitive(false))
+        open("forge" to forge, "kiln" to kiln)
+        openSettings("new-sessions")
+        flush()
+        tag("compare-power").performScrollTo().performClick()
+        val stalled = kiln.stall("settings.update")
+        tap("compare-power-true")
+        flush()
+        assertEquals(listOf(change("keepAwake" to true)), kiln.updates())
+        kiln.drop()
+        stalled.complete(Unit)
+        flush()
+        compose.onNodeWithText("Kiln · Save unconfirmed", substring = true).assertExists()
+        kiln.connect()
+        flush()
+        tag("compare-power-true").assertIsEnabled()
+        assertEquals(listOf(change("keepAwake" to true)), kiln.updates())
+        assertTrue(forge.updates().isEmpty())
+    }
+
+    @Test
+    fun powerRetriesOnlyTheComputerThatRefused() = runTest {
+        val forge = computer()
+        val kiln = computer("keepAwake" to JsonPrimitive(false))
+        val moon = computer("keepAwake" to JsonPrimitive(false))
+        open("forge" to forge, "kiln" to kiln, "moon" to moon)
+        openSettings("new-sessions")
+        flush()
+        kiln.failNext("settings.update", "failed", "Busy.")
+        tag("compare-power").performScrollTo().performClick()
+        tap("compare-power-true")
+        flush()
+        compose.onNodeWithText("Kiln · Refused · Busy.", substring = true).assertExists()
+        tap("compare-power-true")
+        flush()
+        val change = change("keepAwake" to true)
+        assertTrue(forge.updates().isEmpty())
+        assertEquals(listOf(change), moon.updates())
+        assertEquals(listOf(change, change), kiln.updates())
+        tag("compare-power-true").assertDoesNotExist()
+    }
+
     @Test
     fun aSettingForAllComputersLeavesTheOneWithItsOwn() = runTest {
         val forge = computer("promptSuggestions" to JsonPrimitive(true))
@@ -652,7 +746,11 @@ class SameSettingsTest : ShellFixture() {
         tag("choose-connection").assertContentDescriptionEquals("Connection: All computers")
         tag("keep-awake").assertDoesNotExist()
         tag("default-mode").assertDoesNotExist()
-        tag("of-each-computer").assertExists()
+        tag("compare-power").assert(hasText("Keep awake while an agent works"))
+        tag("of-each-computer")
+            .assertTextEquals(
+                "Every computer has its own writer of titles, permissions, folder trust and port forwarding. Choose a computer above to see its own."
+            )
         tag("apart-continueAfterLimit").assertTextEquals("Only on Kiln: On")
         tag("continue-after-limit").performScrollTo().assertIsOff().performClick()
         flush()

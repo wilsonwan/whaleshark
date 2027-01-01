@@ -486,3 +486,25 @@ test("reads the switches again when an older server reports only the hub change"
   for (const place of places)
     expect(place.switches).toMatchObject({ uses: { canChange: true }, takes: { canChange: true } });
 });
+
+test("a comparison cannot use a stale link or change work settings that are no longer available", async () => {
+  const { second, linked } = await chosen();
+  second.tellLinks({ uses: true, shares: true, takes: false, turn: "normal" });
+  const state = () => linked.picture().states.get(lamp)!;
+  const before = state();
+  second.tellLinks({ uses: false });
+  await linked.copySetting(lamp, before, { shares: false });
+  await linked.copySetting(lamp, state(), { turn: "less" });
+  second.tellLinks({ takes: true, turn: "never" });
+  await linked.copySetting(lamp, state(), { atOnce: 7 });
+  second.tellLinks({ turn: "normal", atOnce: { bySize: 4 } });
+  await linked.copySetting(lamp, state(), { atOnce: 4 });
+  const connected = state();
+  second.disconnect();
+  await linked.copySetting(lamp, connected, { atOnce: 7 });
+  second.connect();
+  await flush();
+  second.tellLinks({ hub: attic });
+  await linked.copySetting(lamp, state(), { atOnce: 7 });
+  expect(second.of("computerLinks.switch")).toEqual([]);
+});

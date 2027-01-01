@@ -71,10 +71,13 @@ class WorkOnOthersTest : ComputersFixture() {
     }
 
     private var sharing: JsonObject? = null
+    private val otherSettings = mutableMapOf<String, JsonObject>()
 
     private fun linkState(id: String, linked: Boolean = false) = buildJsonObject {
         put("hub", KILN)
-        if (id == LAMP) sharing?.forEach { (key, value) -> put(key, value) }
+        (if (id == LAMP) sharing else otherSettings[id])?.forEach { (key, value) ->
+            put(key, value)
+        }
         for (switch in listOf("uses", "takes")) put(switch, switch in on[id].orEmpty())
         putJsonArray("out") {}
         putJsonArray("to") {
@@ -764,6 +767,103 @@ class WorkOnOthersTest : ComputersFixture() {
                 if (chosen != null) put("chosen", chosen)
             }
         }
+
+    @Test
+    fun pendingLimitChangesKeepTheLastReportedValuesAndDisableCopying() = runTest {
+        for (id in ids.values) on[id] = mutableSetOf("takes")
+        otherSettings[KILN] = settings(false)
+        otherSettings[ATTIC] = settings(false)
+        sharing = settings(false, chosen = 7)
+        val lamp = open().getValue("Lamp")
+        val copy = lamp.hold("computerLinks.switch")
+        lamp.failNext("computerLinks.switch", "invalid", "Busy.")
+        row("compare-limit").performClick()
+        press("compare-limit-3")
+        compose.onNodeWithText("Saving…").assertExists()
+        compose.onNodeWithText("Lamp · Chosen · 3 based on size").assertExists()
+        tag("compare-limit-3").assertIsNotEnabled()
+        tag("compare-limit-7").assertIsNotEnabled()
+        press("compare-limit-done")
+        row("compare-limit").assert(hasText("Values differ"))
+        copy.complete(Unit)
+        settle()
+        compose.onNodeWithText("Lamp · Refused · Busy.").assertExists()
+
+        val edit = lamp.hold("computerLinks.switch")
+        row("links-limit-$LAMP-more").performClick()
+        settle()
+        row("compare-limit").assert(hasText("Values differ")).performClick()
+        tag("compare-limit-3").assertIsNotEnabled()
+        tag("compare-limit-7").assertIsNotEnabled()
+        edit.complete(Unit)
+        settle()
+        tag("compare-limit-3").assertIsEnabled()
+        assertEquals(
+            listOf("""{"hub":"$KILN","atOnce":3}""", """{"hub":"$KILN","atOnce":8}"""),
+            lamp.switches(),
+        )
+    }
+
+    @Test
+    fun copyTheSizeLimitOnceLeavingTheOfflineComputerAlone() = runTest {
+        for (id in ids.values) on[id] = mutableSetOf("takes")
+        otherSettings[KILN] = settings(false)
+        otherSettings[ATTIC] = settings(false, chosen = 2)
+        sharing = settings(false, chosen = 7)
+        val fakes = open()
+        val lamp = fakes.getValue("Lamp")
+        val attic = fakes.getValue("Attic")
+        attic.drop()
+        settle()
+        row("compare-limit").assert(hasText("Values differ")).performClick()
+        compose.onNodeWithText("Kiln · Based on size").assertExists()
+        compose.onNodeWithText("Lamp · Chosen · 3 based on size").assertExists()
+        compose.onNodeWithText("Attic · Not connected").assertExists()
+        tag("compare-limit-7")
+            .assertContentDescriptionEquals("Use this on all connected computers · 7")
+        assertTrue(fakes.values.all { it.switches().isEmpty() })
+        press("compare-limit-3")
+        sharing = settings(false, chosen = 3)
+        hears(fakes, "Lamp")
+        tag("compare-limit-3").assertDoesNotExist()
+        press("compare-limit-done")
+        row("compare-limit").assert(hasText("3"))
+        attic.connect()
+        settle()
+        row("compare-limit").assert(hasText("Values differ"))
+        row("links-limit-$LAMP-more").performClick()
+        settle()
+        assertEquals(
+            listOf("""{"hub":"$KILN","atOnce":3}""", """{"hub":"$KILN","atOnce":4}"""),
+            lamp.switches(),
+        )
+        assertTrue(attic.switches().isEmpty())
+        assertTrue(fakes.getValue("Kiln").switches().isEmpty())
+    }
+
+    @Test
+    fun copyingWorkSettingsLeavesAnOldServerAndAccessAlone() = runTest {
+        for (id in ids.values) on[id] = mutableSetOf("uses")
+        otherSettings[KILN] = settings(true, "never")
+        sharing = settings(false, "less")
+        val fakes = open(old = "Attic")
+        row("compare-shares").assert(hasText("Values differ")).performClick()
+        compose.onNodeWithText("Attic · Its server is too old").assertExists()
+        press("compare-shares-true")
+        sharing = settings(true, "less")
+        hears(fakes, "Lamp")
+        press("compare-shares-done")
+        row("compare-turn").assert(hasText("Values differ")).performClick()
+        press("compare-turn-LESS")
+        otherSettings[KILN] = settings(true, "less")
+        hears(fakes, "Kiln")
+        press("compare-turn-done")
+        row("compare-turn").assert(hasText("Less often"))
+        row("links-confirm-$LAMP").assertExists()
+        assertEquals(listOf("""{"hub":"$KILN","shares":true}"""), fakes.getValue("Lamp").switches())
+        assertEquals(listOf("""{"hub":"$KILN","turn":"less"}"""), fakes.getValue("Kiln").switches())
+        assertTrue(fakes.getValue("Attic").switches().isEmpty())
+    }
 
     @Test
     fun sharingFollowsTheServerAndNeverConfirmsOrChangesADirection() = runTest {

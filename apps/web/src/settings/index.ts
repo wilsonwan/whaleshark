@@ -1,3 +1,4 @@
+export { CompareSetting, type Compared } from "./CompareSetting";
 export { EditingComputer, useEditingComputer } from "./editing";
 export { ThemeEditorHost } from "./ThemeEditor";
 export { ColourThemes } from "./ColourThemes";

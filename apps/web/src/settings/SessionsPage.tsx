@@ -1,10 +1,18 @@
 import { automaticArchiveFeature } from "@whaleshark/protocol";
-import { connectionId, hasFeature } from "../sessions";
+import { plainText } from "../git";
+import { connectionId, hasFeature, ready } from "../sessions";
 import { AutomaticArchive } from "./AutomaticArchive";
+import { CompareSetting } from "./CompareSetting";
 import { useSavedSetting } from "../saved-settings";
 import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
-import { useDeliveryChoice, useScope, useTargets, useServerDiscovery } from "./scope";
+import {
+  useDeliveryChoice,
+  useEveryTarget,
+  useScope,
+  useTargets,
+  useServerDiscovery,
+} from "./scope";
 import { useDesktop } from "../connection";
 import { ApprovalSettings } from "./FolderApprovals";
 import { WindowsShellSetting } from "./WindowsShell";
@@ -21,7 +29,7 @@ import {
 } from "./machine-settings";
 import { DefaultPermissionMode } from "./MachineSetting";
 import { NewSessionAgentSetting } from "./NewSessionAgent";
-import { useSetting } from "./setting";
+import { useSetting, unconfirmed } from "./setting";
 import { SettingRow, SwitchSetting } from "./SettingRows";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 import { SnoozeChoicesSetting } from "./SnoozeChoices";
@@ -171,12 +179,46 @@ export function SessionsPage() {
       )}
       <WindowsShellSetting />
       <SettingsGroup title="Power">
-        <SwitchSetting
-          setting={keepAwake}
-          name="Keep awake while an agent works"
-          description="Closing the lid or a low battery still puts the computer to sleep"
-        />
+        {all ? <ComparePower /> : <SwitchSetting setting={keepAwake} {...power} />}
       </SettingsGroup>
     </SettingsPageBody>
+  );
+}
+
+const power = {
+  name: "Keep awake while an agent works",
+  description: "Closing the lid or a low battery still puts the computer to sleep",
+};
+
+function ComparePower() {
+  const targets = useEveryTarget();
+  return (
+    <CompareSetting<boolean>
+      {...power}
+      show={(value) => (value ? "On" : "Off")}
+      computers={targets.map(({ machine, name, connection, source, settings }) => {
+        const computer = { id: machine ?? name, name };
+        if (!ready(connection) && !(connection.source === "server" && connection.tooOld))
+          return { ...computer, reason: "Not connected" };
+        if (!ready(connection) || settings?.keepAwake === undefined)
+          return { ...computer, reason: "Server too old" };
+        return {
+          ...computer,
+          value: settings.keepAwake,
+          async save(value: boolean) {
+            if (
+              source.getConnection() !== connection ||
+              source.getState()?.settings?.keepAwake !== settings.keepAwake
+            )
+              return "Skipped because the connection or setting changed";
+            const result = await source.updateSettings({ keepAwake: value });
+            if (!result.ok)
+              return unconfirmed(result.failure)
+                ? "Save unconfirmed"
+                : `Refused · ${plainText(result.failure.message)}`;
+          },
+        };
+      })}
+    />
   );
 }

@@ -148,7 +148,12 @@ internal fun WorkOnOthers(
     val picture by owner.linked.picture.collectAsState()
     val others = hubNames(hub.computer, known, computers.states[hub.computer])
     Group("Work on other computers")
-    for (place in linkedPlaces(hub, others, picture)) key(place.computer.computer) {
+    val places = linkedPlaces(hub, others, picture)
+    if (places.size > 1)
+        key(hub.computer) {
+            CompareWork(owner, hub.computer, places, computers, picture)
+        }
+    for (place in places) key(place.computer.computer) {
         LinkedPlaceRows(
             place,
             updates = place.computer.computer !in computers.old,
@@ -275,17 +280,7 @@ private fun SharingRows(
         "Gets shared work",
         "links-turn-$id",
         "You can always choose this computer by name.",
-        ShareTurn.entries.map {
-            PickEntry(
-                it.wire,
-                when (it) {
-                    ShareTurn.PREFER -> "Preferred"
-                    ShareTurn.NORMAL -> "Normal"
-                    ShareTurn.LESS -> "Less often"
-                    ShareTurn.NEVER -> "Never chosen automatically"
-                },
-            )
-        },
+        ShareTurn.entries.map { PickEntry(it.wire, it.label()) },
         turn.wire,
         enabled,
     ) { wire ->
@@ -302,10 +297,97 @@ private fun SharingRows(
         change(WorkSetting.AtOnce(it))
     }
     Column(Modifier.padding(horizontal = 20.dp)) {
-        Caption("A full computer gets no more shared work.")
+        Caption(
+            if (limit.chosen == null) "Based on size. A full computer gets no more shared work."
+            else "Chosen. A full computer gets no more shared work."
+        )
         if (limit.chosen != null)
             Action("Reset to ${limit.bySize} based on size", "links-reset-$id", enabled = enabled) {
                 change(WorkSetting.AtOnce(null))
             }
+    }
+}
+
+private fun ShareTurn.label() =
+    when (this) {
+        ShareTurn.PREFER -> "Preferred"
+        ShareTurn.NORMAL -> "Normal"
+        ShareTurn.LESS -> "Less often"
+        ShareTurn.NEVER -> "Never chosen automatically"
+    }
+
+@Composable
+private fun CompareWork(
+    owner: HubOwner,
+    hub: String,
+    places: List<LinkedPlace>,
+    computers: HubPicture,
+    picture: LinkedPicture,
+) {
+    fun <T : Any> compare(
+        ineligible: String,
+        value: (ComputerLinkState) -> T?,
+        change: (T) -> WorkSetting,
+        detail: (ComputerLinkState) -> String? = { null },
+    ): List<ComparedComputer<T>> = places.map { place ->
+        val (id, name) = place.computer
+        val state = place.sharing
+        val reason =
+            when {
+                place.text != null -> place.text
+                state == null -> "Server too old"
+                computers.states[id]?.hub != hub -> "Waiting to join the hub"
+                computers.states[hub]?.members?.none { it.computer == id } == true && id != hub ->
+                    "Waiting to join the hub"
+                picture.changing.keys.any { it.computer == id } ||
+                    picture.toSwitchOff.any { it.computer == id } -> "Work settings are changing"
+                else -> null
+            }
+        if (reason != null || state == null)
+            return@map ComparedComputer(name, reason ?: "Unavailable")
+        val current = value(state) ?: return@map ComparedComputer(name, ineligible)
+        ComparedComputer(name, current, detail(state), saving = id in picture.saving) { wanted ->
+            owner.linked.copySetting(id, state, change(wanted))
+        }
+    }
+    fun takesWork(state: ComputerLinkState) = state.takes || (state.uses && state.shares == true)
+    CompareSetting(
+        "Share the work",
+        "compare-shares",
+        compare<Boolean>(
+            "Cannot use other computers",
+            { if (it.uses) it.shares else null },
+            WorkSetting::Shares,
+        ),
+        show = ::onOff,
+    )
+    CompareSetting(
+        "Gets shared work",
+        "compare-turn",
+        compare<ShareTurn>(
+            "Does not take shared work",
+            { if (takesWork(it)) it.turn else null },
+            WorkSetting::Turn,
+        ),
+    ) {
+        it.label()
+    }
+    CompareSetting(
+        "Agents at once",
+        "compare-limit",
+        compare<Int>(
+            "Not chosen for shared work",
+            { state ->
+                state.atOnce
+                    ?.takeIf { takesWork(state) && state.turn != ShareTurn.NEVER }
+                    ?.let { it.chosen ?: it.bySize }
+            },
+            WorkSetting::AtOnce,
+        ) { state ->
+            val limit = checkNotNull(state.atOnce)
+            if (limit.chosen == null) "Based on size" else "Chosen · ${limit.bySize} based on size"
+        },
+    ) {
+        it.toString()
     }
 }

@@ -126,6 +126,21 @@ Passwords, keys and tokens are never copied from one computer to another.
 Settings that belong to a computer itself stay with that computer: its name, its worktree folder, and
 everything that decides what an agent may do there.
 
+## Copy a power setting once
+
+In **Settings → Sessions**, choose **All connections** or, on the phone, **All computers**.
+Under **Power**, open **Keep awake while an agent works**. The row shows **On**, **Off** or
+**Values differ**. You can see the names under each value and why any computers are unavailable.
+Looking or closing the list changes nothing. You can do this without a hub.
+
+When the values differ, pick **Use this on all connected computers** under the value you want.
+Only connected computers that support the setting and need a change get it. An offline computer
+keeps its own setting when it reconnects. If a computer refuses, the others keep their changes.
+If a save is unconfirmed, check that computer’s value before trying again.
+
+This is a one-time copy. Choose one computer to change its switch later. With a hub, you can
+also [compare settings for shared work](hub.md#compare-shared-work-settings).
+
 ## A setting for one computer only
 
 At the top of a page in **Settings**, choose one connection instead of **All connections**, or on

@@ -92,7 +92,7 @@ function saving(target: SettingsTarget, group: string, setting = ""): boolean {
   );
 }
 
-const unconfirmed = (failure: Failure) =>
+export const unconfirmed = (failure: Failure) =>
   failure.code === "timeout" || failure.code === "connection_lost" || mayHaveArrived(failure);
 
 export async function put(

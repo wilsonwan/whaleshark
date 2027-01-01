@@ -1,6 +1,6 @@
 import { computerLinksFeature } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, expect, test } from "vite-plus/test";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { hubFeatures } from "../test/hub";
 import { openPage } from "../test/hub-app";
 
@@ -173,4 +173,98 @@ test("a computer whose server cannot choose has no settings for that", async () 
   await user.click(control("Attic", takes));
   await waitFor(() => expect(attic.links().takes).toBe(true));
   expect(row("Attic").queryByRole("combobox")).toBeNull();
+});
+
+test("copy a size limit once, leaving an offline computer alone and allowing a later individual change", async () => {
+  const { user, group, row, kiln, lamp, attic, list } = await openLinks();
+  await act(async () => {
+    kiln.tellLinks({ takes: true, atOnce: { bySize: 4 } });
+    lamp.tellLinks({ takes: true, atOnce: { bySize: 4, chosen: 7 } });
+    attic.tellLinks({ takes: true, atOnce: { bySize: 2 } });
+    attic.disconnect();
+    list();
+  });
+  const compare = group.getByRole("button", { name: "Agents at once · Values differ" });
+  await user.click(compare);
+  const sheet = within(screen.getByRole("dialog", { name: "Agents at once" }));
+  expect(sheet.getByText("Lamp · Chosen · 4 based on size")).toBeTruthy();
+  expect(sheet.getByText("Kiln · Based on size")).toBeTruthy();
+  expect(sheet.getByText(/Attic · Not connected/)).toBeTruthy();
+  const requests = () => [kiln, lamp, attic].map((c) => c.of("computerLinks.switch"));
+  expect(requests()).toEqual([[], [], []]);
+  await user.click(sheet.getByRole("button", { name: "Use this on all connected computers · 4" }));
+  await waitFor(() => expect(compare.textContent).toBe("4"));
+  expect(requests()).toEqual([[], [{ hub: kiln.id, atOnce: 4 }], []]);
+  expect(sheet.queryByRole("button", { name: /Use this/ })).toBeNull();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(compare));
+  await act(async () => {
+    attic.connect();
+    list();
+  });
+  await waitFor(() => expect(compare.textContent).toBe("Values differ"));
+  expect(attic.links().atOnce).toEqual({ bySize: 2 });
+  const agents = within(row("Lamp").getByRole("group", { name: "Lamp: agents at once" }));
+  await user.click(agents.getByRole("button", { name: /larger/ }));
+  expect(requests()).toEqual([
+    [],
+    [
+      { hub: kiln.id, atOnce: 4 },
+      { hub: kiln.id, atOnce: 5 },
+    ],
+    [],
+  ]);
+});
+
+test("sharing and preference copy only their own field and follow live eligibility", async () => {
+  const { user, group, kiln, lamp, attic } = await openLinks();
+  await act(async () => {
+    kiln.tellLinks({ uses: true, shares: true, turn: "never" });
+    lamp.tellLinks({ uses: true, shares: false, turn: "less" });
+    attic.tellLinks({ uses: true, shares: undefined });
+  });
+  await user.click(group.getByRole("button", { name: "Share the work · Values differ" }));
+  expect(screen.getByText(/Attic · Server too old/)).toBeTruthy();
+  const pick = (value: string) =>
+    user.click(
+      screen.getByRole("button", { name: `Use this on all connected computers · ${value}` }),
+    );
+  await pick("On");
+  await user.keyboard("{Escape}");
+  await user.click(group.getByRole("button", { name: "Gets shared work · Values differ" }));
+  await pick("Less often");
+  expect(kiln.of("computerLinks.switch")).toEqual([{ hub: kiln.id, turn: "less" }]);
+  expect(lamp.of("computerLinks.switch")).toEqual([{ hub: kiln.id, shares: true }]);
+  expect(attic.of("computerLinks.switch")).toEqual([]);
+  expect(group.getByRole("button", { name: "Agents at once · 4" })).toBeTruthy();
+});
+
+test("a refusal or lost reply keeps the other change, and retry sends only the remaining preference", async () => {
+  const { user, group, kiln, lamp, attic } = await openLinks();
+  await act(async () => {
+    kiln.tellLinks({ takes: true, turn: "prefer" });
+    lamp.tellLinks({ takes: true, turn: "normal", most: "ask" });
+    attic.tellLinks({ takes: true, turn: "less" });
+  });
+  await user.click(group.getByRole("button", { name: "Gets shared work · Values differ" }));
+  const request = vi.spyOn(lamp.server, "request");
+  request.mockResolvedValueOnce({ outcome: "error", code: "failed", message: "Busy." });
+  const choose = () =>
+    user.click(
+      screen.getByRole("button", { name: "Use this on all connected computers · Prefer" }),
+    );
+  await choose();
+  expect(await screen.findByText(/Lamp · Refused · Busy/)).toBeTruthy();
+  expect(attic.links().turn).toBe("prefer");
+  request.mockResolvedValueOnce({ outcome: "failure", reason: "timeout" });
+  await choose();
+  expect(await screen.findByText(/Lamp · Save unconfirmed/)).toBeTruthy();
+  await choose();
+  expect(lamp.links().turn).toBe("prefer");
+  expect(lamp.links().most).toBe("ask");
+  expect(request.mock.calls.map(([method, params]) => [method, params])).toEqual(
+    Array.from({ length: 3 }, () => ["computerLinks.switch", { hub: kiln.id, turn: "prefer" }]),
+  );
+  expect(attic.of("computerLinks.switch")).toEqual([{ hub: kiln.id, turn: "prefer" }]);
+  expect(kiln.of("computerLinks.switch")).toEqual([]);
 });
