@@ -2602,6 +2602,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     removeProject,
     ...trees.actions,
     updateSettings,
+    checkWindowsShells: () => done,
     followSharedSettings,
     titleApiState: async () => ({
       ok: true,

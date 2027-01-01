@@ -14,6 +14,9 @@ import {
   partsOfSetting,
   settingOfParts,
   settingsUpdateParamsSchema,
+  windowsShellSchema,
+  effectiveShell,
+  type WindowsShells,
   type Approval,
   subagentSettings,
   branchInstructionsSchema,
@@ -134,6 +137,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   snoozeUntilLimit: z.boolean(),
   worktreeSweep: z.boolean(),
   worktreeIdleDays: z.int().min(1).max(365),
+  windowsShell: windowsShellSchema,
   allowPortForwardStreams: z.boolean(),
   discoverSessionPorts: z.boolean(),
   agentSettingsAccess: agentSettingsAccessSchema,
@@ -212,6 +216,7 @@ const settingAccess: Record<Name, Rule> = {
   subagentFailures: { access: "widenable", confirm: true },
   agentSettingsAccess: { access: "person", confirm: false },
   agentAnswerScope: { access: "person", confirm: false },
+  windowsShell: { access: "person", confirm: false },
   allowPortForwardStreams: { access: "person", confirm: false },
   discoverSessionPorts: { access: "person", confirm: false },
   agentPreferences: { access: "person", confirm: false },
@@ -324,6 +329,7 @@ export class Settings {
   #platform: NodeJS.Platform;
   #changes = new Map<string, number[]>();
   #pending = new Map<string, { names: Name[]; stale: AbortController }>();
+  #shells?: WindowsShells;
   #values: SettingsValues = { ...defaultSettings };
   #onlyHere: ReadonlySet<FollowedSetting> = new Set();
 
@@ -373,6 +379,8 @@ export class Settings {
           name === "projectsFolder" && typeof value === "string" ? projectsFolder(value) : value;
       }
     }
+    if (this.#platform === "win32") values.windowsShell ??= "auto";
+    else delete values.windowsShell;
     this.#values = values as unknown as SettingsValues;
     this.#loadOnlyHere();
     for (const name of followedNames) {
@@ -506,6 +514,16 @@ export class Settings {
       if (!path) continue;
       const error = hostPathError(path, this.#platform);
       if (error) throw new SettingsError(errorCode.invalidParams, error);
+    }
+    const choice = parsed.data.windowsShell;
+    if (choice !== undefined) {
+      if (this.#platform !== "win32" || caller !== "person")
+        throw new SettingsError(errorCode.notAllowed, "This shell setting is unavailable.");
+      if (choice !== "auto" && !this.#shells?.[choice])
+        throw new SettingsError(
+          errorCode.invalidParams,
+          "This shell is not installed. Check again.",
+        );
     }
     const next = parsed.data.titleApi;
     const old = this.#values.titleApi;
@@ -694,9 +712,20 @@ export class Settings {
     ]);
   }
 
+  shellsChecked(shells: WindowsShells) {
+    if (sameStoredValue(this.#shells, shells)) return;
+    this.#shells = shells;
+    this.publish();
+  }
+
   publish(): void {
+    const choice = this.#values.windowsShell;
+    if (this.#shells && choice)
+      this.#shells = { ...this.#shells, effective: effectiveShell(choice, this.#shells) };
+
     const data = {
       ...this.#values,
+      ...(this.#shells && { windowsShells: { ...this.#shells } }),
       onlyHere: [...this.#onlyHere].sort(),
       ...(this.#values.titleApi && { titleKeySet: this.#options.titleKeySet?.() }),
     };

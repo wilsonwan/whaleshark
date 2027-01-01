@@ -34,6 +34,13 @@ const terminal = (fields: Record<string, unknown> = {}) => ({
 const accepts = (schema: { safeParse(value: unknown): { success: boolean } }, value: unknown) =>
   schema.safeParse(value).success;
 
+test("terminals carry an optional bounded shell warning outside their output", () => {
+  const shellWarning = "Git Bash is no longer installed. Using Automatic (PowerShell 7).";
+  expect(terminalSchema.parse(terminal({ shellWarning })).shellWarning).toBe(shellWarning);
+  expect(terminalSchema.parse(terminal()).shellWarning).toBeUndefined();
+  expect(accepts(terminalSchema, terminal({ shellWarning: "x".repeat(129) }))).toBe(false);
+});
+
 test("job names count code points and belong to a session", () => {
   const valid = { target, cols: 80, rows: 24, job: "🐋".repeat(60) };
   expect(accepts(terminalsCreateParamsSchema, valid)).toBe(true);

@@ -932,6 +932,7 @@ class SessionExamplesTest {
                         p["displayIcon"]?.jsonPrimitive?.content,
                     )
                 else settingsChange(p)?.let(::changeSettings)
+            "settings.checkWindowsShells" -> checkWindowsShells()
             "settings.follow" ->
                 followSharedSettings(
                     p.getValue("names").jsonArray.map {
@@ -1610,6 +1611,7 @@ class SessionExamplesTest {
                 "projects.removal",
                 "projects.remove",
                 "settings.update",
+                "settings.checkWindowsShells",
                 "settings.follow",
                 "record.add",
                 "savedSettings.subscribe",
@@ -2659,6 +2661,7 @@ private val changeKeys =
         "worktreeSweep",
         "worktreeIdleDays",
         "updateByItself",
+        "windowsShell",
         "allowPortForwardStreams",
         "discoverSessionPorts",
         "usageSources",
@@ -2722,6 +2725,7 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
         worktreeSweep = flag("worktreeSweep"),
         worktreeIdleDays = p["worktreeIdleDays"]?.jsonPrimitive?.int,
         updateByItself = flag("updateByItself"),
+        windowsShell = p["windowsShell"]?.let { readWindowsShell(it, "windowsShell") },
         allowPortForwardStreams = flag("allowPortForwardStreams"),
         discoverSessionPorts = flag("discoverSessionPorts"),
         usageSources = p["usageSources"]?.jsonObject?.mapValues { it.value.jsonPrimitive.boolean },

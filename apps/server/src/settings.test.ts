@@ -17,12 +17,17 @@ import {
 import { SavedSettings } from "./saved-settings/index.ts";
 import { memoryDatabase } from "./test-connection.ts";
 
-function setup(db = memoryDatabase(), containsToken: (text: string) => boolean = () => false) {
+function setup(
+  db = memoryDatabase(),
+  containsToken: (text: string) => boolean = () => false,
+  platform?: NodeJS.Platform,
+) {
   const directory = new Directory();
   const logs: string[] = [];
   const changes: DirectoryChanged[] = [];
   directory.subscribe(undefined, (change) => changes.push(change));
   const settings = new Settings({
+    platform,
     saved: new SavedSettings(db, () => Date.now()),
     db,
     directory,
@@ -34,6 +39,46 @@ function setup(db = memoryDatabase(), containsToken: (text: string) => boolean =
 
 const stored = (db: ReturnType<typeof memoryDatabase>) =>
   db.prepare("SELECT name, value FROM settings ORDER BY name").all();
+
+test("a shell stays on one computer across restarts, even while missing", () => {
+  const db = memoryDatabase();
+  const first = setup(db, undefined, "win32");
+  first.settings.load();
+  expect(first.settings.values.windowsShell).toBe("auto");
+  const found = {
+    pwsh: "C:\\Programs\\pwsh.exe",
+    powershell: null,
+    "git-bash": "C:\\Git\\bin\\bash.exe",
+    effective: "pwsh" as const,
+  };
+  first.settings.shellsChecked(found);
+  const { agent } = proposal();
+  expect(() => first.settings.update(agent, { windowsShell: "pwsh" })).toThrow("unavailable");
+  expect(() => first.settings.read(agent.scrub, ["windowsShell"])).toThrow("private");
+
+  first.settings.update("person", { windowsShell: "git-bash", scope: "everywhere" });
+  expect(stored(db)).toEqual([{ name: "windowsShell", value: '"git-bash"' }]);
+  const again = setup(db, undefined, "win32");
+  again.settings.load();
+  again.settings.shellsChecked({ ...found, "git-bash": null });
+  expect(again.directory.get("settings", "machine")?.data).toMatchObject({
+    windowsShell: "git-bash",
+    windowsShells: { effective: "pwsh" },
+    onlyHere: [],
+  });
+  for (const windowsShell of ["git-bash", "powershell", "C:\\bad.exe", "other"]) {
+    expect(() =>
+      again.settings.update("person", { windowsShell: windowsShell as "git-bash" }),
+    ).toThrow();
+    expect(again.settings.values.windowsShell).toBe("git-bash");
+  }
+  const other = setup(undefined, undefined, "linux");
+  other.settings.load();
+  expect(other.settings.values.windowsShell).toBeUndefined();
+  expect(() => other.settings.update("person", { windowsShell: "auto" })).toThrow();
+  again.settings.update("person", { windowsShell: "auto" });
+  expect(stored(db)).toEqual([{ name: "windowsShell", value: '"auto"' }]);
+});
 
 test("stored session and configured agent writers still load alongside API writers", () => {
   const { db } = setup();

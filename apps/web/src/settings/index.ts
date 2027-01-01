@@ -25,6 +25,7 @@ export {
   useMergeArchive,
   useServerDiscovery,
   useTitleInstructionsAvailable,
+  useWindowsShellTarget,
   chooseScope,
   type SettingsTarget,
   useEveryTarget,

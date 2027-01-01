@@ -60,6 +60,7 @@ import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.protocol.TerminalRecord
 import io.github.wilsonwan.whaleshark.protocol.TerminalState
+import io.github.wilsonwan.whaleshark.protocol.WINDOWS_SHELL
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
@@ -498,6 +499,8 @@ private fun TerminalTabs(
 @Composable
 private fun Notes(terminals: SessionTerminals, awayFrom: String?) {
     val shown = terminals.shown
+    if (WINDOWS_SHELL in terminals.machine.connection?.features.orEmpty())
+        shown?.record?.shellWarning?.let { Note(it.marked()) }
     val end = shown?.record?.takeIf { it.state == TerminalState.EXITED }?.end
     if (end != null) Note("Process $end")
     if (awayFrom != null)

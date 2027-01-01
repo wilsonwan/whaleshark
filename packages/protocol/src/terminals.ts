@@ -100,6 +100,7 @@ export const terminalSchema = z
     title: boundedText(maxTerminalTitleLength).nullable(),
     /** Short name of the foreground program. An idle interactive shell has none. */
     foreground: boundedText(64).optional(),
+    shellWarning: boundedText(128).optional(),
     /** The real path of the working folder it started in. */
     folder: realPathSchema,
     startedBy: z.enum(terminalStartedBy),

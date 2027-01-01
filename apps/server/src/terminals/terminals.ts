@@ -11,6 +11,8 @@ import {
   terminalOpenPageFeature,
   maxTerminals,
   maxTerminalsPerTarget,
+  type WindowsShell,
+  type WindowsShells,
   type FolderCommand,
   type EventData,
   type EventName,
@@ -19,6 +21,12 @@ import {
   type TerminalStartedBy,
 } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "../agent-environment.ts";
+import {
+  endpointPath,
+  localSystem,
+  type LocalSystem,
+} from "../../../../packages/local-server/src/local-server.ts";
+import { windowsHostFolder, type HostEndpoint } from "./host-endpoint.ts";
 import { killGraceMs, killProcessGroup } from "../agent-process.ts";
 import { programs, type Programs } from "../program.ts";
 import { programsOf, signalPrograms, type Program } from "../agent-programs.ts";
@@ -53,7 +61,7 @@ import type { TerminalJobs } from "./jobs.ts";
 import type { HostLaunch } from "./launch.ts";
 import { pageOpener } from "./page-opener.ts";
 import { newestLines } from "./newest-lines.ts";
-import { preferredShell } from "./shell.ts";
+import { preferredShell, windowsLaunch, discoverWindowsShells } from "./shell.ts";
 import { OutputWaits, type WaitCondition, type WaitOutcome } from "./output-waits.ts";
 
 /** How long a new host has to answer on its socket. */
@@ -75,6 +83,9 @@ export const unsupportedJobs = "This terminal host does not support jobs.";
 
 export interface TerminalsOptions {
   system?: Programs;
+  local?: LocalSystem;
+  windowsShell?: () => WindowsShell;
+  shellsChecked?: (shells: WindowsShells) => void;
   launched?: (terminal: HostTerminal, pid: number, mark: string) => void;
   checkCreate?: (session: string, job: boolean, command?: FolderCommand) => void;
   isSetup?: (terminal: string) => boolean;
@@ -166,6 +177,7 @@ export class Terminals {
   jobs?: TerminalJobs;
   #supportsJobs = false;
   #supportsCommands = false;
+  #supportsWindowsShell = false;
 
   exitedAt(id: string) {
     return this.#entries.get(id)?.exitedAt;
@@ -184,7 +196,7 @@ export class Terminals {
   }
 
   #options: TerminalsOptions;
-  #socketPath: string;
+  #endpoint: HostEndpoint;
   #host: HostState = { kind: "none" };
   #entries = new Map<string, Entry>();
   #byNumber = new Map<number, Entry>();
@@ -200,12 +212,16 @@ export class Terminals {
   constructor(options: TerminalsOptions) {
     this.#options = options;
     this.#waits = new OutputWaits(options.clock);
-    this.#socketPath = join(options.dataDir, terminalsSocketName);
-    if ((options.system ?? programs).windows) {
-      this.#host = { kind: "unavailable", reason: "The terminal host is unavailable on Windows." };
-      return;
-    }
-    if (Buffer.byteLength(this.#socketPath) > maxSocketPathBytes) {
+    const local =
+      options.local ?? localSystem(options.system?.windows ? "win32" : process.platform);
+    this.#endpoint =
+      local.platform === "win32"
+        ? { folder: windowsHostFolder(options.dataDir), system: local }
+        : join(options.dataDir, terminalsSocketName);
+    if (
+      typeof this.#endpoint === "string" &&
+      Buffer.byteLength(this.#endpoint) > maxSocketPathBytes
+    ) {
       this.#host = {
         kind: "unavailable",
         reason: `The data folder's path is too long for the terminal host's socket, which Linux keeps to ${maxSocketPathBytes} bytes, so this server has no terminals.`,
@@ -490,6 +506,15 @@ export class Terminals {
     return this.#host.connection;
   }
 
+  #windowsLaunch(system: Programs, env: AgentEnvironment) {
+    const choice = this.#options.windowsShell?.() ?? "auto";
+    const shells = discoverWindowsShells(system, env, choice);
+    this.#options.shellsChecked?.(shells);
+    if (!this.#supportsWindowsShell && choice !== "auto")
+      throw unavailable("Restart the terminal host to use the chosen shell.");
+    return windowsLaunch(choice, shells);
+  }
+
   async #create(
     target: Target,
     size: TerminalSize,
@@ -585,6 +610,10 @@ export class Terminals {
       await cleanup.beforeCleanup();
       signal?.throwIfAborted();
     }
+    const system = this.#options.system ?? programs;
+    const launch = system.windows
+      ? this.#windowsLaunch(system, env)
+      : { shell: preferredShell(system, this.#options.shell, command?.line) };
     let entry: Entry | undefined;
     await connection.request<HostResults["create"]>(
       {
@@ -593,7 +622,7 @@ export class Terminals {
         name: command?.name ?? `Terminal ${n}`,
         command,
         folder,
-        shell: preferredShell(this.#options.system ?? programs, this.#options.shell, command?.line),
+        ...launch,
         env,
         startedBy,
         cols: size.cols,
@@ -745,7 +774,7 @@ export class Terminals {
     const { log, clock } = this.#options;
     let probe;
     try {
-      probe = await HostConnection.probe(this.#socketPath, this.#events("adopted"), clock, log);
+      probe = await HostConnection.probe(this.#endpoint, this.#events("adopted"), clock, log);
     } catch {
       probe = { kind: "silent" as const };
     }
@@ -759,7 +788,8 @@ export class Terminals {
       case "absent":
         return undefined;
       case "refused":
-        this.#removeSocket();
+        if (typeof this.#endpoint !== "string") return undefined;
+        this.#removeSocket(this.#endpoint);
         log("Removed the terminal host's socket, which no host answered on");
         return undefined;
       case "other":
@@ -770,7 +800,8 @@ export class Terminals {
         await this.#socketGone();
         return undefined;
       case "silent":
-        this.#removeSocket();
+        if (typeof this.#endpoint !== "string") return undefined;
+        this.#removeSocket(this.#endpoint);
         log(
           `The terminal host did not answer within 5 seconds, so it is left alone and its socket removed`,
         );
@@ -806,6 +837,7 @@ export class Terminals {
         }
       });
     this.#supportsCommands = hello.commands === true;
+    this.#supportsWindowsShell = hello.windowsShell === true;
     this.#supportsJobs = hello.jobs === true;
     for (const record of hello.terminals) {
       const known = this.#entries.get(record.id);
@@ -856,7 +888,7 @@ export class Terminals {
       if (started.exited) throw unavailable("The terminal host ended as it started.");
       if (remaining <= 0) break;
       const probe = await HostConnection.probe(
-        this.#socketPath,
+        this.#endpoint,
         this.#events("started"),
         clock,
         log,
@@ -924,7 +956,8 @@ export class Terminals {
     const deadline = clock.now() + hostRequestLimitMs;
     while (clock.now() < deadline) {
       try {
-        lstatSync(this.#socketPath);
+        if (typeof this.#endpoint === "string") lstatSync(this.#endpoint);
+        else this.#endpoint.system.files.read(endpointPath(this.#endpoint.folder, "win32"));
       } catch {
         return;
       }
@@ -932,9 +965,9 @@ export class Terminals {
     }
   }
 
-  #removeSocket(): void {
+  #removeSocket(path: string): void {
     try {
-      if (lstatSync(this.#socketPath).isSocket()) unlinkSync(this.#socketPath);
+      if (lstatSync(path).isSocket()) unlinkSync(path);
     } catch {
       return;
     }

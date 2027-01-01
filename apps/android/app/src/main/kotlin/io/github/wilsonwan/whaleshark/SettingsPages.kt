@@ -498,6 +498,8 @@ internal fun NewSessionsPage(
             if (titles != null)
                 TitleInstructionsSetting(titles, targets.targets - titles.targets.toSet())
         }
+        if (!all && WINDOWS_SHELL in sessions.connection?.features.orEmpty())
+            key(sessions) { WindowsShellSetting(targets) }
         if (!all)
             settings.keepAwake?.let {
                 Group("Power")

@@ -176,6 +176,7 @@ import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.USAGE_CHOICE
 import io.github.wilsonwan.whaleshark.protocol.VisualCheck
 import io.github.wilsonwan.whaleshark.protocol.VisualChecks
+import io.github.wilsonwan.whaleshark.protocol.WINDOWS_SHELL
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_ARCHIVE_COMMAND
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_RESTORE
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP
@@ -352,6 +353,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         SESSION_TITLE_INSTRUCTIONS,
         "pi-extension-ui",
         "pi-fast",
+        WINDOWS_SHELL,
         GITHUB_SIGN_IN,
         GITHUB_TOOL,
         "forge-confirmation",

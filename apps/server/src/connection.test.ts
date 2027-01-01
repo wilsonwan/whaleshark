@@ -6,6 +6,7 @@ import {
   preamble,
 } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
+import { Programs } from "./program.ts";
 import { helloTimeoutMs } from "./connection.ts";
 import { setupConnection as setup, setupHandlers } from "./test-connection.ts";
 import { clientHello, ping } from "./test-support.ts";
@@ -55,6 +56,85 @@ describe("hello time limit", () => {
 });
 
 describe("messages", () => {
+  test("only Windows offers shell selection and checks publish to all connected devices before replying", async () => {
+    const files = new Set(["D:\\Tools\\powershell.exe"]);
+    const system = new Programs(true, {
+      isFile: (path) => files.has(path),
+      checkExecute: () => {},
+      readLauncher: () => undefined,
+    });
+    let folder = "D:\\Tools";
+    const handlers = setupHandlers({
+      environmentSystem: system,
+      environment: async () => {
+        if (!folder) throw new Error("offline");
+        return { Path: folder };
+      },
+    });
+    const desktop = setup({ handlers });
+    const phone = setup({ handlers });
+    const old = setup({ handlers });
+    const native = setup();
+    native.hello(["windows-shell"]);
+    expect(native.connection.features.includes("windows-shell")).toBe(process.platform === "win32");
+    native.connection.closed();
+    for (const peer of [desktop, phone]) {
+      peer.hello(["windows-shell"]);
+      expect(peer.connection.features).toContain("windows-shell");
+      peer.request(1, "directory.subscribe", {});
+      expect(await peer.reply(1)).toMatchObject({
+        result: {
+          entities: expect.arrayContaining([
+            expect.objectContaining({
+              kind: "settings",
+              data: expect.objectContaining({
+                windowsShell: "auto",
+                windowsShells: expect.objectContaining({ effective: "powershell" }),
+              }),
+            }),
+          ]),
+        },
+      });
+    }
+    old.hello();
+    old.request(1, "settings.update", { windowsShell: "auto" });
+    expect(await old.reply(1)).toHaveProperty("error");
+    folder = "D:\\Installed";
+    files.add(folder + "\\pwsh.exe");
+    desktop.request(2, "settings.checkWindowsShells", {});
+    expect(await desktop.reply(2)).toMatchObject({ result: {} });
+    expect(phone.sent.at(-1)).toMatchObject({
+      name: "directory.changed",
+      data: {
+        entities: [{ data: { windowsShells: { pwsh: folder + "\\pwsh.exe", effective: "pwsh" } } }],
+      },
+    });
+    phone.request(2, "settings.update", { windowsShell: "pwsh" });
+    expect(await phone.reply(2)).toMatchObject({ result: {} });
+    files.clear();
+    desktop.request(3, "settings.update", { windowsShell: "pwsh" });
+    expect(await desktop.reply(3)).toHaveProperty("error");
+    expect(phone.sent.at(-1)).toMatchObject({
+      data: { entities: [{ data: { windowsShell: "pwsh", windowsShells: { effective: null } } }] },
+    });
+    files.add(folder + "\\pwsh.exe");
+    desktop.request(4, "settings.checkWindowsShells", {});
+    await desktop.reply(4);
+    const last = phone.sent.at(-1);
+    folder = "";
+    desktop.request(5, "settings.checkWindowsShells", {});
+    expect(await desktop.reply(5)).toHaveProperty("error");
+    expect(phone.sent.at(-1)).toBe(last);
+    old.request(2, "settings.update", { keepAwake: false });
+    expect(await old.reply(2)).toMatchObject({ result: {} });
+    expect(phone.sent.at(-1)).toMatchObject({
+      data: {
+        entities: [{ data: { windowsShell: "pwsh", windowsShells: { effective: "pwsh" } } }],
+      },
+    });
+    for (const peer of [desktop, phone, old]) peer.connection.closed();
+  });
+
   test("desktop features follow the platform even when session moves are unavailable", () => {
     const [hello] = setup().sent;
     if (hello?.type !== "hello") throw new Error("Expected hello");

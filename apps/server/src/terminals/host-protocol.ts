@@ -1,4 +1,6 @@
 import {
+  installedShellSchema,
+  type InstalledShell,
   decodeDataBody,
   encodeDataFrame,
   encodeFrame,
@@ -54,6 +56,8 @@ export type HostRequest =
       command?: Terminal["command"];
       folder: string;
       shell: string;
+      windowsShell?: InstalledShell;
+      warning?: string;
       env: Record<string, string>;
       cols: number;
       rows: number;
@@ -102,6 +106,7 @@ export type HostMessage =
       pid: number;
       jobs?: boolean;
       commands?: boolean;
+      windowsShell?: boolean;
       terminals: HostTerminal[];
     }
   | { type: "reply"; id: number; result: unknown }
@@ -226,6 +231,7 @@ function parseRequest(value: Record<string, unknown>): HostRequest | undefined {
     case "create": {
       const target = terminalTargetSchema.safeParse(value.target);
       const command = folderCommandSchema.optional().safeParse(value.command);
+      const windowsShell = installedShellSchema.optional().safeParse(value.windowsShell);
       const { name, folder, shell, env, startedBy } = value;
       if (
         !target.success ||
@@ -236,6 +242,7 @@ function parseRequest(value: Record<string, unknown>): HostRequest | undefined {
           (!target.data.session || !jobNameSchema.safeParse(value.job).success)) ||
         typeof name !== "string" ||
         typeof folder !== "string" ||
+        !windowsShell.success ||
         typeof shell !== "string" ||
         !isEnvironment(env) ||
         !isStartedBy(startedBy) ||
@@ -252,6 +259,8 @@ function parseRequest(value: Record<string, unknown>): HostRequest | undefined {
         folder,
         shell,
         env,
+        ...(windowsShell.data && { windowsShell: windowsShell.data }),
+        ...(typeof value.warning === "string" && { warning: value.warning }),
         cols: value.cols as number,
         rows: value.rows as number,
         startedBy,
@@ -335,6 +344,7 @@ export function parseHostMessage(value: Record<string, unknown>): HostMessage | 
         hostProtocol: version as number,
         pid,
         ...(value.commands === true && { commands: true }),
+        ...(value.windowsShell === true && { windowsShell: true }),
         ...(value.jobs === true && { jobs: true }),
         terminals: parsed as HostTerminal[],
       };

@@ -544,6 +544,32 @@ class DirectoryTest {
     }
 
     @Test
+    fun windowsShellPathsAreLocalAndOnlyTheChoiceIsSentBack() {
+        fun settings(file: String, choice: String = "git-bash") =
+            read(
+                entity(
+                    "settings",
+                    """{"defaultPermissionMode":"auto","defaultProjectTrust":"ask",
+                    "windowsShell":"$choice","windowsShells":{"pwsh":null,"powershell":null,
+                    "git-bash":"$file","effective":"git-bash"}}""",
+                )
+            )
+        val file = "D:/Git Tools/bin/bash.exe"
+        val data = settings(file).getOrThrow().single().data as EntityData.Settings
+        assertEquals(WindowsShell.GIT_BASH, data.windowsShell)
+        assertEquals(WindowsShells(null, null, file, InstalledShell.GIT_BASH), data.windowsShells)
+        assertTrue(settings("bash.exe").isFailure)
+        assertTrue(settings("//host/share/bash.exe").isFailure)
+        assertTrue(settings("D:/" + "x".repeat(ProtocolLimits.MAX_PATH_LENGTH)).isFailure)
+        assertTrue(settings(file, "other").isFailure)
+        for (choice in WindowsShell.entries) {
+            val call = changeSettings(SettingsChange(windowsShell = choice))
+            val word = choice.wire
+            assertEquals("""{"windowsShell":"$word"}""", call.params.toString())
+        }
+    }
+
+    @Test
     fun readsServerSettingsAndTheirAbsenceFromOlderServers() {
         val full =
             read(

@@ -565,6 +565,7 @@ export function routed(
         flush();
         return outcome;
       }),
+    checkWindowsShells: (machine) => call(machine, (source) => source.checkWindowsShells()),
     followSharedSettings: (machine, names) =>
       call(machine, (source) => source.followSharedSettings(names)),
     setAgentSecret: (machine, ...args) => call(machine, (source) => source.setAgentSecret(...args)),
@@ -682,6 +683,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     bringProject: (what) => source.bringProject(machine, what),
     updateSettings: (change) => source.updateSettings(machine, change),
     previewArchive: (proposal) => source.previewArchive(machine, proposal),
+    checkWindowsShells: () => source.checkWindowsShells(machine),
     followSharedSettings: (names) => source.followSharedSettings(machine, names),
     titleApiState: () => source.titleApiState(machine),
     checkTitleApi: (params) => source.checkTitleApi(machine, params),

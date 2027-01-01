@@ -120,6 +120,7 @@ internal val announcedFeatures =
         "session-title-instructions",
         "pi-extension-ui",
         "pi-fast",
+        "windows-shell",
         "github-sign-in",
         "github-tool",
         "forge-confirmation",

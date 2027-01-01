@@ -7,6 +7,7 @@ import { Switch } from "../ui/Switch";
 import { useDeliveryChoice, useScope, useTargets, useServerDiscovery } from "./scope";
 import { useDesktop } from "../connection";
 import { ApprovalSettings } from "./FolderApprovals";
+import { WindowsShellSetting } from "./WindowsShell";
 import { ForwardSetting } from "./ForwardSetting";
 import { useModifiedReturn } from "../composer";
 import {
@@ -168,6 +169,7 @@ export function SessionsPage() {
           <ForwardSetting discoveryOnly={!forwarding} />
         </SettingsGroup>
       )}
+      <WindowsShellSetting />
       <SettingsGroup title="Power">
         <SwitchSetting
           setting={keepAwake}

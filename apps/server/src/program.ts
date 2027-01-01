@@ -1,6 +1,6 @@
 import { macGroupPrograms } from "./agent-programs.ts";
 import type { TreePlatform } from "./program-tree.ts";
-import { accessSync, constants, readFileSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, readFileSync, statSync, type Stats } from "node:fs";
 import { localFolder } from "./host-paths.ts";
 import { posix, win32 } from "node:path";
 
@@ -233,17 +233,34 @@ function batchWord(word: string) {
   return '"' + word + word.slice(end) + '"';
 }
 
+export function isProgramFile(
+  path: string,
+  stat: (path: string) => Pick<Stats, "isFile"> = statSync,
+  lstat: (path: string) => Pick<Stats, "isFile" | "isSymbolicLink"> = lstatSync,
+) {
+  try {
+    return stat(path).isFile();
+  } catch (error) {
+    // Windows can deny stat on a Store execution alias while allowing lstat on the entry itself.
+    if (
+      (error as NodeJS.ErrnoException).code !== "EACCES" ||
+      !/\\Microsoft\\WindowsApps\\pwsh\.exe$/i.test(path)
+    )
+      return false;
+    try {
+      const entry = lstat(path);
+      return entry.isFile() || entry.isSymbolicLink();
+    } catch {
+      return false;
+    }
+  }
+}
+
 export function programsFor(platform: NodeJS.Platform) {
   return new Programs(
     platform === "win32",
     {
-      isFile(path) {
-        try {
-          return statSync(path).isFile();
-        } catch {
-          return false;
-        }
-      },
+      isFile: isProgramFile,
       checkExecute: (path) => accessSync(path, constants.X_OK),
       readLauncher(path) {
         try {

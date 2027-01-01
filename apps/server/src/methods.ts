@@ -12,6 +12,7 @@ import { skillsHandlers } from "./skills/handlers.ts";
 import { PortForwards } from "./port-forwards.ts";
 import {
   errorCode,
+  windowsShellFeature,
   runningJob,
   deleteSessionFeature,
   fileViewsFeature,
@@ -169,6 +170,7 @@ import { WebhookWay } from "./webhooks/way/index.ts";
 import { Webhooks } from "./webhooks/index.ts";
 import { Schedules } from "./schedules/schedules.ts";
 import { SavedSettings } from "./saved-settings/index.ts";
+import { discoverWindowsShells } from "./terminals/shell.ts";
 import { Settings } from "./settings.ts";
 import { TitleService } from "./title-api.ts";
 import { Underway } from "./underway.ts";
@@ -252,6 +254,7 @@ export interface Call {
 
 export type Handlers = {
   offersSessionMoves?: () => boolean;
+  offersWindowsShell?: () => boolean;
   offersFolderCommands?: () => boolean;
   connected?: (
     peer: Pick<Call, "transfers" | "sendEvent" | "requester" | "app" | "phone"> & {
@@ -490,8 +493,11 @@ function serverHandlers(
     () => settings.values.titleApi,
   );
   const saved = new SavedSettings(parts.db, () => sessionClock.now());
+  const system = options.environmentSystem ?? programs;
+  const supportsWindowsShell =
+    system.windows && (parts.platform === undefined || parts.platform === "win32");
   const settings = new Settings({
-    platform: parts.platform,
+    platform: supportsWindowsShell ? "win32" : parts.platform,
     saved,
     titleKeySet: () => titleApi.state().keySet,
     removeTitleKey: () => titleApi.removeKey(),
@@ -639,7 +645,6 @@ function serverHandlers(
       log: parts.log,
     });
   if (gitHubTool) parts.onStop(async () => gitHubTool.shutdown());
-  const system = options.environmentSystem ?? programs;
   const environments = new AgentEnvironments({
     system,
     programs: gitHubTool?.folder,
@@ -648,6 +653,19 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
   });
+  async function checkWindowsShells(call: Call, reason?: "check") {
+    if (!supportsWindowsShell || !call.features?.includes(windowsShellFeature))
+      throw new MethodError(errorCode.unsupported, "Windows shell selection is unavailable.");
+    if (reason && environments.usingFallback) await environments.afterInstall();
+    const env = await environments.get(reason);
+    if (environments.usingFallback)
+      throw new MethodError(
+        errorCode.internal,
+        "Could not check the Windows environment. Check again.",
+      );
+    const shells = discoverWindowsShells(system, env, settings.values.windowsShell ?? "auto");
+    settings.shellsChecked(shells);
+  }
   const readVariables = (agent: string) => variables.values(agent);
   const signInEnvironment = (agent: string, inherited: AgentEnvironment) => {
     const saved: Record<string, string> = {};
@@ -1244,6 +1262,10 @@ function serverHandlers(
   const shell = () => userShell(process.env, () => userInfo().shell ?? undefined);
   const terminals = new Terminals({
     system,
+    windowsShell: () => settings.values.windowsShell ?? "auto",
+    shellsChecked: (shells) => {
+      if (!environments.usingFallback) settings.shellsChecked(shells);
+    },
     launched: (terminal, pid, mark) => servers.launches.terminal(terminal, pid, mark),
     dataDir: parts.dataDir,
     log: parts.log,
@@ -1983,6 +2005,14 @@ function serverHandlers(
     ...toDirectory,
     "directory.subscribe": (params, call) => {
       const subscribe = () => toDirectory["directory.subscribe"](params, call);
+      if (supportsWindowsShell && call.features?.includes(windowsShellFeature)) {
+        return Promise.all([
+          shared.starting(),
+          checkWindowsShells(call).catch(() =>
+            parts.log("Could not check Windows shells on connection."),
+          ),
+        ]).then(subscribe);
+      }
       return shared.starting()?.then(subscribe) ?? subscribe();
     },
     ...notifications.handlers,
@@ -2109,6 +2139,7 @@ function serverHandlers(
       midStep: sessions.midStep,
     }),
     ...createTerminalHandlers(terminals),
+    offersWindowsShell: () => supportsWindowsShell,
     offersFolderCommands: () => terminals.offersFolderCommands,
     ...createDeviceHandlers(devices, sessions.builds),
     ...createBuildHandlers(sessions.builds),
@@ -2407,23 +2438,32 @@ function serverHandlers(
       settings.follow(names);
       return {};
     },
+    "settings.checkWindowsShells": async (_, call) => {
+      await checkWindowsShells(call, "check");
+      return {};
+    },
     "settings.update": (params, call) => {
       if (
         (params.gitTextWriter !== undefined || params.dictationWriter !== undefined) &&
         !call.features?.includes("short-text-writers")
       )
         throw new MethodError(errorCode.notAllowed, "This app does not support separate writers.");
-      settings.update("person", {
-        ...params,
-        ...(params.agentPreferences &&
-          leavesOutVariables(call) && {
-            agentPreferences: keepVariables(
-              settings.values.agentPreferences ?? {},
-              params.agentPreferences,
-            ),
-          }),
-      });
-      return {};
+      const save = () => {
+        settings.update("person", {
+          ...params,
+          ...(params.agentPreferences &&
+            leavesOutVariables(call) && {
+              agentPreferences: keepVariables(
+                settings.values.agentPreferences ?? {},
+                params.agentPreferences,
+              ),
+            }),
+        });
+        return {};
+      };
+      return params.windowsShell === undefined
+        ? save()
+        : checkWindowsShells(call, "check").then(save);
     },
     "agents.setSecret": ({ agent, name, value, replace }) => {
       variables.setSecret(agent, name, value, replace);

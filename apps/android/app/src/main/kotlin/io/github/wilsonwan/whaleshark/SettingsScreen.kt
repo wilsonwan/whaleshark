@@ -26,6 +26,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
+import io.github.wilsonwan.whaleshark.protocol.WINDOWS_SHELL
 import io.github.wilsonwan.whaleshark.setup.UpdateStage
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
@@ -233,6 +234,7 @@ internal fun settingsMatches(
     query: String,
     sharesSettings: Boolean = false,
     titleInstructions: Boolean = true,
+    windowsShell: Boolean = false,
 ): List<SettingsEntry> {
     val terms = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
     if (terms.isEmpty()) return settingsEntries.filter { !it.place && it.parent == null }
@@ -240,6 +242,7 @@ internal fun settingsMatches(
         if (sharesSettings)
             append(" messages while the agent works send wait for the end tell it at once")
         if (titleInstructions) append(" title instructions language")
+        if (windowsShell) append(" shell terminals powershell git bash commands worktree setup")
     }
     return settingsEntries.filter { entry ->
         val extra = if (entry.id == "new-sessions") sessionWords else ""
@@ -284,6 +287,8 @@ internal fun SettingsScreen(
             settingsMatches(
                 query.orEmpty(),
                 sharesSettings = targets.any { it.sharesSettings },
+                windowsShell =
+                    targets.any { WINDOWS_SHELL in it.sessions.connection?.features.orEmpty() },
                 titleInstructions =
                     targets.any {
                         SESSION_TITLE_INSTRUCTIONS in it.sessions.connection?.features.orEmpty()

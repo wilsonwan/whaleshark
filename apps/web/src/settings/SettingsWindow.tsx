@@ -3,6 +3,7 @@ import {
   useMergeArchive,
   useServerDiscovery,
   useTitleInstructionsAvailable,
+  useWindowsShellTarget,
 } from "./scope";
 import { useSavedSetting } from "../saved-settings";
 import { ArrowLeft, ChevronDown, Search, X } from "lucide-react";
@@ -263,6 +264,7 @@ function SettingsSidebar({
   const mergeArchive = useMergeArchive();
   const serverDiscovery = useServerDiscovery();
   const titleInstructions = useTitleInstructionsAvailable();
+  const windowsShell = useWindowsShellTarget();
   const update = useWaitingUpdate();
   const terms = query.trim().toLowerCase().split(/\s+/);
   const items = [
@@ -273,6 +275,7 @@ function SettingsSidebar({
       mergeArchive,
       serverDiscovery,
       titleInstructions,
+      !!windowsShell,
     ),
     ...findShortcuts(query),
   ];

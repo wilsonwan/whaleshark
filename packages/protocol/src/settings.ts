@@ -1,3 +1,4 @@
+import { windowsShellSchema, type WindowsShell } from "./windows-shell.ts";
 import { z } from "zod";
 import { titleApiSchema, type TitleApi } from "./title-api.ts";
 import { titleInstructionsSchema } from "./title-instructions.ts";
@@ -102,6 +103,7 @@ export type SettingsValues = {
   worktreeSweep?: boolean;
   worktreeIdleDays?: number;
   priceOverrides?: PriceRow[];
+  windowsShell?: WindowsShell;
   allowPortForwardStreams?: boolean;
   discoverSessionPorts?: boolean;
   updateAgents?: boolean;
@@ -190,6 +192,7 @@ export const settingsUpdateParamsSchema = z
     snoozeUntilLimit: z.boolean().optional(),
     worktreeSweep: z.boolean().optional(),
     worktreeIdleDays: z.int().min(1).max(365).optional(),
+    windowsShell: windowsShellSchema.optional(),
     allowPortForwardStreams: z.boolean().optional(),
     discoverSessionPorts: z.boolean().optional(),
     updateAgents: z.boolean().optional(),
@@ -245,6 +248,7 @@ export const settingsUpdateParamsSchema = z
       params.dropAgentCredit !== undefined ||
       params.displayName !== undefined ||
       params.displayIcon !== undefined ||
+      params.windowsShell !== undefined ||
       params.allowPortForwardStreams !== undefined ||
       params.discoverSessionPorts !== undefined ||
       params.updateAgents !== undefined ||
