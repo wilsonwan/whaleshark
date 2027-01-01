@@ -116,6 +116,7 @@ describe("the engine's library", () => {
       .map((path) => relative(root, path));
     expect(importers.filter((path) => !path.endsWith(".test.ts"))).toEqual([
       "apps/server/src/dictation/real-backend.ts",
+      "scripts/run-windows-bundle.ts",
       "scripts/server-bundle-check.ts",
     ]);
   });
