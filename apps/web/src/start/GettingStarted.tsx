@@ -18,7 +18,7 @@ import { SourceProvider, useConnection, useSource } from "../sessions";
 import { AgentCards } from "../agents";
 import { ReadyPage } from "../computer-ready";
 import { addedIsShown, lacksLinux, useAddedComputer } from "../machines";
-import { useOverlays } from "../shell";
+import { openSettings, useOverlays } from "../shell";
 import { Button } from "../ui/Button";
 import { DialogFrame } from "../ui/Dialog";
 import { useStartAgent } from "./agent";
@@ -162,11 +162,12 @@ function Sheet({
   machine,
 }: SheetProps & { client: boolean; noLinux: boolean; machine: string | undefined }) {
   const source = useSource();
+  const { windowsServer } = useDesktop();
   const state = useOrderedFolders();
   const standing = useStanding();
   const running = standing === "running" && (!client || machine !== undefined);
   const [all] = useState(allAtFirst);
-  const [withComputer] = useState(all || !running);
+  const [withComputer] = useState(all || !running || !!windowsServer);
   const isOnlyComputer = client && !all;
   const steps = isOnlyComputer
     ? stepIds.filter((step) => step === "computer")
@@ -425,6 +426,13 @@ function Sheet({
           )
         ) : (
           content
+        )}
+        {windowsServer && (step === "computer" || !running) && (
+          <div>
+            <Button onClick={() => openSettings("windows", "Run the server in")}>
+              Choose Windows or Linux in WSL
+            </Button>
+          </div>
         )}
       </div>
       <footer className="flex flex-col gap-2 px-6 pt-3 pb-5">

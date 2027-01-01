@@ -20,6 +20,7 @@ import {
   acpDownloadsFeature,
   customAcpFeature,
   runningJob,
+  sessionWorking,
   deleteSessionFeature,
   fileViewsFeature,
   answerAttachmentsFeature,
@@ -275,6 +276,7 @@ export interface Call {
 }
 
 export type Handlers = {
+  desktopHeld?: () => boolean;
   offersSessionMoves?: () => boolean;
   offersWindowsShell?: () => boolean;
   offersFolderCommands?: () => boolean;
@@ -2216,9 +2218,16 @@ function serverHandlers(
     () => [...sessions.agentOwners(), ...terminals.sessionShells()],
     counterReader(system),
   );
+  let desktops = 0;
   const toDirectory = directoryHandlers(parts.directory);
   return {
     ...toDirectory,
+    desktopHeld() {
+      if (desktops > 0 || terminals.list().some(runningJob)) return true;
+      const { result, unsubscribe } = parts.directory.subscribe(undefined, () => {});
+      unsubscribe();
+      return result.entities.some(({ kind, data }) => kind === "session" && sessionWorking(data));
+    },
     "directory.subscribe": (params, call) => {
       const subscribe = () => toDirectory["directory.subscribe"](params, call);
       if (supportsWindowsShell && call.features?.includes(windowsShellFeature)) {
@@ -2374,7 +2383,10 @@ function serverHandlers(
         if (open.type === "open-computer") hub.connect(open.computer, request);
         else forwards.open(open, request);
       });
+      const desktop = peer.app === "whaleshark-desktop";
+      if (desktop) desktops++;
       return () => {
+        if (desktop) desktops--;
         if (peer.requester) {
           browser.disconnect(peer.requester);
           visuals.disconnect(peer.requester);

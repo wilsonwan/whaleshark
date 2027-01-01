@@ -1,5 +1,7 @@
 export {
   type Desktop,
+  type WindowsServer,
+  type WindowsServerMode,
   backgroundOf,
   type DesktopPlatform,
   type DesktopWindow,

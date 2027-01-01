@@ -805,3 +805,31 @@ test("the new session screen shows the connection notice when the server is not 
   expect(notice.textContent).toContain("The server on this computer is not running");
   expect(notice.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
+
+test("an unavailable Windows server leaves its choice reachable from Getting started", async () => {
+  const fake = fakeServer({
+    ...onLocal,
+    state: "unavailable",
+    connectedBefore: false,
+    message: "Reinstall Whaleshark.",
+  });
+  const { user } = renderApp({
+    source: createServerSource(fake.server),
+    fresh: true,
+    desktop: {
+      platform: "windows",
+      localServer: true,
+      windowsServer: {
+        active: "windows",
+        selected: async () => "windows",
+        choose: async () => ({ ok: true }),
+      },
+    },
+  });
+  const dialog = within(await sheet());
+  expect(dialog.getByText("Reinstall Whaleshark.")).toBeTruthy();
+  expect(dialog.getByRole("button", { name: "Try again" })).toBeTruthy();
+  await user.click(dialog.getByRole("button", { name: "Choose Windows or Linux in WSL" }));
+  expect(await screen.findByText("Run the server in")).toBeTruthy();
+  expect(gettingStartedDone()).toBe(false);
+});

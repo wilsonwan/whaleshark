@@ -217,7 +217,7 @@ const categories: readonly Category[] = [
         icon: AppWindow,
         title: "Windows",
         terms:
-          "wsl linux phones public networks organisations firewall port forwarding tray startup uninstall removing",
+          "run the server in native this computer wsl linux phones public networks organisations firewall port forwarding tray startup uninstall removing",
         systems: ["windows"],
         holdsAll: true,
         render: () => <WindowsPage />,

@@ -1,3 +1,4 @@
+import type { windowsServer } from "./windows-server";
 import type { Background } from "./background";
 import type { ReleaseNotes } from "./update/notes";
 import { signIns, type Browser } from "./mcp/sign-in";
@@ -12,6 +13,7 @@ import {
   openLogsChannel,
   releaseNotesChannel,
   linuxChannels,
+  windowsServerChannels,
   backgroundChannels,
   linuxPhonesChannels,
   mcpSignInChannels,
@@ -147,6 +149,22 @@ export function installReleaseNotesBridge(
 ) {
   ipc.handle(releaseNotesChannel, (event, ...args) =>
     !window.isDestroyed() && fromOwnPage(window, event) && !args.length ? read() : undefined,
+  );
+}
+
+export function installWindowsServerBridge(
+  ipc: ServerIpc,
+  window: BridgedWindow,
+  server: ReturnType<typeof windowsServer>,
+) {
+  const own = (event: IpcMainInvokeEvent) => !window.isDestroyed() && fromOwnPage(window, event);
+  ipc.handle(windowsServerChannels.selected, (event, ...args) =>
+    own(event) && !args.length ? server.selected() : undefined,
+  );
+  ipc.handle(windowsServerChannels.choose, (event, mode, ...args) =>
+    own(event) && !args.length && (mode === "windows" || mode === "wsl")
+      ? server.choose(mode)
+      : undefined,
   );
 }
 

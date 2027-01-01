@@ -1,3 +1,5 @@
+import type { Readable } from "node:stream";
+import { watchDesktop } from "./hold.ts";
 import { withPrivateFiles } from "./private-files.ts";
 import { unlinkSync } from "node:fs";
 import type { Socket } from "node:net";
@@ -53,6 +55,7 @@ const stopWorkMs = 3500;
 
 export interface ServerSetup {
   builtInSsh?: boolean;
+  desktopInput?: Readable;
   migrations: readonly Migration[];
   handlers: (parts: ServerParts) => Handlers;
   hostName: HostNameSetup;
@@ -77,6 +80,10 @@ export function signalsFor(platform: NodeJS.Platform): readonly StopSignal[] {
  */
 export async function runServer(dataDir: string, setup: ServerSetup): Promise<never> {
   const platform = process.platform;
+  if (platform === "win32" && process.env.WHALESHARK_DESKTOP_HOLD === "stdin") {
+    delete process.env.WHALESHARK_DESKTOP_HOLD;
+    setup = { ...setup, desktopInput: process.stdin };
+  }
   let running: Running | undefined;
   let pendingSignal: StopSignal | undefined;
   for (const signal of signalsFor(platform)) {
@@ -171,12 +178,15 @@ export async function start(
       local,
       (path, onClose) => openSession(disk, local, path, setup, pendingSignal, onClose),
       exit,
+      setup.desktopInput,
+      setup.clock,
     );
     return { stop: (signal: StopSignal) => withPrivateFiles(disk, () => running.stop(signal)) };
   });
 }
 
 interface Session {
+  desktopHeld?: () => boolean;
   pool: Pick<ConnectionPool, "accept" | "stop">;
   canReadFiles?: (session: string) => boolean;
   finish(): Promise<void>;
@@ -188,6 +198,8 @@ export async function serve(
   open: (path: string, onClose: (close: () => void) => void) => Promise<Session | undefined>,
   exit: (code: number) => void = (code) =>
     code === exitCode.stopped ? process.exit(code) : exitWith(code),
+  desktopInput?: Readable,
+  clock = systemSessionClock,
 ): Promise<Running> {
   const windows = system.platform === "win32";
   if (windows !== (identity.kind === "windows"))
@@ -257,10 +269,16 @@ export async function serve(
   }, socketCheckMs);
 
   let stopping = false;
-  function stop(signal?: StopSignal) {
+  const stopWatching =
+    windows && desktopInput
+      ? watchDesktop(desktopInput, session.desktopHeld ?? (() => false), () => stop("idle"), clock)
+      : undefined;
+  function stop(signal?: StopSignal | "idle") {
     if (stopping) return;
     stopping = true;
-    if (signal) log("Stopping after " + signal);
+    stopWatching?.();
+    if (signal === "idle") log("Stopping after the desktop closed and work finished");
+    else if (signal) log("Stopping after " + signal);
     clearInterval(watch);
     stopPulse();
     session.pool.stop();
@@ -278,7 +296,7 @@ export async function serve(
       }
       await record.close({
         "whaleshark.outcome": "stopped",
-        "process.exit.signal": signal,
+        ...(signal !== "idle" && { "process.exit.signal": signal }),
       });
       lock.close();
       log("Stopped");
@@ -361,31 +379,32 @@ async function openSession(
       stopWork.push(() => builtInSsh.stop());
       await builtInSsh.start();
     }
+    const methods = step("sessions", () =>
+      refuseWhenFull(
+        handlers({
+          builtInSsh,
+          directory,
+          db,
+          dataDir: realDataDir,
+          home: homedir(),
+          uid,
+          identity,
+          platform,
+          log,
+          onStop: (close) => stopWork.push(close),
+          fail,
+          processes,
+          tools,
+          machine,
+        }),
+        () => db.isFull(),
+      ),
+    );
     const pool = new ConnectionPool({
       ...outputLimits,
       app: serverApp,
       log,
-      handlers: step("sessions", () =>
-        refuseWhenFull(
-          handlers({
-            builtInSsh,
-            directory,
-            db,
-            dataDir: realDataDir,
-            home: homedir(),
-            uid,
-            identity,
-            platform,
-            log,
-            onStop: (close) => stopWork.push(close),
-            fail,
-            processes,
-            tools,
-            machine,
-          }),
-          () => db.isFull(),
-        ),
-      ),
+      handlers: methods,
       escalate: (error) => {
         if (isDamageError(error) || isStorageError(error)) fail(error);
       },
@@ -396,6 +415,7 @@ async function openSession(
     return {
       pool,
       canReadFiles,
+      desktopHeld: methods.desktopHeld,
       finish() {
         stopWatchingMachine();
         const toolsStopped = tools.stop();

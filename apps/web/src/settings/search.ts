@@ -183,6 +183,11 @@ export const settingsItems: readonly SettingsItem[] = [
   },
   {
     page: "windows",
+    name: "Run the server in",
+    terms: "windows linux wsl native local this computer restart",
+  },
+  {
+    page: "windows",
     name: "Keep running in the background",
     terms: "windows wsl tray close window sign in startup autostart phone",
   },

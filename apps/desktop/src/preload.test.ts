@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   backgroundChannels,
   linuxChannels,
+  windowsServerChannels,
   mcpSignInChannels,
   setupChannels,
   microphoneDeniedChannel,
@@ -588,3 +589,35 @@ test("file progress reaches only the initiating operation and stops with its ans
   expect(await result).toBe("answer");
   expect(ipcRenderer.off).toHaveBeenCalledWith(serverChannels.fileProgress, forward);
 });
+
+test.each(["windows", "wsl"])(
+  "the Windows preload exposes the %s choice and background independently",
+  async (mode) => {
+    process.argv.push(
+      startupSwitch +
+        JSON.stringify({
+          platform: "windows",
+          localServer: true,
+          linux: mode === "wsl",
+          windowsServer: mode,
+        }),
+    );
+    try {
+      vi.resetModules();
+      await import("./preload");
+      expect(exposed.windowsServer).toMatchObject({ active: mode });
+      expect(!!exposed.linux).toBe(mode === "wsl");
+      expect(exposed.server).not.toHaveProperty("install");
+      await exposed.windowsServer!.selected!();
+      await exposed.windowsServer!.choose!("windows");
+      await exposed.background!.set!(true);
+      expect(ipcRenderer.invoke.mock.calls).toEqual([
+        [windowsServerChannels.selected],
+        [windowsServerChannels.choose, "windows"],
+        [backgroundChannels.set, true],
+      ]);
+    } finally {
+      process.argv.pop();
+    }
+  },
+);

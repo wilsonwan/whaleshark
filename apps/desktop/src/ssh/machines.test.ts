@@ -55,6 +55,7 @@ class FailingStore extends MachineStore {
 }
 
 interface Options {
+  nativeWindows?: boolean;
   platform?: Platform;
   entries?: MachineEntry[];
   chosen?: string;
@@ -100,6 +101,7 @@ function setup(options: Options = {}) {
   let online = true;
   let network = "192.0.2.7";
   const registry = new MachineRegistry({
+    nativeWindows: options.nativeWindows,
     local:
       options.platform?.localServer === false
         ? undefined
@@ -169,6 +171,25 @@ async function connected(t: ReturnType<typeof setup>, machineId: string) {
 }
 
 describe("the list", () => {
+  test.each([true, false])(
+    "switching to native Windows (%s) clears only the previous local identity",
+    (nativeWindows) => {
+      const store = new MachineStore(folder);
+      const remote = { machines: [machine(1)], chosen: id(1) };
+      const localServerId = "11111111-1111-4111-8111-111111111111";
+      store.write({ ...remote, localServerId, ...(!nativeWindows && { nativeWindows: true }) });
+      const previous = setup({ nativeWindows: !nativeWindows });
+      expect(previous.machines.list()[0]!.serverId).toBe(localServerId);
+      previous.registry.close();
+      const current = setup({ nativeWindows });
+      expect(current.machines.list().map(({ id }) => id)).toEqual(["local", id(1)]);
+      expect(current.machines.list()[0]!.serverId).toBeUndefined();
+      expect(current.machines.chosen()).toBe(remote.chosen);
+      expect(store.read().data).toEqual(remote);
+      current.registry.close();
+    },
+  );
+
   test("names this computer as its server does, and keeps the name after the connection ends", async () => {
     const t = setup({ entries: [machine(1)] });
     const names = () => t.machines.list().map((item) => item.name);
