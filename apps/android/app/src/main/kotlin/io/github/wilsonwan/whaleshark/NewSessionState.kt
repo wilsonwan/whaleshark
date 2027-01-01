@@ -46,7 +46,13 @@ internal data class StartChoices(
     val attachmentProblem
         get() =
             draft.attachmentProblem(agent)
-                ?: "Upload the saved files first.".takeIf { draft.chips.any { it.ready == null } }
+                ?: draft.chips
+                    .filter { it.ready == null }
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { unsent ->
+                        if (unsent.all { it.state is ChipState.Uploading }) "Waiting for uploads"
+                        else "Upload the saved files first."
+                    }
 
     val modeProblem
         get() =

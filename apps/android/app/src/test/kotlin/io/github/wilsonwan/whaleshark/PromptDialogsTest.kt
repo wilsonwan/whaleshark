@@ -19,6 +19,7 @@ import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.HostKeyQuestion
 import io.github.wilsonwan.whaleshark.connection.LetInQuestion
 import io.github.wilsonwan.whaleshark.connection.SignInQuestion
+import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,7 +49,9 @@ class PromptDialogsTest {
 
     @Test
     fun askingToLetThePhoneInSaysWhatItCanThenDo() {
-        compose.runOnUiThread { compose.activity.setContent { PromptDialogs(queue) } }
+        compose.runOnUiThread {
+            compose.activity.setContent { WhalesharkTheme { PromptDialogs(queue) } }
+        }
         for ((button, wanted) in listOf("let-phone-in" to true, "not-now" to false)) {
             answers.clear()
             compose.runOnUiThread { ask() }
@@ -66,7 +69,9 @@ class PromptDialogsTest {
 
     @Test
     fun theFingerprintComesWithTheCommandThatShowsItOnTheComputer() {
-        compose.runOnUiThread { compose.activity.setContent { PromptDialogs(queue) } }
+        compose.runOnUiThread {
+            compose.activity.setContent { WhalesharkTheme { PromptDialogs(queue) } }
+        }
         val files =
             mapOf(
                 "ssh-ed25519" to "ssh_host_ed25519_key.pub",
@@ -119,7 +124,9 @@ class PromptDialogsTest {
                 "SHA256:" + "W".repeat(43),
             )
         queue.pending.value = listOf(Prompt.Trust(question, CompletableDeferred()))
-        compose.runOnUiThread { compose.activity.setContent { PromptDialogs(queue) } }
+        compose.runOnUiThread {
+            compose.activity.setContent { WhalesharkTheme { PromptDialogs(queue) } }
+        }
         compose.onNodeWithTag("trust-check").performScrollTo().performClick()
         for (tag in listOf("trust-fingerprint", "trust-command")) {
             val layouts = mutableListOf<TextLayoutResult>()
@@ -146,7 +153,9 @@ class PromptDialogsTest {
 
     @Test
     fun aPasswordCanBeShownWhileItIsTyped() {
-        compose.runOnUiThread { compose.activity.setContent { PromptDialogs(queue) } }
+        compose.runOnUiThread {
+            compose.activity.setContent { WhalesharkTheme { PromptDialogs(queue) } }
+        }
         fun ask(echo: Boolean) = compose.runOnUiThread {
             val question = SignInQuestion("studio", "Password:", echo, null)
             queue.pending.value = listOf(Prompt.Answer(question, CompletableDeferred()))
@@ -164,7 +173,9 @@ class PromptDialogsTest {
 
     @Test
     fun aQuestionForAPasswordIsCalledThat() {
-        compose.runOnUiThread { compose.activity.setContent { PromptDialogs(queue) } }
+        compose.runOnUiThread {
+            compose.activity.setContent { WhalesharkTheme { PromptDialogs(queue) } }
+        }
         val questions =
             listOf(
                 SignInQuestion("studio", "Password for sam@studio", false, null) to "Password",

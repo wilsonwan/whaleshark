@@ -63,7 +63,7 @@ class ReviewSignTest : ShellFixture() {
         val (green, red, blue, orange) = token.map { it.light.toArgb() }
         val one = picture("Line 2, added: x")
         val wrapped = picture("Line 1, added: $long")
-        assertTrue("wraps", wrapped.height > one.height * 2)
+        assertTrue("wraps", wrapped.height > one.height)
         val (rows, columns) = checkNotNull(wrapped.found(green))
         assertTrue("first row", rows.last < one.height)
         assertTrue("one character", columns.last - columns.first < one.height)

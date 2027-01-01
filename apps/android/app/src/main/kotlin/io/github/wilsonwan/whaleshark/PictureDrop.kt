@@ -22,8 +22,8 @@ internal fun droppedPictures(data: ClipData): Selection? {
 }
 
 @Composable
-internal fun pictureDrop(input: MessageInput): Modifier {
-    val activity = LocalActivity.current ?: return Modifier
+internal fun Modifier.pictureDrop(input: MessageInput): Modifier {
+    val activity = LocalActivity.current ?: return this
     val target =
         remember(input, activity) {
             object : DragAndDropTarget {
@@ -52,7 +52,7 @@ internal fun pictureDrop(input: MessageInput): Modifier {
                 }
             }
         }
-    return Modifier.dragAndDropTarget(
+    return dragAndDropTarget(
         shouldStartDragAndDrop = {
             input.attachmentTarget()?.agent?.images == true &&
                 it.toAndroidDragEvent().clipDescription?.hasMimeType("image/*") == true

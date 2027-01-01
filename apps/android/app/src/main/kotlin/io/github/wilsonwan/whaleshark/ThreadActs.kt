@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -620,9 +621,16 @@ internal fun LearnsTitleApi(
     val settings = machine.link.directory.snapshot.collectAsState().value.settings()
     if (connection == null || SUGGEST_NAME !in connection.features) return
     if (settings?.titleWriter != TitleWriter.Api) return
+    var ready by
+        remember(machine, connection, settings.titleApi, settings.titleKeySet) {
+            mutableStateOf(false)
+        }
     LaunchedEffect(machine, connection, settings.titleApi, settings.titleKeySet) {
-        learned(false)
+        ready = false
         val state = machine.actions.titleApi(connection)
-        learned(state is SessionResult.Success && state.value.canWriteTitles)
+        ready = state is SessionResult.Success && state.value.canWriteTitles
     }
+    // Whoever asks may be made anew while the answer is still the same.
+    val now = ready
+    SideEffect { learned(now) }
 }
