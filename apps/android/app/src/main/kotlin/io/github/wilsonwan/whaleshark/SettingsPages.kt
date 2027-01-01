@@ -500,7 +500,10 @@ internal fun NewSessionsPage(
         }
         if (!all && WINDOWS_SHELL in sessions.connection?.features.orEmpty())
             key(sessions) { WindowsShellSetting(targets) }
-        if (!all)
+        if (all) {
+            Group("Power")
+            ComparePower(machines, targets)
+        } else
             settings.keepAwake?.let {
                 Group("Power")
                 SwitchRow(
@@ -553,7 +556,7 @@ internal fun NewSessionsPage(
         }
         if (all)
             OfEachComputer(
-                "Every computer has its own writer of titles, permissions, folder trust, port forwarding and power setting"
+                "Every computer has its own writer of titles, permissions, folder trust and port forwarding"
             )
         if (writer.presetSheet.open)
             PresetSheet(

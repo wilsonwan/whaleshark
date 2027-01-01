@@ -24,7 +24,7 @@ import { createMockGitSource, renderApp } from "../test/app";
 import { setup as withFiles } from "../test/files";
 import { openSession, repositoryOf } from "../test/git";
 import { agentItem } from "../test/timeline";
-import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
+import { anvilId, fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, onLocal, result } from "../test/server";
 import { asksFirst } from "./confirmations";
 import { findSettings, findShortcuts, settingsItems } from "./search";
@@ -1082,6 +1082,7 @@ describe("Applies to, with two connections", () => {
   ];
 
   async function start({
+    third = false,
     desk = {} as Settings,
     harbor = {} as Settings | null,
     features = [] as string[],
@@ -1091,10 +1092,16 @@ describe("Applies to, with two connections", () => {
     const local = localSummary(connectedState(1, undefined, deskFeatures), { name });
     const state = connectedState(1, "1", features, forgeId);
     const remote = sshSummary(forgeId, "harbor", undefined, { state });
-    const machines = fakeMachines(harbor ? [local, remote] : [local]);
+    const away = { state: "connecting", ...onLocal, machine: anvilId } as const;
+    const anvil = sshSummary(anvilId, "anvil", undefined, { state: away });
+    const machines = fakeMachines(
+      third ? [local, remote, anvil] : harbor ? [local, remote] : [local],
+    );
     const a = fakeServer(local.state, true);
     const b = fakeServer(state, true);
-    machines.part.server = (id) => (id === "local" ? a.server : b.server);
+    const c = fakeServer(away, true);
+    machines.part.server = (id) =>
+      id === anvilId ? c.server : id === "local" ? a.server : b.server;
     const desktop = { machines: machines.part, server: a.server };
     const workspace = createWorkspace(desktop);
     const { user } = renderApp({ workspace, desktop });
@@ -1115,7 +1122,7 @@ describe("Applies to, with two connections", () => {
     );
     const lose = () =>
       act(async () => b.setState({ state: "connecting", ...onLocal, machine: forgeId }));
-    return { user, a, b, lose, source: workspace.source };
+    return { user, a, b, c, lose, source: workspace.source };
   }
 
   type User = Awaited<ReturnType<typeof start>>["user"];
@@ -1157,6 +1164,88 @@ describe("Applies to, with two connections", () => {
     await page("sessions", "Sessions");
     await choose(user, "harbor");
     expect(screen.getByText("Applies to all computers")).toBeTruthy();
+  });
+
+  const power = "Keep awake while an agent works";
+  const copy = (value: string) =>
+    screen.getByRole("button", { name: `Use this on all connected computers · ${value}` });
+
+  test.each([true, false])(
+    "compare Power without a hub, copy %s once and change one computer afterwards",
+    async (value) => {
+      const { user, a, b, c } = await start({
+        desk: { keepAwake: true },
+        harbor: { keepAwake: false },
+        third: true,
+      });
+      await page("sessions", "Sessions");
+      const row = screen.getByRole("button", { name: `${power} · Values differ` });
+      row.focus();
+      await user.keyboard("{Enter}");
+      const panel = within(screen.getByRole("dialog", { name: power }));
+      expect(panel.getByText("desk")).toBeTruthy();
+      expect(panel.getByText("harbor")).toBeTruthy();
+      expect(panel.getByText(/anvil · Not connected/)).toBeTruthy();
+      expect([updates(a), updates(b), updates(c)]).toEqual([[], [], []]);
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(document.activeElement).toBe(row));
+      await user.keyboard(" ");
+      const label = value ? "On" : "Off";
+      copy(label).focus();
+      await user.keyboard("{Enter}");
+      const target = value ? b : a;
+      expect(updates(target)).toEqual([{ keepAwake: value }]);
+      expect([updates(value ? a : b), updates(c)]).toEqual([[], []]);
+      expect(copy(label).hasAttribute("disabled")).toBe(true);
+      await act(async () => {
+        target.changed(
+          1,
+          "e",
+          1,
+          2,
+          entities(2, value ? "harbor" : "desk", { ...base, keepAwake: value }),
+        );
+        target.replyTo("settings.update", result({}));
+      });
+      await waitFor(() => expect(row.textContent).toBe(label));
+      expect(screen.queryByRole("button", { name: /Use this on all/ })).toBeNull();
+      await act(async () => c.setState(connectedState(2, "1", [], anvilId)));
+      await waitFor(() => expect(c.waiting()).toContain("directory.subscribe"));
+      await act(async () =>
+        c.subscribed(2, {
+          epoch: "e",
+          seq: 1,
+          reset: true,
+          entities: entities(1, "anvil", { ...base, keepAwake: !value }),
+        }),
+      );
+      await waitFor(() => expect(row.textContent).toBe("Values differ"));
+      await user.keyboard("{Escape}");
+      await choose(user, "harbor");
+      await user.click(screen.getByRole("switch", { name: power }));
+      expect([updates(a), updates(b), updates(c)]).toEqual([[], [{ keepAwake: !value }], []]);
+    },
+  );
+
+  test("Power distinguishes a refusal from a missing reply and shows older servers", async () => {
+    const { user, a, b } = await start({ desk: { keepAwake: true }, harbor: { keepAwake: false } });
+    await page("sessions", "Sessions");
+    await user.click(screen.getByRole("button", { name: `${power} · Values differ` }));
+    await user.click(copy("On"));
+    await act(async () =>
+      b.replyTo("settings.update", { outcome: "error", code: "failed", message: "Busy." }),
+    );
+    expect(await screen.findByText(/harbor · Refused · Busy/)).toBeTruthy();
+    await user.click(copy("On"));
+    await act(async () =>
+      b.replyTo("settings.update", { outcome: "failure", reason: "connection_lost" }),
+    );
+    expect(await screen.findByText(/harbor · Save unconfirmed/)).toBeTruthy();
+    await act(async () =>
+      a.changed(1, "e", 1, 2, entities(2, "desk", { ...base, keepAwake: undefined })),
+    );
+    expect(await screen.findByText(/desk · Server too old/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Use this on all/ })).toBeNull();
   });
 
   test("a change for all goes once to each server, the row saves until all answered, and a server that drops is named", async () => {

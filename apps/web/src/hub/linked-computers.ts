@@ -5,6 +5,7 @@ import {
   type ComputerLinks,
   type MethodName,
   type Params,
+  type ShareTurn,
 } from "@whaleshark/protocol";
 import type { DesktopServer, ServerState } from "../desktop";
 import type { MachineSummary } from "../machines";
@@ -50,6 +51,8 @@ export type LinkSettings = Pick<
   Params<"computerLinks.switch">,
   "most" | "shares" | "turn" | "atOnce"
 >;
+
+export type WorkChange = { shares: boolean } | { turn: ShareTurn } | { atOnce: number };
 
 export const switchKey = (computer: string, which: LinkSwitch) => `${computer} ${which}`;
 
@@ -644,6 +647,42 @@ export function createLinkedComputers({ hub, machines, storage }: LinkedComputer
       if ("problem" in reply && reply.problem) refusals.set(computer, reply.problem);
       else await refresh(one);
       look();
+    },
+
+    async copySetting(computer: string, expected: ComputerLinks, change: WorkChange) {
+      const hubId = used();
+      const one = openLinks().get(computer);
+      if (
+        hubId === null ||
+        !one?.knowsLinks ||
+        one.state !== expected ||
+        !isOfHub(one) ||
+        members()?.has(computer) === false ||
+        isChanging(computer)
+      )
+        return "Skipped because the connection or work settings changed";
+      const { shares, turn, atOnce, uses, takes } = one.state;
+      if (shares === undefined || turn === undefined || !atOnce)
+        return "Skipped because the server is too old";
+      const takesWork = takes || (uses && shares);
+      const eligible =
+        "shares" in change
+          ? uses && shares !== change.shares
+          : "turn" in change
+            ? takesWork && turn !== change.turn
+            : takesWork && turn !== "never" && (atOnce.chosen ?? atOnce.bySize) !== change.atOnce;
+      if (!eligible) return "Skipped because the work settings changed";
+      refusals.delete(computer);
+      const reply = await one.server.request(
+        "computerLinks.switch",
+        { hub: hubId, ...change },
+        { connection: one.connection },
+      );
+      if (reply.outcome === "error") return `Refused · ${reply.message}`;
+      if (reply.outcome === "failure" && reply.reason === "not_connected")
+        return "Skipped · Not connected";
+      if (reply.outcome !== "result" || reply.connection !== one.connection)
+        return "Save unconfirmed";
     },
 
     /**

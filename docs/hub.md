@@ -297,6 +297,26 @@ from 1 to 100 or reset it to the size-based value. A full computer gets no more 
 Choose with care which computers may use the others. An agent on a computer whose first switch is on
 can reach further than that computer. This counts most for the hub itself.
 
+### Compare shared work settings
+
+Open **Settings → Hub → Computers on the hub → Work on other computers**. Above the individual
+computers, open a value or **Values differ** to see which computers use each value. You can
+close the list without changing anything. When values differ, choose **Use this on all connected
+computers** under one of them to copy it once.
+
+- **Share the work** applies where agents may already use other computers.
+- **Gets shared work** applies where the computer takes work from others or shares its own work.
+- **Agents at once** applies to those same computers except the ones never chosen automatically.
+  Each name shows whether the limit comes from size or was chosen, with the size default beside
+  a chosen limit. Copying a number sets an explicit limit only where the number differs. A computer
+  already using that number by size keeps following its size.
+
+The list explains which computers are unavailable. Offline computers and older servers that lack
+the setting are skipped. Nothing waits to be sent on reconnect. A refusal leaves successful changes
+in place. Check an unconfirmed save before trying again. You can still change each computer below
+or reset its limit to the size default. Copying a setting never grants access, confirms a link
+or changes a permission cap.
+
 ## What the hub can see and do
 
 - The hub sees the titles and short texts of the notices, and which computer sent them.

@@ -8,7 +8,7 @@ import type { HubComputers, HubPicture } from "./computers";
 import { useLinked, useLinkedPicture } from "./context";
 import type { LinkedComputers } from "./linked-computers";
 import { linkSwitches } from "./linked-notes";
-import { WorkSettings } from "./WorkSettings";
+import { CompareWork, WorkSettings } from "./WorkSettings";
 import { linkedPlaces, type LinkedPlace, type LinkedProblem } from "./linked-words";
 
 const labels = {
@@ -29,15 +29,26 @@ export function Linked(props: LinkedProps) {
 }
 
 function Places({ hub, computer, picture, linked }: LinkedProps & { linked: LinkedComputers }) {
+  const links = useLinkedPicture(linked);
   const places = linkedPlaces(
     computer,
     hub.nameOf(computer) ?? "The hub",
     hub.known(),
     picture,
-    useLinkedPicture(linked),
+    links,
   );
   return (
     <SettingsGroup title="Work on other computers">
+      {places.length > 1 && (
+        <CompareWork
+          key={computer}
+          places={places}
+          linked={linked}
+          links={links}
+          hub={computer}
+          picture={picture}
+        />
+      )}
       <div className="flex flex-col gap-3">
         {places.map((place) => (
           <LinkedRow key={place.computer} place={place} linked={linked} />
