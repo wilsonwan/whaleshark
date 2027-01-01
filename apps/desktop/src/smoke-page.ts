@@ -181,7 +181,12 @@ export function popup(root: ParentNode, label: string): HTMLElement | null {
 /** The option of the open list whose name starts with the label, if any. */
 function optionNamed(root: ParentNode, label: string): HTMLElement | null {
   const options = root.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]');
-  return [...options].find((option) => option.textContent?.startsWith(label)) ?? null;
+  // A suggestion says its kind before its name, so its name is read where it stands alone.
+  return (
+    [...options].find((option) =>
+      (option.querySelector('[data-testid="offer-name"]') ?? option).textContent?.startsWith(label),
+    ) ?? null
+  );
 }
 
 const sessionViewSelector = 'main[aria-label="Main"] [data-view="session"]';
@@ -593,7 +598,7 @@ function dictationModels(root: ParentNode): string[] {
 
 function engineShown(root: ParentNode): boolean {
   const page = settingsPage(root, "Dictation");
-  return !!page?.querySelector('[data-setting-name="Runs on"]');
+  return !!page?.querySelector('[data-setting-name="Run the model on"]');
 }
 
 async function checkDictation() {
