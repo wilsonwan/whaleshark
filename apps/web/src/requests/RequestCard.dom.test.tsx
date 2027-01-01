@@ -2,6 +2,7 @@ import { Answering, unsentAnswerCount } from "./answering";
 import { writeSavedSetting } from "../saved-settings";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { connectedState } from "../test/server";
 import { useFastClock } from "../test/fast-clock";
 import { Draft, draftFor } from "../composer";
 import type { FileChange } from "../diff";
@@ -368,6 +369,65 @@ describe("how far a yes reaches", () => {
     { id: "folder", label: "Allow — It", allows: true, reach: "always", words: "In this folder" },
     { id: "deny", label: "Deny", allows: false },
   ]);
+
+  test.each([true, false])(
+    "the exact folder rule needs a separate press when negotiated (%s)",
+    async (supported) => {
+      const request = approvalRequest("r1", {
+        asks: "Run the tests?",
+        subject: { kind: "command", command: "npm test" },
+        choices: approvalChoices([reaching[0]!, reaching[1]!, reaching[3]!]),
+        folderChoice: {
+          id: "allow-folder",
+          allows: true,
+          label: "Allow in this folder",
+          words: "Exactly npm test",
+          reach: "always",
+          project: "p1",
+          path: "/work/site",
+        },
+      });
+      const { user, source } = start(
+        [asking(request)],
+        supported
+          ? undefined
+          : {
+              source: "server",
+              state: connectedState(1, "0.0.0", [], "cellar"),
+              live: true,
+              tooOld: false,
+              machine: "cellar",
+            },
+      );
+      const answer = vi.spyOn(source, "answer");
+      await open();
+      const line = within(card("Run the tests?")).getByRole("combobox");
+      expect(line.textContent).toBe("Only this time");
+      await user.click(line);
+      await screen.findByRole("option", { name: "Only this time" });
+      const option = screen.queryByRole("option", { name: /including future sessions/ });
+      if (!supported) {
+        expect(option).toBeNull();
+        return;
+      }
+      await user.click(option!);
+      expect(screen.getByText("Exactly npm test")).toBeTruthy();
+      expect(screen.getByText("/work/site")).toBeTruthy();
+      expect(answer).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Allow in this folder" }));
+      expect(answer).toHaveBeenCalledExactlyOnceWith("a", "r1", {
+        kind: "approval",
+        choice: "allow-folder",
+      });
+      expect(await screen.findByText(/You allowed a command in this folder/)).toBeTruthy();
+      ask(source, asking({ ...request, id: "r2" }));
+      await waitFor(() =>
+        expect(within(card("Run the tests?")).getByRole("combobox").textContent).toBe(
+          "Only this time",
+        ),
+      );
+    },
+  );
 
   test("a rule stays visible until the final press, which sends only its ID", async () => {
     const asks = "List the files?";

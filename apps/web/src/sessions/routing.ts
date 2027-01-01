@@ -359,6 +359,14 @@ export function routed(
         ? result
         : { ...result, session: target.translate.key(result.session) };
     },
+    listFolderApprovals: (machine) =>
+      call(machine, async (s, { translate }) => {
+        const reply = await s.listFolderApprovals();
+        return reply.ok
+          ? ok(reply.value.map((row) => ({ ...row, project: translate.key(row.project) })))
+          : reply;
+      }),
+    revokeFolderApprovals: (machine, ids) => call(machine, (s) => s.revokeFolderApprovals(ids)),
     cleanupPlan: (machine, signal) =>
       call(machine, async (s, { translate }) => {
         const reply = await s.cleanupPlan(signal);
@@ -602,6 +610,8 @@ export function routed(
 export function bind(source: Explicit, machine: string): SessionSource {
   return {
     ...source,
+    listFolderApprovals: () => source.listFolderApprovals(machine),
+    revokeFolderApprovals: (ids) => source.revokeFolderApprovals(machine, ids),
     cleanupPlan: (signal) => source.cleanupPlan(machine, signal),
     cleanUp: (selection) => source.cleanUp(machine, selection),
     computerProcesses: () => source.computerProcesses(machine),

@@ -63,6 +63,7 @@ import {
   projectRemovalCountFeature,
   faviconFeature,
   folderCustomIconsFeature,
+  folderApprovalsFeature,
   GrowingItems,
   iconTypes,
   isTitle,
@@ -1649,6 +1650,11 @@ export function createServerSource(
   ): Promise<Outcome<T>> {
     if (Object.hasOwn(customLimitMethods, method) && !announces(customLimitsFeature))
       return failed("Update the server to use custom limits.", errorCode.unsupported);
+    if (
+      (method === "folderApprovals.list" || method === "folderApprovals.revoke") &&
+      !announces(folderApprovalsFeature)
+    )
+      return failed("This computer cannot manage folder approvals.", errorCode.unsupported);
     if (Object.hasOwn(sessionMoveMethods, method) && !announces(sessionMoveFeature))
       return failed("Update Whaleshark to move a session.", errorCode.unsupported);
     const outcome = await ask(method, params, timeoutMs === undefined ? undefined : { timeoutMs });
@@ -2489,6 +2495,14 @@ export function createServerSource(
       };
     },
     answer: (session, request, answer) => {
+      if (
+        answer.kind === "approval" &&
+        answer.choice === "allow-folder" &&
+        !announces(folderApprovalsFeature)
+      )
+        return Promise.resolve(
+          failed("This computer cannot remember approvals for a folder.", errorCode.unsupported),
+        );
       if (answer.kind === "secret")
         return ask("sessions.answer", { session, request, answer }).then(secretAnswerOutcome);
       if (
@@ -2551,6 +2565,8 @@ export function createServerSource(
       ),
     setProjectTrust: (project, trust) =>
       call("projects.setTrust", { project, trust }, () => undefined),
+    listFolderApprovals: () => call("folderApprovals.list", {}, ({ approvals }) => approvals),
+    revokeFolderApprovals: (ids) => call("folderApprovals.revoke", { ids }, done),
     setProjectVariables: (project, env, changed) =>
       call(
         "projects.setVariables",

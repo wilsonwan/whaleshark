@@ -2536,6 +2536,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return Promise.resolve(ok(undefined));
     },
     setProjectTrust,
+    listFolderApprovals: () => Promise.resolve(ok([])),
+    revokeFolderApprovals: () => Promise.resolve(ok(undefined)),
     setProjectVariables: (id: string, env: AgentVariable[]) =>
       changeProjectVariables(id, () => env),
     setProjectSecret,

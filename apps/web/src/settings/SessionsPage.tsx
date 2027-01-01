@@ -3,6 +3,7 @@ import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
 import { useDeliveryChoice, useScope, useServerDiscovery } from "./scope";
 import { useDesktop } from "../connection";
+import { ApprovalSettings } from "./FolderApprovals";
 import { ForwardSetting } from "./ForwardSetting";
 import { useModifiedReturn } from "../composer";
 import {
@@ -51,6 +52,7 @@ export function SessionsPage() {
           description="After each answer. Press Tab to take it. Codex uses a little of your usage for each."
         />
       </SettingsGroup>
+      <ApprovalSettings />
       {supported && (
         <SettingsGroup title="Sending">
           <SettingsRow

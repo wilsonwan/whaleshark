@@ -24,7 +24,8 @@ import org.junit.Test
 class ProtocolSessionTest {
     @Test
     fun thePhoneAdvertisesDictationAndUsesOnlySharedFeatures() = runTest {
-        for (offered in listOf(listOf("other"), listOf("dictation", "other"))) {
+        for (offered in
+            listOf(listOf("other"), listOf("dictation", "other"), listOf("folder-approvals"))) {
             val server = ScriptedServer()
             server.greeting = (server.greeting as Hello).copy(features = offered)
             val link = FakeSshLink(server)

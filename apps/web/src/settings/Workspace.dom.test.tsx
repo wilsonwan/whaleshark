@@ -1,4 +1,4 @@
-import type { AgentVariable, SavedCommand } from "@whaleshark/protocol";
+import type { AgentVariable, FolderApproval, SavedCommand } from "@whaleshark/protocol";
 import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
@@ -15,6 +15,62 @@ import { sampleBases } from "../sessions/mock-worktrees";
 import { connectedState, liveSource, onLocal, result } from "../test/server";
 
 beforeEach(useFastClock);
+
+test("review folder approvals, retry a refusal and revoke only the shown IDs", async () => {
+  const source = createMockSource({
+    projects: [project("a", "Alpha"), project("b", "Beta")],
+    sessions: [],
+  });
+  let rows: FolderApproval[] = [
+    {
+      id: "one",
+      project: "a",
+      agent: "opencode",
+      path: "/a/site",
+      createdAt: 123456,
+      rule: { kind: "command", command: "npm test", ordinaryArguments: false },
+    },
+    {
+      id: "two",
+      project: "b",
+      agent: "codex",
+      path: "/b/site",
+      createdAt: 123455,
+      rule: { kind: "tool", tool: "read", server: "issues", input: '{"id":3}' },
+    },
+  ];
+  vi.spyOn(source, "listFolderApprovals").mockImplementation(async () => ({
+    ok: true,
+    value: rows,
+  }));
+  const revoke = vi
+    .spyOn(source, "revokeFolderApprovals")
+    .mockResolvedValueOnce(failed("Try later"))
+    .mockImplementation(async (ids) => {
+      rows = rows.filter((row) => !ids.includes(row.id));
+      return { ok: true, value: undefined };
+    });
+  const { user } = renderApp({ source });
+  const click = async (name: string) => user.click(await screen.findByRole("button", { name }));
+  act(() => openSettings("sessions"));
+  await click("Review approvals");
+  expect(await screen.findByText("npm test")).toBeTruthy();
+  expect(screen.getByText(/read from issues/).textContent).toContain('{"id":3}');
+  await user.click(screen.getAllByRole("button", { name: "Revoke" })[1]!);
+  expect(await screen.findByText("Try later")).toBeTruthy();
+  expect(screen.getByText(/read from issues/)).toBeTruthy();
+  await click("Retry");
+  await waitFor(() => expect(screen.queryByText(/read from issues/)).toBeNull());
+  act(() => openSettings("projects"));
+  await click("Actions for Alpha");
+  await user.click(await screen.findByRole("menuitemcheckbox", { name: "Folder approvals" }));
+  await click("Revoke all shown");
+  expect(await screen.findByText(/Revoke 1 approval in Alpha/)).toBeTruthy();
+  expect(revoke).toHaveBeenCalledTimes(2);
+  await click("Confirm revocation");
+  expect(revoke).toHaveBeenLastCalledWith(["one"]);
+  expect(await screen.findByText(/You can take them back/)).toBeTruthy();
+});
 
 describe("Projects page", () => {
   type User = ReturnType<typeof renderApp>["user"];

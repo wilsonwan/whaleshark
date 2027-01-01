@@ -1,3 +1,6 @@
+import { DatabaseSync } from "node:sqlite";
+import { realpathSync } from "node:fs";
+import { FolderApprovals, type OfferFolder } from "./folder-approvals.ts";
 import { GivenSecrets } from "./given-secrets.ts";
 import { answerForm, closingOf } from "./requests.ts";
 import { plainText, TextCleaner } from "./clean-text.ts";
@@ -32,7 +35,13 @@ const allow: Answer = { kind: "approval", choice: "allow-once" };
 const remember: Answer = { kind: "approval", choice: "allow-session" };
 const deny: Answer = { kind: "approval", choice: "deny" };
 
-function setup(early = false, asksPerson?: (tool: string) => boolean, clean = plainText) {
+function setup(
+  early = false,
+  asksPerson?: (tool: string) => boolean,
+  clean = plainText,
+  offerFolder?: OfferFolder,
+  readAccount?: () => Promise<string | undefined>,
+) {
   const events: AdapterEvent[] = [];
   const report = (e: AdapterEvent) => events.push(e);
   const sent: Fields[] = [];
@@ -40,7 +49,7 @@ function setup(early = false, asksPerson?: (tool: string) => boolean, clean = pl
   const logs: string[] = [];
   const raw: string[] = [];
   const fail = (s: string) => errors.push(s);
-  const state = { unread: 0, mayRemember: true };
+  const state = { unread: 0, mayRemember: true, account: "first" };
   const requests = new CodexRequests({
     clean,
     report,
@@ -49,6 +58,9 @@ function setup(early = false, asksPerson?: (tool: string) => boolean, clean = pl
     send: (id, result): boolean => rpc.reply(id, result),
     asksPerson,
     mayRemember: () => state.mayRemember,
+    accountKey: () => state.account,
+    offerFolder,
+    readAccount,
   });
   const mapping = new CodexMapping({
     clean,
@@ -424,6 +436,163 @@ test.each([
   h.ask(elicitation, toolCall, 2);
   expect(h.open()).toHaveLength(2);
 });
+
+function toolFolder() {
+  const db = new DatabaseSync(":memory:");
+  const store = new FolderApprovals(db, () => 100);
+  const path = realpathSync(".");
+  const open = (
+    agent = "codex",
+    project = "local",
+    readAccount?: () => Promise<string | undefined>,
+  ) =>
+    setup(
+      false,
+      undefined,
+      plainText,
+      store.bind({ path, agent, project }, plainText, () => true),
+      readAccount,
+    );
+  return { db, store, open };
+}
+
+const allowFolder: Answer = { kind: "approval", choice: "allow-folder" };
+
+test("a deferred account check cannot reopen a withdrawn request or reuse an uncertain account", async () => {
+  const { db, open } = toolFolder();
+  try {
+    const lookup = Promise.resolve("first");
+    const h = open("codex", "local", () => lookup);
+    h.ask(elicitation, toolCall);
+    h.ask(elicitation, toolCall, 2);
+    expect(h.open()).toHaveLength(0);
+    h.resolve(1);
+    await lookup;
+    expect(h.open()).toHaveLength(1);
+    expect(h.prompt()).toHaveProperty("folderChoice");
+    h.state.account = "other";
+    h.answer(allowFolder);
+    expect(h.sent).toEqual([]);
+    h.answer(allow);
+    expect(h.sent).toMatchObject([{ id: 2 }]);
+    const unknown = open("codex", "local", () => Promise.resolve(undefined));
+    unknown.ask(elicitation, toolCall);
+    await Promise.resolve();
+    expect(unknown.prompt()).not.toHaveProperty("folderChoice");
+    unknown.answer(allow);
+    expect(unknown.sent).toMatchObject([{ id: 1 }]);
+  } finally {
+    db.close();
+  }
+});
+
+test("a delivered folder answer covers only matching calls in the granting turn until cancelled", () => {
+  const { db, store, open } = toolFolder();
+  try {
+    const h = open();
+    h.ask(elicitation, toolCall);
+    h.answer(allowFolder);
+    h.ask(elicitation, toolCall, 2);
+    expect(h.sent).toEqual(
+      [1, 2].map((id) => ({ id, result: { action: "accept", content: null, _meta: null } })),
+    );
+    expect(h.open()).toHaveLength(1);
+    expect(store.list()).toEqual([]);
+    h.ask(elicitation, external({ title: "Fix", n: 3 }), 3);
+    h.state.account = "second";
+    h.ask(elicitation, toolCall, 4);
+    expect(h.open()).toHaveLength(3);
+    h.state.account = "first";
+    h.notify("turn/completed", { turn: { id: "turn", status: "interrupted" } });
+    expect(store.list()).toEqual([]);
+    h.mapping.turnStarting();
+    h.mapping.turnStarted("next");
+    h.ask(elicitation, { ...toolCall, turnId: "next" }, 5);
+    expect(h.open()).toHaveLength(4);
+  } finally {
+    db.close();
+  }
+});
+
+test("lasting external calls bind the exact inputs and metadata to the account, agent and folder", () => {
+  const { db, store, open } = toolFolder();
+  try {
+    const h = open();
+    h.ask(elicitation, toolCall);
+    expect(h.prompt()).toMatchObject({ folderChoice: { id: "allow-folder", project: "local" } });
+    h.answer(allowFolder);
+    expect(h.sent).toEqual([{ id: 1, result: { action: "accept", content: null, _meta: null } }]);
+    expect(store.list()).toEqual([]);
+    h.notify("turn/completed", { turn: { id: "turn", status: "completed" } });
+    const [saved] = store.list();
+    expect(saved.rule).toEqual({
+      kind: "tool",
+      server: "tickets",
+      tool: "create",
+      input: '{"title":"Fix","n":2}',
+    });
+    expect(JSON.stringify(db.prepare("SELECT * FROM folder_approvals").all())).not.toContain(
+      "first",
+    );
+    const next = open();
+    next.ask(elicitation, external({ n: 2, title: "Fix" }));
+    expect(next.sent).toEqual(h.sent);
+    const changes = [
+      external({ n: 3, title: "Fix" }),
+      { ...toolCall, cwd: "/elsewhere" },
+      { ...toolCall, environmentId: "remote" },
+      { ...toolCall, serverName: "other" },
+      { ...toolCall, _meta: { ...toolCall._meta, connector_id: "other" } },
+      { ...toolCall, _meta: { ...toolCall._meta, tool_name: "update" } },
+      { ...toolCall, _meta: { ...toolCall._meta, persist: ["session"] } },
+    ];
+    changes.forEach((params, i) => next.ask(elicitation, params, i + 2));
+    expect(next.open()).toHaveLength(changes.length);
+    expect(next.open().at(-1)?.details).not.toHaveProperty("folderChoice");
+    next.state.account = "second";
+    next.ask(elicitation, toolCall, 20);
+    next.state.account = "";
+    next.ask(elicitation, toolCall, 21);
+    expect(next.open().at(-1)?.details).not.toHaveProperty("folderChoice");
+    expect(next.sent).toHaveLength(1);
+    for (const separate of [open("other"), open("codex", "other")]) {
+      separate.ask(elicitation, toolCall);
+      expect(separate.open()).toHaveLength(1);
+    }
+    store.revoke([saved.id]);
+    next.state.account = "first";
+    next.ask(elicitation, toolCall, 22);
+    expect(next.open()).toHaveLength(changes.length + 3);
+  } finally {
+    db.close();
+  }
+});
+
+test.each(["withdrawn", "failed delivery", "cancelled", "mode change", "account change"])(
+  "no lasting tool permission after %s",
+  (reason) => {
+    const { db, store, open } = toolFolder();
+    try {
+      const h = open();
+      h.ask(elicitation, { ...toolCall, _meta: { ...toolCall._meta, persist: "always" } });
+      expect(h.prompt()).toMatchObject({
+        choices: [{ id: "allow-once" }, { id: "deny" }],
+        folderChoice: { reach: "always" },
+      });
+      if (reason === "withdrawn") h.resolve(1);
+      if (reason === "failed delivery") h.state.unread = maxUnreadBytes + 1;
+      h.answer(allowFolder);
+      if (reason === "mode change") h.requests.clearApprovals();
+      if (reason === "account change") h.state.account = "other";
+      h.notify("turn/completed", {
+        turn: { id: "turn", status: reason === "cancelled" ? "interrupted" : "completed" },
+      });
+      expect(store.list()).toEqual([]);
+    } finally {
+      db.close();
+    }
+  },
+);
 
 function external(input: Fields) {
   return { ...toolCall, _meta: { ...toolCall._meta, tool_params: input } };

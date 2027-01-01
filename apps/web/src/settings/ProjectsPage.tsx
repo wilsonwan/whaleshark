@@ -24,6 +24,7 @@ import { Clones } from "../projects/Clones";
 import { folderCommandsFeature, sessionTitleInstructionsFeature } from "@whaleshark/protocol";
 import { DefaultSource, RepositoryError } from "./RepositoryDefaults";
 import { ProjectCommands } from "./ProjectCommands";
+import { FolderApprovals, supportsApprovals } from "./FolderApprovals";
 import { ProjectVariables } from "./ProjectVariables";
 import { ProjectWorktrees } from "./ProjectWorktrees";
 import { Ellipsis, FolderPlus } from "lucide-react";
@@ -45,6 +46,7 @@ import {
   type Project,
   projectOn,
   SourceProvider,
+  useConnection,
   useSource,
   useSourceState,
   ownSessions,
@@ -522,6 +524,8 @@ function ProjectRow({
   const [worktrees, showWorktrees] = useState(false);
   const [commands, showCommands] = useState(false);
   const supportsCommands = hasFeature(source.getConnection(), folderCommandsFeature);
+  const [approvals, showApprovals] = useState(false);
+  const offersApprovals = supportsApprovals(useConnection());
   const [variables, showVariables] = useState(false);
   const archive = useFolderArchive(entry);
   const { renaming, setRenaming, startRename, actions, menuFocus } = useRenaming();
@@ -620,6 +624,11 @@ function ProjectRow({
             <MenuItem onClick={() => openWordList(project.machine, project.id, source.routeKey)}>
               Word list
             </MenuItem>
+            {offersApprovals && (
+              <MenuCheckboxItem closeOnClick checked={approvals} onCheckedChange={showApprovals}>
+                Folder approvals
+              </MenuCheckboxItem>
+            )}
             <MenuCheckboxItem closeOnClick checked={worktrees} onCheckedChange={showWorktrees}>
               Worktrees
             </MenuCheckboxItem>
@@ -650,6 +659,7 @@ function ProjectRow({
         </div>
       )}
       <RepositoryError project={project} />
+      {offersApprovals && approvals && <FolderApprovals project={project.id} />}
       {worktrees && <ProjectWorktrees project={project.id} />}
       {commands && (
         <Activity mode={supportsCommands ? "visible" : "hidden"}>

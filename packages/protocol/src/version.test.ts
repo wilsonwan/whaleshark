@@ -114,6 +114,7 @@ describe("compatibility", () => {
       "mission-conversation-search",
       "session-search",
       "dictation-recommend",
+      "folder-approvals",
       "answer-attachments",
       "question-limits",
       "say-instead",

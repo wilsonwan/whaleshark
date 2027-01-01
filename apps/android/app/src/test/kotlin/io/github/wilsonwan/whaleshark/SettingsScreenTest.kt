@@ -280,11 +280,67 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun folderApprovalsRefreshAndOnlyRevokeWhatIsShown() = runTest {
+        val list = "folderApprovals.list"
+        val revoke = "folderApprovals.revoke"
+        fun approval(id: String, project: String) = buildJsonObject {
+            put("id", id)
+            put("project", project)
+            put("path", "/$project/site")
+            put("agent", "opencode")
+            put("createdAt", 123456L)
+            putJsonObject("rule") {
+                put("kind", "command")
+                put("command", "npm test $id")
+                put("ordinaryArguments", false)
+            }
+        }
+        var rows = listOf(approval("one", "p"), approval("two", "other"))
+        val fake =
+            connected(FakeMachine.settings(), FakeMachine.project("other", "Other", "/other")) {
+                features += "folder-approvals"
+                answers(list) { buildJsonObject { put("approvals", JsonArray(rows)) } }
+                answers(revoke) { params ->
+                    rows = rows.filterNot { it.getValue("id") in params.getValue("ids").jsonArray }
+                    buildJsonObject {}
+                }
+            }
+        openSettings("new-sessions")
+        settle()
+        tap("folder-approvals")
+        settle()
+        text("npm test one").assertExists()
+        tap("approval-filter")
+        text("Demo · /demo").performClick()
+        settle()
+        text("npm test two").assertDoesNotExist()
+        tap("revoke-shown")
+        text("Revoke 1 approval?").assertExists()
+        assertTrue(fake.params(revoke).isEmpty())
+        tap("confirm-revoke")
+        settle()
+        text("You can take them back").assertExists()
+        assertEquals(JsonArray(listOf(JsonPrimitive("one"))), fake.params(revoke).single()["ids"])
+        tap("approval-filter")
+        text("All folders").performClick()
+        settle()
+        fake.failNext(revoke, "internal", "Try later")
+        tap("revoke-two")
+        settle()
+        text("npm test two").assertExists()
+        tap("approval-retry")
+        settle()
+        text("You can take them back").assertExists()
+        assertTrue(rows.isEmpty())
+    }
+
+    @Test
     fun aServerSettingIsSavedAndShownWithoutAnAppliesToChoice() = runTest {
         val fake = connected(FakeMachine.settings())
         openSettings("new-sessions")
         settle()
         tag("working-messages").assertDoesNotExist()
+        tag("folder-approvals").assertDoesNotExist()
         text("Applies to").assertDoesNotExist()
         tap("default-mode")
         tap("mode-auto")

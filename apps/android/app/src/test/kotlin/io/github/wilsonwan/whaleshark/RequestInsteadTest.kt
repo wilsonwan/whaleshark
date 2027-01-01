@@ -136,6 +136,55 @@ class RequestInsteadTest : ConversationFixture() {
         )
     }
 
+    private fun folderRequest(supported: Boolean) = runTest {
+        val input = """{"title":"Fix","number":2}"""
+        val features =
+            if (supported) arrayOf(FOLDER_APPROVALS, SAY_INSTEAD) else arrayOf(SAY_INSTEAD)
+        val choices = example(371).getValue("details").jsonObject.getValue("choices").jsonArray
+        val machine =
+            ask(*features) {
+                putJsonObject("subject") {
+                    put("kind", "tool")
+                    put("name", "tickets.create")
+                    put("input", input)
+                }
+                putJsonArray("choices") {
+                    add(choices.first())
+                    add(choices[2])
+                    add(choices.last())
+                }
+                putJsonObject("folderChoice") {
+                    put("id", "allow-folder")
+                    put("label", "Allow in this folder")
+                    put("words", "create from tickets with these exact inputs")
+                    put("allows", true)
+                    put("reach", "always")
+                    put("project", "p")
+                    put("path", "/work/site")
+                }
+            }
+        tag("reach").assert(hasStateDescription("Only this time")).performClick()
+        settle()
+        if (!supported) {
+            tag("reach-2").assertDoesNotExist()
+            return@runTest
+        }
+        tag("reach-2")
+            .assertTextContains("In this folder, including future sessions")
+            .performClick()
+        settle()
+        compose.onNodeWithText(input).assertExists()
+        compose.onNodeWithText("/work/site").assertExists()
+        assertTrue(machine.answers().isEmpty())
+        tag("choice-3").assertTextContains("Allow in this folder").performClick()
+        settle()
+        assertEquals("allow-folder", machine.answers().single()["choice"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun folderApprovalNeedsASeparatePress() = folderRequest(true)
+
+    @Test fun olderServersKeepTheUsualChoices() = folderRequest(false)
+
     @Test
     fun aLongNativeRuleStaysInThePickerAndTheSelection() = runTest {
         val rule = "Bash(" + "nested/".repeat(20) + "build:*)"

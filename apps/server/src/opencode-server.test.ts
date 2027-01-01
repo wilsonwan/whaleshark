@@ -384,6 +384,81 @@ describe("on one server", () => {
     ]);
   });
 
+  test("a folder approval covers ordinary ls calls only and stops at a new denial", async () => {
+    const { client, session } = await conversation("ask");
+    const [first] = await ask(client, session, "ask-shell ls -la");
+    expect(first.details).toMatchObject({
+      folderChoice: {
+        path: folder,
+        words: "ls * (one ls command with ordinary arguments)",
+      },
+    });
+    await answer(client, session, first.request, { kind: "approval", choice: "allow-folder" });
+    await waitForState(client, session, "done");
+    const { approvals } = await client.client.call("folderApprovals.list", {});
+    try {
+      expect(await turn(client, session, "ask-shell ls src")).toBe("done");
+      for (const command of [
+        "ls; touch x",
+        "ls | sort",
+        "cd pkg && ls",
+        '{"command":"ls","cwd":"pkg"}',
+      ]) {
+        const [pending] = await ask(client, session, "ask-shell " + command);
+        expect(pending.details).not.toHaveProperty("folderChoice");
+        const from = client.events.length;
+        await answer(client, session, pending.request, deny);
+        await waitForState(client, session, "done", from);
+      }
+      const path = join(folder, "opencode.json");
+      onTestFinished(() => rmSync(path, { force: true }));
+      writeFileSync(
+        path,
+        JSON.stringify({
+          permissions: [{ action: "shell", resource: "ls private", effect: "deny" }],
+        }),
+      );
+      expect(await turn(client, session, "ask-shell ls private")).toBe("done");
+      expect((await timeline(client, session)).at(-1)).toMatchObject({ text: "Denied" });
+      expect(replies(session).map(({ reply }) => reply)).toEqual([
+        "once",
+        "once",
+        "reject",
+        "reject",
+        "reject",
+        "reject",
+      ]);
+    } finally {
+      await client.client.call("folderApprovals.revoke", {
+        ids: approvals
+          .filter(
+            (row) =>
+              row.agent === "opencode" &&
+              row.path === folder &&
+              row.rule.kind === "command" &&
+              row.rule.ordinaryArguments,
+          )
+          .map(({ id }) => id),
+      });
+    }
+  });
+
+  test("changing modes makes an outstanding folder choice stale", async () => {
+    const { client, session } = await conversation("ask");
+    const [pending] = await ask(client, session, "ask-shell npm test");
+    await client.client.call("sessions.setMode", { session, mode: "accept-edits" });
+    expect(
+      (
+        await refusal(
+          answer(client, session, pending.request, { kind: "approval", choice: "allow-folder" }),
+        )
+      ).code,
+    ).toBe("not_allowed");
+    await answer(client, session, pending.request, deny);
+    await waitForState(client, session, "done");
+    expect((await client.client.call("folderApprovals.list", {})).approvals).toEqual([]);
+  });
+
   test("a new project denial still takes effect after a session approval", async () => {
     const { client, session } = await conversation("ask");
     const [first] = await ask(client, session, "ask-shell ls -la");

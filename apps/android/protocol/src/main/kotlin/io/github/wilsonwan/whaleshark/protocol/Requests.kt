@@ -113,6 +113,7 @@ sealed class RequestDetails(val kind: String) {
         val installs: Installation? = null,
         /** Then the input of [subject] is a message to that mission. */
         val message: MessageTarget? = null,
+        val folderChoice: FolderChoice? = null,
     ) : RequestDetails("approval")
 
     data class Questions(val questions: List<Question>) : RequestDetails("question")
@@ -245,6 +246,11 @@ private fun readDetails(f: Fields): RequestDetails =
                 f.optional("outside", ::readBoolean),
                 Installation.DEVICE_TOOLS.takeIf { f.textOrNull("installs") == "device-tools" },
                 f.messageTarget(),
+                f.optional("folderChoice") { value, path ->
+                    val folder = readFolderChoice(Fields(readObject(value, path), path))
+                    if (choices.any { it.id == folder.choice.id }) invalid(path, "duplicate choice")
+                    folder
+                },
             )
         }
         "question" ->
@@ -377,7 +383,8 @@ fun Answer.matches(details: RequestDetails): Boolean =
     when (this) {
         is Answer.Approval ->
             details is RequestDetails.Approval &&
-                details.choices.any { it.id == choice && (instead == null || !it.allows) } &&
+                (details.choices.any { it.id == choice && (instead == null || !it.allows) } ||
+                    (instead == null && details.folderChoice?.choice?.id == choice)) &&
                 (instead == null ||
                     instead.isNotBlank() &&
                         instead.codePointCount(0, instead.length) <= Limits.MAX_WRITTEN_LENGTH)

@@ -49,6 +49,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.FILE_NAMES
 import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_APPROVALS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_CUSTOM_ICONS
@@ -303,6 +304,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         PROJECT_CONVERSATION_SEARCH,
         SESSION_SEARCH,
         SPEECH_RECOMMENDATION,
+        FOLDER_APPROVALS,
         ANSWER_ATTACHMENTS,
         QUESTION_LIMITS,
         SAY_INSTEAD,

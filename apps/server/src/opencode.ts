@@ -747,11 +747,16 @@ export class OpenCodeSession {
       )
         this.#recordPoint(turn);
     }
+    if (turn.requests?.grantingFolder) {
+      await this.#released;
+      if (this.#turn !== turn) return;
+    }
     if (this.#failure && !turn.stopping)
       event = { type: "turn-ended", outcome: "failed", error: this.#failure };
-    this.#released = this.#released?.then(() =>
-      this.#approvals.finish(event.outcome === "done" && !turn.stopping && !this.closed),
-    );
+    const finish = () =>
+      this.#approvals.finish(event.outcome === "done" && !turn.stopping && !this.closed);
+    if (turn.requests?.grantingFolder) finish();
+    else this.#released = this.#released?.then(finish);
     this.#turn = undefined;
     if (this.#settled) void this.#released?.then(this.#settled);
     this.#server.http.report(event);

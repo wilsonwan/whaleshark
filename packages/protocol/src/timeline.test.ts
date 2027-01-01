@@ -476,6 +476,34 @@ describe("approval limits", () => {
   const valid = (fields: Record<string, unknown>) =>
     accepts(requestDetailsSchema, approval(fields));
 
+  test("the separate folder choice carries the complete bounded rule and cannot shadow another choice", () => {
+    const folderChoice = {
+      id: "allow-folder",
+      reach: "always",
+      allows: true,
+      label: "Allow in this folder",
+      words: "ls * (one ls command with ordinary arguments)",
+      project: id,
+      path: "/work/site",
+    };
+    expect(requestDetailsSchema.parse(approval({ folderChoice }))).toEqual(
+      approval({ folderChoice }),
+    );
+    for (const fields of [
+      { id: "other" },
+      { reach: "once" },
+      { allows: false },
+      { project: "" },
+      { path: "x".repeat(4097) },
+      { label: "x".repeat(101) },
+      { words: "x".repeat(101) },
+    ])
+      expect(valid({ folderChoice: { ...folderChoice, ...fields } })).toBe(false);
+    expect(
+      valid({ folderChoice, choices: [choice("allow-folder", true), choice("no", false)] }),
+    ).toBe(false);
+  });
+
   test("at least one choice allows and one denies", () => {
     expect(valid({ choices: [choice("a", true), choice("b", true)] })).toBe(false);
     expect(valid({ choices: [choice("a", false), choice("b", false)] })).toBe(false);

@@ -110,6 +110,7 @@ import {
 import { takenKinds } from "./adapter.ts";
 import { cliImages, type CliConversation } from "./cli-conversations.ts";
 import type { AgentChecks } from "./agent-checks.ts";
+import { FolderApprovals } from "./folder-approvals.ts";
 import { UntrustedError } from "./untrusted.ts";
 import { conversationHeld, failureInWords, noErrorGiven, unexpectedExit } from "./failure-words.ts";
 import { isOurOwn, saysSignedOut, signedOutError } from "./signed-out.ts";
@@ -388,6 +389,7 @@ export interface SessionsProjects {
   get(id: string):
     | {
         name?: string;
+        withoutFolder?: true;
         path: string;
         trust: ProjectTrust;
         choices?: { startMode?: PermissionMode; commands?: FolderCommand[] };
@@ -615,6 +617,7 @@ export const defaultModeNotOffered =
  * the state that ends it.
  */
 export class Sessions implements ToolSessions {
+  readonly folderApprovals: FolderApprovals;
   readonly pages: Pages;
   readonly builds: Builds;
   readonly proofs: Proofs;
@@ -959,6 +962,7 @@ export class Sessions implements ToolSessions {
     this.#shortenPaths = pathShortener(options.pages.dataDir);
     this.#restingLines = new RestingLines(options.db, this.#shortenPaths);
     this.#clock = options.clock ?? systemSessionClock;
+    this.folderApprovals = new FolderApprovals(options.db, () => this.#clock.now());
     this.#continues = new ContinueTimer(
       options.db,
       this.#clock,
@@ -3609,6 +3613,7 @@ export class Sessions implements ToolSessions {
       /** The coordinator of a project answers its thread, whoever started the session. */
       mayAnswer?: true;
     },
+    folderApprovals = false,
   ): TurnStart {
     this.checkComputerMove(params.session);
     const live = this.#get(params.session);
@@ -3643,6 +3648,12 @@ export class Sessions implements ToolSessions {
           "You may answer questions only from sessions you started",
         );
     }
+    if (
+      params.answer.kind === "approval" &&
+      params.answer.choice === "allow-folder" &&
+      (!folderApprovals || !("folderEligible" in request) || !request.folderEligible?.())
+    )
+      throw new MethodError(errorCode.notAllowed, "This request cannot be allowed for the folder.");
     const closing = closingOf(request.form, params.answer);
     if (typeof closing === "string") throw new MethodError(errorCode.invalidParams, closing);
     if ("refused" in request) {
@@ -6278,6 +6289,27 @@ export class Sessions implements ToolSessions {
         const report = (event: AdapterEvent) => this.#report(live, generation, event);
         const take = this.#isCoordinator(id) ? withoutQuietWords(report) : report;
         const controller = new AbortController();
+        const path = worktree?.sessionFolder ?? project.path;
+        const projectId = live.record.project;
+        const clean = new TextCleaner(live.secrets);
+        const offerFolder =
+          (adapter.id === "opencode" || adapter.id === "codex") &&
+          !this.#options.projects.get(projectId)?.withoutFolder &&
+          this.isTrusted(projectId, id)
+            ? this.folderApprovals.bind(
+                { project: projectId, path, agent: adapter.id },
+                clean,
+                () =>
+                  !this.#closed &&
+                  live.generation === generation &&
+                  live.record.agent === adapter.id &&
+                  live.record.project === projectId &&
+                  this.isTrusted(projectId, id) &&
+                  !live.switching.has("mode") &&
+                  !live.turn?.stop &&
+                  this.#folderOf(live) === path,
+              )
+            : undefined;
         const opening = turn.record
           .step("open_agent", () =>
             adapter.open({
@@ -6300,7 +6332,8 @@ export class Sessions implements ToolSessions {
                 modelDefaultsFile: this.#modelDefaultsFile(id),
               }),
               latestLimits: () => this.#options.limits?.latest(adapter.id),
-              folder: worktree?.sessionFolder ?? project.path,
+              folder: path,
+              offerFolder,
               movedFrom: this.#movedFrom(live.record.project),
               mode: live.record.mode,
               ...(live.record.fast &&
@@ -6342,7 +6375,7 @@ export class Sessions implements ToolSessions {
                 if (!line.includes(handoverOpening)) this.#options.log(live.secrets.scrub(line));
               },
               env,
-              clean: new TextCleaner(live.secrets),
+              clean,
               processes: this.processesFor(id, (pid) => {
                 if (generation === live.generation) live.agentProcess = pid;
               }),
@@ -6766,6 +6799,7 @@ export class Sessions implements ToolSessions {
     {
       key,
       details: reported,
+      folderEligible,
       answerLimits,
       personOnly,
       background,
@@ -6800,6 +6834,7 @@ export class Sessions implements ToolSessions {
       this.#drop(live, reason ?? "a request that cannot be shown");
       return this.#failTurn(live, turn, unshownRequestText);
     }
+    if (details.kind === "approval" && !folderEligible) delete details.folderChoice;
     turn.requestKeys.add(key);
     if (turn.requests.size >= maxOpenRequests) {
       this.#options.log(
@@ -6824,6 +6859,7 @@ export class Sessions implements ToolSessions {
         kind: details.kind,
         key,
         form: answerForm(details, answerLimits),
+        ...(details.kind === "approval" && details.folderChoice && { folderEligible }),
         ...(details.kind === "question" && personOnly && { personOnly }),
         ...(denyStops && { denyStops }),
       },

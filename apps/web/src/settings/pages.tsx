@@ -239,7 +239,7 @@ const categories: readonly Category[] = [
         icon: MessagesSquare,
         title: "Sessions",
         terms:
-          "agent model thinking level fast automatic permission mode default new sessions messages skills slash suggestions return key enter send new line usage limit reset continue snooze choices remind later titles branch names power",
+          "agent model thinking level fast automatic permission mode default folder approvals revoke new sessions messages skills slash suggestions return key enter send new line usage limit reset continue snooze choices remind later titles branch names power",
         machines: "all",
         render: () => <SessionsPage />,
       },

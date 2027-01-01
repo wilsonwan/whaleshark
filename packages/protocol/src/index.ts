@@ -99,6 +99,7 @@ export * from "./title-api.ts";
 export * from "./title-instructions.ts";
 export * from "./trace.ts";
 export * from "./terminals.ts";
+export * from "./folder-approvals.ts";
 export * from "./timeline.ts";
 export * from "./grown-items.ts";
 export * from "./timeline-sync.ts";

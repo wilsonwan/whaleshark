@@ -116,7 +116,12 @@ export function RequestLine({ item }: { item: RequestItem }) {
     <>
       <Mark aria-hidden data-mark={state} className="size-3.5 shrink-0" />
       <span
-        className={cx("min-w-0", allowedForSession(item) ? "wrap-anywhere" : "truncate")}
+        className={cx(
+          "min-w-0",
+          allowedForSession(item) || (item.details.kind === "approval" && item.details.folderChoice)
+            ? "wrap-anywhere"
+            : "truncate",
+        )}
         title={words}
       >
         <Revealed

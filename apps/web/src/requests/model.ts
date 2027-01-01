@@ -83,6 +83,7 @@ export interface ApprovalDetails {
   installs?: "device-tools" | undefined;
   /** The project that a yes writes to. The input of `subject` is then the message to it. */
   message?: { mission: string; title: string } | undefined;
+  folderChoice?: Extract<WireDetails, { kind: "approval" }>["folderChoice"];
   choices: ApprovalChoices;
 }
 
@@ -389,6 +390,8 @@ export function endedWords(record: Exclude<RequestRecord, { outcome: "open" }>):
   if ("choice" in record) {
     const { allows } = record.choice;
     const label = withoutEcho(record.choice);
+    if (allows && record.details.folderChoice?.label === record.choice.label)
+      return `You allowed ${approvalWords(record.details)} in this folder`;
     if (record.details.installs)
       return allows ? "You accepted the Android tools" : "You did not want the Android tools now";
     if (record.details.message) {
@@ -410,7 +413,10 @@ export function endedWords(record: Exclude<RequestRecord, { outcome: "open" }>):
 */
 export function closeRecord(details: RequestDetails, answer: Answer): ClosedRecord | null {
   if (details.kind === "approval" && answer.kind === "approval") {
-    const choice = details.choices.find((candidate) => candidate.id === answer.choice);
+    const choice =
+      details.folderChoice?.id === answer.choice
+        ? details.folderChoice
+        : details.choices.find((candidate) => candidate.id === answer.choice);
     if (!choice || (choice.allows && answer.instead)) return null;
     return {
       details,

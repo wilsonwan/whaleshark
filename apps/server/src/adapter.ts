@@ -19,6 +19,7 @@ import type { AgentSkills } from "./skills/folders.ts";
 import type { OwnMcpServers } from "./mcp/configuration.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { TextCleaner } from "./clean-text.ts";
+import type { OfferFolder } from "./folder-approvals.ts";
 import type { AnswerLimits } from "./requests.ts";
 import type { RequestContext } from "./request-words.ts";
 
@@ -243,6 +244,7 @@ export async function prepareCopy(
 }
 
 export interface AdapterOpenOptions {
+  offerFolder?: OfferFolder;
   knownSkills?: ReadonlySet<string>;
   openingSignal?: AbortSignal;
   modelDefaultsFile?: string;
@@ -629,6 +631,7 @@ export type AdapterEvent =
       type: "request";
       key: string;
       personOnly?: true;
+      folderEligible?: () => boolean;
       answerLimits?: readonly AnswerLimits[];
       background?: true;
       details: ReportedContent;

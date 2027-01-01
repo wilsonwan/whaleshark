@@ -259,6 +259,17 @@ export const approvalSchema = z
       .object({ mission: missionIdSchema, title: missionTitleSchema })
       .optional()
       .catch(undefined),
+    folderChoice: z
+      .object({
+        id: z.literal("allow-folder"),
+        allows: z.literal(true),
+        reach: z.literal("always"),
+        label: boundedText(maxChoiceLabelLength),
+        words: boundedText(maxChoiceLabelLength),
+        project: entityIdSchema,
+        path: boundedText(maxPathLength),
+      })
+      .optional(),
     choices: z.array(approvalChoiceSchema).min(minChoices).max(maxChoices),
   })
   .superRefine((approval, context) => {
@@ -270,7 +281,9 @@ export const approvalSchema = z
         message: "expected a choice that allows and a choice that denies",
       });
     }
-    if (new Set(choices.map((choice) => choice.id)).size !== choices.length) {
+    const ids = choices.map((choice) => choice.id);
+    if (approval.folderChoice) ids.push(approval.folderChoice.id);
+    if (new Set(ids).size !== ids.length) {
       context.addIssue({ code: "custom", path: ["choices"], message: "expected unique ids" });
     }
   });

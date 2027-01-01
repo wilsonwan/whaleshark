@@ -152,6 +152,10 @@ internal class MachineSessions(
     val connection
         get() = link.state.value as? Connected
 
+    var folderApprovalsSupported by
+        mutableStateOf(FOLDER_APPROVALS in connection?.features.orEmpty())
+        private set
+
     var restartSupported by mutableStateOf(RESTART_AGENT in connection?.features.orEmpty())
         private set
 
@@ -332,7 +336,10 @@ internal class MachineSessions(
         scope.launch {
             combine(selected, link.directory.snapshot, link.state, ::Triple).collect {
                 (id, snapshot, state) ->
-                if (state is Connected) restartSupported = RESTART_AGENT in state.features
+                if (state is Connected) {
+                    restartSupported = RESTART_AGENT in state.features
+                    folderApprovalsSupported = FOLDER_APPROVALS in state.features
+                }
                 drafts.forge.follow(link, machineId)
                 watching.observe()
                 links.observe()

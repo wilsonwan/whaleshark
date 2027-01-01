@@ -13,6 +13,7 @@ import {
 import type { AdapterOpenOptions } from "./adapter.ts";
 import { fitsText, maxCleanedLength, type TextCleaner } from "./clean-text.ts";
 import { wordsOf } from "./command-words.ts";
+import type { FolderOffer } from "./folder-approvals.ts";
 import { jsonBytes } from "./item-size.ts";
 import { fields, OpenCodeError, type OpenCodeHttp } from "./opencode-http.ts";
 import type { OpenCodeTurn, ShellCall } from "./opencode-mapping.ts";
@@ -33,7 +34,13 @@ type Field = AnswerLimits & {
   options: { label: string; value: string }[];
 };
 type Pending = { key: string; path: string } & (
-  | { kind: "permission"; source?: Fields; remember?: () => void }
+  | {
+      kind: "permission";
+      source?: Fields;
+      remember?: () => void;
+      folder?: FolderOffer;
+      delivered?: (folder: FolderOffer, confirmed: () => boolean) => void;
+    }
   | { kind: "form"; fields: Field[] }
 );
 
@@ -183,7 +190,13 @@ function shellRule(data: Fields, { input, live }: ShellCall, clean: TextCleaner)
   const choice = list
     ? sessionChoice("Allow ls * for this session", "ls *", clean)
     : sessionChoice(`Allow exactly ${command} for this session`, `Exactly ${command}`, clean);
-  if (choice) return { key: list ? "ls *" : command, choice };
+  if (choice)
+    return {
+      key: list ? "ls *" : command,
+      choice,
+      words: list ? "ls * (one ls command with ordinary arguments)" : choice.words,
+      rule: { kind: "command" as const, command: list ? "ls" : command, ordinaryArguments: list },
+    };
 }
 
 export function approval(
@@ -270,9 +283,11 @@ export class OpenCodeRequests {
   #seen = new Set<string>();
   #deliveries = new Set<Promise<void>>();
   #confirming = new Map<string, () => void>();
+  #folderAnswers = new Set<string>();
+
   #recovery = 0;
   #open = new Map<string, Pending>();
-  #sink: Pick<AdapterOpenOptions, "log" | "report" | "drop" | "clean">;
+  #sink: Pick<AdapterOpenOptions, "log" | "report" | "drop" | "clean" | "offerFolder">;
   #http: OpenCodeHttp;
   #mapping: OpenCodeTurn;
   #failed: (error: unknown) => void;
@@ -290,6 +305,10 @@ export class OpenCodeRequests {
     this.#mapping = mapping;
     this.#failed = failed;
     this.#approvals = approvals;
+  }
+
+  get grantingFolder() {
+    return this.#folderAnswers.size > 0;
   }
 
   async recover(session: string, active: () => boolean) {
@@ -343,7 +362,10 @@ export class OpenCodeRequests {
     }
     const token = kind + "/" + id;
     if (type !== "permission.asked" && type !== "form.created") {
-      if (data.reply !== "once") this.#confirming.delete(token);
+      if (data.reply !== "once") {
+        this.#confirming.delete(token);
+        this.#folderAnswers.delete(token);
+      }
       if (!this.#seen.has(token) && this.#seen.size < maxTurnRequests) this.#seen.add(token);
       return this.#withdraw(token, data.reply === "reject");
     }
@@ -356,6 +378,7 @@ export class OpenCodeRequests {
     const key = randomUUID();
     const path = `/session/${session}/${token}`;
     let details: RequestDetails | undefined;
+    let folderEligible: (() => boolean) | undefined;
     let answerLimits: AnswerLimits[] | undefined;
     let more: string | undefined;
     if (kind === "form") {
@@ -377,13 +400,14 @@ export class OpenCodeRequests {
           (typeof data.source.messageID === "string" && data.source.messageID.length <= 1024))
           ? { id: data.source.id, messageID: data.source.messageID }
           : undefined;
+      const live = this.#mapping.shellCall(source);
       try {
         const asked = permission(
           data,
           this.#sink.clean,
           this.#sink.log,
           !!approvals && !recovered,
-          this.#mapping.shellCall(source),
+          live,
         );
         details = asked?.details;
         rule = asked?.rule;
@@ -392,8 +416,41 @@ export class OpenCodeRequests {
         this.#sink.drop("a malformed OpenCode approval");
       }
       const remember = rule && approvals?.onSuccess(rule.key);
-      this.#open.set(token, { kind, key, path, source, remember });
-      if (!stopping && rule && approvals?.allows(rule.key))
+      const turn = approvals?.folderTurn();
+      let folder: FolderOffer | undefined;
+      if (
+        !stopping &&
+        turn &&
+        rule &&
+        details?.kind === "approval" &&
+        details.subject.kind === "command"
+      ) {
+        const command = details.subject.command;
+        folder = this.#sink.offerFolder?.(
+          rule,
+          details,
+          () =>
+            turn.current() &&
+            this.#approvals() === approvals &&
+            unchanged(command, this.#sink.clean),
+        );
+        if (folder) {
+          details.folderChoice = folder.choice;
+          const { valid } = folder;
+          folderEligible = () =>
+            this.#open.has(token) && valid() && this.#mapping.shellCall(source) === live;
+        }
+      }
+      this.#open.set(token, {
+        kind,
+        key,
+        path,
+        source,
+        remember,
+        folder,
+        delivered: turn?.delivered,
+      });
+      if (!stopping && rule && approvals?.allows(rule.key, folder))
         return this.#reply(token, { kind: "approval", choice: "once" });
     }
     if (!details || stopping) return this.#reply(token);
@@ -401,6 +458,7 @@ export class OpenCodeRequests {
       type: "request",
       key,
       details,
+      ...(folderEligible && { folderEligible }),
       ...(answerLimits && { answerLimits }),
       ...(more && { more }),
     });
@@ -434,6 +492,11 @@ export class OpenCodeRequests {
       const choice = answer?.kind === "approval" ? answer.choice : undefined;
       if (choice === "allow-session" && pending.remember)
         this.#confirming.set(token, pending.remember);
+      const { folder, delivered } = pending;
+      if (choice === "allow-folder" && folder?.valid() && delivered) {
+        this.#folderAnswers.add(token);
+        this.#confirming.set(token, () => delivered(folder, () => this.#folderAnswers.has(token)));
+      }
       const decision = choice === "once" || this.#confirming.has(token) ? "once" : "reject";
       if (decision === "reject") this.#mapping.declined(pending.source);
       body = { decision };

@@ -18,6 +18,7 @@ import {
   quickRepliesFeature,
   worktreeRestoreFeature,
   sideChatListFeature,
+  folderApprovalsFeature,
   restartAgentFeature,
   modelComparisonFeature,
   usageChoiceFeature,
@@ -2197,6 +2198,23 @@ function serverHandlers(
     "sessions.copy": (params) => sessions.copySession(params),
     "sessions.stopSubagent": (params) => sessions.stopSubagent(params),
     "sessions.stopBackground": (params) => sessions.stopBackground(params),
+    "folderApprovals.list": ({ project }, call) => {
+      if (!call.features?.includes(folderApprovalsFeature))
+        throw new MethodError(
+          errorCode.unsupported,
+          "This connection cannot list folder approvals.",
+        );
+      return { approvals: sessions.folderApprovals.list(project) };
+    },
+    "folderApprovals.revoke": ({ ids }, call) => {
+      if (!call.features?.includes(folderApprovalsFeature))
+        throw new MethodError(
+          errorCode.unsupported,
+          "This connection cannot revoke folder approvals.",
+        );
+      sessions.folderApprovals.revoke(ids);
+      return {};
+    },
     "sessions.answer": (params, call?: Call) => {
       browser.apps.used(call?.requester);
       if (
@@ -2209,7 +2227,9 @@ function serverHandlers(
           errorCode.unsupported,
           "This connection cannot send files with an answer.",
         );
-      return sessions.answer(params).pending ?? {};
+      return (
+        sessions.answer(params, call?.features?.includes(folderApprovalsFeature)).pending ?? {}
+      );
     },
     "sessions.queue": (params) => sessions.queue(params),
     "sessions.unqueue": (params) => sessions.unqueue(params),

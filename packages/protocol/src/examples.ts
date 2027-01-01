@@ -10169,6 +10169,24 @@ export const methodExamples: Record<
   ...oauthExamples,
   "sessions.moveToWorktree": moveToWorktree,
   "sessions.switchAgent": sessionsSwitchAgent,
+  "folderApprovals.list": {
+    params: [{}, { project: "shop" }],
+    result: [
+      {
+        approvals: [
+          {
+            id: requestId,
+            project: "shop",
+            path: "/work/shop",
+            agent: "opencode",
+            createdAt: 1760000000000,
+            rule: { kind: "command", command: "npm test", ordinaryArguments: false },
+          },
+        ],
+      },
+    ],
+  },
+  "folderApprovals.revoke": { params: [{ ids: [requestId] }], result: [{}] },
   "sessions.restartAgent": sessionsRestartAgent,
   ...pullWriteExamples,
   ...webhookExamples,

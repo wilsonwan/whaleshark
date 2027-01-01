@@ -2403,10 +2403,13 @@ class FakeMachine(
             put("outcome", if (dismissed) "dismissed" else "answered")
             when (answer.string("kind")) {
                 "approval" -> {
-                    val choice =
-                        row.getValue("details").jsonObject.getValue("choices").jsonArray.single {
-                            it.jsonObject["id"] == answer["choice"]
-                        }
+                    val details = row.getValue("details").jsonObject
+                    val choices =
+                        details.getValue("choices").jsonArray +
+                            listOfNotNull(details["folderChoice"])
+                    val choice = choices.single {
+                        it.jsonObject["id"] == answer["choice"]
+                    }
                     put("choice", JsonObject(choice.jsonObject.filterKeys { it in answered }))
                     answer["instead"]?.let { put("instead", it) }
                 }
