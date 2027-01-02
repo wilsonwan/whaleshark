@@ -172,7 +172,6 @@ data class SettingsChange(
     val agentPreferences: Map<String, AgentPreference>? = null,
     /** Replaces every agent's list. Only for a server that gives one. */
     val onlyModels: Map<String, List<String>>? = null,
-    val quickReplies: Map<String, Boolean>? = null,
     /** Only for a server that announces [USAGE_CHOICE]. */
     val usageSources: Map<String, Boolean>? = null,
     val priceOverrides: List<PriceRow>? = null,
@@ -182,9 +181,9 @@ data class SettingsChange(
     val scope: SettingsScope? = null,
     /**
      * The entries that this changes or removes, by the setting whose list they are in. The server
-     * keeps its other entries. Requires [CHANGED_QUICK_REPLIES] for quick replies, [USAGE_CHOICE]
-     * for the sources of usage and [CHANGED_SETTINGS] for other lists. A server that gives the
-     * details of agents takes those too.
+     * keeps its other entries. Requires [USAGE_CHOICE] for the sources of usage and
+     * [CHANGED_SETTINGS] for other lists. A server that gives the details of agents takes those
+     * too.
      */
     val changed: Map<String, List<String>>? = null,
     val titleInstructions: String? = null,
@@ -255,7 +254,6 @@ data class SettingsChange(
         allowPortForwardStreams?.let { put("allowPortForwardStreams", it) }
         discoverSessionPorts?.let { put("discoverSessionPorts", it) }
         agentPreferences?.let { put("agentPreferences", agentPreferencesJson(it)) }
-        quickReplies?.let { put("quickReplies", switchesJson(it)) }
         usageSources?.let { put("usageSources", switchesJson(it)) }
         priceOverrides?.let { put("priceOverrides", JsonArray(it.map(PriceRow::json))) }
         modelAliases?.let { put("modelAliases", JsonArray(it.map(ModelAlias::json))) }

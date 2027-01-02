@@ -51,10 +51,7 @@ export async function openCopy(
       usageSoFar,
       imported: !!copyOf && !usageSoFar && options.usage.imported(session.agent, copyOf.reference),
       onlyTools: true,
-      tools:
-        tools === options.emptyTools
-          ? { ...granted.tools, preAllowed: [], servers: [] }
-          : granted.tools,
+      tools: granted.tools,
       report: (event) => {
         if (event.type === "exited") granted.revoke();
         if (event.type === "reference") options.store.addCopy(agent, event.reference);

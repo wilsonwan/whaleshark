@@ -496,33 +496,6 @@ class SameSettingsTest : ShellFixture() {
     }
 
     @Test
-    fun quickRepliesStayOnTheNamedComputer() = runTest {
-        val computers =
-            listOf("forge", "moon").map { name ->
-                name to
-                    computer("quickReplies" to buildJsonObject {}).apply {
-                        features += "quick-replies"
-                        agents = catalogue(capable("fake", "steer", "sideChat"))
-                    }
-            }
-        open(*computers.toTypedArray())
-        openSettings("agents")
-        flush()
-        loaded("agent-fake")
-        tap("agent-fake")
-        flush()
-        val label = "Quick replies while it works on Moon"
-        tag("agent-page-list").performScrollToNode(hasText(label))
-        compose.onNodeWithText(label).performClick()
-        flush()
-        assertTrue(computers.first().second.updates().isEmpty())
-        assertEquals(
-            buildJsonObject { put("fake", true) },
-            computers.last().second.updates().single()["quickReplies"],
-        )
-    }
-
-    @Test
     fun usageOutsideIsAnsweredForTheNamedComputer() = runTest {
         val computers =
             listOf("forge", "moon").map { name ->

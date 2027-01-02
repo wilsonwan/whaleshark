@@ -17,7 +17,6 @@ import io.github.wilsonwan.whaleshark.protocol.BACKGROUND_REQUESTS
 import io.github.wilsonwan.whaleshark.protocol.BUILDS
 import io.github.wilsonwan.whaleshark.protocol.BUILD_FILES
 import io.github.wilsonwan.whaleshark.protocol.CANCEL_UPLOAD
-import io.github.wilsonwan.whaleshark.protocol.CHANGED_QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.CHANGED_VARIABLES
 import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
@@ -152,7 +151,6 @@ import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTION_REVISIONS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_EDITS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_REVISIONS
-import io.github.wilsonwan.whaleshark.protocol.QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.REPLACE_SIDE_CHAT
@@ -352,7 +350,6 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         COMPOSER_REFERENCES,
         SIDE_CHATS,
         SIDE_CHAT_LIST,
-        QUICK_REPLIES,
         REPLACE_SIDE_CHAT,
         SIDE_CHAT_KEYS,
         FILE_NAMES,
@@ -379,7 +376,6 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         DELETE_SESSION_WORKTREE,
         AGENT_FIELDS,
         CHANGED_SETTINGS,
-        CHANGED_QUICK_REPLIES,
         USAGE_CHOICE,
         CUSTOM_LIMITS,
         USAGE_PRICING,

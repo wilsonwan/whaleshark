@@ -407,22 +407,6 @@ test.each([
   expect(said(after, chief).filter((text) => text === second)).toHaveLength(1);
 });
 
-test("a joined message has no quick reply, and one for the running turn has", async () => {
-  const { h, chief } = await project({ gatherMs, features: ["quick-replies"] });
-  await h.ask("settings.update", { quickReplies: { test: true } });
-  Object.assign(h.agent.adapter, { tools: "http", copies: true, onlyTools: true });
-  const quick = { quickReply: true };
-  const opened = h.agent.opened.length;
-  await start(h, chief);
-  await send(h, chief, second, quick);
-  await wait(h, gatherMs);
-  expect(h.agentOf(chief).turns.at(-1)).toContain(both);
-  await wait(h, gatherMs);
-  expect(h.agent.opened).toHaveLength(opened);
-  await send(h, chief, "How is it going?", quick);
-  expect(h.agentOf(chief).steers[0]!.text).toContain("short reply");
-});
-
 test("a turn that cannot start keeps what had joined in the chat and the rest in the queue", async () => {
   const { h, chief } = await closed();
   h.agent.failures.open = new Error("No connection");

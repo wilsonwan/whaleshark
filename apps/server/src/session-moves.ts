@@ -110,6 +110,7 @@ const answer = z.union([
     id: z.uuid(),
     resume: z.literal(true).optional(),
     familyDetails: z.boolean().optional(),
+    /** Always true: an older sender refuses a session with short replies without it. */
     quickReplies: z.boolean().optional(),
     have: z.array(z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)).max(maxHave),
   }),
@@ -476,7 +477,13 @@ export class ComputerMoves {
             })
           : [];
       await stream.send(
-        answer.parse({ id, resume: offer.resume, ...moveFeatures, have: have.slice(0, maxHave) }),
+        answer.parse({
+          id,
+          resume: offer.resume,
+          ...moveFeatures,
+          quickReplies: true,
+          have: have.slice(0, maxHave),
+        }),
       );
       move.bytes = await stream.read(moveBytesSchema);
       if (
@@ -660,10 +667,7 @@ export class ComputerMoves {
     sessions.showMove(session, { ...target, step: "packing", bytes: 0, total: 0 });
     if (compareHistory && !have.length) throw noHistory();
     const packed = await packing
-      .pack(session, code, have, stream.signal, {
-        familyDetails: accepted.familyDetails === true,
-        quickReplies: accepted.quickReplies === true,
-      })
+      .pack(session, code, have, stream.signal, { familyDetails: accepted.familyDetails === true })
       .catch((error: unknown) => {
         stream.signal.throwIfAborted();
         throw packingFailure(error, code);

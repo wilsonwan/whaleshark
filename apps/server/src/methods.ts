@@ -27,7 +27,6 @@ import {
   attachmentLimits,
   grownItemsFeature,
   worktreePreparationFeature,
-  quickRepliesFeature,
   worktreeRestoreFeature,
   sideChatListFeature,
   folderApprovalsFeature,
@@ -38,7 +37,6 @@ import {
   restartAgentFeature,
   modelComparisonFeature,
   usageChoiceFeature,
-  quickReplyDefault,
   maxFilePageBytes,
   sessionSearchFeature,
   missionNamesFeature,
@@ -149,7 +147,6 @@ import { FolderFiles } from "./going-back/folder-files.ts";
 import { PointStore } from "./going-back/store.ts";
 import { workingTrees } from "./going-back/working-tree.ts";
 import { Reading } from "./side-chats/reading.ts";
-import { Catalogue } from "./tools/catalogue.ts";
 import { SideChats } from "./side-chats/side-chats.ts";
 import { SideChatStore } from "./side-chats/store.ts";
 import { sideChatTools } from "./side-chats/tools.ts";
@@ -170,7 +167,7 @@ import { genAi } from "./record/genai.ts";
 import { known, record, type Attributes } from "./record/index.ts";
 import { recordHandlers } from "./record/handlers.ts";
 import { RecordReceiver } from "./record/receiver.ts";
-import { ActionError, quickMessage, activeSender, maxQueued, Sessions } from "./sessions.ts";
+import { ActionError, activeSender, maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
 import { readLinked } from "./files-linked.ts";
 import { SessionStore } from "./session-store.ts";
@@ -1081,8 +1078,6 @@ function serverHandlers(
     modelLine: (...change) => missions.modelLine(...change),
     jobSecretGiven: (id) => jobs?.secretGiven(id),
     archiveJobs: (id) => jobs?.archive(id),
-    quickReplies: () => sideChats?.quick,
-    quickEnabled: (agent) => settings.values.quickReplies?.[agent] ?? quickReplyDefault(agent),
     sideChatWorking: (id) => sideChats?.working(id) ?? false,
     checkSideChatRecovery: (id) => sideChats?.checkRecovery(id),
     closeSideChats: (id) => sideChats?.closeSession(id),
@@ -1310,11 +1305,6 @@ function serverHandlers(
     adapters: options.adapters,
     source: (session) => sessions.sideChatSource(session),
     usage: sessions.usage,
-    emptyTools: parts.tools.serve({
-      catalogue: new Catalogue([]),
-      sessions: () => sessions,
-      clock: sessionClock,
-    }),
     tools: parts.tools.serve({
       catalogue: sideChatCatalogue,
       sessions: () => sessions,
@@ -1702,13 +1692,7 @@ function serverHandlers(
     if (missions.toldInstead(params)) return {};
     const deliver = sessions.beforeStop(
       params.session,
-      () =>
-        sessions.send(
-          params.quickReply && call?.features?.includes(quickRepliesFeature)
-            ? { ...params, [quickMessage]: true }
-            : params,
-          call && attachmentLimits(call.features),
-        ).pending ?? {},
+      () => sessions.send(params, call && attachmentLimits(call.features)).pending ?? {},
     );
     if (
       call?.features?.includes(worktreeRestoreFeature) &&
@@ -2577,17 +2561,10 @@ function serverHandlers(
     "sessions.editQueued": (params, call) =>
       sessions.editQueued(params, attachmentLimits(call.features)),
     "sessions.moveQueued": (params) => sessions.moveQueued(params),
-    "sessions.sendQueued": (params, call) =>
+    "sessions.sendQueued": (params) =>
       sessions.inWorktree(
         params.session,
-        sessions.beforeStop(
-          params.session,
-          () =>
-            sessions.sendQueued(
-              params,
-              params.quickReply && call?.features?.includes(quickRepliesFeature),
-            ).pending ?? {},
-        ),
+        sessions.beforeStop(params.session, () => sessions.sendQueued(params).pending ?? {}),
       ),
     "sessions.restoreQueued": (params) => sessions.restoreQueued(params),
     "sessions.suggestName": (params) => sessions.suggestName(params),
@@ -2846,12 +2823,6 @@ function serverHandlers(
             takesGrown,
           )
         : sessions.subscribe(params, sendItems, takesGrown);
-      const stop =
-        !ofSideChat && call.features?.includes(quickRepliesFeature)
-          ? chats.quick.subscribe(params.session, (data) =>
-              call.sendEvent("quickReplies.changed", data),
-            )
-          : undefined;
       const stopList =
         !ofSideChat && call.features?.includes(sideChatListFeature)
           ? chats.watchList(params.session, () =>
@@ -2862,7 +2833,6 @@ function serverHandlers(
       call.subscribe(stream, () => {
         leave?.();
         stopList?.();
-        stop?.();
         subscription.unsubscribe();
       });
       return subscription.result;

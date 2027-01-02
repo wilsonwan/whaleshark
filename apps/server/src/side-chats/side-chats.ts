@@ -12,7 +12,6 @@ import type { AdapterEvent, AdapterSession, AgentAdapter, UsageEvent } from "../
 import type { AgentEnvironment } from "../agent-environment.ts";
 import type { AgentProcessRecorder } from "../agent-records.ts";
 import { conversationOf, openCopy } from "./open-copy.ts";
-import { QuickReplies } from "./quick-replies.ts";
 import { noErrorGiven, unexpectedExit } from "../failure-words.ts";
 import { GivenSecrets } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
@@ -79,7 +78,6 @@ export interface SideChatsOptions {
   source: (session: string) => SideChatSource;
   usage: UsageHistory;
   tools: SessionTools;
-  emptyTools: SessionTools;
   toolNames: ReadonlySet<string>;
   /** It never rejects. */
   environment: () => Promise<AgentEnvironment>;
@@ -103,7 +101,6 @@ const reasonOf = (error: unknown) => (error instanceof Error ? error.message : S
  * the tools that only read, and what it says never reaches the session.
  */
 export class SideChats {
-  readonly quick: QuickReplies;
   #options: SideChatsOptions;
   #lists = new Map<string, Set<() => void>>();
   #live = new Map<string, Live>();
@@ -112,7 +109,6 @@ export class SideChats {
 
   constructor(options: SideChatsOptions) {
     this.#options = options;
-    this.quick = new QuickReplies(options);
     for (const chat of options.store.interrupted()) this.#recovered(chat);
   }
 
@@ -144,7 +140,6 @@ export class SideChats {
 
   /** Lets go of the chats of a session that no longer exists. */
   forget(session: string): void {
-    this.quick.cancel(session);
     for (const live of this.#live.values()) {
       if (live.record.session !== session || this.#options.store.chat(live.record.id)) continue;
       void this.#letGo(live);
@@ -348,7 +343,6 @@ export class SideChats {
 
   /** Ends what the chats of a session do, for a session that is archived or loses its folder. */
   async closeSession(session: string): Promise<void> {
-    this.quick.cancel(session);
     const closing = [...this.#live.values()]
       .filter((live) => live.record.session === session)
       .map((live) => {
@@ -370,7 +364,6 @@ export class SideChats {
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
-    this.#closing.add(this.quick.close());
     for (const live of this.#live.values()) {
       const { turn } = live;
       void this.#letGo(live);

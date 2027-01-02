@@ -315,7 +315,6 @@ export class ImportConversation {
       }
       if (commit && entry) waiting.push({ ids: list.map((file) => file.id), session, entry });
     }
-    const saveReply = db.prepare("INSERT INTO quick_replies(session,message,text) VALUES(?,?,?)");
     let total = 0;
     for (const [index, m] of members.entries()) {
       const record = records[index];
@@ -325,7 +324,7 @@ export class ImportConversation {
       let previous = 0;
       for (let n = 0; n < m.items; n++) {
         check(++total <= 100_000);
-        const { item, child, quickReply } = event.parse(reader.record());
+        const { item, child } = event.parse(reader.record());
         check(
           (item.kind === "unknown" || !isOpen(item)) &&
             !/\p{Cc}/u.test(item.id) &&
@@ -365,10 +364,6 @@ export class ImportConversation {
         }
         check(Buffer.byteLength(JSON.stringify(item)) <= maxItemBytes);
         if (commit) saveItem(store, id, item);
-        if (quickReply !== undefined) {
-          check(item.kind === "user");
-          if (commit) saveReply.run(id, item.id, quickReply);
-        }
         if (child !== null) {
           const target = sessions.get(child);
           check(item.kind === "subagent" && target && parents.get(target) === id);
@@ -377,7 +372,7 @@ export class ImportConversation {
       }
       const queueIds = new Set<string>();
       for (let n = 0; n < m.queue; n++) {
-        const { entry, origin, links: quotes, quickReply } = queued.parse(reader.record());
+        const { entry, origin, links: quotes } = queued.parse(reader.record());
         check(!queueIds.has(entry.id));
         queueIds.add(entry.id);
         kinds.parse(entry.kind);
@@ -397,7 +392,6 @@ export class ImportConversation {
             },
             [...queueIds],
           );
-          if (quickReply !== undefined) saveReply.run(id, entry.id, quickReply);
           if (quotes) store.saveQueueLinks(id, entry.id, quotes);
         }
         yield* receiveFiles(entry.attachments ?? [], id, entry.id);

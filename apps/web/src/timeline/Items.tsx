@@ -1,4 +1,3 @@
-import { QuickReply } from "../sessions";
 import { ShowAgentPage } from "../browser";
 import { useScheduleLabel } from "../schedules/Links";
 import { OriginLine, useOrigin } from "../sessions";
@@ -137,7 +136,6 @@ function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { ta
           <PlainText text={withThreadTitles(item.text)} />
         </p>
         {item.attachments && <SentFiles item={item.id} files={item.attachments} />}
-        <QuickReply message={item.id} />
         <MessageMeta item={item} now={now} isStill />
       </CoordinatorMessage>
     );
@@ -166,7 +164,6 @@ function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { ta
         {item.attachments && <SentFiles item={item.id} files={item.attachments} />}
       </div>
       {item.forwarded && <PassedOn forwarded={item.forwarded} />}
-      <QuickReply message={item.id} />
       <MessageMeta item={item} now={now} />
     </article>
   );

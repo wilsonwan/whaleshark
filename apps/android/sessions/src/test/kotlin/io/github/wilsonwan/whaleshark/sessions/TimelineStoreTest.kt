@@ -92,56 +92,6 @@ class TimelineStoreTest {
     }
 
     @Test
-    fun quickRepliesReplayBeforeTheFirstPageAndReplaceStaleRepliesOnReconnect() = runTest {
-        val machine = fake(rows = listOf(row(1)))
-        machine.drop()
-        machine.features += "quick-replies"
-        machine.connect()
-        val actions = testActions(machine)
-        val gate = machine.hold("timeline.subscribe")
-        val store = actions.open("s")
-        settle()
-        suspend fun reply(text: String, complete: Boolean = true, session: String = "s") {
-            machine.quickReply(session, "item-1", text, complete)
-            settle()
-        }
-        reply("saved")
-        gate.complete(Unit)
-        settle()
-        val replies = store.quickReplies
-        assertEquals("saved", replies.value["item-1"]?.text)
-        assertTrue(store.view.current)
-        machine.drop()
-        settle()
-        val resumed = machine.hold("timeline.subscribe")
-        machine.connect()
-        settle()
-        assertTrue("cursor" in machine.subscribes.last())
-        assertTrue(replies.value.isEmpty())
-        reply("saved while away")
-        resumed.complete(Unit)
-        settle()
-        assertTrue(store.view.current)
-        assertEquals("saved while away", replies.value["item-1"]?.text)
-        reply("writing", false)
-        assertEquals(false, replies.value["item-1"]?.complete)
-        reply("finished")
-        reply("elsewhere", session = "other")
-        assertEquals("finished", replies.value["item-1"]?.text)
-        assertEquals(true, replies.value["item-1"]?.complete)
-        reply("")
-        assertTrue(replies.value.isEmpty())
-        assertNull(store.view.failure)
-        assertEquals(1, store.view.items.size)
-        machine.drop()
-        machine.features = emptyList()
-        machine.connect()
-        settle()
-        reply("unsupported")
-        assertTrue(replies.value.isEmpty())
-    }
-
-    @Test
     fun pagingSurvivesLiveEditsAndCountsOnlyNewRows() = runTest {
         val machine = fake(rows = (1..60).map { row(it) })
         val store = testActions(machine).open("s")

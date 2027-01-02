@@ -103,10 +103,6 @@ internal fun WaitingMessages(
             }
             .inOrder(drag.order)
     if (rows.isEmpty()) return
-    val replies =
-        if (session.running && store != null && QUICK_REPLIES in connection.features)
-            key(store) { store.quickReplies.collectAsState() }
-        else null
     val ids = rows.map { it.id }
     val look = LocalLookColors.current
     if (controls.editConflict) {
@@ -176,7 +172,6 @@ internal fun WaitingMessages(
             ) {
                 itemsIndexed(rows, { _, entry -> entry.id }) { index, entry ->
                     val held = drag.row == entry.id
-                    val reply = replies?.value?.get(entry.id)
                     val motion =
                         Modifier.animateItem(
                                 placementSpec =
@@ -191,7 +186,7 @@ internal fun WaitingMessages(
                             RemovedRow(motion, entry.id, removal.name) {
                                 waiting.undo(removal)
                             }
-                        paused -> WaitingRow(motion, entry, index, null, reply = reply)
+                        paused -> WaitingRow(motion, entry, index, null)
                         entry.id == controls.editing ->
                             EditedRow(
                                 motion,
@@ -201,8 +196,7 @@ internal fun WaitingMessages(
                             ) {
                                 controls.stopEditing()
                             }
-                        entry.kind != "follow-up" ->
-                            WaitingRow(motion, entry, index, null, reply = reply)
+                        entry.kind != "follow-up" -> WaitingRow(motion, entry, index, null)
                         else ->
                             WaitingRow(
                                 motion,
@@ -213,7 +207,6 @@ internal fun WaitingMessages(
                                 else Modifier.movedBy(drag, entry.id, ids) { place(entry, it) },
                                 if (session.running) null
                                 else entry.asDraft().attachmentProblem(agent),
-                                reply,
                             )
                     }
                 }
@@ -267,7 +260,6 @@ private fun WaitingRow(
     actions: WaitingActs?,
     hold: Modifier = Modifier,
     problem: String? = null,
-    reply: QuickReply? = null,
 ) {
     val word = remember(entry) { entry.subagentWord() }
     Row(
@@ -301,7 +293,6 @@ private fun WaitingRow(
                     if (moves.isNotEmpty()) customActions = moves
                 }
                 .then(hold),
-            reply,
         )
         if (actions == null) return@Row
         val name = entry.actionName(index)
@@ -375,7 +366,6 @@ internal fun RowText(
     status: String?,
     problem: Boolean,
     modifier: Modifier,
-    reply: QuickReply? = null,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val text =
@@ -421,7 +411,6 @@ internal fun RowText(
                 style = quietText,
             )
         else if (files != null) Text(files, style = quietText)
-        if (reply != null) QuickReplyLine(reply)
     }
 }
 

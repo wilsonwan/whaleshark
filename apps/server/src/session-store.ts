@@ -591,6 +591,7 @@ export class SessionStore {
       agent TEXT NOT NULL, model TEXT NOT NULL, session TEXT UNIQUE, outcome TEXT,
       PRIMARY KEY(batch,position)
     ) STRICT`);
+    // Nothing reads or writes it any more. It stays for an older version that opens this database.
     db.exec(`CREATE TABLE IF NOT EXISTS quick_replies (
       session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
       message TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY(session,message)

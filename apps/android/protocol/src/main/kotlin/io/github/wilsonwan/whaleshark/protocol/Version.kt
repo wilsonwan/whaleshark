@@ -11,8 +11,6 @@ const val AGENT_FIELDS = "agent-fields"
 /** A server that announces it takes the names of the entries that a change of a list changes. */
 const val CHANGED_SETTINGS = "changed-settings"
 
-const val CHANGED_QUICK_REPLIES = "changed-quick-replies"
-
 /** A server that announces it asks which agents it may read for the usage outside Whaleshark. */
 const val USAGE_CHOICE = "usage-choice"
 const val CUSTOM_LIMITS = "custom-limits"

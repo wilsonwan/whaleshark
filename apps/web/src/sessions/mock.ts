@@ -359,7 +359,6 @@ export const sampleSettings: MachineSettings = {
   agentPreferences: {},
   onlyModels: {},
   agentDetails: {},
-  quickReplies: {},
   modelAliases: [],
   usageSources: Object.fromEntries(sampleUsageSources.map(({ agent }) => [agent, true])),
   promptSuggestions: true,

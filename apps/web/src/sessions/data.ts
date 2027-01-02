@@ -125,7 +125,6 @@ export interface MachineSettings {
   onlyModels?: OnlyModels;
   /** Absent from an older server, which must never be sent it. */
   agentDetails?: AgentDetails;
-  quickReplies?: Record<string, boolean>;
   /** Whether usage outside Whaleshark may be read, by agent. Absent from an older server. */
   usageSources?: Record<string, boolean>;
   promptSuggestions?: boolean;
@@ -171,7 +170,6 @@ export type SettingsChange = {
   | { subagentDepth: number }
   | { continueAfterLimit: boolean }
   | { snoozeUntilLimit: boolean }
-  | { quickReplies: Record<string, boolean> }
   | { usageSources: Record<string, boolean> }
   | { promptSuggestions: boolean }
   | { archiveAfterMerge: ArchiveAfterMerge }
@@ -334,7 +332,6 @@ export type ConnectionStatus =
     };
 
 export interface TimelineListener {
-  quickReply?: (reply: EventData<"quickReplies.changed">) => void;
   item: (item: TimelineItem) => void;
   /**
     Called at most once, before the subscribe returns, with the end of the conversation when the
