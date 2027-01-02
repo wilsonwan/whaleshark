@@ -94,6 +94,11 @@ class LinkedSheetTest : ShellFixture() {
     }
 
     private fun TestScope.follow(label: String) {
+        // The conversation may still be arriving when the session has just been opened.
+        compose.waitUntil(10000) {
+            flush()
+            compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText(label).performTouchInput { click() }
         flush()
     }
