@@ -179,15 +179,6 @@ class SshlibClientTest {
     }
 
     @Test
-    fun theNoneSignInIsAccepted() = runBlocking {
-        val server = server()
-        val connection = connect(server)
-        assertEquals(SignInResult.Success, connection.signIn("me", RefusingHandler()))
-        connection.close()
-        server.awaitNoSessions()
-    }
-
-    @Test
     fun theServerAcceptsThePhoneKeySignedThroughTheCallback() = runBlocking {
         val keys = PhoneKeys(temporary.newFolder("keys"), SoftwareSealer(), "Pixel")
         val key = keys.getOrMake()

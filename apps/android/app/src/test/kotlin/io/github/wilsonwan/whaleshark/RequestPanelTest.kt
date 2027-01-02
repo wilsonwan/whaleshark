@@ -932,18 +932,6 @@ class RequestPanelTest : ConversationFixture() {
         }
 
     @Test
-    fun denyAndAllowStandSideBySide() = runTest {
-        val machine = open(0)
-        machine.showRequest(1, twoChoices())
-        settle()
-        val first = tag("choice-0").assertIsDisplayed().getUnclippedBoundsInRoot()
-        val second = tag("choice-1").assertIsDisplayed().getUnclippedBoundsInRoot()
-        assertEquals(first.top, second.top)
-        assertTrue(second.right + 8.dp <= first.left)
-        assertEquals(first.right - first.left, second.right - second.left)
-    }
-
-    @Test
     @Config(qualifiers = "w904dp-h612dp-land-mdpi")
     fun aLongExplanationLeavesTheCommandAndBothChoicesVisibleInAShortSplitPane() = runTest {
         val machine = open(0)

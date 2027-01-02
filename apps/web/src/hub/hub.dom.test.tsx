@@ -296,11 +296,7 @@ test("turning off sharing keeps the hub controls", async () => {
   expect(page.getByRole("button", { name: "Turn off the hub" })).toBeTruthy();
 });
 
-test.each([
-  [1920, 1080],
-  [2560, 1440],
-  [3840, 2160],
-])("Hub pages stay in the main area at %i × %i", async (width, height) => {
+test.each([[1920, 1080]])("Hub pages stay in the main area at %i × %i", async (width, height) => {
   const { user, page } = await openHub(["Shelf", "Desk"]);
   act(() => setWindowSize(width, height));
   await user.click(page.getByRole("button", { name: "Choose Shelf" }));

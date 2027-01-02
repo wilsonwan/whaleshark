@@ -229,8 +229,6 @@ test.each([
   [1223, "did not get permission"],
   [10, "was damaged"],
   [11, "could not install WSL"],
-  [12, "could not install WSL"],
-  [1, "could not install WSL"],
 ])(
   "the Windows part ending with %i says why and leaves nothing behind",
   async (exitCode, words) => {

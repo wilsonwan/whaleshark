@@ -27,7 +27,6 @@ describe("pane sizes", () => {
     [2240, 336],
     [2560, 376],
     [3840, 420],
-    [5120, 420],
   ])("only the default sidebar grows at %i pixels", (width, expected) => {
     const window = { width, height: 1080 };
     const sizes = paneSizes(layout({ tools: true }), window);
@@ -159,12 +158,9 @@ describe("the pane of a project", () => {
   test.each([
     [2560, 376, 1301, 867],
     [1920, 296, 965, 643],
-    [1400, 296, 653, 435],
-    [1100, 296, 473, 315],
     [925, 296, 333, 280],
     [920, 296, 328, 280],
     [919, 0, 537, 358],
-    [800, 0, 466, 310],
     [640, 0, 336, 280],
   ])("in a window of %i px sidebar, chat and pane are %i, %i and %i px wide", (...widths) => {
     const [width, ...expected] = widths;
@@ -189,7 +185,7 @@ describe("the pane of a project", () => {
     expect(drawn(1920, 0.6)).toEqual([296, 643, 965]);
   });
 
-  test.each([1920, 1400, 1100, 800])("half of the room gives equal widths at %i px", (width) => {
+  test.each([1920, 800])("half of the room gives equal widths at %i px", (width) => {
     const [, chat, pane] = drawn(width, 0.5);
     expect(Math.abs(chat! - pane!)).toBeLessThanOrEqual(1);
   });

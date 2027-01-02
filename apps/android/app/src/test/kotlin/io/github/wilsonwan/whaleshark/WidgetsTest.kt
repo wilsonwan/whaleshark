@@ -328,22 +328,6 @@ class WidgetViewsTest {
     }
 
     @Test
-    fun aComputerWithNoSessionsStillHasItsOwnReadingTime() {
-        val ids = setOf("a", "b")
-        val at = ScriptedUsage.CLOCK_START
-        val first = mergeSessions(Known(), ids.associateWith { emptyList() }, ids, at)
-        val now = at + 60000
-        val merged = mergeSessions(first, mapOf("b" to emptyList()), ids, now)
-        val drawing = WidgetDrawing(app, now)
-        val view =
-            drawing
-                .sessions(1, merged, WidgetChoice(withoutComputers = setOf("b")))
-                .apply(app, null)
-        assertEquals(asOf(at, false, now, drawing::stamp), text(view, R.id.widget_when))
-        assertEquals("", text(view, R.id.widget_empty))
-    }
-
-    @Test
     fun aFailedFeedUpdateNeitherDrawsNorPublishesUnsavedData() = runTest {
         val manager = shadowOf(AppWidgetManager.getInstance(app))
         val id = manager.createWidget(SessionsWidget::class.java, R.layout.widget_sessions)

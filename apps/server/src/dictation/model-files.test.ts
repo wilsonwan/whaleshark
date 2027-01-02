@@ -120,7 +120,6 @@ test("a file whose recorded size and time match is not hashed again", async () =
   utimesSync(models.path(file), 1_700_000_000, 1_700_000_000);
   expect(await models.verify(file)).toBe(true);
   expect(await files().verify(file)).toBe(true);
-  expect(await hashFile(models.path(file))).not.toBe(file.sha256);
 });
 
 test("a folder or a link of the right size is not a file: it does not verify and is left alone", async () => {

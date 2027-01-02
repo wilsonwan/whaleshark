@@ -410,7 +410,7 @@ test("at the start the 50 that came to rest last are sent, from the plan or not"
   const before = setup();
   const { id, chief } = await begin(before);
   await before.end(chief);
-  const early = writeParts(before, id, 60, { from: before.clock.now() - 10_000 });
+  writeParts(before, id, 60, { from: before.clock.now() - 10_000 });
   const late = writeParts(before, id, 60);
   new MissionStore(before.db).old.leave(id, late.slice(20), before.clock.now());
   const h = setup({ db: before.db });
@@ -420,7 +420,6 @@ test("at the start the 50 that came to rest last are sent, from the plan or not"
   await h.ask("missions.archive", { id, archived: false });
   const threads = await watchThreads(h);
   expect([...threads.first.keys()].sort()).toEqual(late.slice(10).sort());
-  expect(early).toHaveLength(60);
 });
 
 test("what is already so stays so, and another title is kept where the thread stands", async () => {

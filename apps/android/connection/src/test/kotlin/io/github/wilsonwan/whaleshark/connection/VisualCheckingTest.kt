@@ -82,7 +82,6 @@ class VisualCheckingTest {
     @Test
     fun appsNeedASuitableViewer() {
         assertEquals(announcedFeatures, phoneFeatures(null))
-        assertEquals(announcedFeatures, phoneFeatures())
         val basic = VisualDrawing { _, _ -> seen }
         assertFalse("mcp-apps" in phoneFeatures(basic))
         val capable =

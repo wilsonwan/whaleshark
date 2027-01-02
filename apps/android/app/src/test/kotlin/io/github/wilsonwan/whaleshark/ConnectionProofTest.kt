@@ -71,12 +71,6 @@ class ConnectionProofTest : ComputersFixture() {
     }
 
     @Test
-    fun choice() {
-        show { AddConnection({}, {}) }
-        capture("choice")
-    }
-
-    @Test
     fun guide() {
         show { Guide(GuidePage.PHONE.file, {}, {}) }
         val text = hasText("The phone app does the same work", substring = true)

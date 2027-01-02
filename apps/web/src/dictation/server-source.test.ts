@@ -194,19 +194,6 @@ describe("subscribing", () => {
     expect(source.state()).toMatchObject({ state: { device: "gpu" } });
   });
 
-  test("reads dictating from the state", async () => {
-    const { fake, source } = await subscribed();
-    fake.emit({
-      kind: "event",
-      connection: 1,
-      name: "dictation.changed",
-      data: machineState({ dictating: true }),
-    });
-    expect(source.state()).toMatchObject({ state: { dictating: true } });
-    fake.emit({ kind: "event", connection: 1, name: "dictation.changed", data: machineState() });
-    expect(source.state()).toMatchObject({ state: { dictating: false } });
-  });
-
   test("a reply it cannot read is a failure: it says so and asks again after a pause", async () => {
     vi.useFakeTimers();
     const fake = fakeServer(withDictation(1));

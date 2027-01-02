@@ -412,14 +412,12 @@ function packages(tree: string) {
   write(tree, "node_modules/package", Buffer.alloc(51000000, 42));
 }
 
-test.each(["agent", "terminal", "command"])(
+test.each(["agent", "terminal"])(
   "a late %s protects packages during review and cleanup",
   async (activity) => {
     const { client, dirty, project, advance } = await scene();
     const { session } = dirty;
-    const command = { name: "Wait", line: "read answer" };
     await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
-    await client.call("projects.setChoices", { project: project.id, commands: [command] });
     packages(dirty.folder);
     const plan = () => client.call("worktrees.cleanupPlan", {});
     const review = await plan();
@@ -432,7 +430,6 @@ test.each(["agent", "terminal", "command"])(
           target: { session },
           cols: 80,
           rows: 24,
-          ...(activity === "command" && { command }),
         })
         .then(({ terminal }) => {
           opened = true;

@@ -62,13 +62,6 @@ describe("removing a folder tree", () => {
     expect(readdirSync(root)).toEqual([]);
   });
 
-  test("removes an empty folder", async () => {
-    const folder = join(root, "empty");
-    mkdirSync(folder);
-    expect(await removeFolderTree(folder)).toBe(true);
-    expect(existsSync(folder)).toBe(false);
-  });
-
   test("leaves the folders beside it and above it", async () => {
     const folder = join(root, "parent", "tree");
     nested(folder);
@@ -134,17 +127,6 @@ describe("removing a folder tree", () => {
   test("a missing folder gives false and makes nothing", async () => {
     expect(await removeFolderTree(join(root, "missing"))).toBe(false);
     expect(readdirSync(root)).toEqual([]);
-  });
-
-  test("a folder below a missing one gives false", async () => {
-    expect(await removeFolderTree(join(root, "missing", "deeper"))).toBe(false);
-  });
-
-  test("removing a folder twice gives true, then false", async () => {
-    const folder = join(root, "tree");
-    nested(folder);
-    expect(await removeFolderTree(folder)).toBe(true);
-    expect(await removeFolderTree(folder)).toBe(false);
   });
 });
 

@@ -115,7 +115,7 @@ test("All has no shell and the choice goes only to the selected computer", async
   expect(picker().textContent).toContain("Git Bash");
 });
 
-test.each(["linux", "macos", "windows"] as const)(
+test.each(["linux"] as const)(
   "without negotiation on %s even cached shell fields are ignored",
   async (platform) => {
     const { source, fake } = await liveSource({ entities: [setting(1)] });

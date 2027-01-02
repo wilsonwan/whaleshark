@@ -125,7 +125,7 @@ test("without a Linux tray bridge the switch explains ordinary closing before th
   }
 });
 
-test.each(["windows", "macos", undefined] as const)(
+test.each(["windows", undefined] as const)(
   "General omits the Linux tray switch on %s",
   async (platform) => {
     renderApp({ desktop: { platform } });

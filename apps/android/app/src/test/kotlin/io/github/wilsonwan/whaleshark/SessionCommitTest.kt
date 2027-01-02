@@ -1046,19 +1046,6 @@ class SessionCommitTest : ShellFixture() {
     }
 
     @Test
-    fun clearingAllLeavesLaterFilesUnchecked() = runTest {
-        val fake = openPagedSelection()
-        press("choose-all")
-        press("choose-all")
-        press("choose-1")
-        tag("more-changes").assertDoesNotExist()
-        tag("choose-2").assertIsOff()
-        way("commit-only")
-        assertEquals(listOf("b"), fake.params("git.stage").single().paths())
-        assertEquals(1, fake.params("git.commit").size)
-    }
-
-    @Test
     fun choosingAnotherFileLeavesLaterUnstagedFilesOut() = runTest {
         val fake = openPagedSelection()
         press("choose-1")

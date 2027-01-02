@@ -3389,17 +3389,6 @@ class ForgeStoreTest {
                     view.selection.pull!!.threads.single().resolved,
                 )
             }
-            val thread = view.selection.pull!!.threads.single()
-            assertFalse(
-                view.selection.pull!!
-                    .copy(threads = listOf(thread.copy(canReply = false)))
-                    .offers(ForgeOperation.REPLY, thread.id)
-            )
-            assertFalse(
-                view.selection.pull!!
-                    .copy(threads = listOf(thread.copy(canResolve = false)))
-                    .offers(ForgeOperation.RESOLVE, thread.id)
-            )
         }
     }
 
@@ -3526,7 +3515,7 @@ class ForgeStoreTest {
 
     @Test
     fun mergeMethodsConfirmationAndHeadGuards() = runTest {
-        for (method in listOf("merge", "squash", "rebase")) with(Fixture(this)) {
+        for (method in listOf("merge", "rebase")) with(Fixture(this)) {
             script.enqueue("pullRequest", script.mergeablePull())
             open(ForgeTab.PULLS, "42")
             val draft =

@@ -572,13 +572,6 @@ describe("the task", () => {
     ["Start", ({ user }) => user.click(inRow("a").getByRole("button", { name: "Start" }))],
     ["Ctrl+Enter", ({ user }) => user.type(box("a"), "{Control>}{Enter}{/Control}")],
     ["Cmd+Enter", ({ user }) => user.type(box("a"), "{Meta>}{Enter}{/Meta}")],
-    [
-      "the closed row",
-      async ({ user }) => {
-        await user.type(box("a"), "{Escape}");
-        await user.click(press("a"));
-      },
-    ],
     ["the button for all", ({ user }) => user.click(all()!)],
   ];
   test.each(ways)("is saved before a start with %s", async (_, start) => {

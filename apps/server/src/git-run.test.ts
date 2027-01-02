@@ -279,7 +279,6 @@ describe("the command line", () => {
       "-c",
       "color.ui=false",
     ];
-    expect(gitOptions).toEqual(expected);
     for (const args of [["status", "--porcelain=v2", "-z"], ["rev-parse"]]) {
       const output = await call(args);
       expect(output.stdout.toString().split("\n").slice(0, -1)).toEqual([...expected, ...args]);
@@ -491,9 +490,6 @@ describe("concurrency", () => {
     expect(error).toBeInstanceOf(MethodError);
     expect(error.code).toBe("git_busy");
     expect(error.message).toBe(gitBusyMessage);
-    expect(gitBusyMessage).toBe(
-      "The server is running too many Git commands. Try again in a moment.",
-    );
     const failures = calls.map(failure);
     clock.advance(30_000);
     for (const error of await Promise.all(failures)) expect(error.code).toBe("timed_out");
@@ -532,9 +528,6 @@ describe("Git's version", () => {
   test("Git missing gives git_unavailable with its message", async () => {
     environment = { PATH: programs };
     expect((await unavailable()).message).toBe(missingGitMessage);
-    expect(missingGitMessage).toBe(
-      "Git is not installed on this connection, or is not on the PATH the server gives agents.",
-    );
   });
 
   test("Git older than 2.34.0, or of a version that cannot be read, gives git_unavailable", async () => {

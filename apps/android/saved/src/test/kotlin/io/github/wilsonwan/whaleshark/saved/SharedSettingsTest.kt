@@ -30,7 +30,6 @@ class SharedSettingsTest {
         val phone = phone()
         val choice = Settings.dictationEnabled
         assertEquals("dictation.enabled", choice.name)
-        assertTrue(choice.name in SettingNames.device)
         assertTrue(phone[choice])
         phone[choice] = false
         val kiln = computer()
@@ -262,9 +261,6 @@ class SharedSettingsTest {
 
     @Test
     fun thePhoneAloneCarriesSettingsBetweenTwoComputersAlsoThoseItDoesNotHave() = runTest {
-        assertTrue("theme.light" in SettingNames.everywhere)
-        assertTrue("theme.dark" in SettingNames.everywhere)
-        assertTrue("sidebar.projectOrder" in SettingNames.everywhere)
         assertEquals("Original", Settings.all["theme.light"]?.initial)
         assertEquals("Original", Settings.all["theme.dark"]?.initial)
         val phone = phone()

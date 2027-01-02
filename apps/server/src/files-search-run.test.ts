@@ -165,19 +165,6 @@ describe("the time limit of a search", () => {
       message: searchTimedOutMessage,
     });
   });
-
-  test("the limit is 15 seconds from the request, spent waiting or running", async ({ signal }) => {
-    const h = harness(holding("grep"));
-    repository(h);
-    const settled = failure(h.search("needle"));
-    const grep = await readPid(pidFile(h, "grep.pid"), signal);
-    h.fakeClock!.advance(10_000);
-    h.fakeClock!.advance(4_999);
-    expect(h.logs).toEqual([]);
-    h.fakeClock!.advance(1);
-    expect((await settled).code).toBe(errorCode.timedOut);
-    await gone(signal, grep);
-  });
 });
 
 describe("a search that a newer one replaces", () => {

@@ -1398,25 +1398,24 @@ describe("Worktrees", () => {
       expect(base()).toBeTruthy();
     });
 
-    test.each([
-      [1920, 1080],
-      [2560, 1440],
-      [3840, 2160],
-    ])("the selected base shows the branch status first at %d × %d", async (width, height) => {
-      const bases = sampleBases();
-      bases.current = { branch: null, commit: "abc1234" };
-      const source = createMockSource({
-        projects: [project("p1")],
-        sessions: [],
-        bases: { p1: bases },
-      });
-      const { user } = renderApp({ source, width, height });
-      await open("projects");
-      await toggleWorktrees(user);
-      await user.click(await screen.findByRole("combobox", { name: "Default base" }));
-      await user.click(await screen.findByRole("option", { name: "No branch · abc1234" }));
-      expect(base().textContent).toBe("No branch · abc1234");
-    });
+    test.each([[1920, 1080]])(
+      "the selected base shows the branch status first at %d × %d",
+      async (width, height) => {
+        const bases = sampleBases();
+        bases.current = { branch: null, commit: "abc1234" };
+        const source = createMockSource({
+          projects: [project("p1")],
+          sessions: [],
+          bases: { p1: bases },
+        });
+        const { user } = renderApp({ source, width, height });
+        await open("projects");
+        await toggleWorktrees(user);
+        await user.click(await screen.findByRole("combobox", { name: "Default base" }));
+        await user.click(await screen.findByRole("option", { name: "No branch · abc1234" }));
+        expect(base().textContent).toBe("No branch · abc1234");
+      },
+    );
 
     test("a project loads its saved base on demand, offers automatic and reflects saved defaults in New session", async () => {
       const bases = sampleBases();

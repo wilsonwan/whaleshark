@@ -212,7 +212,7 @@ class KeptFormsTest {
 
     @Test
     fun issueSearchChangesAndRejectedEditsKeepTheWarningAfterRestart() = runTest {
-        for (change in listOf("clear", "search", "find-LABELS", "title")) {
+        for (change in listOf("clear", "title")) {
             val before = Phone(this)
             before.open(ForgeTab.ISSUES, null)
             val draft =

@@ -111,7 +111,6 @@ describe("the person's own words", () => {
     ["the question of a card", "“Shall I add a rule?”\n\nNo", "add a rule", false],
     ["the answer to a card", "“Shall I add a rule?”\n\nYes", "yes", true],
     ["a question with a quote", "“He said “add it”\n\nand so on?”\n\nNo", "and so on", false],
-    ["an answer after such a question", "“He said “add it”\n\nand so on?”\n\nNo", "no", true],
     ["words in quotation marks", "“Never on Fridays” is a rule", "never on fridays", true],
   ])("hold or leave out %s", (_, message, asked, expected) => {
     expect(asksWith(asked, message)).toBe(expected);

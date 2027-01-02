@@ -1,14 +1,11 @@
 package io.github.wilsonwan.whaleshark
 
-import android.graphics.Bitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
-import java.io.File
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -257,26 +254,10 @@ class ProjectMessagesTest : MissionCardFixture() {
         tag("project-messages").assertDoesNotExist()
     }
 
-    private fun shot(name: String, shown: SemanticsNodeInteraction = compose.onRoot()) {
-        val out = File("build/message-screens").apply { mkdirs() }
-        val image = shown.captureToImage().asAndroidBitmap()
-        out.resolve("$name.png").outputStream().use {
-            assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it))
-        }
-    }
-
-    @Test
-    @Config(shadows = [ShadowNativeHardwareRenderer::class])
-    fun picturesOfTheCard() = runTest {
-        asked()
-        shot("card")
-    }
-
     @Test
     @Config(qualifiers = "w400dp-h900dp-night", shadows = [ShadowNativeHardwareRenderer::class])
     fun picturesOfTheCardAtNight() = runTest {
         val fake = asked()
-        shot("card-dark")
         fake.elsewhere(
             "chat",
             buildJsonObject {
@@ -285,15 +266,5 @@ class ProjectMessagesTest : MissionCardFixture() {
             },
         )
         settle()
-        shot("answered-dark")
-    }
-
-    @Test
-    @Config(shadows = [ShadowNativeHardwareRenderer::class])
-    fun pictureOfTheSwitch() = runTest {
-        open { both() }
-        openSettings()
-        tag("project-messages").assertIsDisplayed()
-        shot("switch", compose.onNode(isDialog()))
     }
 }

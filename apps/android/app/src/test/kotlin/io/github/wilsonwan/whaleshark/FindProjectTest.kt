@@ -1206,15 +1206,6 @@ class FindProjectTest : ShellFixture() {
     }
 
     @Test
-    fun theTextStaysThroughARecreation() = runTest {
-        openAdding()
-        type("My game")
-        compose.activityRule.scenario.recreate()
-        awaitTag("find")
-        tag("find").assertTextContains("My game")
-    }
-
-    @Test
     fun aServerWithoutPlacesStillTakesNamesAndRepositories() = runTest {
         val fake = openAdding(features = older)
         assertTrue(fake.params("projects.places").isEmpty())

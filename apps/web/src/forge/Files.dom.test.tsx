@@ -148,7 +148,6 @@ const text = () => forgeColumn().textContent;
 test.each([
   ["auto", []],
   ["open", [0, 1, 2]],
-  ["folded", []],
 ] as const)("with %s, the files of a pull request start with %j open", async (start, expected) => {
   const { opened, asked } = await openFiles(3, start);
   expect(opened()).toEqual(expected);

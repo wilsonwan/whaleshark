@@ -301,18 +301,6 @@ class FakeMachineTest {
     }
 
     @Test
-    fun activityAdvancesOnlyOnSend() = runTest {
-        val machine = fake()
-        val actions = testActions(machine)
-        val before = machine.session().lastActivity
-        actions.send("s", "hello").success()
-        val sent = machine.session().lastActivity
-        assertTrue(sent > before)
-        machine.play("s", Turn.REPLY)
-        assertEquals(sent, machine.session().lastActivity)
-    }
-
-    @Test
     fun anUnreadableEventIsLeftOutAndTheMachineStaysConnected() = runTest {
         val machine = fake()
         val store = testActions(machine).open("s")

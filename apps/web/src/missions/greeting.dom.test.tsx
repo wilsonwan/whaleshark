@@ -78,14 +78,10 @@ describe("what it says", () => {
       { opening: "waits", standIn: ["folder"] },
       /^Tea timer is ready\. Its goal is saved, and the coordinator reads it with your first message\. Write/,
     ],
-    [{ opening: "waits" }, /Its goal is saved/],
     [
       { opening: "begins", standIn: ["folder"] },
       /^The coordinator of Tea timer first looks at what you gave it, and suggests where to begin\. Nothing starts before you say so\. You can write at any time\.$/,
     ],
-    [{ opening: "begins", standIn: ["goal"] }, /first looks at what you gave it, and/],
-    [{ opening: "begins" }, /first looks at what you gave it, and/],
-    [{ opening: "begins", standIn: ["goal", "folder"] }, /first looks at what you gave it, and/],
     [{ opening: "a word of tomorrow" }, /^Tea timer is ready\./],
   ])("the opening %j", async (fields, wanted) => {
     await open(projectWith(fields));

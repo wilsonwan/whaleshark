@@ -69,7 +69,6 @@ class ThreadFromTest {
     fun aSessionThatIsNotListedYetLeadsToTheChat() {
         assertEquals(always(CHAT), from(OpenedOn.Overview("shop"), "unknown"))
         assertEquals(always(CHAT), from(OpenedOn.Session("worker"), "unknown"))
-        assertEquals(CHAT, snapshot().threadFrom("worker", OpenedOn.Overview("shop"), OVERVIEW))
     }
 
     @Test

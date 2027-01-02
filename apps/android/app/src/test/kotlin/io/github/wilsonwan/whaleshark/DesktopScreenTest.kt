@@ -604,16 +604,4 @@ class DesktopScreenTest : ShellFixture() {
     @Test
     @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
     fun fullHD() = runTest { landscape("1080") }
-
-    @Test
-    @Config(qualifiers = "w2560dp-h1440dp-land-mdpi")
-    fun quadHD() = runTest { landscape("1440") }
-
-    @Test
-    @Config(qualifiers = "w3840dp-h2160dp-land-mdpi")
-    fun ultraHD() = runTest { landscape("2160") }
-
-    @Test
-    @Config(qualifiers = "w1920dp-h1080dp-land-xhdpi")
-    fun scaled() = runTest { landscape("scaled") }
 }

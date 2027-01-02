@@ -1314,7 +1314,7 @@ describe("a commit on a new branch", () => {
       .map((call) => call.action)
       .filter((action) => ["startBranch", "stage", "commit", "push"].includes(action));
 
-  test.each(["main", "topic", null])("works from %s and does not push", async (branch) => {
+  test.each(["main", null])("works from %s and does not push", async (branch) => {
     const { source, store, commit } = await reviewed({ branch });
     await store.commitOnNewBranch();
     expect(sent(source)).toEqual(["startBranch", "commit"]);

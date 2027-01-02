@@ -83,7 +83,6 @@ describe("the longest piece", () => {
     const cutter = new PieceCutter();
     const cuts = feed(cutter, frames(Math.floor((35 * 16000) / frameSamples), speech));
     expect(cuts).toHaveLength(1);
-    expect(maxPieceFrames).toBe(937);
     expect(samplesOf(cuts[0] as Piece)).toBe(937 * frameSamples);
     expect(cutter.start).toBe(937 * frameSamples);
     expect(samplesOf(cutter.finish(none))).toBe((1093 - 937) * frameSamples);

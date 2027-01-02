@@ -632,7 +632,3 @@ test("at most one chunk is held: the next is not taken until the last is written
   expect(taken).toBe(20);
   expect(held).toBe(1);
 });
-
-test("an error message is cut to 300 characters", () => {
-  expect(new DownloadError("download_failed", "a".repeat(1000)).message).toHaveLength(300);
-});

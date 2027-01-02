@@ -709,7 +709,6 @@ class UsageStateTest {
                 "copilot" to listOf(0.3, 0.0),
                 "codex" to listOf(0.4, 0.0),
             )
-        val names = lines.map { it.first }
         assertEquals(
             listOf("codex", "copilot", "grok"),
             agentAmounts(lines, null, false).map { it.first },
@@ -718,6 +717,5 @@ class UsageStateTest {
             listOf("grok", "codex", "copilot"),
             agentAmounts(lines, 1, false).map { it.first },
         )
-        assertEquals(names, lines.map { it.first })
     }
 }

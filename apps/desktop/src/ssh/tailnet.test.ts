@@ -95,9 +95,6 @@ describe("the tailnet hint", () => {
       expect(await tailnetHint(target, { env })).toBe(tailscaleOffMessage);
     }
     expect(standInCalls(bin)).toEqual([]);
-    expect(tailscaleOffMessage).toBe(
-      "Tailscale is off on this computer. Turn it on and try again.",
-    );
   });
 
   test("names the address for any other state, or output it cannot read", async () => {

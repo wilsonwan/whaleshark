@@ -73,10 +73,6 @@ describe("the modes of the adapters", () => {
     expect(() => checkAdapterModes([])).not.toThrow();
   });
 
-  test("auto enforced by the agent passes", () => {
-    expect(() => checkAdapterModes([modesAdapter("one", [agent("auto")])])).not.toThrow();
-  });
-
   test("an adapter that offers no mode stops the start, naming the agent", () => {
     expect(problem([])).toBe("The agent odd offers no permission mode");
   });

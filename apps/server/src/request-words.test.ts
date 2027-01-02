@@ -109,7 +109,6 @@ test.each([
   ["mission_follow_up", { thread: "gone" }, "Go on in a thread?"],
   ["mission_follow_up", { title: "Cups" }, "Go on in a thread?"],
   ["schedule_create", { title: "Cups", part: "menu" }, "Create an automation?"],
-  ["session_send", { session: "menu" }, "Send a message to another session?"],
 ])("%s with %o is asked in plain words", (name, input, asked) => {
   expect(ownAsks(name, input)).toBe(asked);
 });

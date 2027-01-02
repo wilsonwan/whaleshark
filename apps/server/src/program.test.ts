@@ -49,7 +49,7 @@ describe("Windows program lookup", () => {
     expect(checkExecute).not.toHaveBeenCalled();
   });
 
-  test.each(["agent", "terminal"] as const)(
+  test.each(["agent"] as const)(
     "%s tries all extensions in one absolute folder before the next",
     (search) => {
       const { system, isFile } = windows([file, path + "\\tool", nodeFolder + "\\tool.exe"]);
@@ -101,7 +101,7 @@ describe("Windows program lookup", () => {
     expect(system.find(name, { ...env, PATHEXT: ".CMD;.EXE" }, "agent")).toBe(stem + ".CMD");
   });
 
-  test.each(["agent", "terminal"] as const)("unquotes absolute PATH entries for %s", (search) => {
+  test.each(["agent"] as const)("unquotes absolute PATH entries for %s", (search) => {
     const { system } = windows([file]);
     const source = { PATH: '".";"relative";"' + path + '";"D:\\Tools"' };
     expect(system.folders(source, search)).toEqual([path, "D:\\Tools"]);

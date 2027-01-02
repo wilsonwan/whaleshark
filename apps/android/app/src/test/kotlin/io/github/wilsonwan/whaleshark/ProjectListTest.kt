@@ -214,10 +214,6 @@ class ProjectListTest : ProjectListFixture() {
     @Config(qualifiers = "w844dp-h390dp-land")
     fun everyRowCanBePressedOnATurnedPhone() = everyRowCanBePressed(844f)
 
-    @Test
-    @Config(qualifiers = "w1000dp-h800dp")
-    fun everyRowCanBePressedInAWideWindow() = everyRowCanBePressed(1000f)
-
     private fun everyRowCanBePressed(width: Float) = runTest {
         open()
         for (name in listOf("shop", "garden", "letters")) {

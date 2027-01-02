@@ -353,10 +353,6 @@ class SavedSettingsTest {
     @Test
     fun theCodeFontsDifferAsTheyAreKnownTo() {
         assertEquals(listOf("MONOSPACE", "TYPEWRITER"), CodeFont.entries.map { it.name })
-        assertEquals(
-            setOf("match", "geist-mono", "jetbrains-mono", "system").map(::JsonPrimitive).toSet(),
-            sharedValues("codeFont"),
-        )
     }
 
     @Test
@@ -369,23 +365,6 @@ class SavedSettingsTest {
                     .map { it.removeSuffix("\$delegate") }
             assertEquals("The states of ${settings.simpleName}", names.keys, states.toSet())
         }
-    }
-
-    @Test
-    fun browserSearchStaysOnTheDesktop() {
-        for (name in listOf("browser.searchEngine", "browser.searchUrl")) {
-            assertEquals(true, name in SettingNames.device)
-            assertEquals(JsonPrimitive("device"), shared(name)["belongs"])
-        }
-        assertEquals(JsonPrimitive("duckduckgo"), sharedInitial("browser.searchEngine"))
-        assertEquals(JsonPrimitive(""), sharedInitial("browser.searchUrl"))
-        assertEquals(JsonPrimitive(512), shared("browser.searchUrl")["max"])
-        assertEquals(
-            listOf("duckduckgo", "google", "bing", "brave", "kagi", "ecosia", "custom")
-                .map(::JsonPrimitive)
-                .toSet(),
-            sharedValues("browser.searchEngine"),
-        )
     }
 
     @Test

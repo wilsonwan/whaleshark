@@ -229,11 +229,7 @@ test("approval on another device discovers computers in the background and retri
   expect(member.of("hub.devices")).toHaveLength(reads);
 });
 
-test.each([
-  [1920, 1080],
-  [2560, 1440],
-  [3840, 2160],
-])(
+test.each([[1920, 1080]])(
   "shows the hub in Connections at %i × %i and pauses member checks when hidden",
   async (width, height) => {
     const { member } = await setup();

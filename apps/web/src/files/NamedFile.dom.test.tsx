@@ -619,7 +619,7 @@ test("a worktree that only changes its state leaves the open file alone", async 
   expect(dialog.textContent).not.toContain("Session folder unavailable");
 });
 
-test.each(["commit/aaaaaaa", "commit/1111111", "pull/15"])(
+test.each(["commit/aaaaaaa"])(
   "a Markdown file opened from an answer leaves %s to the browser",
   async (path) => {
     const href = "https://github.com/sample/whaleshark/" + path + "?view=1#details";

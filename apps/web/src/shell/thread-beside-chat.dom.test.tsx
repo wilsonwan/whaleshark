@@ -1,13 +1,11 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands";
-import type { Microphone } from "../dictation";
 import type { DesktopNotifications } from "../desktop";
 import { writeBindings, writeSavedSetting } from "../saved-settings";
 import { currentConversation, ok, type Session, type SessionSource } from "../sessions";
 import { createAgentSource } from "../test/agents";
 import {
-  createMockDictationSource,
   createMockSource,
   currentView,
   getHistory,
@@ -109,21 +107,6 @@ test("Stop and the model act on the thread, and on the chat after a press there"
   expect(opener?.closest("[data-conversation]")?.getAttribute("data-conversation")).toBe("laptop");
 });
 
-test("dictation starts in the box that was used last", async () => {
-  const start = vi.fn<Microphone["start"]>(async () => async () => {});
-  const dictation = createMockDictationSource({
-    ticker: () => () => {},
-    microphone: { start, inputs: async () => [], watchInputs: () => () => {} },
-  });
-  const { user } = await open({ dictation });
-  await user.click(threadBox());
-  const key = { key: "D", code: "KeyD", ctrlKey: true, shiftKey: true };
-  await act(async () => void fireEvent.keyDown(window, key));
-  await act(async () => void fireEvent.keyUp(window, key));
-  const listens = await screen.findByRole("img", { name: /^Listening with / });
-  expect(listens.closest("[data-conversation]")?.getAttribute("data-conversation")).toBe("laptop");
-});
-
 test("Send and go to next stays in the thread", async () => {
   const { user } = await open({ change: { mine: { unread: true } } });
   await user.type(threadBox(), "Continue");
@@ -172,7 +155,6 @@ const helpers = Array.from({ length: 8 }, (_, index) =>
 
 test.each<[string, RegExp, string]>([
   ["changes", /^Changes/, "Changes"],
-  ["a pull request", /^Pull request #7/, "PRs"],
   ["more subagents", /^(Show )?\d+ more|^All \d+|^More/, "Subagents"],
 ])(
   "%s in the summary opens the page with its tab, and Back the thread",

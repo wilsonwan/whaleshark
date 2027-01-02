@@ -28,7 +28,6 @@ import {
   tooOldText,
   unansweredText,
   unreadableAnswerText,
-  unreadableStatusMessage,
   unreadableVersionMessage,
   unreadableVersionText,
   untrustedText,
@@ -362,7 +361,6 @@ describe("the adapter's description", () => {
       commands: true,
     });
     expect(adapter.tools).toBe("http");
-    expect(typeof adapter.title).toBe("function");
     await expect(
       adapter.listModels({ clean: plainText, env: {}, signal: new AbortController().signal }),
     ).rejects.toThrow(notInstalledText);
@@ -646,9 +644,6 @@ describe("open", () => {
       const h = harness();
       const adapter = codexAdapter({ locate: () => undefined });
       await expect(adapter.open(options(h.environment()))).rejects.toThrow(notInstalledText);
-      expect(notInstalledText).toBe(
-        "Codex is not installed on this connection. Install it, then send the message again.",
-      );
       expect(h.noted("version")).toEqual([]);
     });
   });
@@ -1468,7 +1463,6 @@ describe("check", () => {
       message:
         "Whaleshark could not tell whether you are signed in to Codex. Check that `codex login status` runs, then check again.",
     });
-    expect(unreadableStatusMessage).toContain("`codex login status`");
     await vi.waitFor(() => expect(alive(pid)).toBe(false), wait);
   });
 

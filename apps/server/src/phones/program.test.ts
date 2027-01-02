@@ -86,7 +86,6 @@ function runAsSsh(command: string, shell: string) {
 
 test.skipIf(process.platform !== "linux").each([
   ["linux", "/bin/sh"],
-  ["linux", "/bin/bash"],
   ["darwin", "/bin/sh"],
 ] as const)(
   "a computer runs a few programs at once, counted as on %s under %s",

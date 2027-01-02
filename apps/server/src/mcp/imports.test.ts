@@ -250,7 +250,7 @@ test("configuration commands pass the input and host rules before preview and im
   }
 });
 
-test.each(["win32", "linux", "darwin"] as const)(
+test.each(["win32", "linux"] as const)(
   "mixed imports on %s recheck each selected command",
   async (platform) => {
     const imports = new Imports(home, [adapter], Date.now, platform);

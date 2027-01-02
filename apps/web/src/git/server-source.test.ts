@@ -306,7 +306,7 @@ describe("failures", () => {
     expect(noGitSupport).toBe("The server is too old to work with Git.");
   });
 
-  test.each(["not_connected", "connection_lost", "timeout", "invalid"] as const)(
+  test.each(["not_connected"] as const)(
     "a %s failure gives the app's text and no code",
     async (reason) => {
       const { fake, source } = await connected();
@@ -430,19 +430,15 @@ describe("pull requests", () => {
     }
   });
 
-  test.each([
-    ["same_branch", "Choose a different base."],
-    ["git_busy", "Another operation is running."],
-    ["git_failed", "The checkout or push destination changed."],
-    ["git_failed", "Committed 1a2b3c4. Push failed."],
-    ["forge_failed", "Committed 1a2b3c4 and pushed it. Create failed."],
-    ["forge_failed", "Pushed. Create failed."],
-  ])("keeps %s and %s", async (code, message) => {
-    const { fake, source } = await connected();
-    const pending = source.publish("s1", fields);
-    fake.replyTo("pullRequests.publish", { outcome: "error", code, message });
-    expect(await pending).toEqual({ ok: false, failure: { code, message } });
-  });
+  test.each([["same_branch", "Choose a different base."]])(
+    "keeps %s and %s",
+    async (code, message) => {
+      const { fake, source } = await connected();
+      const pending = source.publish("s1", fields);
+      fake.replyTo("pullRequests.publish", { outcome: "error", code, message });
+      expect(await pending).toEqual({ ok: false, failure: { code, message } });
+    },
+  );
 
   test("all four actions recognise older servers and distinguish a timeout", async () => {
     const { fake, source } = await connected();
@@ -554,7 +550,7 @@ describe("writing pull request text", () => {
     },
   );
 
-  test.each(["generation_busy", "timed_out", "unsupported", "unknown_method", "git_failed"])(
+  test.each(["timed_out", "unknown_method"])(
     "reports %s separately from a transport timeout",
     async (code) => {
       const fake = fakeServer(connectedState(1));

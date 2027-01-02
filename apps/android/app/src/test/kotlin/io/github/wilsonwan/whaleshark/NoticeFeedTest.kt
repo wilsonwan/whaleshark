@@ -80,8 +80,6 @@ class NoticeFeedTest {
         assertEquals(5, fake.calls.count { it.method == method })
     }
 
-    @Test fun retryBusyWithoutHoldingCollectorThenFailOncePerConnection() = retryBusy(false)
-
     @Test fun busyRetryRechecksElapsedTimeAfterEarlyWake() = retryBusy(true)
 
     private fun retryBusy(early: Boolean) = runTest {

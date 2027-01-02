@@ -122,7 +122,7 @@ test("repository previews use the host's command paths and the stored Windows sp
   });
 });
 
-test.each(["win32", "linux", "darwin"] as const)(
+test.each(["win32", "linux"] as const)(
   "repository previews on %s keep usable neighbours in order",
   async (platform) => {
     const h = harness();

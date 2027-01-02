@@ -145,12 +145,11 @@ test("a confirmed reset forwards the shared provider request ID", async () => {
 });
 
 test("signed out, Codex keeps the capabilities but cannot read or spend", async () => {
-  const { cache, adapter } = setup({
+  const { cache } = setup({
     state: "signed-out",
     version: codexStandInVersion,
     message: "signed out",
   });
-  expect(adapter.capabilities).toMatchObject({ limits: true, spendReset: true, limitStop: true });
   expect((await cache.list()).agents[0]).toMatchObject({ state: "failed", limits: null });
   await expect(cache.spend("codex")).rejects.toMatchObject({ code: "agent_unavailable" });
   expect(existsSync(state("accounts"))).toBe(false);

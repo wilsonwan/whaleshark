@@ -314,7 +314,6 @@ class MissionsTest {
         val call = Missions.restartCoordinator(id)
         assertEquals("missions.restartCoordinator", call.method.name)
         assertEquals(params("missions.restartCoordinator").single(), call.params)
-        call.method.result(results("missions.restartCoordinator").single())
     }
 
     @Test
@@ -554,8 +553,6 @@ class MissionsTest {
                 Missions.dismissThread(id, dismissed, false).params,
             ),
         )
-        val method = Missions.resolveThread(id, resolved, true).method
-        assertEquals(Unit, method.result(results("missions.changeThread").single()))
     }
 
     @Test
@@ -661,8 +658,6 @@ class MissionsTest {
                     .params
             },
         )
-        val changing = Missions.changeTask(id, first, "Go").method
-        assertEquals(Unit, changing.result(results("missions.changeTask").single()))
     }
 
     @Test

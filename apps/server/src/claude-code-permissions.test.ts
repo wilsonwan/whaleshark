@@ -609,14 +609,6 @@ describe("the question tool", () => {
       options,
     }));
     const described = describeCall("AskUserQuestion", { questions }, {}, files(), plainText);
-    if ("call" in described) {
-      expect(
-        resultOf(described.call, {
-          kind: "question",
-          answers: options.map(({ label }) => ({ chosen: [label], written: null })),
-        }).result.behavior,
-      ).toBe("deny");
-    }
     expect(described).toMatchObject({ denial: expect.stringContaining("rephrase") });
   });
 

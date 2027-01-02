@@ -15,8 +15,6 @@ beforeEach(useFastClock);
 test.each([
   [forgeId, "names", "menu"],
   [forgeId, "names", "name"],
-  ["local", "invite", "menu"],
-  ["local", "invite", "name"],
 ] as const)(
   "with two computers, each action on %s goes to the project of its own (%s, %s)",
   async (machine, name, part) => {

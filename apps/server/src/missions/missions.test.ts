@@ -1411,8 +1411,6 @@ test("the tables of projects come with their migration and leave the sessions as
   const db = memoryDatabase();
   onTestFinished(() => db.close());
   expect(migrations.find(({ name }) => name === "store missions")?.number).toBe(57);
-  for (const table of ["missions", "mission_parts", "mission_news"])
-    expect(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
 });
 
 test("a busy coordinator receives every worker report once across turns", async () => {

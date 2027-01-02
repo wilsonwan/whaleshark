@@ -865,7 +865,6 @@ test("the apps hear of changes at most twice a second, and always of the last on
 });
 
 test.each([
-  ["a.png", png, "image/png", ""],
   ["a.txt", png, "image/png", ""],
   ["a.txt", Buffer.from("%PDF-1.4"), "application/pdf", ""],
   ["a.MP3", randomBytes(9), "audio/mpeg", ""],

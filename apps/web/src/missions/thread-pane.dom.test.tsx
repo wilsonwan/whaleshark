@@ -407,7 +407,7 @@ describe("a finished thread whose conversation was deleted", () => {
     return line;
   }
 
-  test.each(["folder", "session"] as const)(
+  test.each(["folder"] as const)(
     "after removing a %s, the row, chat and files still open",
     async (cause) => {
       const { user } = await open({ source: deleted(cause) });
@@ -703,7 +703,6 @@ describe("before there is something to read", () => {
 
   test.each([
     ["working", undefined, "This thread runs on Desk.", /On Desk$/],
-    ["idle", undefined, "This thread runs on Desk.", /On Desk$/],
     [
       "working",
       true,

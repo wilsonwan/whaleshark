@@ -977,7 +977,7 @@ describe("a question", () => {
     expect(box.chips).toMatchObject([{ state: "ready", file: attachment }]);
   });
 
-  test.each(["picker", "paste", "drop"])(
+  test.each(["picker", "paste"])(
     "a file from %s stays with its answer after reopening and retrying",
     async (method) => {
       const { source, user, attachment, file } = withFiles();

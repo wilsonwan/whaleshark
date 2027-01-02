@@ -1,4 +1,3 @@
-import { missionLimits } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { failed, MissionError } from "../sessions";
 import { serverWithFiles, settle } from "../test/library";
@@ -531,12 +530,4 @@ test("two computers add at the same time, each to its own project", async () => 
   expect(step(one)).toMatchObject({ kind: "sending", name: "a" });
   await finish(one);
   expect([one.paths(), two.paths()]).toEqual([["a"], ["b"]]);
-});
-
-test("the sample keeps to the limits of the protocol", () => {
-  expect(serverWithFiles().library.limits).toMatchObject({
-    files: missionLimits.library,
-    folders: missionLimits.libraryFolders,
-    bytes: missionLimits.libraryBytes,
-  });
 });

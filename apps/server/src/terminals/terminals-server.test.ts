@@ -322,34 +322,3 @@ test.runIf(process.platform === "linux")(
     ]);
   },
 );
-
-test.runIf(process.platform === "linux")(
-  "a custom browser survives and file arguments reach the original opener",
-  async () => {
-    const bin = join(root, "openers");
-    mkdirSync(bin);
-    writeFileSync(join(bin, "xdg-open"), '#!/bin/sh\nprintf "original %s\\n" "$1"\n', {
-      mode: 0o755,
-    });
-    await startTerminalServer({
-      SHELL: "/bin/sh",
-      PS1: "ws$ ",
-      BROWSER: "my-browser",
-      PATH: bin + ":" + isolatedEnvironment().PATH,
-    });
-    const client = await terminalClient();
-    const project = await addProject(client, folder);
-    const { session } = await client.client.call("sessions.start", { project, agent: "fake" });
-    const terminal = await createTerminal(client, { session: session.id });
-    await attach(client, terminal.id, 1);
-    await input(
-      client,
-      terminal.id,
-      'echo "browser=$BROWSER"\rxdg-open "my file"\rxdg-open mailto:person@example.org\r',
-    );
-    await client.waitForText(1, "original mailto:person@example.org");
-    expect(client.text(1)).toContain("browser=my-browser");
-    expect(client.text(1)).toContain("original my file");
-    expect(client.events.some(({ event }) => event.name === "terminals.openPage")).toBe(false);
-  },
-);

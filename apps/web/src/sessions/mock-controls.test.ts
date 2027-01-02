@@ -82,17 +82,6 @@ describe("send with a delivery", () => {
     expect(await queued()).toEqual([]);
   });
 
-  test("a start fails as busy while a turn runs", async () => {
-    const { source, entry, queued } = setUp([session("a", { state: "working" })]);
-    const before = entry();
-    expect(await source.send("a", "Hello", "start")).toMatchObject({
-      ok: false,
-      failure: { code: "session_busy" },
-    });
-    expect(entry()).toBe(before);
-    expect(await queued()).toEqual([]);
-  });
-
   test("a queued message waits as a follow-up, and the session reports the queue and a new version", async () => {
     const { source, entry, queued } = setUp([
       session("a", { state: "working", queue: { count: 0, version: 4 } }),

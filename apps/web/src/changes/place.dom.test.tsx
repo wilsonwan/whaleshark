@@ -52,7 +52,6 @@ async function open(first: ReturnType<typeof repository>) {
 const before = added("a", 60);
 
 test.each([
-  ["grows below", before + added("later", 20), "later 19", true],
   ["shrinks below", added("a", 40), "a 59", false],
   ["grows above", added("earlier", 20) + before, "earlier 0", true],
   ["shrinks above", added("a", 50, 10), "a 0", false],

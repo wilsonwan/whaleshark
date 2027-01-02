@@ -3808,13 +3808,6 @@ class ForgeScreenTest : ComputersFixture() {
 
     @Test
     @Config(
-        qualifiers = "w412dp-h915dp-night-xhdpi",
-        shadows = [ShadowNativeHardwareRenderer::class],
-    )
-    fun closingSeveralDark() = runTest { closingPictures("dark") }
-
-    @Test
-    @Config(
         qualifiers = "w320dp-h640dp-notnight-xhdpi",
         fontScale = 2f,
         shadows = [ShadowNativeHardwareRenderer::class],

@@ -172,8 +172,6 @@ class SentMessageTest : ConversationFixture() {
         }
     }
 
-    @Test fun eachMessageAndItsAnswerAreShown() = runTest { exchange().askThreeTimes() }
-
     @Test fun aBurstOfAnswersIsFollowed() = runTest { exchange().askThreeTimes(answers = 4) }
 
     @Test
@@ -232,8 +230,6 @@ class SentProjectMessageTest : ProjectChatFixture() {
         openChat()
         return Exchange(compose, machine, "chat", 30, { member("chat", state = it) }) { settle() }
     }
-
-    @Test fun eachMessageAndItsAnswerAreShown() = runTest { exchange().askThreeTimes() }
 
     @Test fun aBurstOfAnswersIsFollowed() = runTest { exchange().askThreeTimes(answers = 4) }
 

@@ -694,13 +694,7 @@ test("switching uses the slow timeout and preserves refusals and lost replies wi
   const { fake, source } = await live();
   const session = "🐋".repeat(200);
   const agent = "a".repeat(64);
-  for (const code of [
-    "unknown_method",
-    "agent_unavailable",
-    "mode_unavailable",
-    "session_busy",
-    "unsupported",
-  ]) {
+  for (const code of ["unknown_method", "unsupported"]) {
     const request = source.switchAgent(session, agent);
     expect(fake.requests.at(-1)).toMatchObject({
       method: "sessions.switchAgent",

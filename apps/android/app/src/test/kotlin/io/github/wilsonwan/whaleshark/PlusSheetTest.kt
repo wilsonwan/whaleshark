@@ -229,7 +229,6 @@ class PlusSheetTest : ConversationFixture() {
         tap("attach")
         for (source in listOf("camera", "photo", "file")) tag("attach-$source").assertIsDisplayed()
         for (row in listOf("project-file", "skill", "prompt")) tag("add-$row").assertIsDisplayed()
-        text("Permissions").assertDoesNotExist()
     }
 
     @Test

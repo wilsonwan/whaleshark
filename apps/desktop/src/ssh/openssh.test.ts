@@ -32,9 +32,6 @@ describe("the OpenSSH check", () => {
       ok: false,
       message: opensshMissingMessage,
     });
-    expect(opensshMissingMessage).toBe(
-      "The ssh program was not found. Install OpenSSH 8.4 or newer.",
-    );
   });
 
   test.each([

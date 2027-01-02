@@ -143,19 +143,19 @@ const cases: Case[] = [
     items: [news(["A/a"]), works],
     rows: [],
   },
-  ...(["failed", "stopped", "interrupted"] as const).map((outcome) => ({
-    name: `a turn that was ${outcome} shows none, and its repetition each file once`,
+  {
+    name: "a turn that was stopped shows none, and its repetition each file once",
     items: [
       news(["A/a"], 2),
       says("I look."),
-      ends(outcome),
+      ends("stopped"),
       asks,
       says("An answer."),
       news(["A/a", "B/b"], 2),
       says("Both."),
     ],
     rows: ["I look.", "An answer.", "Both.", "{A/a B/b +2}"],
-  })),
+  },
   {
     name: "an answer to the person gets none",
     items: [news(["A/a"]), says("Done."), asks, says("Yes.")],

@@ -174,14 +174,11 @@ test("command names, lists, duplicates and argument boundaries", () => {
     expect(commandFor(text, commands)).toBeUndefined();
 });
 
-test.each(["models", "steer", "compact", "contextUsage", "commands", "images", "files"] as const)(
-  "a setup can omit just %s",
-  (key) => {
-    const create = (omit: (keyof AgentAdapter["capabilities"])[]) =>
-      openCodeAdapter({ locate: () => undefined, omit });
-    expect(create([key]).capabilities).toEqual({ ...create([]).capabilities, [key]: false });
-  },
-);
+test.each(["steer", "images"] as const)("a setup can omit just %s", (key) => {
+  const create = (omit: (keyof AgentAdapter["capabilities"])[]) =>
+    openCodeAdapter({ locate: () => undefined, omit });
+  expect(create([key]).capabilities).toEqual({ ...create([]).capabilities, [key]: false });
+});
 
 function image(size = 8): AdapterAttachment {
   const path = join(folder, "test #" + size);

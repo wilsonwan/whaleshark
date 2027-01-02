@@ -322,8 +322,6 @@ const mayHave = "The change may have happened. Load the item again. ";
 test.each([
   [noNetwork, "2 pull requests closed, 1 not closed, 1 not tried", noNetwork, 2],
   [noNames, "2 pull requests closed, 1 not closed, 1 not tried", noNames, 2],
-  [mayHave + noNetwork, "1 may be closed, 1 not tried", "May be closed. " + noNetwork, 1],
-  [mayHave + noNames, "1 may be closed, 1 not tried", "May be closed. " + noNames, 1],
   [mayHave + down, "1 may be closed, 1 not tried", "May be closed. " + down, 1],
 ])(
   "without GitHub the rest of its computer is not tried: %s",

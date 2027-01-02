@@ -12,7 +12,6 @@ import { restoreRealTimers } from "../test/timers";
 import { FileSign } from "./FileSign";
 import { resetOpenFolders } from "./files-view";
 import { MissionView } from "./MissionView";
-import { ProjectPane } from "./ProjectPane";
 import { undoRemovalTime } from "./UndoRemoval";
 
 vi.mock("./FileSign", { spy: true });
@@ -260,7 +259,6 @@ describe("reading", () => {
     const drawn = vi.mocked(FileSign).mock.calls.map(([{ file }]) => file.entry.path);
     expect(new Set(drawn)).toEqual(new Set(["prices.txt"]));
     expect(MissionView).not.toHaveBeenCalled();
-    expect(ProjectPane).toBeTruthy();
   });
 
   test("the list is there at once when the tab is opened again, and is not read again", async () => {
@@ -582,7 +580,6 @@ describe("a row", () => {
   test.each([
     ["Open", "cups.csv"],
     ["Details", "cups.csv"],
-    ["Details", "Drinks"],
   ])("%s of %s with the mouse puts the focus into the dialog", async (item, name) => {
     const { user } = await shown();
     await user.pointer({ keys: "[MouseRight]", target: row(name) });

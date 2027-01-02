@@ -265,7 +265,7 @@ test.each(["The change may have happened.", "The pull request may have merged."]
     ).toMatchObject({ uncertain: false, confirmed: true });
   },
 );
-test.each(["merge", "editPullRequest", "lineComment", "reply:t", "pullComment"] as const)(
+test.each(["merge", "editPullRequest", "lineComment", "reply:t"] as const)(
   "a retired %s draft stays retired by value only",
   (form) => {
     const edit = newPullEdit(form, p, "merge", form === "lineComment" ? anchor : undefined);

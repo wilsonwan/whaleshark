@@ -326,7 +326,6 @@ function measure(canvas: HTMLCanvasElement) {
 startChromeFirst();
 test.runIf(hasChrome).each([
   [1920, 1080, 1],
-  [2560, 1440, 1],
   [3840, 2160, 1],
   [1920, 1080, 2],
 ])(

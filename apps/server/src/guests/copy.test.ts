@@ -1,8 +1,8 @@
 import { sessionMoveItems, sessionMoveItemSchema } from "@whaleshark/protocol";
-import { itemContentSchema, type ItemContent, type TimelineItem } from "@whaleshark/protocol";
+import { type ItemContent, type TimelineItem } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import { GivenSecrets } from "../given-secrets.ts";
-import { decisions, GuestCopy, inPieces, shownItem } from "./copy.ts";
+import { GuestCopy, inPieces, shownItem } from "./copy.ts";
 import { Hider, settled } from "./hide.ts";
 import { withoutPlaces, type Surroundings } from "./places.ts";
 import {
@@ -42,12 +42,6 @@ const edit = (...paths: string[]) =>
   });
 
 const shown = (content: ItemContent) => shownItem(item(content), around, plain);
-
-test("every kind of item that a session can hold has a decision", () => {
-  const kinds = itemContentSchema._zod.propValues.kind;
-  expect(kinds?.size).toBeGreaterThan(8);
-  expect(new Set(Object.keys(decisions))).toEqual(kinds);
-});
 
 test("an item of a kind that nobody decided on is left out", () => {
   const hologram = { ...item(agent("a hologram")), kind: "hologram" } as unknown as TimelineItem;

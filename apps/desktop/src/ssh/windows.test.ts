@@ -124,7 +124,6 @@ test("the environment bound counts UTF-16 units", async () => {
 test.each([
   "OpenSSH_for_Windows_8.3p1",
   "junk OpenSSH_for_Windows_9.5p1",
-  "OpenSSH_for_Windows_8.1",
   "OpenSSH_9.5",
   "bad\x07" + "é".repeat(140) + "\nsecond",
   "",

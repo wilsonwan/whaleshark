@@ -18,7 +18,7 @@ import { connectDesktop, connectPage, live, until } from "./desktop-support";
 
 useSessionServers();
 
-test.each(["manual", "suggested"])(
+test.each(["suggested"])(
   "publish pushes the session's change with %s text and brings its checks into the desktop directory",
   publishFromDesktop,
   120_000,

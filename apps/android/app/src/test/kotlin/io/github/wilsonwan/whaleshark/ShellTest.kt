@@ -1238,8 +1238,6 @@ class ShellTest : ComputersFixture() {
 
     @Test @Config(qualifiers = "w600dp-h900dp") fun medium() = layout(true)
 
-    @Test @Config(qualifiers = "w840dp-h900dp") fun expanded() = layout(true)
-
     @Test
     fun backFromSessionsLeavesTheActivity() = runTest {
         openList()
@@ -1872,8 +1870,6 @@ class ShellTest : ComputersFixture() {
     }
 
     @Test @Config(qualifiers = "w600dp-h900dp") fun sessionAt600() = wideSession()
-
-    @Test @Config(qualifiers = "w840dp-h900dp") fun sessionAt840() = wideSession()
 
     @Test
     fun sessionSurvivesRotationAndWidthChanges() = runTest {

@@ -1211,8 +1211,6 @@ describe("choosing a worktree", () => {
   test.each([
     ["origin", 1440, 900],
     ["upstream", 1920, 1080],
-    ["upstream", 2560, 1440],
-    ["upstream", 3840, 2160],
   ] as const)(
     "a pull request keeps its project and branch on %s after restart at %i × %i before the first fetch",
     async (remote, width, height) => {

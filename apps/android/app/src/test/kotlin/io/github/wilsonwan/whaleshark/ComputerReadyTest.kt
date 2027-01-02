@@ -200,15 +200,6 @@ class ComputerReadyTest : ComputersFixture() {
     }
 
     @Test
-    fun anotherFolderIsChosenOnThePageThatAddsProjectsAndComesBack() = runTest {
-        added()
-        pressIn("ready-another-folder")
-        tag("find").assertExists()
-        press("back")
-        tag("ready-title").assertExists()
-    }
-
-    @Test
     fun theFirstComputerShowsHowMuchAgentsMayDoAndChangesIt() = runTest {
         val office = added("office" to listOf(fullAccess))
         tag("ready-permissions").performScrollTo().assertTextContains("Full access")

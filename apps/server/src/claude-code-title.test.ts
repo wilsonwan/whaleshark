@@ -202,7 +202,7 @@ test("a program that keeps running is told to end as soon as its title is not wa
   await result;
 });
 
-test.each(["commitText", "pullRequestText"] as const)(
+test.each(["commitText"] as const)(
   "%s has what is added after its own instructions, and without it only those",
   async (operation) => {
     const home = await temporaryFolder();

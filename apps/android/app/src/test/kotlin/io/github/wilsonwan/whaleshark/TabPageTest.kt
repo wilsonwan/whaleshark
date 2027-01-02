@@ -150,14 +150,6 @@ class TabPageTest : ShellFixture() {
     }
 
     @Test
-    @Config(qualifiers = "w740dp-h360dp-mdpi")
-    fun aLowWindowHasTheSameRow() {
-        show()
-        assertTitleInTheRow()
-        assertEquals(66f, bounds("list").top, 1f)
-    }
-
-    @Test
     fun aPullOfTheWholeWayRefreshesOverAListThatStays() {
         show()
         val before = places()

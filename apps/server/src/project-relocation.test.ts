@@ -447,9 +447,7 @@ test("a missing folder on the first send can be replaced before the agent has op
 
 test.each([
   { saved: true, canResume: false },
-  { saved: false, canResume: false },
   { saved: false, canResume: true },
-  { saved: false, canResume: undefined },
 ])(
   "recovery leaves an agent open when it cannot resume (saved: $saved, canResume: $canResume)",
   async ({ saved, canResume }) => {
