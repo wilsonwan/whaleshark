@@ -143,6 +143,18 @@ describe.each(Object.entries(installed))("%s on Windows", (name, locate) => {
 });
 
 test.each([
+  ["codex", "E:\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe"],
+  ["agy", "E:\\Local\\agy\\bin\\agy.exe"],
+  ["copilot", "E:\\Local\\GitHubCopilotCLI\\copilot.exe"],
+  ["grok", "C:\\My Home\\.grok\\bin\\grok.exe"],
+] as const)("%s is found where its installer for Windows puts it", (name, file) => {
+  const { system } = windows(file);
+  expect(installed[name](roots, system)).toEqual({ command: file, args: [] });
+  for (const other of Object.keys(installed) as (keyof typeof installed)[])
+    if (other !== name) expect(installed[other](roots, system)).toBeUndefined();
+});
+
+test.each([
   ["pi", ".pi\\agent\\bin"],
   ["opencode", ".opencode\\bin"],
 ] as const)("%s has its own bin under an absolute HOME or the profile", (name, folder) => {

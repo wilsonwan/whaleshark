@@ -1,4 +1,4 @@
-import { basename, isAbsolute } from "node:path";
+import { basename, isAbsolute, win32 } from "node:path";
 import {
   agentSetupSchema,
   errorCode,
@@ -21,19 +21,29 @@ export function setupMessage(name: string, before: string, after: string) {
   return before + cutString(name, maxAgentTextLength - before.length - after.length) + after;
 }
 
-function usable(program: Program, args: readonly string[]) {
-  return isAbsolute(program.command) && args.indexOf(placeholder) === args.lastIndexOf(placeholder);
+function usable(program: Program, args: readonly string[], windows = false) {
+  const absolute = windows ? win32.isAbsolute(program.command) : isAbsolute(program.command);
+  return absolute && args.indexOf(placeholder) === args.lastIndexOf(placeholder);
 }
 
-function display(program: Program, args: readonly string[]) {
-  const prefix = [basename(program.command), ...program.args].join(" ");
+function display(program: Program, args: readonly string[], windows = false) {
+  const name = windows
+    ? win32.basename(program.command).replace(/\.(?:exe|cmd|bat|com)$/i, "")
+    : basename(program.command);
+  const prefix = [name, ...program.args].join(" ");
   return [cutString(prefix, 400), ...args].join(" ");
 }
 
+/** What installs the agent on this kind of server, or undefined when there is only documentation. */
+function installer(install: AgentInstall | undefined, windows: boolean) {
+  if (windows) return install?.windows;
+  return install?.command ? { command: install.command, env: install.env } : undefined;
+}
+
 /** The installed agent and the arguments that update it, or undefined when it is to be installed. */
-function updater(setup: Setup, program: Program | undefined, state: AgentState) {
-  const args = setup.install?.command && setup.install.update;
-  return state !== "missing" && program && args && usable(program, args)
+function updater(setup: Setup, program: Program | undefined, state: AgentState, windows: boolean) {
+  const args = installer(setup.install, windows) && setup.install?.update;
+  return state !== "missing" && program && args && usable(program, args, windows)
     ? { program, args }
     : undefined;
 }
@@ -43,16 +53,19 @@ export function setupOffer(
   env: AgentEnvironment,
   state: AgentState,
   checked?: Program,
+  windows = false,
 ) {
   const { install, signIn } = setup;
   const program = signIn?.program(env);
-  const update = updater(setup, checked ?? program, state);
+  const update = updater(setup, checked ?? program, state, windows);
   return agentSetupSchema.parse({
     install: install
       ? {
-          command: update ? display(update.program, update.args) : install.command,
+          command: update
+            ? display(update.program, update.args, windows)
+            : (installer(install, windows)?.command ?? null),
           docs: install.docs,
-          ...(install.preparation && { preparation: install.preparation }),
+          ...(!windows && install.preparation && { preparation: install.preparation }),
           unattended: true,
         }
       : null,
@@ -103,14 +116,44 @@ curl -fsSL --connect-timeout 20 ${address} -o "$script/install"
 ${shell} "$script/install"`;
 }
 
+const quoted = (word: string) => `'${word.replaceAll("'", "''")}'`;
+
+/** Windows PowerShell runs the line. It shows no progress bar, and fails when the line does. */
+function windowsInstallProgram(
+  own: NonNullable<AgentInstall["windows"]>,
+  update: ReturnType<typeof updater>,
+): Program {
+  const run = update
+    ? "& " + [update.program.command, ...update.program.args, ...update.args].map(quoted).join(" ")
+    : (own.before ? own.before + "\n" : "") + own.command;
+  return {
+    command: windowsPowerShell,
+    args: [
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-Command",
+      `$ErrorActionPreference = 'Stop'\n$ProgressPreference = 'SilentlyContinue'\n${run}\nif ($LASTEXITCODE) { exit $LASTEXITCODE }`,
+    ],
+    env: update ? undefined : own.env,
+  };
+}
+
+export const windowsPowerShell = "powershell.exe";
+
 function installProgram(
   setup: Setup,
-  install: AgentInstall & { command: string },
+  install: AgentInstall,
+  own: NonNullable<ReturnType<typeof installer>>,
   program: Program | undefined,
   state: AgentState,
+  windows: boolean,
 ): Program {
-  const update = updater(setup, program, state);
-  const run = update ? 'exec "$@"' : withoutInput(install.command);
+  const update = updater(setup, program, state, windows);
+  if (windows) return windowsInstallProgram(own, update);
+  const run = update ? 'exec "$@"' : withoutInput(own.command);
   return {
     command: "bash",
     args: [
@@ -119,7 +162,7 @@ function installProgram(
       "install",
       ...(update ? [update.program.command, ...update.program.args, ...update.args] : []),
     ],
-    env: update ? undefined : install.env,
+    env: update ? undefined : own.env,
   };
 }
 
@@ -129,6 +172,7 @@ export function setupProgram(
   env: AgentEnvironment,
   state: AgentState,
   checked?: Program,
+  windows = false,
 ): Program {
   const setup = adapter.setup ?? {};
   const signIn = action === "signIn" && setup.signIn;
@@ -144,12 +188,15 @@ export function setupProgram(
   const install = setup.install;
   if (install && !agentSetupSchema.safeParse({ install, signIn: null }).success)
     throw unsupported(action);
-  if (action === "install" && install?.command)
+  const own = action === "install" ? installer(install, windows) : undefined;
+  if (install && own)
     return installProgram(
       setup,
-      { ...install, command: install.command },
+      install,
+      own,
       checked ?? (state === "missing" ? undefined : setup.signIn?.program(env)),
       state,
+      windows,
     );
   if (!signIn) throw unsupported(action);
   const program = signIn.program(env);
@@ -182,16 +229,20 @@ export function setupEnvironment(env: AgentEnvironment, home: string) {
   return { ...kept, HOME: home, TERM: "xterm-256color" };
 }
 
-/** Has no terminal, no way to ask for a password in a window, and a shell that installers can name. */
+/**
+ * Has no terminal, no way to ask for a password in a window, and a shell that installers can name.
+ * On Windows there is no such shell to name.
+ */
 export function installEnvironment(
   env: AgentEnvironment,
   home: string,
   own: AgentInstall["env"] = {},
+  windows = false,
 ) {
   const kept: Record<string, string> = setupEnvironment(env, home);
   for (const key of ["SUDO_ASKPASS", "SSH_ASKPASS", "GIT_ASKPASS"]) delete kept[key];
   return {
-    SHELL: "/bin/sh",
+    ...(!windows && { SHELL: "/bin/sh" }),
     ...kept,
     TERM: "dumb",
     NO_COLOR: "1",

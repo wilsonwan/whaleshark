@@ -23,7 +23,13 @@ import { providerName } from "../provider-names.ts";
 import type { Call } from "../methods.ts";
 import type { Sessions } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
-import { installEnvironment, setupMessage, setupProgram, unsupported } from "./commands.ts";
+import {
+  installEnvironment,
+  setupMessage,
+  setupProgram,
+  unsupported,
+  windowsPowerShell,
+} from "./commands.ts";
 import { installed, installFailure } from "./failure.ts";
 import { InstallProcess } from "./install-process.ts";
 import { SetupOutput } from "./output.ts";
@@ -256,8 +262,10 @@ export class AgentSetups {
     const signIn = this.#options.signInEnvironment(agent, environment);
     const program: Program = acp
       ? { command: acp.command, args: acp.args }
-      : setupProgram(adapter, params, signIn.lookup, state, previous.program);
-    const env = install ? installEnvironment(environment, home, program.env) : signIn.env;
+      : setupProgram(adapter, params, signIn.lookup, state, previous.program, programs.windows);
+    const env = install
+      ? installEnvironment(environment, home, program.env, programs.windows)
+      : signIn.env;
     if (this.#closed || (call && !this.#peers.has(call.transfers)))
       throw new MethodError(errorCode.notAllowed, "The connection has closed.");
     const others = [...this.#active.values()];
@@ -419,7 +427,7 @@ export class AgentSetups {
       const command = active.acp
         ? program.command
         : run.action === "install"
-          ? findOnPath("bash", env)
+          ? findOnPath(programs.windows ? windowsPowerShell : "bash", env)
           : programs.windows
             ? findOnPath(program.command, env)
             : findProgram(basename(program.command), [dirname(program.command)]) && program.command;

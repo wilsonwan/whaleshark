@@ -1,7 +1,7 @@
 import { maxAgentTextLength, maxAgents, type Agent } from "@whaleshark/protocol";
 import type { AgentAdapter, AgentCheck } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
-import type { Programs } from "./program.ts";
+import { programs, type Programs } from "./program.ts";
 import type { AgentModes } from "./agent-modes.ts";
 import { setupOffer } from "./agent-setup/commands.ts";
 import { agentEnvironment, MissingSecretError, type AgentVariablesReader } from "./variables.ts";
@@ -130,6 +130,7 @@ export class AgentChecks {
                 this.#options.signInEnvironment?.(adapter.id, env).lookup ?? env,
                 check.state,
                 check.program,
+                (this.#options.system ?? programs).windows,
               ),
             }),
           permissionModes: this.#options.modes.offered(adapter.id),

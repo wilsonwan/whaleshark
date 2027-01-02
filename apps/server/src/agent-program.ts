@@ -44,6 +44,13 @@ export function findAgentProgram(
       folders.push(win32.join(local, "pnpm"), win32.join(local, "Microsoft", "WinGet", "Links"));
     }
     if (home) folders.push(win32.join(home, ".bun", "bin"), win32.join(home, "scoop", "shims"));
+    // Where each agent's own installer for Windows puts it, for when `PATH` does not say so yet.
+    if (localWindowsFolder(local)) {
+      if (name === "codex") folders.push(win32.join(local, "Programs", "OpenAI", "Codex", "bin"));
+      if (name === "agy") folders.push(win32.join(local, "agy", "bin"));
+      if (name === "copilot") folders.push(win32.join(local, "GitHubCopilotCLI"));
+    }
+    if (home && name === "grok") folders.push(win32.join(home, ".grok", "bin"));
   }
   if (home && name === "pi") folders.push(path.join(home, ".pi", "agent", "bin"));
   if (home && name === "opencode") folders.push(path.join(home, ".opencode", "bin"));
