@@ -1,4 +1,4 @@
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vite-plus/test";
 import { resetComments, resetSeenFiles } from "../changes";
 import { resetDrafts } from "../composer/drafts";
@@ -11,6 +11,9 @@ import { leaveAllComputers, resetSavedSettings } from "../saved-settings";
 import { resetToolTabs } from "../shell/tool-tabs";
 import { resetProjectPanes, setToolsWide } from "../layout";
 import { restoreRealTimers } from "./timers";
+import { waitTimeout } from "../../../../scripts/test-waits.ts";
+
+configure({ asyncUtilTimeout: waitTimeout });
 
 afterEach(() => {
   restoreRealTimers();
