@@ -347,6 +347,13 @@ private fun ReviewEnd(review: ProofReview) {
     if (review.background.failed) MessageLine("Could not save the notes on this device.")
     val box = review.open
     if (box != null) return NoteField(review, box)
+    // Work is taken as it is in a project only. Elsewhere the person answers in the chat.
+    if (review.notes.isEmpty() && !review.sending && review.row?.mission == null) {
+        review.failure?.let {
+            Box(Modifier.padding(horizontal = side, vertical = 12.dp)) { MessageLine(it) }
+        }
+        return
+    }
     val colors = markColors()
     val words =
         when {

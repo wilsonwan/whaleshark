@@ -118,6 +118,8 @@ export function ProofReview({
         : "This session is archived";
   const written = review.written().length;
   const hasNotes = written > 0 || notes.some((note) => activeRecording(note.words));
+  /** Work is taken as it is in a project only. Elsewhere the person answers in the chat. */
+  const takes = session.mission !== undefined;
 
   function choose(note: Note | undefined) {
     if (note?.picture) setSide(note.picture);
@@ -269,17 +271,19 @@ export function ProofReview({
               <div role="alert" className="text-small text-error wrap-anywhere empty:hidden">
                 {failure}
               </div>
-              <div>
-                <Button
-                  variant="primary"
-                  focusableWhenDisabled
-                  disabled={!!blocked || isSending || review.unreadable}
-                  title={blocked}
-                  onClick={send}
-                >
-                  {hasNotes ? "Send my notes" : "Take it"}
-                </Button>
-              </div>
+              {(hasNotes || takes) && (
+                <div>
+                  <Button
+                    variant="primary"
+                    focusableWhenDisabled
+                    disabled={!!blocked || isSending || review.unreadable}
+                    title={blocked}
+                    onClick={send}
+                  >
+                    {hasNotes ? "Send my notes" : "Take it"}
+                  </Button>
+                </div>
+              )}
             </div>
           </SelectionArea>
         </Dialog.Popup>
