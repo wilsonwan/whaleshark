@@ -270,7 +270,7 @@ class WidgetViewsTest {
                 ids,
                 1,
             )
-        val store = WidgetStore(File(app.noBackupFilesDir, "widgets"))
+        val store = WidgetStore(File(app.cacheDir, "snapshot"))
         val onlyA = WidgetChoice(setOf(WidgetRows.NEEDS_YOU), withoutComputers = setOf("b"))
         for (choice in listOf(onlyA, onlyA.copy(withoutComputers = emptySet()), WidgetChoice())) {
             val size = if (WidgetRows.RUNNING in choice.rows) 13500 else 5000
@@ -312,7 +312,7 @@ class WidgetViewsTest {
             )
         val now = at + 3600000
         val merged = mergeSessions(first, mapOf("b" to listOf(live("b", "run"))), ids, now)
-        val store = WidgetStore(File(app.noBackupFilesDir, "widgets"))
+        val store = WidgetStore(File(app.cacheDir, "snapshot"))
         assertTrue(store.write(WidgetState(merged)))
         val drawing = WidgetDrawing(app, now)
         val choice = WidgetChoice(setOf(WidgetRows.NEEDS_YOU), withoutComputers = setOf("b"))
