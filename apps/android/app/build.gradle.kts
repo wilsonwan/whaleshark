@@ -327,7 +327,7 @@ val appTestPart = providers.gradleProperty("whaleshark.appTestPart").map(String:
 
 val appTestParts = 5
 
-/** Chosen on 2 January 2027 by the number of tests: on CI, the tests of a part take 3.0 to 4.1 minutes. */
+/** Chosen by the number of tests. On 2 January 2027, a part took 3.0 to 4.1 minutes on CI. */
 val evenPartsFactor = 3219
 
 fun partOfTestClass(fileName: String) =
