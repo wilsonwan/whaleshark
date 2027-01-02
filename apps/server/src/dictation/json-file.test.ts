@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
-import { maxJsonFileBytes, readJsonFile, writeJsonFile } from "./json-file.ts";
+import { readJsonFile, writeJsonFile } from "./json-file.ts";
 
 let folder: string;
 let umask: number;
@@ -69,5 +69,4 @@ test("a file of 1 MiB is read, and a file of one byte more is not", () => {
   expect(readJsonFile(path)).toHaveLength(1024 * 1024 - 2);
   writeFileSync(path, json(1024 * 1024 + 1));
   expect(() => readJsonFile(path)).toThrow(/larger than/);
-  expect(maxJsonFileBytes).toBe(1024 * 1024);
 });

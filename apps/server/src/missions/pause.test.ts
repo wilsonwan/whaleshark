@@ -241,8 +241,7 @@ test("a turn that only waits for trust in its folder is stopped, and an answer e
   const { id, chief } = await h.begin([], { folders: ["other"] });
   const outside = h.sessions.start({ project: "other", agent: "test" }).session.id;
   await h.ask("sessions.send", { session: outside, text: "Look" });
-  await settle();
-  expect(h.data(chief).request?.kind).toBe("trust");
+  await vi.waitFor(() => expect(h.data(chief).request?.kind).toBe("trust"));
   await h.pauseAll(id);
   expect(h.data(chief).state).toBe("stopped");
   expect(h.project(id)).toMatchObject({ cutOff: [chief], needsYou: 0 });

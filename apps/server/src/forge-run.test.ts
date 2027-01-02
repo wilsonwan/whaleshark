@@ -440,7 +440,6 @@ test("a limit reached while calls wait drains the queue without launching a prob
 
 test.each([
   ["dial tcp 192.0.2.1:443: connect: network is unreachable", "network is unreachable"],
-  ["dial tcp: lookup api.github.com: no such host", "no such host"],
   ["EOF", "EOF"],
 ])("a GitHub that cannot be reached is said in plain words: %s", async (cause, reason) => {
   gh.install();

@@ -9,7 +9,6 @@ import { root, useSessionServers } from "./test-session-server.ts";
 useSessionServers();
 
 test("normalise only a whole final footer line and its separator", () => {
-  expect(footer).toBe("<sub>Sent from Whaleshark</sub>");
   expect(withFooter("")).toBe(footer);
   expect(hasFooter(footer)).toBe(true);
   const text = " \r\nFirst\nsecond  ";

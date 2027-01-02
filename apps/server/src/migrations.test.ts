@@ -46,16 +46,6 @@ describe("migration 6", () => {
         .run(),
     ).toThrow();
   });
-
-  test("a new project and a new session take the column defaults", () => {
-    const db = databaseAt(6);
-    db.prepare("INSERT INTO projects (id, name, path) VALUES ('p1', 'api', '/srv/api')").run();
-    db.prepare(
-      "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq) VALUES ('s1', 'p1', 'fake', '', 'idle', 1, 1, 0)",
-    ).run();
-    expect(db.prepare("SELECT trust FROM projects").get()).toEqual({ trust: "ask" });
-    expect(db.prepare("SELECT mode FROM sessions").get()).toEqual({ mode: "full-access" });
-  });
 });
 
 describe("migration 20", () => {

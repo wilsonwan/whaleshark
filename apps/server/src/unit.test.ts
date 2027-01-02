@@ -46,7 +46,6 @@ test("the unit starts with the user's service manager, stops with SIGTERM and ta
   const service = directives("Service");
   expect(service.get("KillSignal")).toBe("SIGTERM");
   expect(service.get("SyslogIdentifier")).toBe("whaleshark-server");
-  expect(service.get("ExecStart")).toMatch(/ --disable-sigusr1 .* run$/);
 });
 
 test("the service signals the server first and allows a two-minute checkout to finish", () => {

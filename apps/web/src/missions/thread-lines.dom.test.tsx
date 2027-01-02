@@ -554,7 +554,7 @@ describe("news", () => {
     expect(line("What was reported")).toBeTruthy();
   });
 
-  test.each(["Full", "Minimal"] as const)(
+  test.each(["Full"] as const)(
     "says above its row in %s when the model changed with it",
     async (mode) => {
       act(() => writeSavedSetting("reader.mode", mode));

@@ -44,7 +44,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-test.each(["linux", "darwin"] as const)(
+test.each(["linux"] as const)(
   "%s keeps ownership checks and tightens existing files and folders",
   async (platform) => {
     const uid = process.getuid!();

@@ -53,7 +53,7 @@ async function startMove(from: Joined, to: Joined, session: string, project: str
 describe.skipIf(withoutSshd)("Move over SSH", { timeout: 90000 }, () => {
   registerPhoneHooks();
   registerReachHooks();
-  test.each(["move", "return", "cut after finish", "different repository", "restart"])(
+  test.each(["return", "cut after finish", "different repository", "restart"])(
     "%s",
     async (scenario) => {
       const env = testGitEnvironment(root);

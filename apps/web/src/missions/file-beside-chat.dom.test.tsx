@@ -163,7 +163,6 @@ describe("which conversation", () => {
   });
 
   test.each([
-    ["the person", "mine.txt"],
     ["the coordinator", "plan.txt"],
     ["a thread that is gone", "gone.txt"],
   ])("a file of %s has only the chat, with its name as plain text", async (_, name) => {

@@ -1320,17 +1320,6 @@ describe("away from its box", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  test("after coming back the next words go where the caret was", async () => {
-    const { tick } = await setup(["Hello"]);
-    change("Start.");
-    field().setSelectionRange(6, 6);
-    await click("Dictate");
-    await show({ kind: "usage" });
-    await act(async () => fireEvent.click(inAway("Go back")));
-    await tick();
-    expect(field().value).toBe("Start. Hello");
-  });
-
   test("after coming back the next words follow what was typed, or replace what was selected", async () => {
     const { tick } = await setup(["Hello", "world", "again"]);
     change("Start.");

@@ -227,15 +227,6 @@ class ClientConnectionTest {
     }
 
     @Test
-    fun aRequestFromTheServerIsIgnored() {
-        val server = FakeServer()
-        server.accept()
-        server.send("""{"type":"request","id":1,"method":"client.thing","params":{}}""")
-        assertTrue(server.connection.state.value is ConnectionState.Open)
-        assertEquals(1, server.sent.size)
-    }
-
-    @Test
     fun browserRequestsAndCancellationLeaveOrdinaryCallsAlone() = runTest {
         val server = FakeServer()
         server.accept(

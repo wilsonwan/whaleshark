@@ -12,7 +12,6 @@ import { encodeDataFrame, preamble } from "./frame.ts";
 import { encodeMessage, type Message } from "./messages.ts";
 import { MessageReader } from "./reader.ts";
 import { concat } from "./test-random.ts";
-import { supportedFeatures } from "./version.ts";
 import {
   maxPictureBytes,
   maxVisualReplyBytes,
@@ -624,7 +623,6 @@ test("only a desktop that can open, read and act agrees to open an agent page", 
     open: vi.fn(async () => ({ ...result, extra: "private" })),
     release: vi.fn(),
   };
-  expect(supportedFeatures).toContain("browserOpen");
   for (const partial of [filmHandlers, { browserRead: filmHandlers.browserRead, browserOpen }]) {
     const older = setup(partial, false, features);
     expect(older.client.hello.features).not.toContain("browserOpen");

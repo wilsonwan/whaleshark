@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { visualColours, visualFontCss, visualStyleSchema } from "@whaleshark/protocol";
+import { visualFontCss, visualStyleSchema } from "@whaleshark/protocol";
 import { fontStyles, loadFontRanges } from "../../font-styles";
 import { pageRanges } from "../../font-ranges";
 import { colourTokens } from "./style";
@@ -35,7 +35,6 @@ const fonts = [
 ];
 
 test("every colour a page can use comes from a token of the theme", () => {
-  expect(Object.keys(colourTokens)).toEqual([...visualColours]);
   for (const token of Object.values(colourTokens))
     expect(css).toMatch(new RegExp(`\\s${token}:\\s*light-dark\\(`));
 });

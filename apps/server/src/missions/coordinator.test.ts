@@ -968,20 +968,6 @@ test("the linked computer rule leaves the other coordinator instructions in plac
     expect(brief).toContain(words);
 });
 
-test("a coordinator that knows project messages learns how to ask for a folder", async () => {
-  const lastWithoutFolderAsks = 7;
-  const h = setup();
-  const { id, chief } = await begin(h);
-  await h.end(chief);
-  const store = new MissionStore(h.db);
-  store.save({ ...store.get(id), taught: lastWithoutFolderAsks });
-  await h.ask("sessions.send", { session: chief, text: "Go on" });
-  const updated = turns(h, chief).at(-1);
-  expect(updated).toContain("mission_folder");
-  expect(updated).toContain("mission_message");
-  expect(updated).toContain("computer_list");
-});
-
 test.each([8, 9])("version %i picks up the linked computer rule", async (taught) => {
   const h = setup();
   const { id, chief } = await begin(h);

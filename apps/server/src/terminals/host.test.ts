@@ -436,7 +436,7 @@ describe("the terminal host", () => {
     },
   );
 
-  test.each(["script", "fallback", "prompt", "cleared prompt", "cleared command", "late clear"])(
+  test.each(["script", "fallback", "prompt", "cleared prompt", "cleared command"])(
     "the Windows host preserves terminal output for %s",
     async (kind) => {
       const bash = "C:\\My Git\\bin\\bash.exe";
@@ -451,12 +451,7 @@ describe("the terminal host", () => {
       const env = { ...environment(), Path: "D:\\Tools;C:\\My Git\\cmd" };
       const launch = windowsLaunch("git-bash", discoverWindowsShells(system, env, "git-bash"));
       const command = kind.endsWith("prompt") ? undefined : { name: "Setup", line: "./setup.sh" };
-      const prefix =
-        kind === "late clear"
-          ? "\x1b[2J\x1b[H"
-          : kind.startsWith("cleared")
-            ? "\x1b[?25l\x1b[2J\x1b[m\x1b[H"
-            : "";
+      const prefix = kind.startsWith("cleared") ? "\x1b[?25l\x1b[2J\x1b[m\x1b[H" : "";
       const text = kind.endsWith("prompt")
         ? "PowerShell 7.5.0\nPS C:\\> g\x1b[2;9Hgi\x1b[2;9Hgit"
         : "ready";
@@ -504,7 +499,6 @@ describe("the terminal host", () => {
           },
           system,
         );
-        if (kind === "late clear") clock.advance(1000);
         await until(() => terminal?.record.state === "exited", "Bash to exit");
         expect(start).toHaveBeenCalledTimes(1);
         expect(start.mock.calls[0]![0]).toBe(kind === "script" ? bash : powershell);

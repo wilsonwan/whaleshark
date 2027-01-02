@@ -339,6 +339,7 @@ describe("terminal tools on one host", () => {
   test("reads the screen without escapes or trailing spaces, back to the thousandth line", async () => {
     const { create, printed, read, send } = sharedSetup();
     const { id } = await create();
+    await printed(id, "ws$ ");
     await printed(id, "red   \nws$ ", await send(id, "colors"));
     expect(await read(id, { lines: 2 })).toMatchObject({
       text: "red\nws$",
@@ -397,6 +398,7 @@ describe("terminal tools on one host", () => {
   test("waits across output chunks, excludes earlier text and rejects future offsets", async () => {
     const { create, printed, call, send, wait } = sharedSetup();
     const { id } = await create();
+    await printed(id, "ws$ ");
     const after = await send(id, "split");
     await printed(id, "frag", after);
     const matched = printed(id, "fragment", after);
@@ -428,6 +430,7 @@ describe("terminal tools on one host", () => {
   test("continuous output times out with the latest screen, then Ctrl+C stops it", async () => {
     const { create, send, wait, printed, call } = sharedSetup();
     const { id } = await create();
+    await printed(id, "ws$ ");
     const after = await send(id, "flood");
     await printed(id, "yyyyy", after);
     expect(await wait(id, { for: "quiet", quietMs: 200, timeoutMs: 500, after })).toMatchObject({

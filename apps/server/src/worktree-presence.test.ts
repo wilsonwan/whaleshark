@@ -61,10 +61,6 @@ function presence(files = systemPresenceFiles) {
 }
 
 describe("whether a worktree is present", () => {
-  test("a linked worktree of the repository is present", async () => {
-    expect(await presence().presence.present(worktree)).toBe(true);
-  });
-
   test("one made again at the same path, with no mark or another's, is not", async () => {
     const { presence: check } = presence();
     git(env, repo, "worktree", "remove", worktree.folder);

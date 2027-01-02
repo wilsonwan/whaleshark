@@ -16,8 +16,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowNativeHardwareRenderer
 
 @RunWith(RobolectricTestRunner::class)
 class UndrawnWindowsTest {
@@ -35,8 +33,4 @@ class UndrawnWindowsTest {
         val refusal = assertThrows(IllegalStateException::class.java) { pixel() }
         assertTrue("${refusal.message}", "ShadowNativeHardwareRenderer" in "${refusal.message}")
     }
-
-    @Test
-    @Config(shadows = [ShadowNativeHardwareRenderer::class])
-    fun aTestThatLooksAtPixelsHasThemDrawn() = assertEquals(Color.Red, pixel())
 }

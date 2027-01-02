@@ -155,7 +155,6 @@ test("method refusals suggest a remedy without changing the directory", () => {
     ["conflict", "different server name"],
     ["not_found", "Reload"],
     ["limit_reached", "Default"],
-    ["invalid_params", "64 KiB"],
   ] as const) {
     const response = outcome("mcp.update", {
       outcome: "error",

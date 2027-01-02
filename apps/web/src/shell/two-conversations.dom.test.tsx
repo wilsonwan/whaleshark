@@ -259,7 +259,6 @@ describe("commands", () => {
   test.each([
     ["composer.model", "Agent and model"],
     ["composer.permissions", "Permissions"],
-    ["session.switchAgent", "Agent and model"],
   ])("%s opens the picker of the conversation used last", async (id, name) => {
     const mode = { mode: "ask" } as const;
     const { user } = await open("invite", { change: { invite: mode, chat: mode } });

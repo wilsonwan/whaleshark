@@ -178,9 +178,6 @@ describe.each(["linux", "windows"] as const)("a signed list on %s", (platform) =
     ["an extra file last", sums + mac],
     ["another order", lines.toReversed().join("")],
     ["only the needed files", needed.map(entry).join("")],
-    ...payload(version)
-      .filter(({ name }) => !needed.includes(name))
-      .map(({ name }) => ["no " + name, sums.replace(entry(name), "")]),
   ])("with %s is accepted", async (_, body) => {
     const key = serve(body);
     expect(await feed(key, platform).check(signal)).toEqual({

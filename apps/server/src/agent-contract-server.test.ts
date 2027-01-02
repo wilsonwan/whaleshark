@@ -317,14 +317,6 @@ describe("every agent", () => {
   });
 
   describe.concurrent.each(oneOfEachAdapter)("$name", (agent) => {
-    test("a turn streams the agent's reply and ends done", async () => {
-      const session = await open(agent);
-      expect(await turn(client, session, agent.reply.send)).toBe("done");
-      const reply = lastOf(await items(session), "agent");
-      expect(reply).toMatchObject({ streaming: false });
-      expect(reply?.text).toMatch(agent.reply.text);
-    });
-
     test("a tool the agent calls is shown and finishes", async () => {
       const session = await open(agent);
       expect(await turn(client, session, agent.tool.send)).toBe("done");

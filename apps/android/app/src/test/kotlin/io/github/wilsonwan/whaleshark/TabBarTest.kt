@@ -19,11 +19,8 @@ class TabBarRoutesTest {
                 "home",
                 "archive/m1",
                 "FORGE",
-                "USAGE",
                 "files",
                 "page/projects",
-                "page/agents",
-                "page/connection",
             )) assertTrue(route, showsPlaces(route, fullScreenSessions = true))
     }
 

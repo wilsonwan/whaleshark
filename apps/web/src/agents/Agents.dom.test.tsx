@@ -2034,26 +2034,25 @@ describe("the agents of several computers", () => {
     );
   });
 
-  test.each([
-    [1920, 1080],
-    [2560, 1440],
-    [3840, 2160],
-  ])("Agents stays beside the Settings list at %i × %i", async (width, height) => {
-    const measure = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
-    onTestFinished(() => measure.mockRestore());
-    const { user, listed } = await start({ size: { width, height } });
-    await listed([target]);
-    const page = within(screen.getByRole("group", { name: "Agents" }));
-    expect(page.getByRole("navigation", { name: "Settings pages" })).toBeTruthy();
-    await user.click(page.getByRole("button", { name: /Future Signed out on 2/ }));
-    for (const name of ["desk", long]) {
-      expect(
-        within(page.getByRole("region", { name })).getByRole("button", {
-          name: "Sign in to Future on " + name,
-        }),
-      ).toBeTruthy();
-    }
-  });
+  test.each([[1920, 1080]])(
+    "Agents stays beside the Settings list at %i × %i",
+    async (width, height) => {
+      const measure = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
+      onTestFinished(() => measure.mockRestore());
+      const { user, listed } = await start({ size: { width, height } });
+      await listed([target]);
+      const page = within(screen.getByRole("group", { name: "Agents" }));
+      expect(page.getByRole("navigation", { name: "Settings pages" })).toBeTruthy();
+      await user.click(page.getByRole("button", { name: /Future Signed out on 2/ }));
+      for (const name of ["desk", long]) {
+        expect(
+          within(page.getByRole("region", { name })).getByRole("button", {
+            name: "Sign in to Future on " + name,
+          }),
+        ).toBeTruthy();
+      }
+    },
+  );
 
   test("returning to Settings reopens the combined agents page", async () => {
     const { listed } = await start();

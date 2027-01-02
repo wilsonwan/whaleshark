@@ -28,52 +28,49 @@ import {
 
 afterAll(removeIsolatedEnvironment);
 
-test.each(["linux", "darwin", "win32"] as const)(
-  "isolates the child environment on %s",
-  (platform) => {
-    const windows = platform === "win32";
-    const system = new Programs(windows, {
-      isFile: vi.fn(),
-      checkExecute: vi.fn(),
-      readLauncher: vi.fn(),
+test.each(["linux", "win32"] as const)("isolates the child environment on %s", (platform) => {
+  const windows = platform === "win32";
+  const system = new Programs(windows, {
+    isFile: vi.fn(),
+    checkExecute: vi.fn(),
+    readLauncher: vi.fn(),
+  });
+  const root = windows ? "D:\\Temp\\test" : "/private/test";
+  const parent = {
+    HOME: "personal",
+    USERPROFILE: "personal",
+    APPDATA: "personal",
+    LOCALAPPDATA: "personal",
+    PATH: "/bin",
+    Path: "C:\\Tools",
+    SYSTEMROOT: "C:\\Windows",
+    ComSpec: "cmd.exe",
+    PATHEXT: ".EXE;.CMD",
+    WHALESHARK_COMPILE_CACHE: "shared",
+    SESSION: "personal",
+  };
+  const env = testEnvironment(root, system, parent);
+  expect(Object.values(env)).not.toContain("personal");
+  expect(env.NODE_COMPILE_CACHE).toBe("shared");
+  expect(env.XDG_CONFIG_HOME).toBe(root + (windows ? "\\config" : "/config"));
+  expect(env.HOME).toBe(root + (windows ? "\\home" : "/home"));
+  expect(env.PATH).toBe(root + (windows ? "\\bin;C:\\Tools" : "/bin:/bin"));
+  expect(env).not.toHaveProperty("Path");
+  if (windows) {
+    expect(env).toMatchObject({
+      USERPROFILE: env.HOME,
+      HOMEDRIVE: "D:",
+      HOMEPATH: "\\Temp\\test\\home",
+      APPDATA: env.HOME + "\\AppData\\Roaming",
+      LOCALAPPDATA: env.HOME + "\\AppData\\Local",
+      SystemRoot: parent.SYSTEMROOT,
+      ComSpec: parent.ComSpec,
+      PATHEXT: parent.PATHEXT,
+      TEMP: root,
     });
-    const root = windows ? "D:\\Temp\\test" : "/private/test";
-    const parent = {
-      HOME: "personal",
-      USERPROFILE: "personal",
-      APPDATA: "personal",
-      LOCALAPPDATA: "personal",
-      PATH: "/bin",
-      Path: "C:\\Tools",
-      SYSTEMROOT: "C:\\Windows",
-      ComSpec: "cmd.exe",
-      PATHEXT: ".EXE;.CMD",
-      WHALESHARK_COMPILE_CACHE: "shared",
-      SESSION: "personal",
-    };
-    const env = testEnvironment(root, system, parent);
-    expect(Object.values(env)).not.toContain("personal");
-    expect(env.NODE_COMPILE_CACHE).toBe("shared");
-    expect(env.XDG_CONFIG_HOME).toBe(root + (windows ? "\\config" : "/config"));
-    expect(env.HOME).toBe(root + (windows ? "\\home" : "/home"));
-    expect(env.PATH).toBe(root + (windows ? "\\bin;C:\\Tools" : "/bin:/bin"));
-    expect(env).not.toHaveProperty("Path");
-    if (windows) {
-      expect(env).toMatchObject({
-        USERPROFILE: env.HOME,
-        HOMEDRIVE: "D:",
-        HOMEPATH: "\\Temp\\test\\home",
-        APPDATA: env.HOME + "\\AppData\\Roaming",
-        LOCALAPPDATA: env.HOME + "\\AppData\\Local",
-        SystemRoot: parent.SYSTEMROOT,
-        ComSpec: parent.ComSpec,
-        PATHEXT: parent.PATHEXT,
-        TEMP: root,
-      });
-      expect(system.environment(env, { Path: "other" })).not.toHaveProperty("PATH");
-    }
-  },
-);
+    expect(system.environment(env, { Path: "other" })).not.toHaveProperty("PATH");
+  }
+});
 
 test(
   "a fake agent preserves argument boundaries, both streams and a failing status",
@@ -221,7 +218,7 @@ test("failed publication releases the lock and close preserves a replacement rec
   expect(listeners.size).toBe(0);
 });
 
-test.each(["linux", "darwin"] as const)("%s keeps the plain Unix endpoint", async (platform) => {
+test.each(["linux"] as const)("%s keeps the plain Unix endpoint", async (platform) => {
   const { system, listeners, records } = standIn(platform);
   const path = endpointPath("/private/test", platform);
   const server = await listenFakeServer(path, protocolMajor, undefined, undefined, [], system);

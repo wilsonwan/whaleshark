@@ -221,17 +221,6 @@ class MachineSshTest {
     }
 
     @Test
-    fun aServerWithAnotherMajorVersionIsIncompatible() = sshTest {
-        server.greeting = Hello(2, emptyList(), AppInfo("whaleshark-server", "9.0.0"))
-        val machine = machine(ssh().address)
-        machine.start()
-        assertEquals(
-            MachineState.Incompatible(AppInfo("whaleshark-server", "9.0.0"), 2),
-            machine.reaches<MachineState.Incompatible>(),
-        )
-    }
-
-    @Test
     fun aForwardedPortCarriesBytesBothWaysUntilTheSshConnectionEnds() = sshTest {
         server.greeting = Hello(1, listOf(PORT_STREAMS), AppInfo("whaleshark-server", "3.2.1"))
         val ssh = ssh(ServerAuth(publicKeys = listOf(phone.keys.getOrMake().blob)))

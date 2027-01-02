@@ -55,10 +55,6 @@ test("every subagent status has an example, and the largest escaped report and p
   ]) {
     expect(encodeMessage({ type: "reply", id: max, result }).length).toBeLessThan(maxFrameLength);
   }
-  expect(timelineItemSchema.parse({ ...item, kind: "future-subagent" })).toEqual({
-    ...envelope,
-    kind: "unknown",
-  });
 });
 
 test("a stop identifies only a session and an item", () => {

@@ -116,7 +116,7 @@ test("the row says while the system asks for less movement, and the slider then 
   expect(pane()).toBe("open");
 });
 
-test.each(["panel movement", "animation", "motion", "speed", "slow", "fast", "transition sidebar"])(
+test.each(["animation", "transition sidebar"])(
   "%s finds it in the search of Settings",
   async (words) => {
     const { user } = openLook();

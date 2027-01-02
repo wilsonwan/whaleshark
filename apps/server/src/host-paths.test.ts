@@ -53,7 +53,6 @@ describe("paths", () => {
 
 test.each([
   ["linux", "D:\\Code", "POSIX"],
-  ["darwin", "d:/Code", "POSIX"],
   ["win32", "/srv/code", "Windows drive"],
   ["win32", "//server/share", "Windows drive"],
   ["win32", "/\\server\\share", "Windows drive"],

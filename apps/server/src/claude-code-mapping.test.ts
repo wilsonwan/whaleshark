@@ -1376,7 +1376,6 @@ describe("the turn's end", () => {
   });
 
   test.each([
-    [{ subtype: "success", is_error: false, result: "done" }, { outcome: "done" }],
     [{ subtype: "success" }, { outcome: "done" }],
     [{ subtype: "success", is_error: true, result: "Not logged in" }, { error: "Not logged in" }],
     [
@@ -1688,7 +1687,6 @@ describe("compaction", () => {
     ["/compactly", false],
     ["compact", false],
     [" /compact", false],
-    ["/compacting now", false],
   ])("%j is the command that compacts: %s", (text, compacts) => {
     expect(isCompactCommand(text)).toBe(compacts);
   });

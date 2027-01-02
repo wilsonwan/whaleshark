@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { omittedParts, tailscaleParts, wayFileName } from "./guest-way-build.ts";
-import { runWay } from "./guest-way-command.ts";
+import { platformsToBuild, runWay } from "./guest-way-command.ts";
 import { isolatedArgs } from "./guest-way-isolation.ts";
 import { licenceName } from "./guest-way-licences.ts";
 import { wayNews, type Ask } from "./guest-way-news.ts";
@@ -182,6 +182,13 @@ test("news, none and no answer end the command with a code each", async () => {
   }
 });
 
+test("a build is for each processor, or for the one that it names", () => {
+  expect(platformsToBuild([])).toEqual(wayPlatforms);
+  expect(platformsToBuild(["linux-arm64"])).toEqual(["linux-arm64"]);
+  expect(platformsToBuild(["win32-x64"])).toBeUndefined();
+  expect(platformsToBuild(["linux-x64", "linux-arm64"])).toBeUndefined();
+});
+
 test("an unknown command does nothing but show the usage", async () => {
   const folder = mkdtempSync(join(tmpdir(), "way-"));
   const said = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -189,6 +196,7 @@ test("an unknown command does nothing but show the usage", async () => {
   try {
     expect(await runWay([])).toBe(2);
     expect(await runWay(["build", "--publish"])).toBe(2);
+    expect(await runWay(["check", "linux-x64"])).toBe(2);
     expect(said.mock.calls.flat().join("\n")).toContain("Usage: pnpm way");
   } finally {
     vi.unstubAllEnvs();

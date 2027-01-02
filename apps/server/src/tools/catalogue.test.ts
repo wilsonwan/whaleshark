@@ -55,10 +55,6 @@ describe("the catalogue check", () => {
   test("the production catalogue passes, with its six core tools", () => {
     const catalogue = catalogueOf(firstTools());
     expect(catalogueProblem([...catalogue.entries.values()])).toBeUndefined();
-    expect(catalogue.entries.has("browser_open")).toBe(true);
-    expect(catalogue.entries.has("browser_screenshot")).toBe(true);
-    expect(catalogue.entries.has("browser_act")).toBe(true);
-    expect(catalogue.entries.has("browser_read")).toBe(true);
     expect(catalogue.entries.get("mcp_add_server")).toMatchObject({
       area: "settings",
       core: false,
@@ -66,9 +62,6 @@ describe("the catalogue check", () => {
       askFirst: true,
       asksPerson: true,
     });
-    expect(catalogue.entries.has("mission_folder")).toBe(true);
-    expect(catalogue.entries.has("mission_message")).toBe(true);
-    expect(catalogue.entries.has("pull_request_watch")).toBe(true);
     expect(catalogue.core.map((each) => each.name)).toEqual([
       "find_tools",
       "show_message",

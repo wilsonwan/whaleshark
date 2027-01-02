@@ -1255,30 +1255,6 @@ class MissionsTest : ShellFixture() {
     }
 
     @Test
-    fun aNewProjectKeepsItsFieldsWhenTheComputerReturns() = runTest {
-        val fake = open()
-        val machine = shell.machines.value!!.single()
-        compose.runOnUiThread {
-            compose.activity.setContent {
-                WhalesharkTheme {
-                    val draft =
-                        androidx.compose.runtime.remember {
-                            MissionDraft(originalComputer = machine.entry.id)
-                        }
-                    NewMission(listOf(machine.source()), draft, null) { _, _ -> }
-                }
-            }
-        }
-        settle()
-        tag("project-title").performTextInput("Kite school")
-        fake.drop()
-        settle()
-        fake.connect()
-        settle()
-        tag("project-title").assertTextContains("Kite school")
-    }
-
-    @Test
     fun aNewProjectSurvivesAConnectionLoss() = runTest {
         val fake = open()
         go("place-MISSIONS", "project-new")

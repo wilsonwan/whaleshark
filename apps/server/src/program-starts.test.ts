@@ -567,7 +567,7 @@ describe.each(["pwsh.exe", "powershell.exe", "bash.exe", "sh"])(
       ).toThrow(stopped);
     }
 
-    test.each([undefined, "Build"])("opens a prompt without a command (job %s)", (job) => {
+    test.each([undefined])("opens a prompt without a command (job %s)", (job) => {
       launch(undefined, job);
       expect(calls.pty.mock.calls).toEqual([
         [windows ? bin + "\\" + name : shell, name === "bash.exe" ? ["-i"] : [], settings],

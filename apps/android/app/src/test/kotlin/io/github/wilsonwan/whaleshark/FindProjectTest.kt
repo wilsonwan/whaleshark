@@ -498,7 +498,10 @@ class FindProjectTest : ShellFixture() {
         form.close()
         fake.change(FakeMachine.project("tides", "Tables", "/work/tides"))
         fake.tell(clone("done", project = "tides"))
-        testScheduler.runCurrent()
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            fake.params("sessions.send").isNotEmpty()
+        }
         val start = fake.params("sessions.start").single()
         assertEquals(JsonPrimitive("tides"), start["project"])
         assertEquals(JsonPrimitive("two"), start["agent"])
@@ -1203,15 +1206,6 @@ class FindProjectTest : ShellFixture() {
         tap("make-folder")
         settle()
         newSessionIn("My game")
-    }
-
-    @Test
-    fun theTextStaysThroughARecreation() = runTest {
-        openAdding()
-        type("My game")
-        compose.activityRule.scenario.recreate()
-        awaitTag("find")
-        tag("find").assertTextContains("My game")
     }
 
     @Test

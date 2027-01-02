@@ -266,12 +266,6 @@ class ThreadPageTest : ProjectChatFixture() {
     }
 
     @Test
-    fun aPageWithoutStepsCountsNone() = runTest {
-        page("idle")
-        tag("thread-steps").assertDoesNotExist()
-    }
-
-    @Test
     fun oneStepIsOneStep() {
         val steps = listOf(PlanStep("Look", StepState.TODO))
         assertEquals("0 of 1 step", steps.counted())

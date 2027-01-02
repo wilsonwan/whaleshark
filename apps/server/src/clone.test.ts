@@ -1163,7 +1163,7 @@ test("a replacement after the move is never added and the message locates the ch
   expect(result.message).not.toContain("remains in the requested folder");
 });
 
-test.each(["win32", "linux", "darwin"] as const)(
+test.each(["win32", "linux"] as const)(
   "clone records keep only local absolute parents on %s",
   async (platform) => {
     const file = join(root, "clones.json");

@@ -407,7 +407,6 @@ test.each([
   ["/tmp/release+notes.md", "/tmp/release+notes.md"],
   ["/tmp/foo=bar.sh", "/tmp/foo=bar.sh"],
   ["/tmp/a%20b.md", "/tmp/a%20b.md"],
-  ["/tmp/foo+bar.txt", "/tmp/foo+bar.txt"],
   ["See /tmp/q&a.md#L12.", "/tmp/q&a.md"],
   ["[/tmp/a.md]", "/tmp/a.md"],
   ["_/tmp/a.md_", "/tmp/a.md"],

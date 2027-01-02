@@ -16,13 +16,17 @@ import { repeatFailedDownloads, type RetryTools } from "./android-download-retri
 
 const diagnosticCharacters = 64 * 1024;
 const appTests = ":app:testDebugUnitTest";
+export const releaseLint = ":app:lintVitalRelease";
 
 export const gradleTasks = {
   "tests-1": [appTests, "-Pwhaleshark.appTestPart=1"],
   "tests-2": [appTests, "-Pwhaleshark.appTestPart=2"],
   "tests-3": [appTests, "-Pwhaleshark.appTestPart=3"],
+  "tests-4": [appTests, "-Pwhaleshark.appTestPart=4"],
+  "tests-5": [appTests, "-Pwhaleshark.appTestPart=5"],
   parts: [
     "check",
+    releaseLint,
     "--exclude-task",
     "lint",
     "--exclude-task",
@@ -30,7 +34,8 @@ export const gradleTasks = {
     "--exclude-task",
     appTests,
   ],
-  lint: ["lint", "ktfmtCheck", "assembleDebug", ":app:downloadTestAndReleaseLibraries"],
+  lint: ["lint", "ktfmtCheck", ":app:downloadTestAndReleaseLibraries"],
+  debug: ["assembleDebug"],
 } as const;
 export type AndroidJob = keyof typeof gradleTasks;
 

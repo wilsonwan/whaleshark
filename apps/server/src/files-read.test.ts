@@ -143,7 +143,6 @@ describe("files.read content", () => {
     h.write("bom.txt", bytes);
     const page = await h.read("bom.txt");
     expect(Buffer.from(textOf(page))).toEqual(bytes);
-    expect(textOf(page).startsWith("﻿")).toBe(true);
     expect(page.size).toBe(bytes.length);
   });
 

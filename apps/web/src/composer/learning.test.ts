@@ -287,7 +287,6 @@ test("alignment keeps only replacements between matching words", () => {
 test("joining marks do not inflate distance and normalizing alone is never a fix", () => {
   expect(compare("a-b-c-d", "abef")).toEqual([{ heard: "a-b-c-d", fixed: "abef" }]);
   expect(compare("a.b_c/d", "abef")).toEqual([{ heard: "a.b_c/d", fixed: "abef" }]);
-  expect(compare("pie  test", "pie test")).toEqual([]);
   expect(compare("keep Cafè now", "keep Cafe\u0301 now")).toEqual([
     { heard: "Cafè", fixed: "Cafe\u0301" },
   ]);

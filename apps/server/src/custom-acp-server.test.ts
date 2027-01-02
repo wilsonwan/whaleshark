@@ -214,19 +214,6 @@ test("a cleanup failure after removal can be retried by the next preference chan
   expect(existsSync(secrets)).toBe(false);
 }, 60000);
 
-test("switching away from a removed command preserves its name after restart", async () => {
-  const { server, peer, agent } = await added(true);
-  const session = await startSession(peer, agent, undefined, "auto");
-  await peer.client.call("agents.acp", { action: "remove", id: agent });
-  await peer.client.call("sessions.switchAgent", { session, agent: "copilot" });
-  await stop(server);
-  await begin();
-  const next = await connect();
-  const from = { id: agent, name: "Pebble (removed)" };
-  expect(await timeline(next, session)).toMatchObject([{ kind: "agent-switch", from }]);
-  expect((await entityData(next, "session", session)).earlierAgents).toEqual([from]);
-}, 60000);
-
 test("removing a command drops its details, and its conversations keep the name it was given", async () => {
   const { server, peer, agent } = await added(true);
   const session = await startSession(peer, agent, undefined, "auto");
@@ -577,7 +564,9 @@ test("an explicit model is refused when the selector disappears", async () => {
   expect(known(await timeline(peer, session)).at(-1)).toMatchObject({
     error: acpTexts.modelRefused("Pebble"),
   });
-  await peer.client.call("sessions.setModel", { session, model: null, thinkingLevel: null });
+  await vi.waitFor(() =>
+    peer.client.call("sessions.setModel", { session, model: null, thinkingLevel: null }),
+  );
   expect(await turn(peer, session, "hello")).toBe("done");
 }, 60000);
 

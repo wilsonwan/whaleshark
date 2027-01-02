@@ -109,6 +109,10 @@ class LinkedSheetTest : ShellFixture() {
         start(null, listOf(said(1, 10, "agent", "[Inspect]($url)")))
         fake.forge.enqueue("pullRequest", answerPull("shop-web", "Add delivery dates"))
         val label = compose.onNodeWithText("Inspect")
+        compose.waitUntil(10000) {
+            flush()
+            compose.onAllNodesWithText("Inspect").fetchSemanticsNodes().isNotEmpty()
+        }
         val top = label.fetchSemanticsNode().boundsInRoot.top
         follow("Inspect")
         awaitTag("forge-title")

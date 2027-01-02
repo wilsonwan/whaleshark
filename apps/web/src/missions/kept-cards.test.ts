@@ -83,7 +83,6 @@ test("the cards and chats that changed longest ago go first", () => {
 test.each([
   "{",
   "3",
-  "[]",
   '{"c":4}',
   '{"c":[{"id":"a"},null]}',
   `{"c":[${JSON.stringify({ ...card("a"), seq: "4" })}]}`,

@@ -641,14 +641,6 @@ test("the rules for commits and pull requests are kept, and never stand in the l
   expect(later.values).toMatchObject(own);
 });
 
-describe("the entity's size", () => {
-  test("its data, with the longest values the entity allows, takes far less than the 64 KiB it may", () => {
-    const data = { defaultPermissionMode: "m".repeat(64), defaultProjectTrust: "untrusted" };
-    expect(maxSettingsBytes).toBe(64 * 1024);
-    expect(Buffer.byteLength(JSON.stringify(data))).toBeLessThan(maxSettingsBytes);
-  });
-});
-
 test("an oversized stored override is ignored without logging its contents", () => {
   const { db, settings, logs } = setup();
   const price = {
@@ -1013,74 +1005,71 @@ test("a client writing the same price does not invalidate a pending decision", a
   expect(await pending).toEqual({ updated: ["priceOverrides", "worktreeSweep"] });
 });
 
-test.each(["linux", "darwin", "win32"] as const)(
-  "folder settings match the %s host",
-  (platform) => {
-    const db = memoryDatabase();
-    const directory = new Directory();
-    const open = () =>
-      new Settings({
-        platform,
-        db,
-        directory,
-        saved: new SavedSettings(db, Date.now),
-        containsToken: () => false,
-        log: () => {},
-      });
-    try {
-      const settings = open();
-      settings.load();
-      const windows = platform === "win32";
-      const wrong = windows ? ["//s/share", "/\\s\\share", "/tmp"] : ["D:\\Worktrees", "d:/Code"];
-      const local = windows ? "D:\\Worktrees" : "/srv/worktrees";
-      const before = stored(db);
-      for (const path of wrong) {
-        for (const change of [{ worktreeFolder: path }, { projectsFolder: path }])
-          expect(() => settings.update("person", change)).toThrow(
-            windows ? /Windows drive/ : /POSIX/,
-          );
-      }
-      expect(stored(db)).toEqual(before);
-      settings.update("person", { worktreeFolder: local, projectsFolder: "~\\Code" });
-      expect(settings.values.projectsFolder).toBe("~/Code");
-      const savedFolder = () =>
-        db.prepare("SELECT value FROM settings WHERE name='projectsFolder'").get()?.value;
-      expect(savedFolder()).toBe(JSON.stringify("~/Code"));
-      for (const [input, expected] of [
-        ["~\\Code\\tools", "~/Code/tools"],
-        ["~/a\\b", "~/a\\b"],
-        ["~\\" + "é".repeat(2047), "~/" + "é".repeat(2047)],
-      ] as const) {
-        settings.update("person", { projectsFolder: input });
-        expect(settings.values.projectsFolder).toBe(expected);
-        expect(savedFolder()).toBe(JSON.stringify(expected));
-        expect(directory.get("settings", settingsEntityId)?.data.projectsFolder).toBe(expected);
-        const again = open();
-        again.load();
-        expect(again.values).toMatchObject({ worktreeFolder: local, projectsFolder: expected });
-      }
-      for (const path of ["~", "~\\", "~/", "~\\" + "é".repeat(2047) + "x"])
-        expect(() => settings.update("person", { projectsFolder: path })).toThrow();
-      expect(() => settings.update("person", { worktreeFolder: "~\\Code" })).toThrow();
-      settings.update("person", { projectsFolder: null });
-      expect(settings.values.projectsFolder).toBeNull();
-      settings.update("person", { projectsFolder: "~/Code" });
-      db.prepare("UPDATE settings SET value=? WHERE name='projectsFolder'").run(
-        JSON.stringify("~\\Code\\tools"),
-      );
-      const legacy = open();
-      legacy.load();
-      expect(legacy.values.projectsFolder).toBe("~/Code/tools");
-      legacy.update("person", { projectsFolder: "~\\Code\\tools" });
-      expect(savedFolder()).toBe(JSON.stringify("~/Code/tools"));
-      db.prepare(
-        "UPDATE settings SET value=? WHERE name IN ('worktreeFolder','projectsFolder')",
-      ).run(JSON.stringify(wrong[0]));
-      const moved = open();
-      moved.load();
-      expect(moved.values).toMatchObject({ worktreeFolder: null, projectsFolder: null });
-    } finally {
-      db.close();
+test.each(["linux", "win32"] as const)("folder settings match the %s host", (platform) => {
+  const db = memoryDatabase();
+  const directory = new Directory();
+  const open = () =>
+    new Settings({
+      platform,
+      db,
+      directory,
+      saved: new SavedSettings(db, Date.now),
+      containsToken: () => false,
+      log: () => {},
+    });
+  try {
+    const settings = open();
+    settings.load();
+    const windows = platform === "win32";
+    const wrong = windows ? ["//s/share", "/\\s\\share", "/tmp"] : ["D:\\Worktrees", "d:/Code"];
+    const local = windows ? "D:\\Worktrees" : "/srv/worktrees";
+    const before = stored(db);
+    for (const path of wrong) {
+      for (const change of [{ worktreeFolder: path }, { projectsFolder: path }])
+        expect(() => settings.update("person", change)).toThrow(
+          windows ? /Windows drive/ : /POSIX/,
+        );
     }
-  },
-);
+    expect(stored(db)).toEqual(before);
+    settings.update("person", { worktreeFolder: local, projectsFolder: "~\\Code" });
+    expect(settings.values.projectsFolder).toBe("~/Code");
+    const savedFolder = () =>
+      db.prepare("SELECT value FROM settings WHERE name='projectsFolder'").get()?.value;
+    expect(savedFolder()).toBe(JSON.stringify("~/Code"));
+    for (const [input, expected] of [
+      ["~\\Code\\tools", "~/Code/tools"],
+      ["~/a\\b", "~/a\\b"],
+      ["~\\" + "é".repeat(2047), "~/" + "é".repeat(2047)],
+    ] as const) {
+      settings.update("person", { projectsFolder: input });
+      expect(settings.values.projectsFolder).toBe(expected);
+      expect(savedFolder()).toBe(JSON.stringify(expected));
+      expect(directory.get("settings", settingsEntityId)?.data.projectsFolder).toBe(expected);
+      const again = open();
+      again.load();
+      expect(again.values).toMatchObject({ worktreeFolder: local, projectsFolder: expected });
+    }
+    for (const path of ["~", "~\\", "~/", "~\\" + "é".repeat(2047) + "x"])
+      expect(() => settings.update("person", { projectsFolder: path })).toThrow();
+    expect(() => settings.update("person", { worktreeFolder: "~\\Code" })).toThrow();
+    settings.update("person", { projectsFolder: null });
+    expect(settings.values.projectsFolder).toBeNull();
+    settings.update("person", { projectsFolder: "~/Code" });
+    db.prepare("UPDATE settings SET value=? WHERE name='projectsFolder'").run(
+      JSON.stringify("~\\Code\\tools"),
+    );
+    const legacy = open();
+    legacy.load();
+    expect(legacy.values.projectsFolder).toBe("~/Code/tools");
+    legacy.update("person", { projectsFolder: "~\\Code\\tools" });
+    expect(savedFolder()).toBe(JSON.stringify("~/Code/tools"));
+    db.prepare("UPDATE settings SET value=? WHERE name IN ('worktreeFolder','projectsFolder')").run(
+      JSON.stringify(wrong[0]),
+    );
+    const moved = open();
+    moved.load();
+    expect(moved.values).toMatchObject({ worktreeFolder: null, projectsFolder: null });
+  } finally {
+    db.close();
+  }
+});

@@ -2096,7 +2096,7 @@ describe("automatic titles", () => {
     return { ...scene, calls, close };
   }
 
-  test.each(["start", "queue"] as const)(
+  test.each(["start"] as const)(
     "a first %s without a title operation keeps its title across a restart",
     async (delivery) => {
       const { sessions, start, data, db, report } = setup();

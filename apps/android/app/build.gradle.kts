@@ -325,10 +325,10 @@ val sentenceExamples =
 
 val appTestPart = providers.gradleProperty("whaleshark.appTestPart").map(String::toInt)
 
-val appTestParts = 3
+val appTestParts = 5
 
-/** Measured on 24 December 2026: with this factor, the parts take the same time within 5 %. */
-val evenPartsFactor = 1571
+/** Chosen by the number of tests. On 2 January 2027, a part took 3.0 to 4.1 minutes on CI. */
+val evenPartsFactor = 3219
 
 fun partOfTestClass(fileName: String) =
     fileName
@@ -338,7 +338,7 @@ fun partOfTestClass(fileName: String) =
         .mod(appTestParts) + 1
 
 tasks.withType<Test>().configureEach {
-    maxParallelForks = 2
+    maxParallelForks = 4
     appTestPart.orNull?.let { part ->
         check(part in 1..appTestParts) { "whaleshark.appTestPart is 1 to $appTestParts." }
         exclude { !it.isDirectory && partOfTestClass(it.name) != part }

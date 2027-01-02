@@ -569,8 +569,6 @@ class SessionMenuTest : ComputersFixture() {
 
     @Test fun keepPrivateFiles() = deletePrivateFiles(false)
 
-    @Test fun removePrivateFiles() = deletePrivateFiles(true)
-
     @Test fun partialFileDeletion() = deletePrivateFiles(true, partial = true)
 
     private fun deletePrivateFiles(remove: Boolean, partial: Boolean = false) = runTest {

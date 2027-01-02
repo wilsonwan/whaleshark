@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { expect, test, vi } from "vite-plus/test";
-import { gradleTasks, runAndroidChecks, type AndroidJob } from "./android-ci.ts";
+import { releaseLint, gradleTasks, runAndroidChecks, type AndroidJob } from "./android-ci.ts";
 import { load } from "./repository-yaml.ts";
 
 type Step = {
@@ -148,22 +148,25 @@ test("the phone jobs together run every check, and a check that one leaves out r
   );
   const { parts: checks, lint } = gradleTasks;
   const leftOut = checks.filter((_, index) => checks[index - 1] === "--exclude-task");
-  expect(checks).toEqual(["check", ...leftOut.flatMap((task) => ["--exclude-task", task])]);
+  expect(checks).toEqual([
+    "check",
+    releaseLint,
+    ...leftOut.flatMap((task) => ["--exclude-task", task]),
+  ]);
   expect(leftOut).toEqual(["lint", "ktfmtCheck", appTests]);
   expect(lint).toEqual([
     ...leftOut.filter((task) => task !== appTests),
-    "assembleDebug",
     ":app:downloadTestAndReleaseLibraries",
   ]);
 });
 
-test("the lint job, which builds the debug app, also tries that build with unusable signing settings", () => {
+test("the job that builds the debug app also tries that build with unusable signing settings", () => {
   const debugChecks = Object.entries(jobs).flatMap(([name, { steps = [] }]) => {
     const commands = steps.flatMap(({ run }) => run ?? []);
     const at = commands.indexOf("node scripts/android-release.ts debug");
     return at === -1 ? [] : [[name, commands[at - 1]]];
   });
-  expect(debugChecks).toEqual([["android-lint", "node scripts/android-ci.ts lint"]]);
+  expect(debugChecks).toEqual([["android-debug", "node scripts/android-ci.ts debug"]]);
 });
 
 test("Gradle runs tasks side by side and reuses results, while a real release stays uncached", () => {

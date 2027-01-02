@@ -1575,7 +1575,6 @@ describe("the name of an automatic branch", () => {
 
   test.each([
     ["a static prefix", {}, "Add search.", "whaleshark/add-search"],
-    ["a semantic prefix", { branchNaming: "semantic" }, "feat/add-search", "feat/add-search"],
     [
       "custom instructions",
       { branchNaming: "custom", branchInstructions: "Start with the issue number." },

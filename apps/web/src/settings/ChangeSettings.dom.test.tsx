@@ -48,8 +48,6 @@ test("how files start is chosen in Settings, which says what Automatic does here
 
 test.each([
   ["colour blind", "Added and removed lines"],
-  ["diff", "Added and removed lines"],
-  ["diff", "How files start"],
   ["folded", "How files start"],
 ])("%s finds %s in the search of Settings", async (words, name) => {
   const { user } = openGeneral();

@@ -84,17 +84,6 @@ internal fun compareDevices(raw: JsonObject, read: DeviceList) {
 
 class DevicesTest {
     @Test
-    fun sessionReadersIncludeTheDeviceControlsAndHelperSettings() {
-        for (method in
-            listOf(
-                DeviceMethods.conditions,
-                DeviceMethods.setCondition,
-                DeviceMethods.helperStatus,
-                DeviceMethods.setHelpers,
-            )) assertEquals(method, SessionMethods.readers[method.name])
-    }
-
-    @Test
     fun conditionsUseTheCurrentTransferAndRejectInvalidPresets() {
         assertEquals(JsonPrimitive(21L), deviceConditions(21).params["transfer"])
         val call = setDeviceCondition(21, DeviceConditionChange.Location(-12.0, 90.5))

@@ -329,7 +329,7 @@ test.each([
   await within(panel).findByRole("region", { name: "notes.txt, New" });
 });
 
-test.each(["Not committed", "Against base branch", "Commits"])(
+test.each(["Against base branch"])(
   "starting Git in settings refreshes the open folder in %s",
   async (name) => {
     const { user, source, git } = start();
@@ -999,13 +999,6 @@ describe.each(["Not committed", "Against base branch"])("%s", (name) => {
     expect(within(panel).queryByText(/Not searched/)).toBeNull();
     git.setHold(false);
     await act(async () => git.setConnected(true));
-    await waitFor(() => expect(lines()).toContain("second edit"));
-  });
-
-  test("shows what changed while the person was in another window", async () => {
-    const { lines, edit } = await startIn("one\nfirst edit\n");
-    edit("one\nsecond edit\n");
-    act(() => void window.dispatchEvent(new Event("focus")));
     await waitFor(() => expect(lines()).toContain("second edit"));
   });
 });

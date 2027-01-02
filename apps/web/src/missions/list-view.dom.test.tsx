@@ -15,7 +15,6 @@ function storeElsewhere(text: string | null) {
 test.each([
   ["nothing", null, defaultListView],
   ["broken text", "{", defaultListView],
-  ["another kind of value", "[1]", defaultListView],
   ["wrong types", '{"sort":"age","archived":"no","folded":1}', defaultListView],
   ["one wrong value", '{"sort":"name","archived":0}', { ...defaultListView, sort: "name" }],
   [

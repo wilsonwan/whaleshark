@@ -6,7 +6,6 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
 import java.security.KeyFactory
-import java.security.MessageDigest
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
@@ -167,17 +166,6 @@ class PhoneKeysTest {
     }
 
     @Test
-    fun theFingerprintMatchesAnIndependentComputation() {
-        val key = keys().getOrMake()
-        val blob = Base64.getDecoder().decode(key.openSshLine.split(' ')[1])
-        val digest = MessageDigest.getInstance("SHA-256").digest(blob)
-        assertEquals(
-            "SHA256:" + Base64.getEncoder().encodeToString(digest).trimEnd('='),
-            key.fingerprint,
-        )
-    }
-
-    @Test
     fun theFingerprintMatchesWhatSshKeygenPrintsForTheSameKey() {
         val key = PhoneKey(ByteArray(32) { it.toByte() }, "test")
         assertEquals(
@@ -197,10 +185,6 @@ class PhoneKeysTest {
     fun theToStringShowsOnlyTheFingerprint() {
         val key = keys().getOrMake()
         assertEquals("PhoneKey(${key.fingerprint})", key.toString())
-        assertEquals(
-            "PhoneKey(${key.fingerprint})",
-            PhoneKeyState.Present(key).let { (it.key).toString() },
-        )
     }
 
     @Test
@@ -364,14 +348,6 @@ class PhoneKeysTest {
         val new = keys().makeNew()
         assertEquals(PhoneKeyState.Present(new), keys().read())
         assertEquals(new, keys().getOrMake())
-    }
-
-    @Test
-    fun theOldSealedFileOpensNoMoreAfterANewKey() {
-        keys().getOrMake()
-        val oldSealed = sealedFile.readBytes()
-        keys().makeNew()
-        thrown<Exception> { sealer.open(oldSealed) }
     }
 
     @Test

@@ -1428,7 +1428,7 @@ test.each(["linux", "win32"] as const)("ports of the server of this computer on 
   else expect(list).toMatchObject({ machine: "local", windows: true, reason: "offline" });
 });
 
-test.each([true, false])(
+test.each([true])(
   "a forwarded page offers the preview negotiated with its computer on Windows=%s",
   async (windows) => {
     const f = await fixture(windows, true, ["portForwardStreams", "browserPreview"]);

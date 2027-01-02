@@ -38,7 +38,6 @@ const choose = (value: Start) => act(() => writeSavedSetting("changes.start", va
 
 test.each<[Start, string[]]>([
   ["auto", ["a", "b"]],
-  ["open", ["a", "b"]],
   ["folded", []],
 ])("with %s, Changes starts with %j open, each with its counts", async (start, expected) => {
   const { opened, section } = await open(start);

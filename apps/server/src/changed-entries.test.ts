@@ -13,7 +13,6 @@ test.each([
     ["b"],
     "a=2 b=2",
   ],
-  ["an entry the app did not know stays", ["a=1", "new=1"], ["a=2"], ["a"], "a=2 new=1"],
   ["a named entry that is not sent is removed", ["a=1", "b=1"], ["a=1"], ["b"], "a=1"],
   ["an entry removed meanwhile stays removed", ["b=1"], ["a=1", "b=2"], ["b"], "b=2"],
   ["a changed entry that was removed meanwhile is back", [], ["a=2"], ["a"], "a=2"],

@@ -1,4 +1,6 @@
+import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { errorCode, maxGuestLoans } from "@whaleshark/protocol";
@@ -7,6 +9,7 @@ import { unusedMs } from "./lending.ts";
 import { firstCopyMs } from "./loan-desk.ts";
 import { LoanLine } from "./loan-line.ts";
 import { maxItemText } from "./program/wire.ts";
+import { GuestStore } from "./store.ts";
 import {
   Computer,
   deskId,
@@ -414,10 +417,14 @@ test("the pauses between tries at a hub that is away stay under a minute", async
   vi.spyOn(Math, "random").mockReturnValue(1);
   await shared();
   await hub.guests.stop();
+  const portKeeper = createServer().listen(new GuestStore(hub.db).port, "127.0.0.1");
+  await once(portKeeper, "listening");
   await world.pass(10 * 60_000, 1000);
   const { calls } = world;
   await world.pass(60_000, 1000);
   expect(world.calls).toBeGreaterThan(calls);
+  portKeeper.close();
+  await once(portKeeper, "close");
   hub.start();
   await world.pass(60_000, 1000);
   expect(hub.state.links[0]?.problem).toBeUndefined();

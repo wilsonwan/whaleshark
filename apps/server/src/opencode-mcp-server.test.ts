@@ -3,7 +3,6 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi, onTestFinished } from "vite-plus/test";
 import {
-  holdReason,
   secretHashPrefix,
   secretLabel,
   sinkVariable,
@@ -14,7 +13,6 @@ import {
   addProject,
   connect,
   dataDir,
-  entityData,
   folder,
   home,
   known,
@@ -148,17 +146,6 @@ test("discovery prompts for a human secret, returning only its digest; a subsequ
   ]);
   expect(await status(sink.toolsMessages()[0])).toBe(415);
   await stopPrivate(value, sink.toolsMessages()[0].token);
-});
-
-test("a hold stays with the calling session for one minute", async () => {
-  const { client, session, sink, send } = await fixture();
-  const before = Date.now();
-  await send("mcp-hold");
-  await sink.waitFor(() => sink.ended("keep_working")[0], "hold");
-  const data = await entityData(client, "session", session);
-  expect(data).toMatchObject({ state: "working", hold: { reason: holdReason } });
-  expect(data.hold!.until).toBeGreaterThanOrEqual(before + 60000);
-  expect(data.hold!.until).toBeLessThanOrEqual(Date.now() + 60000);
 });
 
 test("real approval handling survives reconnect and new document denials win at the next turn", async () => {

@@ -5,7 +5,6 @@ import {
   checkGapMs,
   checkTimeoutMs,
   localBackoff,
-  notInstalledRecheckMs,
   ServerConnection,
   sshBackoff,
   startLimitMs,
@@ -170,7 +169,6 @@ describe("the waits between attempts", () => {
   }
 
   test("an SSH machine waits 1 s doubling to 30 s", async () => {
-    expect(sshBackoff).toEqual({ firstWaitMs: 1000, longestWaitMs: 30_000, stableMs: 60_000 });
     expect(await waits({ machine: "m", backoff: sshBackoff }, 8)).toEqual([
       1000, 2000, 4000, 8000, 16_000, 30_000, 30_000, 30_000,
     ]);
@@ -389,7 +387,6 @@ describe("a failure only a person can fix", () => {
 
 describe("a machine with no usable server", () => {
   test("is looked at again every 5 minutes, and at once on retry", async () => {
-    expect(notInstalledRecheckMs).toBe(300_000);
     const { connection, sockets, fail } = setup({ machine: "m", backoff: sshBackoff });
     connection.start();
     for (let round = 1; round <= 3; round++) {

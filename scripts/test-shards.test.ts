@@ -63,15 +63,19 @@ function testJobs(files: readonly string[]) {
   );
 }
 
-test("six jobs share the tests", () => {
+test("ten jobs share the tests", () => {
   const jobs = testJobs(discoverTestFiles());
   expect(jobs.map(({ name }) => name)).toEqual([
-    "Tests: 1 of 6",
-    "Tests: 2 of 6",
-    "Tests: 3 of 6",
-    "Tests: 4 of 6",
-    "Tests: 5 of 6",
-    "Tests: 6 of 6",
+    "Tests: 1 of 10",
+    "Tests: 2 of 10",
+    "Tests: 3 of 10",
+    "Tests: 4 of 10",
+    "Tests: 5 of 10",
+    "Tests: 6 of 10",
+    "Tests: 7 of 10",
+    "Tests: 8 of 10",
+    "Tests: 9 of 10",
+    "Tests: 10 of 10",
   ]);
   for (const { condition, files } of jobs) {
     expect(condition).toBe("needs.changes.outputs.test == 'true'");
@@ -129,7 +133,7 @@ function filesOfVitest(args: readonly string[], env: NodeJS.ProcessEnv = {}): st
 
 test("Vitest selects the files of a job", () => {
   const expected = assignShards(discoverTestFiles(), loadDurations(), testJobCount)[1]!;
-  expect(filesOfVitest(["--shard=2/6"])).toEqual(expected.sort(comparePaths));
+  expect(filesOfVitest(["--shard=2/10"])).toEqual(expected.sort(comparePaths));
 });
 
 test("Vitest selects the files of the second group", () => {
@@ -151,6 +155,16 @@ test("the longest files start first, and loading a page counts", () => {
   const files = ["apps/web/src/a.test.ts", "apps/web/src/b.dom.test.tsx", "tests/c.test.ts"];
   const durations = { [files[0]!]: 1000, [files[1]!]: 10, [files[2]!]: 9000 };
   expect(longestFirst(files, durations)).toEqual([files[2], files[1], files[0]]);
+});
+
+test("committed duration table knows at least three in four test files", () => {
+  const files = discoverTestFiles();
+  const durations = loadDurations();
+  const known = files.filter((file) => Object.hasOwn(durations, file));
+  expect(
+    known.length / files.length,
+    "Without times the jobs are uneven. Give the logs of the test jobs to scripts/test-shard.ts.",
+  ).toBeGreaterThan(0.75);
 });
 
 test("committed duration table balances the jobs within 5%", () => {

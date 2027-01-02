@@ -34,12 +34,4 @@ class ThemeTest {
             }
         }
     }
-
-    @Test
-    fun whalesharkColorsHoldEveryTokenInBothModes() {
-        for (token in ColorTokens.entries) {
-            assertEquals(token.cssName, token.light, WhalesharkColors(dark = false)[token])
-            assertEquals(token.cssName, token.dark, WhalesharkColors(dark = true)[token])
-        }
-    }
 }

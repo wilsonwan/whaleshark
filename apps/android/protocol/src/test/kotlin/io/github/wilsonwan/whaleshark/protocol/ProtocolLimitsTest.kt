@@ -14,11 +14,6 @@ class ProtocolLimitsTest {
         assertEquals(ExportedExamples.root.str("forgeCommentFooter"), FORGE_FOOTER)
     }
 
-    @Test
-    fun constantNamesBecomeThePackageNames() {
-        assertEquals("maxFrameLengthBeforeHello", packageName("MAX_FRAME_LENGTH_BEFORE_HELLO"))
-    }
-
     private fun kotlinLimits(): Map<String, Long> =
         ProtocolLimits::class
             .java

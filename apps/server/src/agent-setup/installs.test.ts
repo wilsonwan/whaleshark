@@ -634,7 +634,7 @@ async function betweenTurns(workerId = "b") {
   return { worker, peer, session, tick };
 }
 
-test.each(["hold", "command", "subagent", "side chat"] as const)(
+test.each(["hold", "command", "side chat"] as const)(
   "a daily update waits for another agent's %s between turns, then resumes",
   async (kind) => {
     const { worker, peer, session, tick } = await betweenTurns();

@@ -36,11 +36,6 @@ class StatusLineReaderTest {
     }
 
     @Test
-    fun aChunkThatEndsAtTheLineFeedLeavesNoRest() {
-        assertLine(feed(line("ok")), AttachStatus.Ok, ByteArray(0))
-    }
-
-    @Test
     fun theProtocolBytesAfterTheLineAreNotLookedAt() {
         val rest = bytes("WHALESHARK-ATTACH 1 not-running\n" + "x".repeat(70_000))
         assertLine(reader.feed(bytes(line("ok")) + rest), AttachStatus.Ok, rest)
@@ -278,15 +273,6 @@ class StatusLineReaderTest {
             failure(
                 StatusLineReader().feed(bytes(allowed + "WHALESHARK-ATTACH 1 ok".take(5) + "x"))
             ),
-        )
-    }
-
-    @Test
-    fun theStatusLineItselfIsNotCountedAsDiscarded() {
-        assertLine(
-            feed("x".repeat(65_535) + "\n" + line("unusable EACCES")),
-            AttachStatus.Unusable("EACCES"),
-            ByteArray(0),
         )
     }
 

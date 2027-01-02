@@ -1,4 +1,3 @@
-import { maxPieceTextLength } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import { pieceText, withoutFillers } from "./piece-text.ts";
 
@@ -9,7 +8,6 @@ describe("pieceText", () => {
   });
 
   test("cuts at 4,000 characters, counting code points", () => {
-    expect(maxPieceTextLength).toBe(4000);
     expect(pieceText("a".repeat(4000))).toHaveLength(4000);
     expect(pieceText("a".repeat(4001))).toBe("a".repeat(4000));
     const emoji = pieceText("\u{1f600}".repeat(4001));

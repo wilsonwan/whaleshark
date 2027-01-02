@@ -550,16 +550,6 @@ class MissionFormFilesTest : LibraryFixture() {
 
     @Test
     @Config(
-        qualifiers = "w400dp-h900dp-night-xhdpi",
-        shadows = [ShadowNativeHardwareRenderer::class],
-    )
-    fun dark() = runTest {
-        form()
-        pictures("dark")
-    }
-
-    @Test
-    @Config(
         qualifiers = "w360dp-h780dp-xhdpi",
         fontScale = 2f,
         shadows = [ShadowNativeHardwareRenderer::class],

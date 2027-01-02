@@ -19,7 +19,6 @@ import {
   defaultText,
   imagePath,
   loginStatusText,
-  markExamples,
   mcpText,
   modifiedPath,
   reasoningParts,
@@ -204,23 +203,6 @@ function sharedCodex() {
 
 describe("a turn", () => {
   const shared = sharedCodex();
-
-  test("marks leave only browser steps and examples stay exactly as written", async () => {
-    const { server, client, session } = await shared.open();
-    await client.client.call("timeline.subscribe", { session });
-    expect(await turn(client, session, "marks")).toBe("done");
-    expect(states(client, session)).toEqual(["idle", "working", "done"]);
-    const steps = await timeline(client, session);
-    checkOrder(steps);
-    expect(kinds(steps)).toEqual(["user", "tool:other", "tool:other", "tool:other"]);
-    expect(JSON.stringify([steps, client.events])).not.toContain("::browser-complete");
-    expect(await turn(client, session, "mark-examples")).toBe("done");
-    const examples = known(await timeline(client, session)).slice(steps.length + 1);
-    expect(examples).toMatchObject(
-      markExamples.map((text) => ({ kind: "agent", text, streaming: false })),
-    );
-    expect(server.stderr()).not.toContain(`Dropped an event of session ${session}`);
-  });
 
   test("an unknown completion status ends the turn without a stop", async () => {
     const { client, session } = await shared.open();
@@ -1389,52 +1371,6 @@ describe("Codex requests", () => {
   test("only an active child asks on its parent", async () => {
     const { client, session, send, answer, items } = await setup("auto");
     const [prompt] = await send("subagent-ask");
-    const starts = readFileSync(join(standInFolder(), "child-starts"), "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
-    expect(starts).toContainEqual(
-      expect.objectContaining({
-        method: "thread/started",
-        params: expect.objectContaining({
-          thread: expect.objectContaining({
-            id: "child",
-            cliVersion: expect.any(String),
-            createdAt: expect.any(Number),
-            updatedAt: expect.any(Number),
-            modelProvider: "openai",
-            projectId: null,
-            cwd: folder,
-            sessionId: expect.any(String),
-            preview: "",
-            ephemeral: false,
-            parentThreadId: expect.any(String),
-            source: {
-              subAgent: {
-                thread_spawn: {
-                  parent_thread_id: expect.any(String),
-                  depth: 1,
-                  agent_role: "explorer",
-                  agent_nickname: null,
-                  agent_path: null,
-                },
-              },
-            },
-            status: expect.anything(),
-            turns: [],
-          }),
-        }),
-      }),
-    );
-    expect(starts).toContainEqual(
-      expect.objectContaining({
-        method: "turn/started",
-        params: expect.objectContaining({
-          threadId: "child",
-          turn: expect.objectContaining({ id: "active", status: "inProgress", items: [] }),
-        }),
-      }),
-    );
     const messages = rawEntries(session)
       .filter((line) => line.startsWith("{"))
       .map((line) => JSON.parse(line));

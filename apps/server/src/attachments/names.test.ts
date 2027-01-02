@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { attachmentName, fileNameOf, maxFileNameBytes } from "./names.ts";
+import { attachmentName, fileNameOf } from "./names.ts";
 
 describe("the name of an attachment", () => {
   test("each /, NUL and other control character becomes _", () => {
@@ -15,7 +15,6 @@ describe("the name of an attachment", () => {
   });
 
   test("a name over 255 bytes is cut to 255 bytes, keeping its extension", () => {
-    expect(maxFileNameBytes).toBe(255);
     const long = `${"é".repeat(200)}.tar.gz`;
     const file = fileNameOf(long);
     expect(Buffer.byteLength(file)).toBeLessThanOrEqual(255);

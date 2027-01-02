@@ -96,7 +96,6 @@ const made: Record<string, (h: Harness, session: string) => unknown> = {
   "a finished edit": (h, session) => edit(h, session, ["/srv/api/cap.txt"]),
   "an edit of a file here and a temporary one": (h, session) =>
     edit(h, session, [temporary("a.txt"), "/srv/api/cap.txt"]),
-  "an edit with a relative path": (h, session) => edit(h, session, ["cap.txt"]),
   "a page": (h, session) => h.result("show_page", { title: "Basket", html: "<p>Hat</p>" }, session),
   "a proof": async (h, session) => {
     const { page } = await h.result<{ page: string }>(

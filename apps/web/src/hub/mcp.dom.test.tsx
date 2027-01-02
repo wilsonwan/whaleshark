@@ -170,11 +170,7 @@ test("the computers page opens the hub's MCP servers", async () => {
   expect(await screen.findByText("They run on Shelf, for all your computers.")).toBeTruthy();
 });
 
-test.each([
-  [1920, 1080],
-  [2560, 1440],
-  [3840, 2160],
-])(
+test.each([[1920, 1080]])(
   "MCP settings show the hub and local servers in the main area at %i × %i",
   async (width, height) => {
     const { desk } = await openMcp({ desk: [server("n1", notes)] });

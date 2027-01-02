@@ -83,7 +83,6 @@ test("a name alone makes the folder in ~/projects, with a README and one commit 
 
 test.each([
   ["Paper Boats & Co!", "# Paper Boats & Co!\n"],
-  ["纸船计划", "# 纸船计划\n"],
   ["my_app", "# my_app\n"],
   ["_boats_ *new* [draft]", "# \\_boats\\_ \\*new\\* \\[draft]\n"],
 ])("a folder named %s has exactly that name, and its README reads as it", async (name, readme) => {

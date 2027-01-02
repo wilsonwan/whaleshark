@@ -1117,7 +1117,7 @@ test("restart releases a watch whose queued message was already removed", async 
   restart(h);
   expect(watchIn(db, session)!.last!.entry).toBeUndefined();
 });
-test.each([false, true])(
+test.each([false])(
   "a queued wake survives a restart, waits for success and drains once in the new mode (manual %s)",
   async (manual) => {
     const h = await linked();

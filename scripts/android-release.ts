@@ -3,6 +3,7 @@ import {
   checkDebugBuilds,
   checkSigning,
   cleanSigningFiles,
+  compileRelease,
   packageApk,
   signingList,
   writeKeystore,
@@ -27,6 +28,9 @@ try {
       break;
     case "debug":
       checkDebugBuilds(env);
+      break;
+    case "compile":
+      await compileRelease(env);
       break;
     case "check":
       await checkSigning(env);

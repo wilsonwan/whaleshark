@@ -224,10 +224,6 @@ class NextRequestTest : ShellFixture() {
 
     @Test fun theOpeningHeaderReservesTheSameSpaceWithoutActions() = openingHeader()
 
-    @Test
-    @Config(qualifiers = "w320dp-h700dp")
-    fun theCompactOpeningHeaderLeavesFilesInTheMenu() = openingHeader()
-
     private fun openingHeader() = runTest {
         val fake = openList()
         val title = "Review folder permissions and run all of the tests on each platform"

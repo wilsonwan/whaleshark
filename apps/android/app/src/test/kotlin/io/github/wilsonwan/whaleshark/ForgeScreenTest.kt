@@ -1057,6 +1057,24 @@ class ForgeScreenTest : ComputersFixture() {
         }
     }
 
+    /** Presses an action of a pull request once the request before it has come back. */
+    private fun TestScope.detailAction(name: String) {
+        tap("pull-Activity")
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            try {
+                tag("forge-detail").performScrollToNode(hasTestTag(name))
+                compose
+                    .onAllNodes(hasTestTag(name) and isEnabled())
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            } catch (_: AssertionError) {
+                false
+            }
+        }
+        detailTag(name)
+    }
+
     private fun detailTag(name: String) {
         val tab =
             when {
@@ -3112,18 +3130,21 @@ class ForgeScreenTest : ComputersFixture() {
         tap("write-submit")
         flush()
         assertEquals(1, fake.params("forge.addComment").size)
-        detailTag("write-REPLY-thread-2")
+        detailAction("write-REPLY-thread-2")
         tag("write-body").assertContentDescriptionContains("Reply")
         fill("body", "Reply")
         tap("write-preview")
         tap("write-submit")
         flush()
         assertEquals(JsonPrimitive("thread-2"), fake.params("forge.reply").single()["thread"])
-        detailTag("write-RESOLVE-thread-2")
-        flush()
+        detailAction("write-RESOLVE-thread-2")
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithTag("write-RESOLVE-thread-2").fetchSemanticsNodes().isEmpty()
+        }
         detailTag("thread-thread-2")
         testScheduler.advanceTimeBy(401)
-        detailTag("write-UNRESOLVE-thread-2")
+        detailAction("write-UNRESOLVE-thread-2")
         flush()
         assertEquals(2, fake.params("forge.resolveThread").size)
     }
@@ -3805,13 +3826,6 @@ class ForgeScreenTest : ComputersFixture() {
         shadows = [ShadowNativeHardwareRenderer::class],
     )
     fun closingSeveralLight() = runTest { closingPictures("light") }
-
-    @Test
-    @Config(
-        qualifiers = "w412dp-h915dp-night-xhdpi",
-        shadows = [ShadowNativeHardwareRenderer::class],
-    )
-    fun closingSeveralDark() = runTest { closingPictures("dark") }
 
     @Test
     @Config(

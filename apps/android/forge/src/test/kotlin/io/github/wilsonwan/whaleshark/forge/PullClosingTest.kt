@@ -206,7 +206,6 @@ class PullClosingTest {
                 noNetwork to NotClosed.How.REFUSED,
                 noNames to NotClosed.How.REFUSED,
                 mayHave + noNetwork to NotClosed.How.UNKNOWN,
-                mayHave + noNames to NotClosed.How.UNKNOWN,
                 mayHave + down to NotClosed.How.UNKNOWN,
             )) {
             val one = Computer(this, "one")

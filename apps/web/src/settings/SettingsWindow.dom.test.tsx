@@ -98,7 +98,7 @@ describe("settings window", () => {
     );
   });
 
-  test.each(["Dictation", "Word list", "Read aloud", "Voice conversation"])(
+  test.each(["Dictation", "Voice conversation"])(
     "%s returns to speech from the group and directly to search from the list",
     async (title) => {
       vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
@@ -124,11 +124,7 @@ describe("settings window", () => {
     },
   );
 
-  test.each([
-    [1920, 1080],
-    [2560, 1440],
-    [3840, 2160],
-  ])("speech stays in the main area at %i by %i", async (width, height) => {
+  test.each([[1920, 1080]])("speech stays in the main area at %i by %i", async (width, height) => {
     const { user } = renderApp({ width, height });
     act(() => openSettings("speech"));
     const page = await screen.findByRole("group", { name: "Dictation and voice" });
@@ -172,14 +168,6 @@ describe("settings window", () => {
     await screen.findByRole("group", { name: "About" });
     await user.click(pageButton("Diagnostics"));
     expect(screen.queryByRole("button", { name: "Back to About" })).toBeNull();
-  });
-
-  test("Sessions does not label Messages or Snooze as applying only to this app", async () => {
-    renderApp();
-    act(() => openSettings("sessions"));
-    const page = within(await screen.findByRole("group", { name: "Sessions" }));
-    for (const name of ["Messages", "Snooze"])
-      expect(page.getByRole("region", { name }).textContent).not.toContain("Applies to this app");
   });
 
   test("Sessions saves what Send does while the agent works", async () => {

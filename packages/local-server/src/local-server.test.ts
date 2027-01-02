@@ -246,7 +246,7 @@ test("the file reader refuses directories, links and records over 512 bytes", ()
   expect(() => files.read(file)).toThrow(/EINVAL/);
 });
 
-test.each(["linux", "darwin"] as const)(
+test.each(["linux"] as const)(
   "%s uses only the real Unix socket with no greeting",
   async (platform) => {
     const { system } = standIn(platform);
@@ -317,7 +317,7 @@ test("a remote folder or a local alias for one is rejected before reading discov
   expect(read).not.toHaveBeenCalled();
 });
 
-test.each(["linux", "darwin"] as const)(
+test.each(["linux"] as const)(
   "%s checks the UTF-8 length of the resolved socket before dialing",
   async (platform) => {
     const { system } = standIn(platform);

@@ -20,7 +20,7 @@ export const testGroupVariable = "WHALESHARK_TEST_GROUP";
 export const deepGroup = "deep";
 
 /** How many jobs of the pull request checks share the tests. */
-export const testJobCount = 6;
+export const testJobCount = 10;
 
 /** Measured in the checks: what a worker does for one file besides its tests, in milliseconds. */
 export const loadingMs = { dom: 4400, node: 550 };

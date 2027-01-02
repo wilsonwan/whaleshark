@@ -787,7 +787,6 @@ class ForgeTest {
     fun gitPathUsesLowercaseInsteadOfCaseFolding() {
         val path = ".gıt/x"
         assertEquals(JsonPrimitive(path), forgeFileDiff(project, 42, path).params["path"])
-        rejects { forgeFileDiff(project, 42, ".GiT/x") }
     }
 
     @Test

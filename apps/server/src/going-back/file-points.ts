@@ -1,7 +1,7 @@
 import { folderMode } from "../private-files.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, copyFile, lstat, mkdir, readdir, rm } from "node:fs/promises";
+import { access, copyFile, lstat, mkdir, readdir, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { isSystemError } from "../exit.ts";
 import { keyPrefixBytes, likelySecrets } from "../likely-secrets.ts";
@@ -48,6 +48,16 @@ const localAction = /^(commit( \(initial\)| \(amend\))?|cherry-pick|revert):/;
 export interface TurnHistory {
   head: string;
   commits: ReadonlyMap<string, string>;
+}
+
+/**
+ * Git compares the contents of a file that changed in the second in which its index was written,
+ * and finds such a file by the time of the index. A copy with a later time hides the change.
+ */
+async function copyIndex(from: string, to: string) {
+  const { atime, mtime } = await stat(from);
+  await copyFile(from, to);
+  await utimes(to, atime, mtime);
 }
 
 export class PointsError extends Error {}
@@ -536,7 +546,7 @@ export class FilePoints {
   /** The person's index lets Git reuse blobs for unchanged files. */
   async #start(folder: Folder, index: Index) {
     await mkdir(this.#indexes, { recursive: true, mode: folderMode(this.#indexes) });
-    await copyFile(join(folder.gitDir, "index"), index.file).catch(() =>
+    await copyIndex(join(folder.gitDir, "index"), index.file).catch(() =>
       this.#run(folder, ["read-tree", "--empty"], { index }),
     );
     const listed = await this.#run(folder, ["ls-files", "-v", "--stage", "-z"], { index });

@@ -56,6 +56,9 @@ const storedButNoSetting = [
 ];
 
 const maxWorkers = resolveCiMaxWorkers(process.env);
+/** In milliseconds. A test that takes one second here takes five on a busy runner in the checks. */
+const busyRunner = { testTimeout: 15_000, hookTimeout: 30_000 };
+const waitsSetup = "scripts/test-waits-setup.ts";
 const runsDeepGroup = process.env[testGroupVariable] === deepGroup;
 
 export default defineConfig({
@@ -183,13 +186,14 @@ export default defineConfig({
       {
         test: {
           name: "node",
+          ...busyRunner,
           css: { include: [/tokens\.css/] },
           include: runsDeepGroup ? deepTestPatterns : [...testFilePatterns],
           exclude: [
             ...platformExclusions(process.platform),
             ...(runsDeepGroup ? [] : [domTestPattern, ...deepTestPatterns]),
           ],
-          setupFiles: ["apps/server/src/test-record-setup.ts"],
+          setupFiles: [waitsSetup, "apps/server/src/test-record-setup.ts"],
           sequence: { groupOrder: 1 },
         },
       },
@@ -202,9 +206,8 @@ export default defineConfig({
                 css: { include: [/tokens\.css/] },
                 include: [domTestPattern],
                 environment: "jsdom",
-                // A page test of one second here takes five on a busy runner in the checks.
-                testTimeout: 15_000,
-                setupFiles: ["apps/web/src/test/dom-setup.ts"],
+                ...busyRunner,
+                setupFiles: [waitsSetup, "apps/web/src/test/dom-setup.ts"],
                 sequence: { groupOrder: 0 },
               },
             },

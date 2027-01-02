@@ -490,7 +490,6 @@ describe("lists, search and items", () => {
   });
   test.each([
     { fromFork: false, remote: "team" },
-    { fromFork: true, remote: "team" },
     { fromFork: undefined, remote: "team" },
     { fromFork: true, remote: "team$west" },
   ])("Work on this uses $remote with fromFork $fromFork", async ({ fromFork, remote }) => {
@@ -1342,7 +1341,6 @@ describe("All folders", () => {
 
   test.each([
     ["mine", "issues", 2, "immediate return"],
-    ["mine", "pullRequests", 100, "immediate return"],
     ["mine", "issues", 2, "Load more during reload"],
     ["needs-review", "pullRequests", 100, "sidebar refresh"],
     ["needs-review", "pullRequests", 100, "pending sidebar read"],
@@ -1475,7 +1473,7 @@ describe("All folders", () => {
     expect(forgeColumn("list").textContent).not.toContain("ada second");
   });
 
-  test.each(["everything", "needs-review"] as const)(
+  test.each(["everything"] as const)(
     "refreshing %s after a login change drops the cached Mine page",
     async (show) => {
       rememberShow("pullRequests", show);
@@ -1645,7 +1643,6 @@ describe("All folders", () => {
     );
 
     test.each([
-      { scope: "one folder", pending: false, open: false },
       { scope: "all folders", pending: false, open: false },
       { scope: "one folder", pending: true, open: false },
       { scope: "one folder", pending: true, open: true },

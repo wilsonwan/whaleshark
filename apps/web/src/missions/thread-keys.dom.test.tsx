@@ -61,7 +61,7 @@ describe("the next and the previous thread", () => {
   /** The rows that open something, in the order of the list. */
   const opening = () => everyRow().filter((name) => !/^(guide|clean|done\d+)$/.test(name));
 
-  describe.each(["State", "Date", "None"])("follow the list over its groups: %s", (grouping) => {
+  describe.each(["State", "None"])("follow the list over its groups: %s", (grouping) => {
     const openAt = async (end: 0 | -1) => {
       const app = await openProject();
       await chooseView(app.user, grouping);

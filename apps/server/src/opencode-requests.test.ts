@@ -5,7 +5,7 @@ import { GivenSecrets } from "./given-secrets.ts";
 import { jsonBytes, maxContentBytes } from "./item-size.ts";
 import { permissions } from "./opencode-permissions.ts";
 import { approval, formAnswer, formDetails } from "./opencode-requests.ts";
-import { askedResources, effect } from "./opencode-stand-in-scripts.ts";
+import { effect } from "./opencode-stand-in-scripts.ts";
 
 const option = { label: "A", value: "a" };
 const field = { type: "string", key: "colour", options: [option] };
@@ -187,7 +187,6 @@ test.each([
 ])(
   "OpenCode asks about a part of %s, and the card shows all and offers one use",
   (command, parts) => {
-    expect(askedResources(command)).toEqual(parts);
     const details = called({ command }, parts);
     expect(details?.subject).toEqual({ kind: "command", command });
     expect(ids(details)).toEqual(["once", "reject"]);

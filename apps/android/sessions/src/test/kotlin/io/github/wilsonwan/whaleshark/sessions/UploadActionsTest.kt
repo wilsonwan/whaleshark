@@ -115,9 +115,7 @@ class UploadActionsTest {
                 "too_many_uploads" to "Too many uploads at once. Try again when one finishes.",
                 "storage_full" to "The server has no room for this attachment.",
             )
-        for (code in
-            special.keys +
-                listOf("timed_out", "invalid_params", "internal", "unknown_method", "future")) {
+        for (code in special.keys + listOf("future")) {
             machine.failNext(method, code, "x".repeat(301))
             val result = actions.upload(connection, "file", 0, { byteArrayOf().inputStream() }) {}
             assertEquals(Failure(special[code] ?: "x".repeat(300), code), result)

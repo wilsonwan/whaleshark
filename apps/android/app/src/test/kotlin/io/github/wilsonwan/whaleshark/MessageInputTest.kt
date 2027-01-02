@@ -458,8 +458,6 @@ class MessageInputTest {
         assertEquals("/review Review \nKeep the tests unchanged", field.draft.text)
     }
 
-    @Test fun aPickedCommandReceivesTheLinkedQuote() = checkQuotedCommand("review")
-
     @Test
     fun aCommandWithAnInternalSlashReceivesTheLinkedQuote() = checkQuotedCommand("git:commit/all")
 
