@@ -543,7 +543,7 @@ test("every job has a fixed name, so a skipped job never shows an unfilled expre
     "android-tests-1": "Android: app tests 1 of 3",
     "android-tests-2": "Android: app tests 2 of 3",
     "android-tests-3": "Android: app tests 3 of 3",
-    "android-parts": "Android: tests of the other parts",
+    "android-parts": "Android: other parts and release lint",
     "android-lint": "Android: lint",
     "android-debug": "Android: debug app",
     "android-release": "Android: release build",
@@ -560,6 +560,7 @@ test("every job has a fixed name, so a skipped job never shows an unfilled expre
     "release-list": "Server list",
     linux: "Linux app",
     windows: "Windows app",
+    "android-compile": "Android code",
     "android-test": "Android app",
     "assemble-test": "Assemble the release",
   });

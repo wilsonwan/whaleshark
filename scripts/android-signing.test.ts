@@ -12,11 +12,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { releaseLint } from "./android-ci.ts";
 import {
   buildSignedApk,
   checkDebugBuilds,
   checkSigning,
   cleanSigningFiles,
+  compileRelease,
   packageApk,
   writeKeystore,
 } from "./android-signing.ts";
@@ -314,9 +316,10 @@ test("checkSigning runs a single cached release build and verifies every signing
   const fixture = signingCheckFixture();
   await checkSigning({ RUNNER_TEMP: root }, fixture.deps);
 
+  const withoutLint = ["assembleRelease", "--exclude-task", releaseLint];
   expect(fixture.gradleCalls.map((call) => call.args)).toEqual([
-    ["assembleRelease", "--max-workers=4", ":app:testReleaseSigning"],
-    ["assembleRelease", "--max-workers=4"],
+    [...withoutLint, "--max-workers=4", ":app:testReleaseSigning"],
+    [...withoutLint, "--max-workers=4"],
   ]);
   for (const call of fixture.gradleCalls) {
     expect(call.args).not.toContain("--no-build-cache");
@@ -328,6 +331,33 @@ test("checkSigning runs a single cached release build and verifies every signing
     { apkPath: builtReleaseApk, expected: fixture.digestB },
   ]);
   expect(fixture.packaged()).toBe(false);
+});
+
+test("compileRelease compiles with a throwaway key, as checkSigning later does", async () => {
+  const calls: { args: string[]; given: NodeJS.ProcessEnv }[] = [];
+  const runGradle = (_: string, args: string[], { env: given }: { env: NodeJS.ProcessEnv }) => {
+    calls.push({ args, given });
+    return { status: 0 };
+  };
+  await compileRelease(env, { ...signingCheckFixture().deps, runGradle });
+  expect(calls.map(({ args }) => args)).toEqual([
+    [":app:compileReleaseJavaWithJavac", "--max-workers=4"],
+  ]);
+  const { given } = calls[0]!;
+  for (const name of ["STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"]) {
+    const value = given["WHALESHARK_SIGNING_" + name];
+    expect(value).toBeTruthy();
+    expect(value === env["ANDROID_RELEASE_" + name]).toBe(false);
+  }
+  expect(given.WHALESHARK_SIGNING_KEYSTORE).toBe(join(root, "whaleshark-release.jks"));
+});
+
+test("compileRelease shows why the release did not compile", async () => {
+  const fixture = signingCheckFixture();
+  const runGradle = () => ({ status: 1, stderr: "e: Unresolved reference" });
+  await expect(
+    compileRelease({ RUNNER_TEMP: root }, { ...fixture.deps, runGradle }),
+  ).rejects.toThrow("e: Unresolved reference\n\nThe Android release did not compile.");
 });
 
 test("a nightly rehearsal builds and refuses the release under the nightly version", async () => {

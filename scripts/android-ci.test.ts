@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { expect, test, vi } from "vite-plus/test";
-import { gradleTasks, runAndroidChecks, type AndroidJob } from "./android-ci.ts";
+import { releaseLint, gradleTasks, runAndroidChecks, type AndroidJob } from "./android-ci.ts";
 import { load } from "./repository-yaml.ts";
 
 type Step = {
@@ -148,7 +148,11 @@ test("the phone jobs together run every check, and a check that one leaves out r
   );
   const { parts: checks, lint } = gradleTasks;
   const leftOut = checks.filter((_, index) => checks[index - 1] === "--exclude-task");
-  expect(checks).toEqual(["check", ...leftOut.flatMap((task) => ["--exclude-task", task])]);
+  expect(checks).toEqual([
+    "check",
+    releaseLint,
+    ...leftOut.flatMap((task) => ["--exclude-task", task]),
+  ]);
   expect(leftOut).toEqual(["lint", "ktfmtCheck", appTests]);
   expect(lint).toEqual([
     ...leftOut.filter((task) => task !== appTests),

@@ -16,6 +16,7 @@ import { repeatFailedDownloads, type RetryTools } from "./android-download-retri
 
 const diagnosticCharacters = 64 * 1024;
 const appTests = ":app:testDebugUnitTest";
+export const releaseLint = ":app:lintVitalRelease";
 
 export const gradleTasks = {
   "tests-1": [appTests, "-Pwhaleshark.appTestPart=1"],
@@ -23,6 +24,7 @@ export const gradleTasks = {
   "tests-3": [appTests, "-Pwhaleshark.appTestPart=3"],
   parts: [
     "check",
+    releaseLint,
     "--exclude-task",
     "lint",
     "--exclude-task",

@@ -139,6 +139,7 @@ jobs:
     "release-list",
     "linux",
     "windows",
+    "android-compile",
     "android-test",
     "assemble-test",
   ]);
@@ -248,10 +249,12 @@ test("the way for guests is built once for each processor, and only what holds a
 const prepareAndroid = "uses: ./.github/actions/android";
 
 test("only the Android rehearsal of a pull request restores Gradle caches, and it saves none", () => {
-  const rehearsal = job(build, "android-test");
-  expect(rehearsal[0]).toContain(pr);
-  expect(rehearsal.filter((step) => step.startsWith(prepareAndroid))).toHaveLength(1);
-  expect(build.split(prepareAndroid)).toHaveLength(2);
+  for (const name of ["android-compile", "android-test"]) {
+    const rehearsal = job(build, name);
+    expect(rehearsal[0]).toContain(pr);
+    expect(rehearsal.filter((step) => step.startsWith(prepareAndroid))).toHaveLength(1);
+  }
+  expect(build.split(prepareAndroid)).toHaveLength(3);
   expect(android.match(/actions\/cache\S*(?=@)/g)).toEqual(Array(3).fill("actions/cache/restore"));
   expect(build).not.toContain("actions/cache");
   for (const text of [tag, sign]) expect(text).not.toMatch(/actions\/(?:cache|android)\b/);
@@ -259,11 +262,30 @@ test("only the Android rehearsal of a pull request restores Gradle caches, and i
 
 test("the disposable signing path cleans up and stops after recording a draft", () => {
   const apk = "apps/android/app/build/outputs/apk/release/whaleshark-android-" + version + ".apk";
-  expect(job(build, "android-test")).toEqual([
-    steps("Android app", "[version, release-list]", 30, nightlyEnv, "ubuntu-latest", pr),
+  const prepared = prepareAndroid + "\n        with:\n          build-cache: release";
+  const code = ["release-android-code" + suffix, "~/.gradle/caches/build-cache-1"] as const;
+  expect(job(build, "android-compile")).toEqual([
+    steps("Android code", "version", 30, nightlyEnv, "ubuntu-latest", pr),
     checkout,
     workspace,
-    prepareAndroid + "\n        with:\n          build-cache: release",
+    prepared,
+    "run: node scripts/android-release.ts compile",
+    "run: node scripts/android-release.ts clean\n        if: always()",
+    upload(...code, "1"),
+  ]);
+  expect(job(build, "android-test")).toEqual([
+    steps(
+      "Android app",
+      "[version, release-list, android-compile]",
+      30,
+      nightlyEnv,
+      "ubuntu-latest",
+      pr,
+    ),
+    checkout,
+    workspace,
+    prepared,
+    download(...code),
     download("server-release" + suffix, "${{ runner.temp }}/server-release"),
     'run: node scripts/android-release.ts check\n        env:\n          SERVER_RELEASE: "true"',
     "run: node scripts/android-release.ts clean\n        if: always()",

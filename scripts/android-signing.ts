@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { certificateFiles, expectedDigest, verifySchemes } from "./apk-certificate.ts";
+import { releaseLint } from "./android-ci.ts";
 import { repeatFailedDownloads, type RetryTools } from "./android-download-retries.ts";
 import { readRelease } from "./android-setup-export.ts";
 import { releaseKind } from "./release-manifest.ts";
@@ -70,7 +71,8 @@ const isolatedGradleArgs = [
   "--no-daemon",
   "--max-workers=4",
 ];
-const cachedGradleArgs = ["assembleRelease", "--max-workers=4"];
+const compileGradleArgs = [":app:compileReleaseJavaWithJavac", "--max-workers=4"];
+const cachedGradleArgs = ["assembleRelease", "--exclude-task", releaseLint, "--max-workers=4"];
 
 const gradleOptions = {
   cwd: "apps/android",
@@ -95,14 +97,14 @@ export function signingList(env: NodeJS.ProcessEnv) {
 const buildFailure = "The signed Android release build failed.";
 
 export function buildSignedApk(env: NodeJS.ProcessEnv, run: RunGradle = spawnSync) {
-  const result = runSignedBuild(env, run, { isolated: true });
+  const result = runSignedBuild(env, run, isolatedGradleArgs);
   if (result.status !== 0) throw silentFailure(buildFailure, result);
 }
 
 function runSignedBuild(
   env: NodeJS.ProcessEnv,
   run: RunGradle,
-  { isolated }: { isolated: boolean },
+  gradleArgs: readonly string[],
 ): StepResult {
   if (releaseKind(buildVersion(appVersion(), env)) === "nightly")
     expectedDigest(certificateFiles.nightly, "nightly");
@@ -114,11 +116,8 @@ function runSignedBuild(
     WHALESHARK_SIGNING_KEY_ALIAS: secret(env, prefix + "KEY_ALIAS"),
     WHALESHARK_SIGNING_KEY_PASSWORD: secret(env, prefix + "KEY_PASSWORD"),
   };
-  const args = [
-    ...(isolated ? isolatedGradleArgs : cachedGradleArgs),
-    ...(list ? [`-Pwhaleshark.serverRelease=${list}`] : []),
-  ];
-  if (isolated) {
+  const args = [...gradleArgs, ...(list ? [`-Pwhaleshark.serverRelease=${list}`] : [])];
+  if (gradleArgs === isolatedGradleArgs) {
     const directory = tempFile(env, signingFolder);
     try {
       mkdirSync(directory, { mode: 0o700, recursive: true });
@@ -186,25 +185,12 @@ export interface CheckSigningDeps {
   packageApk?: () => Promise<void>;
 }
 
-export async function checkSigning(jobEnv: NodeJS.ProcessEnv, deps: CheckSigningDeps = {}) {
-  const env = withoutSigning(jobEnv);
-  const runGradle = deps.runGradle ?? spawnSync;
+/** Makes a signing key for this run alone, and the settings that sign with it. */
+function throwawaySigning(env: NodeJS.ProcessEnv, deps: CheckSigningDeps) {
   const runKeytool =
     deps.keytool ??
     ((args: string[], cwd: string, keytoolEnv: NodeJS.ProcessEnv) =>
       spawnSync("keytool", args, { cwd, env: keytoolEnv, maxBuffer: 65536 }));
-  const checkSchemes = deps.verifySchemes ?? verifySchemes;
-  const runVerifyApk =
-    deps.verifyApk ??
-    ((apkPath: string, expectedPath: string, verifyEnv: NodeJS.ProcessEnv) =>
-      spawnSync(process.execPath, ["scripts/verify-apk.ts", apkPath, expectedPath], {
-        env: verifyEnv,
-        encoding: "utf8",
-        maxBuffer: 65536,
-      }));
-  const runPackageApk = deps.packageApk ?? (() => packageApk(env));
-  const list = signingList(env);
-  const expected = tempFile(env, "whaleshark-expected.txt");
   const prefix = secretPrefix(env);
   const names = {
     alias: prefix + "KEY_ALIAS",
@@ -235,28 +221,61 @@ export async function checkSigning(jobEnv: NodeJS.ProcessEnv, deps: CheckSigning
       throw shownFailure("Could not prepare the throwaway signing certificate.", result);
     return result.stdout;
   };
+  const generate = () =>
+    keytool([
+      "-genkeypair",
+      "-keyalg",
+      "RSA",
+      "-keysize",
+      "2048",
+      "-dname",
+      "CN=Whaleshark Test",
+      "-storetype",
+      "JKS",
+      "-keypass:env",
+      names.keyPassword,
+    ]);
+  generate();
+  return { testEnv, names, keytool, generate };
+}
+
+/**
+ * Compiles the release as `checkSigning` does, so that the build cache then holds the result for it.
+ * A build without signing settings compiles other code, because it names its commit.
+ */
+export async function compileRelease(jobEnv: NodeJS.ProcessEnv, deps: CheckSigningDeps = {}) {
+  const { testEnv } = throwawaySigning(withoutSigning(jobEnv), deps);
+  const compiled = await repeatFailedDownloads(
+    () => runSignedBuild(testEnv, deps.runGradle ?? spawnSync, compileGradleArgs),
+    deps.retry,
+  );
+  if (compiled.status !== 0) throw shownFailure("The Android release did not compile.", compiled);
+}
+
+export async function checkSigning(jobEnv: NodeJS.ProcessEnv, deps: CheckSigningDeps = {}) {
+  const env = withoutSigning(jobEnv);
+  const runGradle = deps.runGradle ?? spawnSync;
+  const checkSchemes = deps.verifySchemes ?? verifySchemes;
+  const runVerifyApk =
+    deps.verifyApk ??
+    ((apkPath: string, expectedPath: string, verifyEnv: NodeJS.ProcessEnv) =>
+      spawnSync(process.execPath, ["scripts/verify-apk.ts", apkPath, expectedPath], {
+        env: verifyEnv,
+        encoding: "utf8",
+        maxBuffer: 65536,
+      }));
+  const runPackageApk = deps.packageApk ?? (() => packageApk(env));
+  const list = signingList(env);
+  const expected = tempFile(env, "whaleshark-expected.txt");
+  const { testEnv, names, keytool, generate } = throwawaySigning(env, deps);
   const partialEnv = { ...env, WHALESHARK_SIGNING_KEY_ALIAS: testEnv[names.alias] };
-  const generate = [
-    "-genkeypair",
-    "-keyalg",
-    "RSA",
-    "-keysize",
-    "2048",
-    "-dname",
-    "CN=Whaleshark Test",
-    "-storetype",
-    "JKS",
-    "-keypass:env",
-    names.keyPassword,
-  ];
-  keytool(generate);
   const built = await repeatFailedDownloads(
     () =>
       runSignedBuild(
         testEnv,
         (command, args, options) =>
           runGradle(command, [...args, ":app:testReleaseSigning"], options),
-        { isolated: false },
+        cachedGradleArgs,
       ),
     deps.retry,
   );
@@ -272,7 +291,7 @@ export async function checkSigning(jobEnv: NodeJS.ProcessEnv, deps: CheckSigning
   const match = verify(digest);
   if (match.status !== 0) throw shownFailure("The throwaway signature did not verify.", match);
   testEnv[names.alias] = "different";
-  keytool(generate);
+  generate();
   const wrong = createHash("sha256")
     .update(keytool(["-exportcert"]))
     .digest("hex");

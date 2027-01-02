@@ -226,9 +226,9 @@ jobs:
           path: apps/desktop/dist/package/Whaleshark-Setup-${{ needs.version.outputs.version }}-x64.exe
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
-  android-test:
-    name: Android app
-    needs: [version, release-list]
+  android-compile:
+    name: Android code
+    needs: version
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -244,6 +244,37 @@ jobs:
       - uses: ./.github/actions/android
         with:
           build-cache: release
+      - run: node scripts/android-release.ts compile
+      - run: node scripts/android-release.ts clean
+        if: always()
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-android-code${{ inputs.nightly && '-nightly' || '' }}
+          path: ~/.gradle/caches/build-cache-1
+          retention-days: 1
+          if-no-files-found: error
+  android-test:
+    name: Android app
+    needs: [version, release-list, android-compile]
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      WHALESHARK_NIGHTLY_VERSION: ${{ needs.version.outputs.nightly }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+        with:
+          cache: "false"
+      - uses: ./.github/actions/android
+        with:
+          build-cache: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-android-code${{ inputs.nightly && '-nightly' || '' }}
+          path: ~/.gradle/caches/build-cache-1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-release${{ inputs.nightly && '-nightly' || '' }}

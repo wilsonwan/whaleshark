@@ -589,7 +589,7 @@ jobs:
           path: *android-build
           key: ${{ steps.android.outputs.build-key }}${{ github.run_id }}-${{ github.run_attempt }}
   android-parts:
-    name: "Android: tests of the other parts"
+    name: "Android: other parts and release lint"
     needs: changes
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
