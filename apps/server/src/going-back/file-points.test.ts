@@ -15,6 +15,7 @@ import {
   rmSync,
   symlinkSync,
   truncateSync,
+  utimesSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -147,6 +148,23 @@ describe("why files stay", () => {
     begin(turn, at);
     await files.settled("s");
   }
+
+  test("an edit of the same size in the second of the last commit is kept", async () => {
+    const second = Math.floor(Date.now() / 1000) - 60;
+    git(env, work, "config", "core.trustctime", "false");
+    write(work, "dirty", "start\n");
+    utimesSync(at("dirty"), second, second);
+    commitAll(env, work);
+    utimesSync(join(work, ".git/index"), second, second);
+    write(work, "dirty", "dirty\n");
+    utimesSync(at("dirty"), second, second);
+    await keep(1);
+    write(work, "dirty", "dirty\nmore\n");
+    files.turnEnded("s");
+    await files.settled("s");
+    const review = await files.comparison("s", 1);
+    expect(git(env, work, "show", review.trees!.from + ":dirty")).toBe("dirty\n");
+  });
 
   test("reviews keep further dirty and personal edits, excluding a merge and private files", async () => {
     write(work, "dirty", "start\n");
