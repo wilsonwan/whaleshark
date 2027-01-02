@@ -212,7 +212,9 @@ describe("on one server", () => {
           (entry) =>
             entry !== "" &&
             !entry.startsWith("Stored ") &&
-            !entry.startsWith("Created the attachments folder "),
+            !entry.startsWith("Created the attachments folder ") &&
+            // A session of an earlier test on this server may still look for its pull request.
+            !entry.startsWith("pullRequests.refresh on session "),
         ),
     ).toEqual([]);
   });
