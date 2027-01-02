@@ -121,36 +121,6 @@ class SessionActionsTest {
     }
 
     @Test
-    fun onlySteeringAndSendingNowAskAnOfferingServerForAQuickReply() = runTest {
-        for (offers in listOf(false, true)) {
-            val machine = fake()
-            if (offers) {
-                machine.drop()
-                machine.features += "quick-replies"
-                machine.connect()
-            }
-            val actions = testActions(machine)
-            val source = machine.state.value as MachineState.Connected
-            actions.write(source) {
-                send("s", "start")
-                send("s", "start explicitly", Delivery.START)
-                send("s", "queue", Delivery.QUEUE)
-                send("s", "steer", Delivery.STEER)
-                sendQueued("s", "entry")
-            }
-            val flag = if (offers) "true" else null
-            assertEquals(
-                listOf(null, null, null, flag),
-                machine.calls("sessions.send").map { it["quickReply"]?.toString() },
-            )
-            assertEquals(
-                flag,
-                machine.calls("sessions.sendQueued").single()["quickReply"]?.toString(),
-            )
-        }
-    }
-
-    @Test
     fun forgeAdviceIsCleanAndMarkedOnlyWhenCut() {
         val max = "🐳".repeat(4000)
         assertEquals(max, forgeMessage(max))

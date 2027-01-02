@@ -227,10 +227,6 @@ export const maxAddedModels = 20;
 /** The most the `agentPreferences` setting takes, encoded, so that settings stay within one frame. */
 export const maxAgentPreferencesBytes = 16 * 1024;
 
-export const quickRepliesSchema = z
-  .record(agentIdSchema, z.boolean())
-  .refine((rows) => Object.keys(rows).length <= 64);
-
 /** Whether usage outside Whaleshark may be read, by agent. One that is not in it was not answered. */
 export const usageSourcesSchema = z
   .record(agentIdSchema, z.boolean())
@@ -962,7 +958,6 @@ export const entityKinds = {
       discoverSessionPorts: z.boolean().optional(),
       agentSettingsAccess: agentSettingsAccessSchema.optional(),
       agentAnswerScope: agentAnswerScopeSchema.optional(),
-      quickReplies: quickRepliesSchema.optional(),
       /** Absent from older servers, which read the usage of every agent. */
       usageSources: usageSourcesSchema.optional(),
       /** Whether agents that can are asked for a predicted next prompt. Absent from older servers. */

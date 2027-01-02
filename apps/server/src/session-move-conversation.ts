@@ -7,7 +7,6 @@ import {
   modelChoiceSchema,
   entityIdSchema,
   maxPagesPerSession,
-  maxQuickReplyLength,
   maxSessionLinks,
   maxSessionQueue,
   pageSchema,
@@ -26,13 +25,8 @@ import { attachmentsFolderName } from "./attachments/attachments.ts";
 import { AttachmentStore, publicAttachment } from "./attachments/store.ts";
 import { address, validOwner, validName } from "./forge-github-fields.ts";
 import { LinkStore } from "./link-store.ts";
-import {
-  moveFeatures,
-  MoveProblem,
-  type MoveLook,
-  type MovePackingOptions,
-} from "./session-move-pack.ts";
-import { check, type Writer } from "./session-move-stream.ts";
+import { moveFeatures, type MoveLook, type MovePackingOptions } from "./session-move-pack.ts";
+import { check, maxOldReplyLength, type Writer } from "./session-move-stream.ts";
 import { movedSchedule, SessionStore, type SessionRecord } from "./session-store.ts";
 import { activeSideChat } from "./side-chats/store.ts";
 import { maxSessions } from "./sessions.ts";
@@ -185,7 +179,8 @@ export const member = z.object({
   pages: safeCount().max(maxPagesPerSession),
 });
 export const roster = z.array(member).min(1).max(maxSessions);
-const quickReply = z.string().min(1).max(maxQuickReplyLength).optional();
+/** An older server sends the short reply it kept beside a message. It is read and not kept. */
+const quickReply = z.string().min(1).max(maxOldReplyLength).optional();
 const movedEntry = queueEntrySchema.safeExtend({
   watch: z
     .string()
@@ -313,13 +308,6 @@ export async function conversation(
       await writer.file(join(dataDir, attachmentsFolderName, kept.id, kept.file), kept.size);
     }
   }
-  const replies = db.prepare("SELECT text FROM quick_replies WHERE session=? AND message=?");
-  function reply(session: string, message: string) {
-    const text = replies.get(session, message)?.text;
-    if (text !== undefined && !features.quickReplies)
-      throw new MoveProblem("Update the receiving computer to keep quick replies.");
-    return text;
-  }
   for (const { id } of members) {
     for (const row of db
       .prepare("SELECT body,child_id FROM timeline_items WHERE session_id=? ORDER BY seq")
@@ -327,11 +315,7 @@ export async function conversation(
       const item = timelineItemSchema.parse(JSON.parse(String(row.body)));
       if (item.kind === "proof" && item.state === "ready") contents.proofs++;
       if (item.kind === "user" && item.automatic === "schedule") delete item.automaticId;
-      writer.record({
-        item,
-        child: row.child_id,
-        quickReply: item.kind === "user" ? reply(id, item.id) : undefined,
-      });
+      writer.record({ item, child: row.child_id });
       for (const attachment of attachmentsOf(item)) await send(attachment);
       for (const name of proofFiles(item)) {
         const file = join(dataDir, "proofs", id, item.id, name);
@@ -351,7 +335,6 @@ export async function conversation(
       });
       writer.record({
         entry: movedEntry.parse({ ...entry, attachments: files }),
-        quickReply: reply(id, entry.id),
         origin: entry.origin,
         links: store.queueLinks(id, entry.id),
       });

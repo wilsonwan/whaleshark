@@ -366,7 +366,6 @@ internal fun Conversation(
             }
     }
     val displayed = page
-    val replies = key(store) { store.quickReplies.collectAsState() }
     val state = displayed.snapshot
     val worktree = session.worktree
     val setupAfter =
@@ -602,7 +601,6 @@ internal fun Conversation(
     DisposableEffect(
         pulls,
         roomBelow,
-        replies.value,
         greeting == null,
         filesShown,
         hidesSteps,
@@ -1079,7 +1077,6 @@ internal fun Conversation(
                                     },
                                     rememberSpeech(machine.machineId, store.session, row),
                                     row.key in closing,
-                                    quickReply = replies.value[row.item.id],
                                     keepApp = keepPlace,
                                 ) {
                                     if (near && !finding && !page.snapshot.detached)

@@ -106,12 +106,6 @@ export function withChangedSettings(
       sent.agentDetails,
       changed.agentDetails,
     );
-  if (changed.quickReplies && sent.quickReplies)
-    lists.quickReplies = withChangedMap(
-      now.quickReplies ?? {},
-      sent.quickReplies,
-      changed.quickReplies,
-    );
   if (changed.usageSources && sent.usageSources)
     lists.usageSources = withChangedMap(
       now.usageSources ?? {},

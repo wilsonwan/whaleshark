@@ -2,7 +2,7 @@ import { AnswerLinks } from "./AnswerLinks";
 import { sight, useVisibleSession } from "../notifications";
 import { ProjectLinkContext } from "../markdown";
 import { ProjectLink, UsageRing, useThreadsToName } from "../missions";
-import { QuickReplies } from "../sessions";
+import { RunningToolsOf } from "../sessions";
 import { MoveStatus } from "../session-move";
 import { folderAgentsFeature } from "@whaleshark/protocol";
 import { FolderDialog, showProject } from "../projects";
@@ -103,7 +103,7 @@ function SessionHere({ session, visible, as = "page", inPlaceOfComposer }: Sessi
         <ConversationSchedules.Provider
           value={{ machine: session.machine, store: source.schedules }}
         >
-          <QuickReplies key={id} session={id}>
+          <RunningToolsOf key={id} session={id}>
             <ConversationSession.Provider value={id}>
               <ToolsPaneBeside.Provider value={as === "page"}>
                 <SessionPauseLock session={session}>
@@ -124,7 +124,7 @@ function SessionHere({ session, visible, as = "page", inPlaceOfComposer }: Sessi
                 </SessionPauseLock>
               </ToolsPaneBeside.Provider>
             </ConversationSession.Provider>
-          </QuickReplies>
+          </RunningToolsOf>
         </ConversationSchedules.Provider>
       </DevicesSession.Provider>
     </ConversationProject.Provider>

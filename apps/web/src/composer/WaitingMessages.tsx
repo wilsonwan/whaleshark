@@ -1,9 +1,7 @@
-import { QuickReply } from "../sessions";
 import { WaitingProgress } from "./WaitingProgress";
 import {
   errorCode,
   startsWithCommand,
-  quickReplyDefault,
   queueActionsFeature,
   queueEditsFeature,
 } from "@whaleshark/protocol";
@@ -25,7 +23,6 @@ import {
   ready,
   useConnection,
   useSource,
-  useFromSource,
   type AgentCapabilities,
   type Outcome,
   type QueueEntry,
@@ -105,12 +102,6 @@ export function WaitingMessages({
   const [stoppingFor, setStoppingFor] = useState<string>();
   const isStopping = stoppingFor !== undefined;
   const stopsFirst = !!agent && !agent.capabilities.steer && (running || isStopping);
-  const quick = useFromSource((state) => state?.settings?.quickReplies);
-  const enabled =
-    capabilities.sideChat &&
-    capabilities.steer &&
-    quick &&
-    (quick[session.agent] ?? quickReplyDefault(session.agent));
   const { removals, add, drop } = useRemovals();
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [editing, setEditing] = useState<{
@@ -446,10 +437,7 @@ export function WaitingMessages({
                   entry.kind !== "unknown" &&
                   !entry.from &&
                   !startsWithCommand(entry.text) && (
-                    <QuickReply
-                      message={entry.id}
-                      fallback={!enabled && <WaitingProgress session={session} entry={entry} />}
-                    />
+                    <WaitingProgress session={session} entry={entry} />
                   )
                 }
                 key={entry.id}

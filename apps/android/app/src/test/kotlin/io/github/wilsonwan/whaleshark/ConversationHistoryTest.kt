@@ -926,34 +926,6 @@ class ConversationHistoryTest : ConversationFixture() {
     }
 
     @Test
-    fun growingQuickRepliesFollowTheBottomUntilTheReaderScrollsUp() = runTest {
-        val machine =
-            open(30) {
-                drop()
-                features += "quick-replies"
-                connect()
-            }
-        await(hasText("message 30"))
-        machine.quickReply("s", "u30", "First", false)
-        settle()
-        await(hasText("Quick reply · First"))
-        val long = (1..15).joinToString("\n") { "Line $it" }
-        machine.quickReply("s", "u30", long, false)
-        settle()
-        jump().assertDoesNotExist()
-        machine.publish("s", row(31))
-        settle()
-        await(hasText("message 31"))
-        text("message 31").assertIsDisplayed()
-        timeline.performScrollToKey("u20")
-        val before = text("message 20").getUnclippedBoundsInRoot().top
-        machine.quickReply("s", "u30", "$long\nLast", true)
-        settle()
-        jump().assertIsDisplayed()
-        assertEquals(before, text("message 20").getUnclippedBoundsInRoot().top)
-    }
-
-    @Test
     fun streamingRevisionFollowsTheBottomUntilTheReaderScrollsUp() = runTest {
         val machine = open(30)
         await(hasText("message 30"))

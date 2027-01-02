@@ -5,11 +5,6 @@ import { filesFindParamsSchema, maxFindPaths } from "./files.ts";
 import { quoteLinksSchema } from "./timeline.ts";
 import { messageKeySchema, messageTextSchema } from "./sessions.ts";
 
-export const maxQuickReplyLength = 8192;
-export const quickRepliesFeature = "quick-replies";
-
-export const quickReplyDefault = (agent: string) => agent === "claudecode" || agent === "opencode";
-
 export const sideChatListFeature = "side-chat-list";
 
 export function sideChatTitle(question: string) {
@@ -112,14 +107,6 @@ export const sideChatMethods = {
 
 export const sideChatEvents = {
   "sideChats.listChanged": { data: z.object({ session: entityIdSchema }) },
-  "quickReplies.changed": {
-    data: z.object({
-      session: entityIdSchema,
-      message: entityIdSchema,
-      text: z.string().max(maxQuickReplyLength),
-      complete: z.boolean(),
-    }),
-  },
   /** A side chat's new state, sent to a connection that subscribed to its timeline. */
   "sideChats.changed": { data: sideChatSchema },
 };

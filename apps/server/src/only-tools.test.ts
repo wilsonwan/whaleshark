@@ -48,11 +48,11 @@ describe("Claude Code", () => {
       systemSessionClock,
     );
 
-  test("a quick reply lists the same built-ins as a side chat", () => {
+  test("an empty list gives the same built-ins as a list of tools", () => {
     expect(onlyToolsOptions([]).options.tools).toEqual(onlyToolsOptions(names).options.tools);
   });
 
-  test("a quick reply refuses every built-in and tool search", async () => {
+  test("an empty list refuses every built-in and tool search", async () => {
     const { options } = onlyToolsOptions([]);
     const check = options.hooks!.PreToolUse![0]!.hooks[0]!;
     for (const tool_name of ["ToolSearch", "Read", "mcp__whaleshark__read_file"])
@@ -365,7 +365,7 @@ describe("Pi", () => {
     );
   });
 
-  test("a quick reply starts only with no tools and refuses even the side chat tools", async () => {
+  test("an empty list starts with no tools and refuses even the side chat tools", async () => {
     const pi = hold(() => [], []);
     await vi.waitFor(() => expect(pi.answers).toEqual(["1"]));
     expect(pi.check(tools[0]!)).toMatchObject({ block: true });

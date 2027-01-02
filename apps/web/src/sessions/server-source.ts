@@ -52,7 +52,6 @@ import {
   mcpAppsFeature,
   mcpCommandStartupFeature,
   mcpEditsFeature,
-  changedQuickRepliesFeature,
   changedSettingsFeature,
   queueActionRevisionsFeature,
   agentLaunchFeature,
@@ -94,7 +93,6 @@ import {
   archiveAfterMergeFeature,
   automaticArchiveFeature,
   sessionFolderMoveFeature,
-  quickRepliesFeature,
   skillTextFeature,
   customLimitMethods,
   customLimitsFeature,
@@ -387,7 +385,6 @@ function cutQuery(text: string): string {
 }
 
 interface Follow {
-  replies: Map<string, EventData<"quickReplies.changed">>;
   release?: () => void;
   listeners: Set<TimelineListener>;
   cursor: Cursor | undefined;
@@ -829,7 +826,6 @@ export function createServerSource(
           agentPreferences,
           onlyModels,
           agentDetails,
-          quickReplies,
           usageSources,
           promptSuggestions,
           archiveAfterMerge,
@@ -898,7 +894,6 @@ export function createServerSource(
           ...(onlyModels !== undefined && { onlyModels }),
           ...(agentDetails !== undefined && { agentDetails }),
           ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
-          ...(quickReplies && announces(quickRepliesFeature) && { quickReplies }),
           ...(usageSources && announces(usageChoiceFeature) && { usageSources }),
           ...(promptSuggestions !== undefined && { promptSuggestions }),
           ...(archiveAfterMerge !== undefined &&
@@ -1056,11 +1051,6 @@ export function createServerSource(
   function followTimeline(session: string, follow: Follow) {
     clearTimeout(follow.retryTimer);
     if (connection === undefined || closed) return;
-    for (const [message, reply] of follow.replies) {
-      follow.replies.delete(message);
-      for (const listener of follow.listeners)
-        listener.quickReply?.({ ...reply, text: "", complete: true });
-    }
     const generation = ++follow.generation;
     const on = connection;
     follow.state = "subscribing";
@@ -1668,15 +1658,6 @@ export function createServerSource(
       if (follow) judgeTimeline(event.data.session, follow, event.data);
       return;
     }
-    if (event.kind === "event" && event.name === "quickReplies.changed") {
-      const follow = follows.get(event.data.session);
-      if (follow) {
-        if (event.data.text) follow.replies.set(event.data.message, event.data);
-        else follow.replies.delete(event.data.message);
-        for (const listener of follow.listeners) listener.quickReply?.(event.data);
-      }
-      return;
-    }
     if (event.kind === "event" && event.name === "sideChats.listChanged") {
       for (const listener of chatLists.get(event.data.session) ?? []) listener();
       return;
@@ -1993,8 +1974,6 @@ export function createServerSource(
         session,
         text,
         ...(delivery !== "start" && { delivery }),
-        ...(delivery === "steer" &&
-          hasFeature(status, quickRepliesFeature) && { quickReply: true as const }),
         ...(attachments?.length && { attachments }),
         ...(again && { again }),
         ...(key && { key }),
@@ -2500,14 +2479,7 @@ export function createServerSource(
       leftQueue(await call("sessions.moveQueued", { session, entry, before }, () => undefined)),
     sendQueued: async (session, entry, revision) =>
       leftQueue(
-        await call(
-          "sessions.sendQueued",
-          {
-            ...queueAction(session, entry, revision),
-            ...(hasFeature(status, quickRepliesFeature) && { quickReply: true as const }),
-          },
-          () => undefined,
-        ),
+        await call("sessions.sendQueued", queueAction(session, entry, revision), () => undefined),
       ),
     restoreQueued: (session, entry) =>
       call("sessions.restoreQueued", { session, entry }, () => undefined),
@@ -2941,8 +2913,9 @@ export function createServerSource(
         );
       if (gitTextSettings.some((name) => name in change && settings?.[name] === undefined))
         return failed(updateForGitText, errorCode.unsupported);
-      const feature = changed?.quickReplies ? changedQuickRepliesFeature : changedSettingsFeature;
-      const takesChanged = changed?.agentDetails ? settings?.agentDetails : announces(feature);
+      const takesChanged = changed?.agentDetails
+        ? settings?.agentDetails
+        : announces(changedSettingsFeature);
       return error
         ? failed(error, "invalid_params")
         : call("settings.update", changed && takesChanged ? change : values, done);
@@ -2994,7 +2967,6 @@ export function createServerSource(
         const items = new FollowedItems();
         if (before) items.start(before.page);
         follow = {
-          replies: new Map(),
           listeners: new Set([entry]),
           cursor: before?.cursor,
           items,
@@ -3016,8 +2988,6 @@ export function createServerSource(
         followTimeline(session, follow);
       }
       const followed = follow;
-      if (listener.quickReply)
-        for (const reply of follow.replies.values()) listener.quickReply(reply);
       if (followed.cursor) listener.held?.(followed.items.page());
       if (followed.state === "current") listener.caughtUp?.();
       return () => {

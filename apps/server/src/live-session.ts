@@ -92,7 +92,6 @@ export interface Switch {
 
 export interface Turn {
   queuedMessage?: { text: string; files: string[]; quotes?: QuoteLink[] };
-  quickMessages?: Set<string>;
   /** Where the person writes to the coordinator of a project: what goes with the first message. */
   together?: Together;
   /** The messages that automations sent into it before its agent started. */

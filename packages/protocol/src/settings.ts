@@ -9,7 +9,6 @@ import {
   agentSettingsAccessSchema,
   agentAnswerScopeSchema,
   agentPreferencesSchema,
-  quickRepliesSchema,
   usageSourcesSchema,
   type AgentPreferences,
   onlyModelsSchema,
@@ -119,7 +118,6 @@ export type SettingsValues = {
   agentPreferences?: AgentPreferences;
   onlyModels?: OnlyModels;
   agentDetails?: AgentDetails;
-  quickReplies?: Record<string, boolean>;
   usageSources?: Record<string, boolean>;
   promptSuggestions?: boolean;
   keepAwake?: boolean;
@@ -143,9 +141,8 @@ const entryNames = z.array(z.string().max(512)).max(500).optional();
  * taken from the list, one that the list leaves out is removed, and every other entry stays as the
  * server has it. A list that is not named here is replaced whole. A server that takes it announces
  * `changed-settings`. Entries of `priceOverrides` and `modelAliases` use `priceEntryName`, and those of
- * `onlyModels`, `agentDetails`, `quickReplies` and `usageSources` by the agent. `quickReplies`
- * requires `changed-quick-replies`, `usageSources` requires `usage-choice`, and `agentDetails` a
- * server that gives that setting.
+ * `onlyModels`, `agentDetails` and `usageSources` by the agent. `usageSources` requires
+ * `usage-choice`, and `agentDetails` a server that gives that setting.
  * An entry of `agentPreferences` is one field of an agent,
  * `<agent>/<field>`, or one of its variables, `<agent>/env/<name>`.
  */
@@ -154,7 +151,6 @@ export const changedEntriesSchema = z.strictObject({
   modelAliases: entryNames,
   onlyModels: entryNames,
   agentDetails: entryNames,
-  quickReplies: entryNames,
   usageSources: entryNames,
   agentPreferences: entryNames,
 });
@@ -217,7 +213,6 @@ export const settingsUpdateParamsSchema = z
     onlyModels: onlyModelsSchema.optional(),
     /** Replaces the details of every agent. Only for a server that gives this setting. */
     agentDetails: agentDetailsSchema.optional(),
-    quickReplies: quickRepliesSchema.optional(),
     /** Replaces the answers of every agent. Requires `usage-choice`. */
     usageSources: usageSourcesSchema.optional(),
     promptSuggestions: z.boolean().optional(),
@@ -275,7 +270,6 @@ export const settingsUpdateParamsSchema = z
       params.agentPreferences !== undefined ||
       params.onlyModels !== undefined ||
       params.agentDetails !== undefined ||
-      params.quickReplies !== undefined ||
       params.usageSources !== undefined ||
       params.promptSuggestions !== undefined ||
       params.keepAwake !== undefined ||

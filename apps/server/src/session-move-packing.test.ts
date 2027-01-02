@@ -41,12 +41,13 @@ import { Programs } from "./program.ts";
 import { undoCheckout } from "./session-move-checkout.ts";
 import { testWorktreeFiles } from "./test-worktree-files.ts";
 import { SessionMovePacking } from "./session-move-packing.ts";
+import { queued } from "./session-move-conversation.ts";
 import { session as published } from "./session-entity.ts";
 import { SessionStore } from "./session-store.ts";
 import { Sessions } from "./sessions.ts";
 import { testAdapter } from "./test-sessions.ts";
 import { setup, tick } from "./sessions-test-support.ts";
-import { memoryDatabase, setupConnection, setupHandlers } from "./test-connection.ts";
+import { memoryDatabase, setupHandlers } from "./test-connection.ts";
 import { markFile } from "./worktree-presence.ts";
 import { worktreeFolder } from "./worktrees.ts";
 import { systemSessionClock } from "./timeline.ts";
@@ -219,40 +220,15 @@ test("moved scheduled messages keep their source without linking to a local auto
   await next.sessions.close();
 });
 
-test("saved quick replies follow sent and queued messages once on each open", async () => {
-  const stops: (() => Promise<void>)[] = [];
-  new SessionStore(a.db).restoreEntry(
-    session,
-    { id: "next", revision: 1, at: 1, text: "Why?", kind: "held" },
-    ["next"],
-  );
-  a.db.exec(`INSERT INTO quick_replies(session,message,text) VALUES
-    ('first','msg','On it.'), ('first','next','To check.'), ('first','gone','Old reply')`);
-  await expect(
-    sender.pack(session, false, [], undefined, { familyDetails: true, quickReplies: false }),
-  ).rejects.toThrow("Update the receiving computer");
+test("short replies that an older version kept beside messages stay behind, and those it sends are read", async () => {
+  a.db.exec(`INSERT INTO quick_replies(session,message,text) VALUES ('first','msg','On it.')`);
   const packed = await sender.pack(session, false, []);
   const move = offer(packed.bytes, false);
   await receiver.receive(move, packed.stream);
-  const id = await receiver.finish(move.id);
-  const handlers = setupHandlers({ db: b.db, onStop: (stop) => stops.push(stop) });
-  try {
-    for (let open = 0; open < 2; open++) {
-      const client = setupConnection({ handlers });
-      client.hello(["quick-replies"]);
-      client.request(1, "timeline.subscribe", { session: id });
-      await tick();
-      client.connection.closed();
-      expect(
-        client.sent.filter((e) => e.type === "event" && e.name === "quickReplies.changed"),
-      ).toMatchObject([
-        { data: { session: id, message: "msg", text: "On it.", complete: true } },
-        { data: { session: id, message: "next", text: "To check.", complete: true } },
-      ]);
-    }
-  } finally {
-    for (const stop of stops) await stop();
-  }
+  await receiver.finish(move.id);
+  expect(b.db.prepare("SELECT count(*) AS n FROM quick_replies").get()).toEqual({ n: 0 });
+  const entry = { id: "next", revision: 1, at: 1, text: "Why?", kind: "held" };
+  expect(queued.parse({ quickReply: "To check.", entry })).toMatchObject({ entry });
 });
 
 test("moves unpushed history, staged and unstaged versions and new files once without changing either checkout", async () => {
@@ -544,7 +520,7 @@ test("an independently archived child moves with its parent and stays archived",
     a.live = (id) => ({ ...live(id), ...sessions.moveLive(id, true) });
     await sessions.archive({ session: "child", archived: true });
     await expect(
-      sender.pack(session, false, [], undefined, { familyDetails: false, quickReplies: false }),
+      sender.pack(session, false, [], undefined, { familyDetails: false }),
     ).rejects.toThrow("receiving computer");
     expect(await sender.look(session)).toMatchObject({ state: "ready" });
     const record = await roundTrip(false);
@@ -958,7 +934,6 @@ test("concurrent moves to one repository get separate branches and a third move 
 async function roundTrip(code = true, current = true) {
   const packed = await sender.pack(session, code, await receiver.have("p"), undefined, {
     familyDetails: current,
-    quickReplies: current,
   });
   const move = offer(packed.bytes, code);
   await receiver.receive(move, packed.stream);
