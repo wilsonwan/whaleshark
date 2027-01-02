@@ -14,6 +14,7 @@ import io.github.wilsonwan.whaleshark.protocol.MAX_PROOF_PART_BYTES
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
@@ -114,6 +115,19 @@ class ProofReviewTest : ConversationFixture() {
         }
         until { count("proof-$proofId") == 1 }
         return fake
+    }
+
+    /** Makes the session a thread of a project, where work can be taken as it is. */
+    private suspend fun FakeMachine.intoProject() {
+        change(missions.add("shop", session = "chat-id"))
+        change(
+            FakeMachine.session("s").sessionData {
+                putJsonObject("mission") {
+                    put("id", ScriptedMissions.id("shop"))
+                    put("part", ScriptedMissions.id("cart"))
+                }
+            }
+        )
     }
 
     private fun TestScope.until(holds: () -> Boolean) =
@@ -270,8 +284,19 @@ class ProofReviewTest : ConversationFixture() {
     }
 
     @Test
-    fun aProofWithoutNotesIsTaken() = runTest {
+    fun outsideAProjectThereIsNothingToTakeOnlyNotesToSend() = runTest {
+        start(picture)
+        look()
+        tag("proof-send").assertDoesNotExist()
+        press(0.5f, 0.5f)
+        write("Bigger")
+        tag("proof-send").assertTextEquals("Send my notes")
+    }
+
+    @Test
+    fun aProofWithoutNotesIsTakenInAProject() = runTest {
         val fake = start(picture)
+        fake.intoProject()
         look()
         tag("proof-send").assertTextEquals("Take it").performClick()
         until { count("proof-review") == 0 }
@@ -430,6 +455,7 @@ class ProofReviewTest : ConversationFixture() {
     @Test
     fun notesStayAfterLeavingAndWhenSendingFails() = runTest {
         val fake = start(picture, keys = true)
+        fake.intoProject()
         look()
         press(0.5f, 0.5f)
         write("Bigger")
@@ -722,6 +748,7 @@ class ProofReviewTest : ConversationFixture() {
     @Test
     fun prototypeNotesSurviveRestart() = runTest {
         val fake = startPrototype(keys = true)
+        fake.intoProject()
         reopen(fake)
         tag("proof-mark").performClick()
         press(0.5f, 0.25f)
