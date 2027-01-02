@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 /** Android draws nothing for a place after the start of the last picture. */
@@ -31,6 +32,14 @@ internal class PhoneFilm private constructor(source: (MediaPlayer) -> Unit) : Fi
     private val player = MediaPlayer()
     private var view: TextureView? = null
     private var surface: Surface? = null
+
+    /**
+     * Takes the player off a surface and ends it away from the main thread: Android answers those
+     * only when the player has stopped reading, which for a file that arrives in parts from a
+     * computer can take longer than the phone waits for the app.
+     */
+    private val leaving = Executors.newSingleThreadExecutor()
+    @Volatile private var closed = false
     override var prepared by mutableStateOf(false)
         private set
 
@@ -115,11 +124,26 @@ internal class PhoneFilm private constructor(source: (MediaPlayer) -> Unit) : Fi
         )
     }
 
-    private fun showOn(next: Surface?) {
-        if (!broken) player.setSurface(next)
-        surface?.release()
+    private fun showOn(next: Surface?, left: SurfaceTexture? = null) {
+        val last = surface
         surface = next
-        if (next != null && usable && !player.isPlaying) seek(wanted)
+        if (closed) {
+            last?.release()
+            next?.release()
+            left?.release()
+            surface = null
+            return
+        }
+        val shown = view
+        leaving.execute {
+            try {
+                if (!closed) player.setSurface(next)
+            } catch (_: IllegalStateException) {}
+            last?.release()
+            left?.release()
+            if (next != null)
+                shown?.post { if (surface === next && usable && !player.isPlaying) seek(wanted) }
+        }
     }
 
     private val texture =
@@ -137,8 +161,9 @@ internal class PhoneFilm private constructor(source: (MediaPlayer) -> Unit) : Fi
             ) = Unit
 
             override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
-                showOn(null)
-                return true
+                // Kept until the player has left it, so that the player never draws on a freed one.
+                showOn(null, texture)
+                return false
             }
 
             override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
@@ -158,9 +183,15 @@ internal class PhoneFilm private constructor(source: (MediaPlayer) -> Unit) : Fi
         )
 
     override fun close() {
+        if (closed) return
         broken = true
-        player.release()
-        surface?.release()
+        closed = true
+        val last = surface
         surface = null
+        leaving.execute {
+            player.release()
+            last?.release()
+        }
+        leaving.shutdown()
     }
 }

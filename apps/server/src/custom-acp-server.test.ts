@@ -54,6 +54,9 @@ import {
   waitForState,
 } from "./test-session-server.ts";
 
+// Each test starts a server, and many start it twice.
+vi.setConfig({ testTimeout: 60_000 });
+
 useSessionServers();
 
 test("a local command asks permission, loads after restart and leaves readable history", async () => {

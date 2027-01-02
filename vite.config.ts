@@ -202,6 +202,8 @@ export default defineConfig({
                 css: { include: [/tokens\.css/] },
                 include: [domTestPattern],
                 environment: "jsdom",
+                // A page test of one second here takes five on a busy runner in the checks.
+                testTimeout: 15_000,
                 setupFiles: ["apps/web/src/test/dom-setup.ts"],
                 sequence: { groupOrder: 0 },
               },

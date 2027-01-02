@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { beforeAll, beforeEach, expect, test, vi } from "vite-plus/test";
 import { webhooksFeature } from "@whaleshark/protocol";
 import { showView, currentView, getHistory } from "../history";
 import type { ConnectionStatus } from "../sessions";
@@ -8,6 +8,8 @@ import { useFastClock } from "../test/fast-clock";
 import { connectedState, flush, liveSource, result, sessionEntity } from "../test/server";
 import { project } from "../test/sessions";
 
+// The page is loaded on demand, which the fast clock does not wait for.
+beforeAll(() => import("./WebhooksView"));
 beforeEach(useFastClock);
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const field = (name: string, value: string) =>
