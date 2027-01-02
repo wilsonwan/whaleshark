@@ -247,8 +247,17 @@ test("a refusal or lost reply keeps the other change, and retry sends only the r
     attic.tellLinks({ takes: true, turn: "less" });
   });
   await user.click(group.getByRole("button", { name: "Gets shared work · Values differ" }));
+  const answer = lamp.server.request.bind(lamp.server);
+  const failures: Awaited<ReturnType<typeof answer>>[] = [
+    { outcome: "error", code: "failed", message: "Busy." },
+    { outcome: "failure", reason: "timeout" },
+  ];
   const request = vi.spyOn(lamp.server, "request");
-  request.mockResolvedValueOnce({ outcome: "error", code: "failed", message: "Busy." });
+  // Lamp also gets the saved choice of the hub's computer, early or late.
+  request.mockImplementation((method, params, options) => {
+    const failure = method === "computerLinks.switch" ? failures.shift() : undefined;
+    return failure ? Promise.resolve(failure) : answer(method, params, options);
+  });
   const choose = () =>
     user.click(
       screen.getByRole("button", { name: "Use this on all connected computers · Prefer" }),
@@ -256,13 +265,11 @@ test("a refusal or lost reply keeps the other change, and retry sends only the r
   await choose();
   expect(await screen.findByText(/Lamp · Refused · Busy/)).toBeTruthy();
   expect(attic.links().turn).toBe("prefer");
-  request.mockResolvedValueOnce({ outcome: "failure", reason: "timeout" });
   await choose();
   expect(await screen.findByText(/Lamp · Save unconfirmed/)).toBeTruthy();
   await choose();
   expect(lamp.links().turn).toBe("prefer");
   expect(lamp.links().most).toBe("ask");
-  // Lamp also gets the saved choice of the hub's computer, early or late.
   const switches = request.mock.calls.filter(([method]) => method === "computerLinks.switch");
   expect(switches.map(([method, params]) => [method, params])).toEqual(
     Array.from({ length: 3 }, () => ["computerLinks.switch", { hub: kiln.id, turn: "prefer" }]),
