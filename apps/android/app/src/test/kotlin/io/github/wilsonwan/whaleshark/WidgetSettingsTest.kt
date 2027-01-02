@@ -55,6 +55,12 @@ class WidgetSettingsTest {
 
     private fun open(id: Int) = ActivityScenario.launch<WidgetSettingsActivity>(settings(id))
 
+    private fun awaitKept(condition: (Map<Int, WidgetChoice>) -> Boolean) =
+        compose.waitUntil(10000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            condition(kept)
+        }
+
     private fun tap(tag: String) {
         compose.waitUntil(10000) {
             compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
@@ -77,7 +83,7 @@ class WidgetSettingsTest {
             assertTrue(kept.isEmpty())
             assertTrue(blocked.delete())
             tap(tag)
-            compose.waitUntil(10000) { WidgetRows.FINISHED in kept[PLACED]?.rows.orEmpty() }
+            awaitKept { WidgetRows.FINISHED in it[PLACED]?.rows.orEmpty() }
             compose.onNodeWithTag(tag).assertIsOn()
         }
     }
@@ -87,7 +93,7 @@ class WidgetSettingsTest {
         val id = place(SessionsWidget::class.java)
         open(id).use {
             tap("widget-rows-FINISHED")
-            compose.waitUntil(10000) { kept.isNotEmpty() }
+            awaitKept { it.isNotEmpty() }
             assertEquals(
                 mapOf(
                     id to
