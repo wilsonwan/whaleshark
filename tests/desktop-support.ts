@@ -62,7 +62,6 @@ export const initialSettings: MachineSettings = {
   promptSuggestions: true,
   keepAwake: true,
   keepRecord: true,
-  quickReplies: {},
   usageSources: {},
 };
 

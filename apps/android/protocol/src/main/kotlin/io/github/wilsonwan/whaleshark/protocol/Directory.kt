@@ -245,7 +245,6 @@ sealed interface EntityData {
          * Null for an older server, whose settings all stay with it.
          */
         val onlyHere: Set<FollowedSetting>? = null,
-        val quickReplies: Map<String, Boolean>? = null,
         /**
          * Whether usage outside Whaleshark may be read, by agent. One that is not in it was not
          * answered. Null for an older server.
@@ -587,7 +586,6 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                         data
                             .optional("agentPreferences", ::readAgentPreferences)
                             ?.limitedTo(data.optional("onlyModels", ::readOnlyModels).orEmpty()),
-                    quickReplies = data.optional("quickReplies", ::readAgentSwitches),
                     usageSources = data.optional("usageSources", ::readAgentSwitches),
                     priceOverrides = data.optional("priceOverrides", ::readPrices),
                     modelAliases = data.optional("modelAliases", ::readAliases),

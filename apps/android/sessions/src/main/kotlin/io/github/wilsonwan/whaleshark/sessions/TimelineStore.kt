@@ -12,8 +12,6 @@ import io.github.wilsonwan.whaleshark.protocol.GrowingItems
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.LEFT_OUT_EVENT
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
-import io.github.wilsonwan.whaleshark.protocol.QUICK_REPLIES
-import io.github.wilsonwan.whaleshark.protocol.QuickReply
 import io.github.wilsonwan.whaleshark.protocol.RequestOutcome
 import io.github.wilsonwan.whaleshark.protocol.TimelineChange
 import io.github.wilsonwan.whaleshark.protocol.TimelineHit
@@ -22,7 +20,6 @@ import io.github.wilsonwan.whaleshark.protocol.TimelinePage
 import io.github.wilsonwan.whaleshark.protocol.TimelineSubscription
 import io.github.wilsonwan.whaleshark.protocol.encodedBytes
 import io.github.wilsonwan.whaleshark.protocol.fetchTimeline
-import io.github.wilsonwan.whaleshark.protocol.readQuickReply
 import io.github.wilsonwan.whaleshark.protocol.readTimelineChange
 import io.github.wilsonwan.whaleshark.protocol.subscribeTimeline
 import io.github.wilsonwan.whaleshark.protocol.unsubscribeTimeline
@@ -119,10 +116,7 @@ internal class Timelines(
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             client.link.events.collect { event ->
-                val reply = readQuickReply(event)
-                if (reply != null) {
-                    stores[reply.session]?.receive(reply)
-                } else if (event.name == "timeline.changed") {
+                if (event.name == "timeline.changed") {
                     val change = readTimelineChange(event.data)
                     stores[change.session]?.receive(change, event)
                 } else if (
@@ -225,8 +219,6 @@ internal constructor(
     private val client = owner.client
     private val mutable = MutableStateFlow(TimelineSnapshot())
     val snapshot = mutable.asStateFlow()
-    private val replies = MutableStateFlow<Map<String, QuickReply>>(emptyMap())
-    val quickReplies = replies.asStateFlow()
     private var mode = Mode.FOLLOWING
     @Volatile private var followingAgain: CompletableDeferred<Unit>? = null
     var readingHistory: Boolean
@@ -309,7 +301,6 @@ internal constructor(
         opening?.end(AppErrors.CONNECTION_LOST)
         cancelWork()
         connection = next
-        if (next != null && QUICK_REPLIES !in next.features) replies.value = emptyMap()
         subscribed = false
         mutable.value =
             mutable.value.copy(current = false, loadingOlder = false, restoringHistory = false)
@@ -372,7 +363,6 @@ internal constructor(
             owner.scope.launch(start = CoroutineStart.LAZY) {
                 while (isActive && connection === client.online && connection != null) {
                     clearEvents()
-                    replies.value = emptyMap()
                     awaitingReply = true
                     val reply =
                         client.call(
@@ -580,16 +570,6 @@ internal constructor(
             mode = Mode.FOLLOWING
             merge(history?.items.orEmpty() + reply.items, cursor, base)
         }
-    }
-
-    internal fun receive(reply: QuickReply) {
-        val source = connection ?: return
-        if (!following || source !== client.online || QUICK_REPLIES !in source.features) return
-        val previous = replies.value[reply.message]
-        val failed = reply.complete && previous?.complete == false
-        replies.value =
-            if (reply.text.isEmpty() && !failed) replies.value - reply.message
-            else replies.value + (reply.message to reply)
     }
 
     internal fun receive(change: TimelineChange, event: Event) {
@@ -928,7 +908,6 @@ internal constructor(
         unsubscribe()
         cancelWork()
         mutable.value = TimelineSnapshot()
-        replies.value = emptyMap()
     }
 
     /**

@@ -13,12 +13,12 @@ vi.mock(import("../sessions"), async (original) => {
   const all = await original();
   return {
     ...all,
-    QuickReplies: ({ session, children }) => (
-      <all.QuickReplies session={session}>
+    RunningToolsOf: ({ session, children }) => (
+      <all.RunningToolsOf session={session}>
         <Profiler id={session} onRender={redrawn}>
           {children}
         </Profiler>
-      </all.QuickReplies>
+      </all.RunningToolsOf>
     ),
   };
 });

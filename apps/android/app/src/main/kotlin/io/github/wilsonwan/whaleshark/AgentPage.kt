@@ -34,11 +34,8 @@ import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentModel
 import io.github.wilsonwan.whaleshark.protocol.AgentPreference
 import io.github.wilsonwan.whaleshark.protocol.AgentState
-import io.github.wilsonwan.whaleshark.protocol.CHANGED_QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.CUSTOM_ACP
 import io.github.wilsonwan.whaleshark.protocol.FavoriteModel
-import io.github.wilsonwan.whaleshark.protocol.QUICK_REPLIES
-import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.protocol.SettingsScope
 import io.github.wilsonwan.whaleshark.protocol.SetupAction
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -283,7 +280,6 @@ internal fun AgentPage(
             if (!several && computer == null)
                 item {
                     Column {
-                        QuickReplySetting(sessions, agent, connection)
                         OutsideSetting(sessions, agent, connection)
                     }
                 }
@@ -394,45 +390,6 @@ internal fun AgentPage(
     }
 }
 
-internal fun quickRepliesEnabled(agent: String, settings: Map<String, Boolean>) =
-    settings[agent] ?: (agent == "claudecode" || agent == "opencode")
-
-@Composable
-private fun QuickReplySetting(
-    sessions: MachineSessions,
-    agent: Agent,
-    connection: Connected,
-    computer: String? = null,
-) {
-    if (!agent.sideChat || !agent.steer || QUICK_REPLIES !in connection.features) return
-    val directory by sessions.link.directory.snapshot.collectAsState()
-    val replies = directory.settings()?.quickReplies ?: return
-    val settings = sessions.serverSettings
-    var changedHere by remember(settings, agent) { mutableStateOf(false) }
-    SwitchRow(
-        "Quick replies while it works" + computer?.let { " on $it" }.orEmpty(),
-        "quick-replies",
-        quickRepliesEnabled(agent.id, replies),
-        "Codex and Pi read the whole conversation again for each quick reply, which can cost much more.",
-        enabled = !settings.saving,
-    ) { enabled ->
-        changedHere = true
-        settings.save(
-            SettingsChange(
-                quickReplies = replies + (agent.id to enabled),
-                changed =
-                    mapOf("quickReplies" to listOf(agent.id)).takeIf {
-                        CHANGED_QUICK_REPLIES in connection.features
-                    },
-            )
-        ) {
-            changedHere = false
-        }
-    }
-    if (changedHere && computer == null)
-        settings.failure?.let { Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(it) } }
-}
-
 /** Whether usage outside Whaleshark is read for this agent, on the computer of [sessions]. */
 @Composable
 private fun OutsideSetting(
@@ -498,7 +455,6 @@ private fun ComputerAgent(
                 )
             }
         }
-        QuickReplySetting(sessions, agent, copy.connection, name)
         OutsideSetting(sessions, agent, copy.connection, name)
         if (sessions.agentPreferences.current != null) SharedModels(sessions, name)
         AgentAdvanced(sessions, copy.connection, agent)

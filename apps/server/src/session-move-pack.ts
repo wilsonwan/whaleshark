@@ -132,7 +132,7 @@ export interface IncomingMove extends Omit<MoveOffer, "wanted"> {
   ceiling: PermissionMode;
 }
 
-export const moveFeatures = { familyDetails: true, quickReplies: true };
+export const moveFeatures = { familyDetails: true };
 
 export interface MovePacking {
   /** Run before accepting moves at startup. Removes abandoned transfers. */

@@ -1,7 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
@@ -19,13 +18,11 @@ class WaitingMessagesTest : ConversationFixture() {
     private suspend fun TestScope.openRunning(
         vararg entries: JsonObject,
         steer: Boolean = true,
-        quick: Boolean = false,
     ): FakeMachine {
         val fake =
             open(0) {
                 drop()
                 features = listOf(QUEUE_EDITS, QUEUE_ACTIONS, QUEUE_ACTION_REVISIONS, HELD_MESSAGES)
-                if (quick) features += QUICK_REPLIES
                 connect()
                 if (steer) capabilities("steer", "files", "images") else capabilities()
                 setQueue("s", entries.toList())
@@ -83,53 +80,6 @@ class WaitingMessagesTest : ConversationFixture() {
         )
         tag("edit-a").assertTextContains("From another session")
         tag("edit-b").assertTextContains("From a session on another computer")
-    }
-
-    @Test
-    fun theQuickReplyFollowsTheMessageAndFailureLeavesDeliveryAlone() = runTest {
-        val fake = openRunning(queued("a", "first"), queued("b", "second"), quick = true)
-        tag("now-b").performClick()
-        settle()
-        assertEquals(JsonPrimitive(true), fake.params("sessions.sendQueued").single()["quickReply"])
-        suspend fun reply(message: String, text: String, complete: Boolean) {
-            fake.quickReply("s", message, text, complete)
-            settle()
-        }
-        reply("b", "Checking", false)
-        await(hasText("second") and hasText("Quick reply · Checking"))
-        fake.takeSteer("s", "b")
-        settle()
-        val under = hasAnyAncestor(hasTestTag("item-b"))
-        await(under and hasText("Quick reply · Checking"))
-        reply("b", "All clear", true)
-        await(under and hasText("Quick reply · All clear"))
-        text("Quick reply · Checking").assertDoesNotExist()
-        tag("now-a").performClick()
-        settle()
-        reply("a", "Partial", false)
-        await(hasText("Quick reply · Partial"))
-        reply("a", "", true)
-        text("Quick reply · Partial").assertDoesNotExist()
-        await(hasText("first") and hasText("Quick reply unavailable"))
-        fake.takeSteer("s", "a")
-        settle()
-        await(hasContentDescription("You: first"))
-        await(hasAnyAncestor(hasTestTag("item-a")) and hasText("Quick reply unavailable"))
-        compose.onNode(under and hasText("Quick reply · All clear")).assertExists()
-        assertEquals(2, fake.params("sessions.sendQueued").size)
-    }
-
-    @Test
-    fun aQuickReplyBelowAWaitingMessageHasOnlyTheNamesOfThreads() = runTest {
-        val fake = openRunning(queued("a", "first"), quick = true)
-        tag("now-a").performClick()
-        settle()
-        fake.quickReply("s", "a", "[Price list](thread:${"p".repeat(22)}) is done", true)
-        settle()
-        val reply = hasText("Quick reply · Price list is done")
-        await(hasText("first") and reply)
-        val line = compose.onNode(reply).fetchSemanticsNode().config[SemanticsProperties.Text]
-        assertTrue(line.all { it.getLinkAnnotations(0, it.length).isEmpty() })
     }
 
     @Test

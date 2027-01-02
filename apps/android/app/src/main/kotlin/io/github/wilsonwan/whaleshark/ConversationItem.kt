@@ -50,7 +50,6 @@ internal fun ConversationItem(
     failed: @Composable (ItemContent.TurnEnd) -> Unit = { FailedTurn(it) },
     speech: Speech? = null,
     lastAnswer: Boolean = false,
-    quickReply: QuickReply? = null,
     keepApp: (Float, Float) -> Unit = { _, _ -> },
     onParsed: () -> Unit = {},
 ) {
@@ -119,8 +118,6 @@ internal fun ConversationItem(
             is ItemContent.User -> {
                 UserText(content, item.id, subagents)
                 content.forwarded?.let { PassedOnLine(it.note) }
-                if (quickReply != null)
-                    Selectable(Modifier.align(Alignment.End)) { QuickReplyLine(quickReply) }
             }
             is ItemContent.Page -> VisualItem(content, visuals, keep)
             is ItemContent.Build -> BuildCard(content, item.time)
@@ -306,18 +303,6 @@ internal fun AtMessageEnd(content: @Composable () -> Unit) {
 
 internal fun Modifier.messageBubble(color: Color) =
     background(color, RoundedCornerShape(24.dp)).padding(horizontal = 18.dp, vertical = 12.dp)
-
-@Composable
-internal fun QuickReplyLine(reply: QuickReply) {
-    val (line, content) = rememberQuickReply(reply)
-    Text(
-        if (reply.text.isEmpty()) AnnotatedString("Quick reply unavailable") else line,
-        Modifier.padding(top = 4.dp),
-        inlineContent = content,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.bodySmall,
-    )
-}
 
 @Composable
 internal fun UserText(

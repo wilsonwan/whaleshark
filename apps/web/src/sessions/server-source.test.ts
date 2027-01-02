@@ -1581,17 +1581,6 @@ describe("answering and the other actions", () => {
     expect(request?.params).toEqual({ ...change, ...(known.sent && { changed }) });
   });
 
-  test("a server with only changed-settings gets the whole quick reply map", async () => {
-    const fake = fakeServer(connectedState(1, "0.0.0", [changedSettingsFeature]));
-    const source = createServerSource(fake.server);
-    await flush();
-    const quickReplies = { pi: false, codex: true };
-    void source.updateSettings({ quickReplies, changed: { quickReplies: ["codex"] } });
-    await flush();
-    const request = fake.requests.find(({ method }) => method === "settings.update");
-    expect(request?.params).toEqual({ quickReplies });
-  });
-
   test.each([true, false])(
     "browser settings preserve false and send neither write to older servers, supported %s",
     async (known) => {
@@ -2489,28 +2478,6 @@ describe("choosing the source", () => {
     expect(mock).toHaveBeenCalledOnce();
   });
 });
-
-test.each([false, true])(
-  "Send now requests a quick reply only from a server offering it (%s)",
-  async (enabled) => {
-    const { fake, source } = await connected(enabled ? ["quick-replies"] : []);
-    fake.requests.length = 0;
-    const extra = enabled ? { quickReply: true } : {};
-    const sent = source.send("s1", "Hello", "steer");
-    expect(fake.requests[0]?.params).toEqual({
-      session: "s1",
-      text: "Hello",
-      delivery: "steer",
-      ...extra,
-    });
-    fake.reply({ outcome: "result", connection: 1, result: {} });
-    await sent;
-    const queued = source.sendQueued("s1", "q1");
-    expect(fake.requests[0]?.params).toEqual({ session: "s1", entry: "q1", ...extra });
-    fake.reply({ outcome: "result", connection: 1, result: {} });
-    await queued;
-  },
-);
 
 test("sends only one comparison request to a server that announced it", async () => {
   const request = {

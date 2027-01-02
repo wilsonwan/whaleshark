@@ -120,7 +120,6 @@ const defaultSettings = {
   onlyModels: {},
   agentDetails: {},
   onlyHere: [],
-  quickReplies: {},
   usageSources: {},
   promptSuggestions: true,
   keepAwake: true,

@@ -299,7 +299,7 @@ test.each([true, false])(
     const pack = vi.spyOn(p.packing, "pack");
     await p.begin(await p.ask());
     await expect.poll(p.progress).toMatchObject({ step: "done" });
-    expect(pack.mock.calls[0][4]).toEqual({ familyDetails: !older, quickReplies: !older });
+    expect(pack.mock.calls[0][4]).toEqual({ familyDetails: !older });
   },
 );
 

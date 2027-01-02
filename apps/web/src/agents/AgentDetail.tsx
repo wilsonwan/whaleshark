@@ -1,6 +1,6 @@
 import { LaunchSettings, SettingsFolder } from "./LaunchSettings";
-import { quickReplyDefault, type AgentVariable } from "@whaleshark/protocol";
-import { SettingsGroup, SharedOrOnlyHere, SwitchSetting } from "../settings";
+import type { AgentVariable } from "@whaleshark/protocol";
+import { SettingsGroup, SharedOrOnlyHere } from "../settings";
 import { connectionId, SourcesSwitch, useUsageSources } from "../usage";
 import { ChevronRight } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -74,8 +74,6 @@ export function AgentDetail({
   const source = useSource();
   const settings = preferences.targets[0]?.settings;
   const sources = useUsageSources(source, connectionId(useConnection()), settings)?.sources;
-  const quickReplies =
-    agent.capabilities.sideChat && agent.capabilities.steer && settings?.quickReplies;
   const usage = sources?.find((entry) => entry.agent === agent.id);
   const usageSwitch = usage && settings?.usageSources && (
     <SourcesSwitch of={usage} answers={settings.usageSources} computer={computer} />
@@ -123,32 +121,7 @@ export function AgentDetail({
           disabled={locked}
         />
       )}
-      {(quickReplies || usageSwitch) && (
-        <SettingsGroup>
-          {quickReplies && (
-            <SwitchSetting
-              own
-              computer={computer}
-              name={
-                computer
-                  ? "Quick replies while it works on " + computer
-                  : "Quick replies while it works"
-              }
-              description="Codex and Pi read the whole conversation again for each quick reply, which can cost much more."
-              setting={{
-                id: "quickReplies",
-                read: ({ quickReplies }) =>
-                  quickReplies && (quickReplies[agent.id] ?? quickReplyDefault(agent.id)),
-                change: (enabled) => ({
-                  quickReplies: { ...quickReplies, [agent.id]: enabled },
-                  changed: { quickReplies: [agent.id] },
-                }),
-              }}
-            />
-          )}
-          {usageSwitch}
-        </SettingsGroup>
-      )}
+      {usageSwitch && <SettingsGroup>{usageSwitch}</SettingsGroup>}
       {!showModels ? null : agent.capabilities.models ? (
         <AgentModels agent={agent} setup={setup} locked={locked} change={change} />
       ) : (

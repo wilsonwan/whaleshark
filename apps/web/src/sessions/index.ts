@@ -274,6 +274,6 @@ export {
 } from "./mission-store";
 export { useTitleApiState, type ApiStatus } from "./title-api-state";
 export { MediaFile } from "./MediaFile";
-export { QuickReplies, QuickReply, RunningTools } from "./QuickReply";
+export { RunningTools, RunningToolsOf } from "./RunningTools";
 export { ThreadLinks } from "./thread-links";
 export const loadMergedSource = () => import("./merged-source");

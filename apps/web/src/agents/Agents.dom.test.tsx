@@ -1149,16 +1149,6 @@ describe("an agent's settings and models", () => {
     await page.findByText(/1 of 2 models shown/);
   });
 
-  test("quick replies start off for Codex and can be enabled independently", async () => {
-    const { user, source } = app();
-    const page = await codexDetail(user);
-    const toggle = page.getByRole("switch", { name: "Quick replies while it works" });
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    expect(page.getByText(/Codex and Pi read the whole conversation/)).toBeTruthy();
-    await user.click(toggle);
-    await waitFor(() => expect(source.getState()?.settings?.quickReplies).toEqual({ codex: true }));
-  });
-
   test("usage outside Whaleshark is off until it is allowed, and turning it off is a no", async () => {
     const { user, source } = app();
     await act(async () => void source.updateSettings({ usageSources: { pi: true } }));
@@ -1184,21 +1174,17 @@ describe("an agent's settings and models", () => {
 
   test("there is no switch for an agent with nothing to read, or with an older server", async () => {
     const { user, source } = app();
-    vi.spyOn(source, "usageSources").mockResolvedValue(ok([]));
+    const asked = vi.spyOn(source, "usageSources").mockResolvedValue(ok([]));
     const page = await codexDetail(user);
-    await page.findByRole("switch", { name: "Quick replies while it works" });
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    await act(async () => {});
     expect(page.queryByRole("switch", { name: "Usage outside Whaleshark" })).toBeNull();
   });
 
-  test.each([
-    [true, true],
-    [true, false],
-    [false, true],
-    [false, false],
-  ])("groups only the available switches (quick replies %s, usage %s)", async (quick, usage) => {
+  test.each([true, false])("the switch for usage has a group of its own (%s)", async (usage) => {
     const agent = {
       ...target,
-      capabilities: { ...noCapabilities, sideChat: true, steer: quick },
+      capabilities: { ...noCapabilities, sideChat: true, steer: true },
     };
     const source = createMockSource(
       { projects: [], sessions: [] },
@@ -1218,20 +1204,15 @@ describe("an agent's settings and models", () => {
     const detail = (await screen.findByText("Future offers no choice of model.")).parentElement!;
     const switches = within(detail);
     if (usage) await switches.findByRole("switch", { name: "Usage outside Whaleshark" });
-    const rows = [
-      switches.queryByRole("switch", { name: "Quick replies while it works" }),
-      switches.queryByRole("switch", { name: "Usage outside Whaleshark" }),
-    ];
-    expect(rows.map(Boolean)).toEqual([quick, usage]);
+    const row = switches.queryByRole("switch", { name: "Usage outside Whaleshark" });
+    expect(!!row).toBe(usage);
     const groups = detail.querySelectorAll(":scope > section");
-    expect(groups).toHaveLength(quick || usage ? 1 : 0);
-    for (const row of rows) {
-      if (!row) continue;
-      expect(row.closest("section")).toBe(groups[0]);
-      expect(row.closest("[data-setting-name]")?.parentElement?.classList.contains("-mx-3.5")).toBe(
-        true,
-      );
-    }
+    expect(groups).toHaveLength(usage ? 1 : 0);
+    if (!row) return;
+    expect(row.closest("section")).toBe(groups[0]);
+    expect(row.closest("[data-setting-name]")?.parentElement?.classList.contains("-mx-3.5")).toBe(
+      true,
+    );
   });
 
   const startsWithClaude = {
@@ -1726,8 +1707,6 @@ describe("the agents of several computers", () => {
         both
           ? [
               "agent-updates",
-              "quick-replies",
-              "changed-quick-replies",
               ...(launch ? ["agent-launch"] : []),
               ...(checks ? ["agent-update-checks"] : []),
             ]
@@ -2086,26 +2065,6 @@ describe("the agents of several computers", () => {
     await waitFor(() => expect(screen.queryByRole("group", { name: "Agents" })).toBeNull());
     act(() => openSettings());
     expect(await screen.findByText("Signed out on 2")).toBeTruthy();
-  });
-
-  test("quick replies are changed only on the named computer", async () => {
-    const { user, a, b, listed } = await start({ both: true });
-    await listed(
-      [{ ...target, capabilities: { ...noCapabilities, steer: true, sideChat: true } }],
-      true,
-    );
-    await user.click(screen.getByRole("switch", { name: /Quick replies while it works on desk/ }));
-    expect(a.requests.find((r) => r.method === "settings.update")?.params).toMatchObject({
-      quickReplies: { future: expect.any(Boolean) },
-      changed: { quickReplies: ["future"] },
-    });
-    expect(b.waiting()).not.toContain("settings.update");
-    await act(async () =>
-      a.replyTo("settings.update", { outcome: "error", code: "session_busy", message: "Busy" }),
-    );
-    expect(
-      within(screen.getByRole("region", { name: "desk" })).getByRole("alert").textContent,
-    ).toContain("desk");
   });
 
   test("launch settings stay on the selected computer and older servers still offer variables", async () => {

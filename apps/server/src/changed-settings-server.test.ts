@@ -57,29 +57,6 @@ test("another app sees the title key added and removed at the same address", asy
   });
 });
 
-test("quick replies changed from the same snapshot survive a restart", async () => {
-  const { quickReplies } = await settings(one);
-  expect(quickReplies).toEqual({});
-  await Promise.all([
-    change(one, {
-      quickReplies: { ...quickReplies, codex: true },
-      changed: { quickReplies: ["codex"] },
-    }),
-    change(two, { quickReplies: { ...quickReplies, pi: true }, changed: { quickReplies: ["pi"] } }),
-  ]);
-  const both = { codex: true, pi: true };
-  expect((await settings(one)).quickReplies).toEqual(both);
-  expect((await settings(two)).quickReplies).toEqual(both);
-  await stop(server);
-  await start();
-  const next = await connect();
-  expect((await settings(next)).quickReplies).toEqual(both);
-  await change(next, { quickReplies: { pi: false }, changed: { quickReplies: ["codex"] } });
-  expect((await settings(next)).quickReplies).toEqual({ pi: true });
-  await change(next, { quickReplies: { codex: false } });
-  expect((await settings(next)).quickReplies).toEqual({ codex: false });
-});
-
 test("two apps that set up agents at once keep both changes", async () => {
   await change(one, {
     agentPreferences: { fake: { hidden: ["a"], startWith: "b" }, codex: { off: true } },

@@ -4,34 +4,11 @@ import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-const val QUICK_REPLIES = "quick-replies"
 const val SIDE_CHAT_KEYS = "side-chat-keys"
 const val SIDE_CHAT_LIST = "side-chat-list"
 const val COMPOSER_REFERENCES = "composer-references"
 const val SIDE_CHATS = "side-chats"
 const val REPLACE_SIDE_CHAT = "replace-side-chat"
-
-data class QuickReply(
-    val session: String,
-    val message: String,
-    val text: String,
-    val complete: Boolean,
-)
-
-fun readQuickReply(event: Event): QuickReply? {
-    if (event.name != "quickReplies.changed") return null
-    val data = Fields(event.data, "data")
-    return try {
-        QuickReply(
-            data.text("session", Limits.MAX_ENTITY_ID_LENGTH),
-            data.text("message", Limits.MAX_ENTITY_ID_LENGTH),
-            data.string("text").takeIf { it.length <= 8192 } ?: return null,
-            data.boolean("complete"),
-        )
-    } catch (_: JsonReadException) {
-        null
-    }
-}
 
 /** A chat beside a session. Its [id] takes the place of a session's to read its timeline. */
 data class SideChat(

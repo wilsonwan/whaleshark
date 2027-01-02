@@ -119,12 +119,7 @@ import {
   manualWakeFeature,
   suggestNameFeature,
 } from "./sessions.ts";
-import {
-  composerReferencesFeature,
-  quickRepliesFeature,
-  sideChatListFeature,
-  sideChatsFeature,
-} from "./side-chats.ts";
+import { composerReferencesFeature, sideChatListFeature, sideChatsFeature } from "./side-chats.ts";
 import { terminalOpenPageFeature, terminalReadFeature } from "./terminals.ts";
 import { savedSettingsFeature, sessionPinOrderFeature } from "./settings-sync.ts";
 import { speechRecommendationFeature } from "./speech-recommendation.ts";
@@ -210,7 +205,6 @@ export const messageSecretsFeature = "message-secrets";
 export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
-export const changedQuickRepliesFeature = "changed-quick-replies";
 export const sideChatKeysFeature = "side-chat-keys";
 export const replaceSideChatFeature = "replace-side-chat";
 export const replaceVariableFeature = "replace-variable";
@@ -329,7 +323,6 @@ export const supportedFeatures: readonly string[] = [
   composerReferencesFeature,
   sideChatsFeature,
   sideChatListFeature,
-  quickRepliesFeature,
   replaceSideChatFeature,
   sideChatKeysFeature,
   terminalReadFeature,
@@ -368,7 +361,6 @@ export const supportedFeatures: readonly string[] = [
   messageSecretsFeature,
   changedVariablesFeature,
   changedSettingsFeature,
-  changedQuickRepliesFeature,
   replaceVariableFeature,
   goOnFeature,
   sessionsGoOnFeature,
@@ -559,7 +551,6 @@ export const androidAppName = "whaleshark-android";
  * `message-keys`: `sessions.send` takes `key`, so that a message sent twice arrives once.
  * `changed-variables`: `projects.setVariables` takes `changed`, so that two apps can change
  * different variables at once. `changed-settings`: `settings.update` takes `changed` for its lists.
- * `changed-quick-replies`: it takes `changed.quickReplies` too.
  * `queue-actions`: it moves, sends and puts back queued messages with `sessions.moveQueued`,
  * `sessions.sendQueued` and `sessions.restoreQueued`.
  * `record-receiver`: it can send its record to a receiver of the person, with the methods
@@ -581,8 +572,6 @@ export const androidAppName = "whaleshark-android";
  * `dictation-recommend`: it says which speech model suits a person with `dictation.recommend`.
  * `shared-projects`: it tells which projects are the same on several computers, shares their name
  * and how their sessions start, and gets one from another computer with `projects.bring`.
- * `quick-replies`: sessions.send and sessions.sendQueued accept quickReply to request a reply
- * alongside a steer. The server sends quickReplies.changed alongside a subscribed timeline.
  * `side-chats`: it keeps a chat beside a session, with the `sideChats.*` methods, for agents whose
  * capabilities have `sideChat`.
  * `side-chat-list`: it lists, creates, opens and archives independent side chats of a session.
@@ -824,7 +813,6 @@ export const serverFeatures: readonly string[] = [
   messageSecretsFeature,
   changedVariablesFeature,
   changedSettingsFeature,
-  changedQuickRepliesFeature,
   replaceVariableFeature,
   queueActionsFeature,
   recordReceiverFeature,
@@ -850,7 +838,6 @@ export const serverFeatures: readonly string[] = [
   composerReferencesFeature,
   sideChatsFeature,
   sideChatListFeature,
-  quickRepliesFeature,
   replaceSideChatFeature,
   sideChatKeysFeature,
   terminalReadFeature,
