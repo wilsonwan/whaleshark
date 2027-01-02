@@ -262,7 +262,9 @@ test("a refusal or lost reply keeps the other change, and retry sends only the r
   await choose();
   expect(lamp.links().turn).toBe("prefer");
   expect(lamp.links().most).toBe("ask");
-  expect(request.mock.calls.map(([method, params]) => [method, params])).toEqual(
+  // Lamp also gets the saved choice of the hub's computer, early or late.
+  const switches = request.mock.calls.filter(([method]) => method === "computerLinks.switch");
+  expect(switches.map(([method, params]) => [method, params])).toEqual(
     Array.from({ length: 3 }, () => ["computerLinks.switch", { hub: kiln.id, turn: "prefer" }]),
   );
   expect(attic.of("computerLinks.switch")).toEqual([{ hub: kiln.id, turn: "prefer" }]);

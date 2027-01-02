@@ -163,8 +163,13 @@ test("an archived Pi conversation prevents moving its project", async () => {
   await peer.client.call("sessions.archive", { session, archived: true });
   const path = folder + "-new";
   renameSync(folder, path);
-  await expect(peer.client.call("projects.relocate", { project, path })).rejects.toThrow(
-    /Pi cannot resume/,
+  // Archiving stops the agent, and until that has ended the move is refused as busy.
+  await vi.waitFor(
+    () =>
+      expect(peer.client.call("projects.relocate", { project, path })).rejects.toThrow(
+        /Pi cannot resume/,
+      ),
+    20_000,
   );
 });
 

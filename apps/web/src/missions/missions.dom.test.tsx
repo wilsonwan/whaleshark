@@ -260,6 +260,7 @@ test("finished work opens in the review that its session has", async () => {
   const { user } = await open({ source });
   const call = vi.spyOn(source.missions!, "call");
   const card = await settledCard(look);
+  const before = (await source.fetchTimeline("pairing")).items.length;
   expect(card.getByText("Before and after")).toBeTruthy();
   await user.click(card.getByRole("button", { name: "Look" }));
   const review = within(await screen.findByRole("dialog", { name: "Pairing a phone" }));
@@ -269,7 +270,8 @@ test("finished work opens in the review that its session has", async () => {
     "missions.answer",
     expect.objectContaining({ text: "Looks good" }),
   );
-  expect((await source.fetchTimeline("pairing")).items.at(-1)).toMatchObject({ kind: "user" });
+  // The agent may have begun its answer already, so look at the first new item, not the last.
+  expect((await source.fetchTimeline("pairing")).items[before]).toMatchObject({ kind: "user" });
 });
 
 test("a result can be waved through, and then nothing asks for it any more", async () => {
