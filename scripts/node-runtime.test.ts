@@ -15,13 +15,14 @@ import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, onTestFinished, test } from "vite-plus/test";
 import { serverPlatforms } from "../apps/server/src/bundle/release.ts";
 import { withTimeout } from "../apps/server/src/test-support.ts";
 import { debPackage } from "./test-deb.ts";
 import {
   debFiles,
   ensureArchive,
+  reachPause,
   extractLibrary,
   extractNode,
   extractPatchelf,
@@ -158,6 +159,25 @@ test("the cache folder follows an absolute XDG_CACHE_HOME and ignores a relative
   );
   expect(nodeCacheDir({}, "/home/u")).toBe("/home/u/.cache/whaleshark-build/node");
 });
+
+test.each([
+  [2, "kept"],
+  [3, "given up"],
+])(
+  "a server that drops the connection %i times is asked three times at most: %s",
+  async (drops) => {
+    reachPause.ms = 1;
+    onTestFinished(() => void (reachPause.ms = 2000));
+    const body = Buffer.from("an archive");
+    const url = await serve((response) =>
+      requests <= drops ? response.destroy() : response.end(body),
+    );
+    const file = ensureArchive({ url, sha256: sha(body), cacheDir: cache });
+    if (drops < 3) expect(readFileSync(await file)).toEqual(body);
+    else await expect(file).rejects.toThrow("fetch failed");
+    expect(requests).toBe(3);
+  },
+);
 
 test("a download is kept when its SHA-256 matches, and reused without another request", async () => {
   const body = Buffer.from("an archive");
