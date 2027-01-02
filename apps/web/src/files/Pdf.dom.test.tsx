@@ -141,9 +141,12 @@ test("Files tracks scroll and zoom, renders nearby pages and finds exact matches
   await screen.findByText("1/2");
   expect(screen.getByText("500 / 500")).toBeTruthy();
   expect(next.disabled).toBe(true);
-  expect(area.querySelector("mark")?.textContent).toBe("Bank");
+  // The count is known before the page of the match has drawn its text.
+  const marked = (text: string) =>
+    waitFor(() => expect(area.querySelector("mark")?.textContent).toBe(text));
+  await marked("Bank");
   fireEvent.keyDown(find, { key: "Enter", shiftKey: true });
-  expect(area.querySelector("mark")?.textContent).toBe("bank");
+  await marked("bank");
   expect(screen.getByText("2/2")).toBeTruthy();
   fireEvent.keyDown(find, { key: "Enter" });
   expect(screen.getByText("1/2")).toBeTruthy();
