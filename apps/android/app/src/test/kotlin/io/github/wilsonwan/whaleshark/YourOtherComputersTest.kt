@@ -644,6 +644,7 @@ class YourOtherComputersTest : ShellFixture() {
         flush()
         assertEquals(app.offered, pinOf("Kiln"))
         assertEquals(emptyList<Any>(), fake.sent("access.ask"))
+        awaitTag("connections")
         tag("connections").assertIsDisplayed()
     }
 

@@ -1,9 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, test } from "vite-plus/test";
-import { removeTree, withCompileCache } from "./test-runner.ts";
+import { describe, expect, test, vi } from "vite-plus/test";
+import { removeTree, runTests, withCompileCache } from "./test-runner.ts";
 
 describe("test runner shared compile cache", () => {
   test("creates one temporary folder outside home and removes it when the run fails", async () => {
@@ -71,3 +78,23 @@ describe("test runner shared compile cache", () => {
     expect(() => removeTree(root)).not.toThrow();
   });
 });
+
+test.skipIf(process.platform === "win32")(
+  "tests run in the locale of the checks, whatever the computer's own",
+  async () => {
+    const folder = mkdtempSync(join(tmpdir(), "ws-test-locale-"));
+    const seen = join(folder, "seen");
+    writeFileSync(join(folder, "pnpm"), `#!/bin/sh\nprintf %s "$LC_ALL" > "${seen}"\n`, {
+      mode: 0o755,
+    });
+    vi.stubEnv("PATH", `${folder}:${process.env.PATH}`);
+    vi.stubEnv("LC_ALL", "de_DE.UTF-8");
+    try {
+      expect(await runTests([])).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(readFileSync(seen, "utf8")).toBe("en_US.UTF-8");
+    removeTree(folder);
+  },
+);

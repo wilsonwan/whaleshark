@@ -53,6 +53,9 @@ export async function withCompileCache<T>(
   }
 }
 
+/** Node reads the locale only when it starts, and tests expect numbers and dates as in the checks. */
+export const testLocale = "en_US.UTF-8";
+
 export async function runTests(
   args: readonly string[],
   env: NodeJS.ProcessEnv = {},
@@ -65,6 +68,7 @@ export async function runTests(
           shell: process.platform === "win32",
           env: {
             ...process.env,
+            LC_ALL: testLocale,
             ...env,
             WHALESHARK_COMPILE_CACHE: cacheDir,
           },
