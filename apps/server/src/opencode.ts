@@ -28,7 +28,7 @@ import { SessionApprovals } from "./session-approval.ts";
 import { OpenCodeMcp, toolActions } from "./opencode-mcp.ts";
 import { onlyToolsRules, permissions, type Rule } from "./opencode-permissions.ts";
 import { onlyToolsProblem } from "./opencode-only-tools.ts";
-import { prepareCopy, OnlyToolsError } from "./adapter.ts";
+import { prepareCopy, OnlyToolsError, wingetAlone } from "./adapter.ts";
 import type {
   AdapterCapabilities,
   AdapterAttachment,
@@ -116,6 +116,7 @@ export function openCodeAdapter({
         docs: "https://opencode.ai/docs",
         update: ["upgrade"],
         env: { VERSION: "" },
+        windows: { command: "winget install --id Anomaly.OpenCode --exact " + wingetAlone },
       },
       signIn: {
         program: locate,

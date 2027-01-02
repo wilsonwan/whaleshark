@@ -1,6 +1,42 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
+import { startTree, type ProgramTree } from "../program-tree.ts";
+import { programs } from "../program.ts";
 import type { SessionClock } from "../timeline.ts";
 import { setupVariable, SetupTree } from "./tree.ts";
+
+type Tree = Pick<SetupTree, "leaderEnded" | "pids" | "signal" | "written"> & { release?(): void };
+
+/**
+ * What an install started on Windows, where a job holds all of it. How much it wrote is not known
+ * there, so an install that prints nothing is not taken for one that stands still.
+ */
+class WindowsSetupTree implements Tree {
+  #tree: ProgramTree;
+  #looks = 0;
+
+  constructor(tree: ProgramTree) {
+    this.#tree = tree;
+  }
+
+  leaderEnded() {}
+
+  pids() {
+    return this.#tree.members().map(({ pid }) => pid);
+  }
+
+  signal(signal: NodeJS.Signals) {
+    if (signal === "SIGKILL") this.#tree.force();
+    else this.#tree.requestStop();
+  }
+
+  written() {
+    return this.#tree.alive() ? ++this.#looks : this.#looks;
+  }
+
+  release() {
+    this.#tree.force();
+  }
+}
 
 const stopGraceMs = 5000;
 const pollMs = 100;
@@ -28,8 +64,8 @@ interface Options {
  */
 export class InstallProcess {
   #options: Options;
-  #child: ChildProcess;
-  #tree?: SetupTree;
+  #child: ProgramTree["child"];
+  #tree?: Tree;
   #outcome?: InstallOutcome;
   #code: number | null = null;
   #exited = false;
@@ -43,17 +79,25 @@ export class InstallProcess {
   #look: unknown;
   #poll: unknown;
 
-  constructor(options: Options) {
+  constructor(options: Options, system = programs) {
     const { command, args, env, cwd, clock, id, onText } = options;
     this.#options = options;
     this.#progressAt = clock.now();
-    this.#child = spawn(command, args, {
-      cwd,
-      env: { ...env, [setupVariable]: id },
-      detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    if (this.#child.pid !== undefined) this.#tree = new SetupTree(id, this.#child.pid);
+    const own = { ...env, [setupVariable]: id };
+    const stdio = ["ignore", "pipe", "pipe"] as const;
+    if (system.windows) {
+      const tree = startTree(system, system.start(command, args, own), {
+        cwd,
+        env: own,
+        stdio: [...stdio],
+      });
+      this.#child = tree.child;
+      this.#tree = new WindowsSetupTree(tree);
+    } else {
+      const child = spawn(command, args, { cwd, env: own, detached: true, stdio: [...stdio] });
+      this.#child = child;
+      if (child.pid !== undefined) this.#tree = new SetupTree(id, child.pid);
+    }
     for (const stream of [this.#child.stdout!, this.#child.stderr!]) {
       stream.setEncoding("utf8").on("data", (text: string) => {
         this.#progressAt = clock.now();
@@ -145,5 +189,6 @@ export class InstallProcess {
     for (const timer of [this.#limit, this.#look, this.#poll]) clock.clearTimeout(timer);
     this.#child.stdout?.destroy();
     this.#child.stderr?.destroy();
+    this.#tree?.release?.();
   }
 }
