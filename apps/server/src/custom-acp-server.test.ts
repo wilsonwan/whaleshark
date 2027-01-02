@@ -564,7 +564,9 @@ test("an explicit model is refused when the selector disappears", async () => {
   expect(known(await timeline(peer, session)).at(-1)).toMatchObject({
     error: acpTexts.modelRefused("Pebble"),
   });
-  await peer.client.call("sessions.setModel", { session, model: null, thinkingLevel: null });
+  await vi.waitFor(() =>
+    peer.client.call("sessions.setModel", { session, model: null, thinkingLevel: null }),
+  );
   expect(await turn(peer, session, "hello")).toBe("done");
 }, 60000);
 
