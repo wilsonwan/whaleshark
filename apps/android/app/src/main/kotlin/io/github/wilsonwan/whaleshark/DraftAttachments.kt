@@ -10,8 +10,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,6 +51,7 @@ internal fun DraftAttachments(input: MessageInput, draft: Draft, busy: Boolean) 
             val target = input.attachmentTarget()
             Column(Modifier.width(attachmentWidth)) {
                 val token = chip.saved?.local
+                var picture: ImageBitmap? = null
                 if (token != null && chip.kind == AttachmentKind.IMAGE) {
                     val preview by
                         produceState<ImageBitmap?>(null, token) {
@@ -62,7 +66,7 @@ internal fun DraftAttachments(input: MessageInput, draft: Draft, busy: Boolean) 
                                     }
                                 }
                         }
-                    preview?.let { Image(it, null, Modifier.height(64.dp)) }
+                    picture = preview
                 }
                 DraftAttachment(
                     chip,
@@ -73,8 +77,10 @@ internal fun DraftAttachments(input: MessageInput, draft: Draft, busy: Boolean) 
                         ?.takeIf { it.connection != null || chip.saved?.local == null }
                         ?.let { { input.retry(it, chip) } },
                     input.machine,
-                    { input.remove(draft, chip) },
-                )
+                    picture,
+                ) {
+                    input.remove(draft, chip)
+                }
                 val ready = chip.state as? ChipState.Ready
                 if (ready != null && isMediaName(chip.name))
                     MediaFile(input.machine, MediaSource.Upload(ready.attachment.id), chip.name)
@@ -84,6 +90,7 @@ internal fun DraftAttachments(input: MessageInput, draft: Draft, busy: Boolean) 
 }
 
 private val attachmentWidth = 240.dp
+private val thumbnailSide = 40.dp
 
 @Composable
 internal fun DraftAttachment(
@@ -93,6 +100,7 @@ internal fun DraftAttachment(
     putIn: () -> Unit,
     retry: (() -> Unit)?,
     machine: MachineSessions? = null,
+    picture: ImageBitmap? = null,
     remove: () -> Unit,
 ) {
     val state = chip.state
@@ -154,20 +162,33 @@ internal fun DraftAttachment(
         shape = MaterialTheme.shapes.large,
         color = colors.surfaceContainerHighest,
     ) {
-        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                if (chip.kind == AttachmentKind.IMAGE) LineIcons.image else LineIcons.file,
-                contentDescription = null,
-                Modifier.size(20.dp),
-                tint = colors.onSurfaceVariant,
-            )
+        Row(Modifier.padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            // One square for every attachment: a picture fills it, whatever its shape.
+            Box(Modifier.size(thumbnailSide), contentAlignment = Alignment.Center) {
+                if (picture != null)
+                    Image(
+                        picture,
+                        null,
+                        Modifier.matchParentSize()
+                            .clip(MaterialTheme.shapes.small)
+                            .testTag("attachment-picture-$index"),
+                        contentScale = ContentScale.Crop,
+                    )
+                else
+                    Icon(
+                        if (chip.kind == AttachmentKind.IMAGE) LineIcons.image else LineIcons.file,
+                        contentDescription = null,
+                        Modifier.size(20.dp),
+                        tint = colors.onSurfaceVariant,
+                    )
+            }
             Column(
                 Modifier.weight(1f)
                     .then(
                         if (pasted == null && note == null) Modifier
                         else Modifier.heightIn(min = 48.dp).clickable { open = true }
                     )
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .padding(start = 8.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
                     .semantics(mergeDescendants = true) {
                         if (state !is ChipState.Waiting) liveRegion = LiveRegionMode.Polite
                     }
