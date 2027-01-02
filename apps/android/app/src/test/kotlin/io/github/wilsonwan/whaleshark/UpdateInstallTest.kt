@@ -127,7 +127,7 @@ class UpdateInstallTest : ShellFixture() {
     }
 
     private fun failed(problem: UpdateProblem) {
-        until { state == InstallState.Failed(problem) }
+        until { !updates.looking && state == InstallState.Failed(problem) }
         until {
             phone.files.isEmpty() && phone.abandoned.size == phone.prepared
         }
