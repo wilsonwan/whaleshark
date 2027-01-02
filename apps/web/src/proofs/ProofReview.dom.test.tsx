@@ -93,6 +93,18 @@ async function start(shown: object = item, features = ["proofs", "image-read"]) 
   return app;
 }
 
+const thread = { mission: { id: "m".repeat(22), part: "p".repeat(22) } };
+
+/** The same, with the session as a thread of a project, where work can be taken as it is. */
+async function startInProject(shown?: object, features?: string[]) {
+  const at = await start(shown, features);
+  await act(async () => {
+    at.fake.changed(1, "e", 3, 4, [sessionEntity("s1", 4, thread)]);
+    await flush();
+  });
+  return at;
+}
+
 test("a saved cart picture opens full size with only proof and image support", async () => {
   const at = await startApp(["proofs", "image-read"]);
   const title = "One item in the cart";
@@ -127,11 +139,11 @@ test("a reply stays unread behind a proof review", async () => {
 });
 
 test("a proof review waits for the end when selected", async () => {
-  const at = await start(item, ["proofs", "image-read", "saved-settings"]);
+  const at = await startInProject(item, ["proofs", "image-read", "saved-settings"]);
   await at.open();
   await act(async () => {
     writeSavedSetting("sessions.waitForEnd", true);
-    at.fake.changed(1, "e", 3, 4, [sessionEntity("s1", 4, { state: "working" })]);
+    at.fake.changed(1, "e", 4, 5, [sessionEntity("s1", 5, { ...thread, state: "working" })]);
     while (at.fake.waiting().includes("agents.list")) {
       at.fake.replyTo("agents.list", result({ agents: [agentWith("fake", { steer: true })] }));
       await flush();
@@ -188,8 +200,8 @@ test("an open proof gets the next reader and skipped previews stop at the curren
   expect(pending()).toMatchObject([picture(7), picture(6)]);
 });
 
-test("a card says what it is, and one press takes the work", async () => {
-  const at = await start();
+test("a card says what it is, and one press takes the work in a project", async () => {
+  const at = await startInProject();
   expect(card().textContent).toBe("Pairing a phoneTake it: the phone is found by itself.Picture");
   await at.open();
   expect(rows()).toEqual([]);
@@ -206,9 +218,20 @@ test("a card says what it is, and one press takes the work", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
+test("outside a project there is nothing to take, only notes to send", async () => {
+  const at = await start();
+  await withoutPictures(at);
+  await at.open();
+  expect(review().queryByRole("button", { name: "Take it" })).toBeNull();
+  await at.mark(50, 50);
+  await at.user.type(box(), "Bigger digits");
+  await at.user.click(review().getByRole("button", { name: "Send my notes" }));
+  await waitFor(() => expect(at.requests("sessions.send")).toHaveLength(1));
+});
+
 test.each(["Take it", "Send my notes"])("%s delivers once across a lost reply", async (name) => {
   const features = ["proofs", "image-read", "message-keys"];
-  const at = await start(item, features);
+  const at = await startInProject(item, features);
   await at.open();
   if (name === "Send my notes") {
     await at.mark(50, 50);
@@ -275,7 +298,7 @@ test("large captures leave room for ordinary drafts", () => {
 });
 
 test.each(["Take it", "Send my notes"])("%s works without browser storage", async (name) => {
-  const at = await start();
+  const at = await startInProject();
   await withoutPictures(at);
   const read = vi.spyOn(proofDrafts, "read").mockImplementation(() => {
     throw new DOMException("Denied", "SecurityError");
@@ -353,7 +376,7 @@ test("a second window picks up notes while open and when reopened", async () => 
 });
 
 test("a stale window cannot accept a proof over newer notes", async () => {
-  const at = await start();
+  const at = await startInProject();
   await at.open();
   const place = placeOf(at);
   const other = new Review(place);

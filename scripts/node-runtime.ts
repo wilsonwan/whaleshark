@@ -169,6 +169,25 @@ export async function ensureArchive(options: ArchiveOptions): Promise<string> {
   return file;
 }
 
+/** How often a server that could not be reached is asked, and how long to wait in between. */
+const reachTries = 3;
+export const reachPause = { ms: 2000 };
+
+/**
+ * The answer of the server. Only a failure to reach it is tried again, since that passes by itself:
+ * an answer with an error, a wrong hash and the time limit are not.
+ */
+async function reach(url: string, signal: AbortSignal): Promise<Response> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await fetch(url, { signal });
+    } catch (failure) {
+      if (signal.aborted || tries >= reachTries) throw failure;
+      await new Promise((done) => setTimeout(done, reachPause.ms));
+    }
+  }
+}
+
 async function download(
   url: string,
   partial: string,
@@ -181,7 +200,7 @@ async function download(
     timeoutMs,
   );
   try {
-    const response = await fetch(url, { signal: controller.signal });
+    const response = await reach(url, controller.signal);
     if (!response.ok || !response.body) {
       throw new Error(`The download of ${url} answered ${response.status}`);
     }
