@@ -63,17 +63,19 @@ function testJobs(files: readonly string[]) {
   );
 }
 
-test("eight jobs share the tests", () => {
+test("ten jobs share the tests", () => {
   const jobs = testJobs(discoverTestFiles());
   expect(jobs.map(({ name }) => name)).toEqual([
-    "Tests: 1 of 8",
-    "Tests: 2 of 8",
-    "Tests: 3 of 8",
-    "Tests: 4 of 8",
-    "Tests: 5 of 8",
-    "Tests: 6 of 8",
-    "Tests: 7 of 8",
-    "Tests: 8 of 8",
+    "Tests: 1 of 10",
+    "Tests: 2 of 10",
+    "Tests: 3 of 10",
+    "Tests: 4 of 10",
+    "Tests: 5 of 10",
+    "Tests: 6 of 10",
+    "Tests: 7 of 10",
+    "Tests: 8 of 10",
+    "Tests: 9 of 10",
+    "Tests: 10 of 10",
   ]);
   for (const { condition, files } of jobs) {
     expect(condition).toBe("needs.changes.outputs.test == 'true'");
@@ -131,7 +133,7 @@ function filesOfVitest(args: readonly string[], env: NodeJS.ProcessEnv = {}): st
 
 test("Vitest selects the files of a job", () => {
   const expected = assignShards(discoverTestFiles(), loadDurations(), testJobCount)[1]!;
-  expect(filesOfVitest(["--shard=2/8"])).toEqual(expected.sort(comparePaths));
+  expect(filesOfVitest(["--shard=2/10"])).toEqual(expected.sort(comparePaths));
 });
 
 test("Vitest selects the files of the second group", () => {

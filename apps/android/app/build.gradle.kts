@@ -325,10 +325,10 @@ val sentenceExamples =
 
 val appTestPart = providers.gradleProperty("whaleshark.appTestPart").map(String::toInt)
 
-val appTestParts = 3
+val appTestParts = 5
 
 /** Measured on 24 December 2026: with this factor, the parts take the same time within 5 %. */
-val evenPartsFactor = 1571
+val evenPartsFactor = 3219
 
 fun partOfTestClass(fileName: String) =
     fileName

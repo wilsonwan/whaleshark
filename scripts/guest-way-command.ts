@@ -1,7 +1,7 @@
 import { checkWay, formatWay, packWay, testWay } from "./guest-way-build.ts";
 import { checkLicences, writeLicences } from "./guest-way-licences.ts";
 import { wayNews, type Ask } from "./guest-way-news.ts";
-import { ensureGo, hostPlatform, wayPlatforms } from "./guest-way-toolchain.ts";
+import { ensureGo, hostPlatform, wayPlatforms, type WayPlatform } from "./guest-way-toolchain.ts";
 import { readGoModules } from "./licences/go-modules.ts";
 import { buildVersion, repositoryVersion } from "./release-version.ts";
 
@@ -12,14 +12,23 @@ export const wayUsage = `Usage: pnpm way <command>
   format              formats the Go files
   check               checks the format, the modules, the code and the licences, and runs the tests
   test [-test.run=x]  runs the tests alone
-  build               builds the program for each processor into apps/guest-way/dist
+  build [platform]    builds the program for ${wayPlatforms.join(" or ")} into apps/guest-way/dist, or
+                      for each when none is named
   licences            writes the list of the licences of its modules
   news                asks whether Go or a module has a repair that the program lacks. It ends with
                       0 when there is none, ${newsCode} when there is one, and 1 when it could not ask`;
 
+/** The platforms that `build` is asked for, or undefined when it is asked for something else. */
+export function platformsToBuild(args: readonly string[]): readonly WayPlatform[] | undefined {
+  if (args.length === 0) return wayPlatforms;
+  const named = wayPlatforms.filter((platform) => platform === args[0]);
+  return args.length === 1 && named.length === 1 ? named : undefined;
+}
+
 export async function runWay([command, ...args]: readonly string[], ask?: Ask): Promise<number> {
   try {
-    if (args.length > 0 && command !== "test") {
+    const platforms = platformsToBuild(args);
+    if (args.length > 0 && command !== "test" && !(command === "build" && platforms)) {
       console.error(wayUsage);
       return 2;
     }
@@ -41,7 +50,7 @@ export async function runWay([command, ...args]: readonly string[], ask?: Ask): 
       }
       case "build": {
         const version = buildVersion(repositoryVersion(), process.env);
-        for (const file of packWay(await ensureGo(), version, wayPlatforms))
+        for (const file of packWay(await ensureGo(), version, platforms ?? []))
           console.log(`Built ${file}`);
         return 0;
       }

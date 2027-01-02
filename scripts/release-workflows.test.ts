@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
+import { wayPlatforms } from "./guest-way-toolchain.ts";
 
 const read = (name: string) => readFileSync(name, "utf8").replaceAll("\r\n", "\n");
 const workflow = (name: string) => read(".github/workflows/" + name + ".yml");
@@ -25,6 +26,14 @@ const download = (
 ) => `uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${name}
+          path: ${path}`;
+const downloadWay = (
+  kind: string,
+  path: string,
+) => `uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-guest-way${kind}.*
+          merge-multiple: true
           path: ${path}`;
 const upload = (
   name: string,
@@ -72,7 +81,7 @@ const assembly = (apk: string, kind = "") => [
   download("release-windows" + kind, "incoming/windows"),
   download("release-server-x64" + kind, "incoming/x64"),
   download("release-server-arm64" + kind, "incoming/arm64"),
-  download("release-guest-way" + kind, "incoming/way"),
+  downloadWay(kind, "incoming/way"),
   download("server-release" + kind, "incoming/list"),
   download(apk, "incoming/android"),
   'run: node scripts/release-collect.ts incoming files "$VERSION"',
@@ -135,7 +144,8 @@ jobs:
     "server-x64",
     "server-windows",
     "server-arm64",
-    "guest-way",
+    "guest-way-x64",
+    "guest-way-arm64",
     "release-list",
     "linux",
     "windows",
@@ -168,14 +178,14 @@ test("both cold native builds supply the one list to both desktop packages", () 
     expect(job(build, "server-" + arch)).toEqual([
       steps(
         arch === "x64" ? "Server for x64" : "Server for ARM",
-        "[version, guest-way]",
+        "[version, guest-way-x64, guest-way-arm64]",
         15,
         nightlyEnv,
         arch === "x64" ? "ubuntu-latest" : "ubuntu-24.04-arm",
       ),
       checkout,
       workspace,
-      download("release-guest-way" + suffix, "way"),
+      downloadWay(suffix, "way"),
       `run: pnpm bundle:server${arch === "x64" ? "" : " --platform linux-arm64"} --way way`,
       "run: pnpm check:bundle",
       "run: pnpm check:bare",
@@ -206,7 +216,9 @@ test("both cold native builds supply the one list to both desktop packages", () 
     expect(job(build, os)).toEqual([
       steps(
         linux ? "Linux app" : "Windows app",
-        linux ? "[version, guest-way, release-list]" : "[version, release-list, server-windows]",
+        linux
+          ? "[version, guest-way-x64, guest-way-arm64, release-list]"
+          : "[version, release-list, server-windows]",
         30,
         env,
         linux ? "ubuntu-latest" : "windows-latest",
@@ -215,7 +227,7 @@ test("both cold native builds supply the one list to both desktop packages", () 
       workspace,
       download("server-release" + suffix, "list"),
       ...(linux
-        ? [download("release-guest-way" + suffix, "way"), "run: pnpm package --way way"]
+        ? [downloadWay(suffix, "way"), "run: pnpm package --way way"]
         : [
             download("release-server-windows" + suffix, "server"),
             "run: pnpm package --server server",
@@ -232,16 +244,19 @@ test("both cold native builds supply the one list to both desktop packages", () 
 });
 
 test("the way for guests is built once for each processor, and only what holds a server gets it", () => {
-  expect(job(build, "guest-way")).toEqual([
-    steps("Way for guests", "version", 15, nightlyEnv),
-    checkout,
-    workspace,
-    "run: pnpm way build",
-    upload(
-      "release-guest-way" + suffix,
-      `apps/guest-way/dist/whaleshark-guest-way-${version}-linux-*.gz`,
-    ),
-  ]);
+  for (const platform of wayPlatforms) {
+    const arch = platform.replace("linux-", "");
+    expect(job(build, "guest-way-" + arch)).toEqual([
+      steps(`"Way for guests: ${arch === "x64" ? "x64" : "ARM"}"`, "version", 15, nightlyEnv),
+      checkout,
+      workspace,
+      "run: pnpm way build " + platform,
+      upload(
+        `release-guest-way${suffix}.${platform}`,
+        `apps/guest-way/dist/whaleshark-guest-way-${version}-${platform}.gz`,
+      ),
+    ]);
+  }
   for (const name of ["release-list", "windows"])
     expect(job(build, name).join("\n")).not.toContain("guest-way");
 });
@@ -298,7 +313,7 @@ test("the disposable signing path cleans up and stops after recording a draft", 
   expect(job(build, "assemble-test")).toEqual([
     steps(
       "Assemble the release",
-      "[version, guest-way, linux, windows, android-test]",
+      "[version, guest-way-x64, guest-way-arm64, linux, windows, android-test]",
       10,
       `    env:\n      VERSION: ${version}\n`,
       "ubuntu-latest",
