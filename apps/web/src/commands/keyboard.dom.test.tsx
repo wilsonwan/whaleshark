@@ -364,7 +364,9 @@ test("a folder command is searchable by name and key, shares Ctrl+K only where a
   await openSession("s1");
   act(() => openSettings("shortcuts"));
   const search = screen.getByRole("searchbox", { name: "Search shortcuts" });
-  await user.type(search, "build app");
+  // Set at once: typing it key by key took most of this test's five seconds on a busy machine.
+  const find = (value: string) => fireEvent.change(search, { target: { value } });
+  find("build app");
   expect(screen.getByRole("region", { name: "Folder commands" })).toBeTruthy();
   await user.click(changeKeys(build.name));
   await user.keyboard("a");
@@ -375,8 +377,7 @@ test("a folder command is searchable by name and key, shares Ctrl+K only where a
   ).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Use for both" }));
   expect(stored()).toEqual([[folderCommandId("local", "Build app"), "Ctrl+K"]]);
-  await user.clear(search);
-  await user.type(search, "Ctrl+K");
+  find("Ctrl+K");
   const other = "Search sessions and commands";
   for (const name of [build.name, other]) {
     expect(row(name).textContent).toContain("Where both can run, Build app does.");
