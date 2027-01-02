@@ -75,6 +75,7 @@ export const grok: AcpHooks = {
       command: "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
       docs: "https://docs.x.ai/build/overview",
       update: ["update"],
+      windows: { command: "irm https://x.ai/cli/unified/install.ps1 | iex" },
     },
     signIn: { args: ["login", "--device-auth"] },
   },

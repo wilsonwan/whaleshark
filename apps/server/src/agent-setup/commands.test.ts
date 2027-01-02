@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { agentSetupSchema } from "@whaleshark/protocol";
-import type { AgentAdapter } from "../adapter.ts";
+import { wingetAlone, type AgentAdapter } from "../adapter.ts";
 import { openCodeAdapter } from "../opencode.ts";
 import { piAdapter } from "../pi.ts";
 import { agents } from "../agents.ts";
@@ -297,6 +297,110 @@ test("an agent that is there is updated by its own command, and that is the comm
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("on Windows each agent is installed by its own command for Windows, in Windows PowerShell", () => {
+  const env = { USERPROFILE: "C:\\Users\\me", PATH: "C:\\none" };
+  const offers = agents.map(({ id, setup }) => [
+    id,
+    setupOffer(setup!, env, "missing", undefined, true).install,
+  ]);
+  expect(
+    offers.map(([id, install]) => [id, (install as { command: string | null }).command]),
+  ).toEqual([
+    ["claudecode", "irm https://claude.ai/install.ps1 | iex"],
+    ["codex", "irm https://chatgpt.com/codex/install.ps1 | iex"],
+    ["antigravity", "irm https://antigravity.google/cli/install.ps1 | iex"],
+    ["pi", "irm https://pi.dev/install.ps1 | iex"],
+    ["opencode", `winget install --id Anomaly.OpenCode --exact ${wingetAlone}`],
+    ["copilot", `winget install --id GitHub.Copilot --exact ${wingetAlone}`],
+    ["grok", "irm https://x.ai/cli/unified/install.ps1 | iex"],
+  ]);
+  for (const [, install] of offers) {
+    expect(install).not.toHaveProperty("preparation");
+    expect(JSON.stringify(install)).not.toMatch(/curl|bash/);
+  }
+  for (const { id, setup } of [...agents, ...hookSets]) {
+    const command = setup?.install?.windows?.command;
+    if (command === undefined) continue;
+    expect(command, id).toMatch(
+      /^(?:irm https:\/\/[a-zA-Z0-9./_-]+\.ps1 \| iex|winget install --id [A-Za-z.]+ --exact [a-z -]+)$/,
+    );
+    expect(command, id).not.toMatch(/\b(?:sudo|runas|RunAs)\b/);
+  }
+  const codex = agents.find(({ id }) => id === "codex")!;
+  const install = { agent: codex.id, action: "install" } as const;
+  const program = setupProgram(codex, install, env, "missing", undefined, true);
+  expect(program.command).toBe("powershell.exe");
+  expect(program.args.slice(0, -1)).toEqual([
+    "-NoLogo",
+    "-NoProfile",
+    "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-Command",
+  ]);
+  expect(program.args.at(-1)!.split("\n")).toEqual([
+    "$ErrorActionPreference = 'Stop'",
+    "$ProgressPreference = 'SilentlyContinue'",
+    "irm https://chatgpt.com/codex/install.ps1 | iex",
+    "if ($LASTEXITCODE) { exit $LASTEXITCODE }",
+  ]);
+  expect(program.env).toEqual({ CODEX_NON_INTERACTIVE: "1" });
+  const pi = agents.find(({ id }) => id === "pi")!;
+  const forPi = setupProgram(
+    pi,
+    { agent: pi.id, action: "install" },
+    env,
+    "missing",
+    undefined,
+    true,
+  );
+  expect(forPi.args.at(-1)!.split("\n").slice(2, 4)).toEqual([
+    '$env:Path = "$env:USERPROFILE\\.pi\\agent\\bin;$env:Path"',
+    "irm https://pi.dev/install.ps1 | iex",
+  ]);
+  const none: AgentAdapter = {
+    ...setupAdapter,
+    setup: {
+      install: { command: "curl -fsSL https://example.org/i | sh", docs: "https://example.org" },
+    },
+  };
+  expect(setupOffer(none.setup!, env, "missing", undefined, true).install).toEqual({
+    command: null,
+    docs: "https://example.org",
+    unattended: true,
+  });
+  expect(() =>
+    setupProgram(none, { agent: none.id, action: "install" }, env, "missing", undefined, true),
+  ).toThrow();
+});
+
+test("on Windows an agent that is there is updated by its own command", () => {
+  const env = { USERPROFILE: "C:\\Users\\me", PATH: "C:\\none" };
+  const claude = agents[0]!;
+  const found = { command: "C:\\Users\\it's me\\.local\\bin\\claude.exe", args: [] };
+  expect(setupOffer(claude.setup!, env, "outdated", found, true).install?.command).toBe(
+    "claude update",
+  );
+  const program = setupProgram(
+    claude,
+    { agent: claude.id, action: "install" },
+    env,
+    "outdated",
+    found,
+    true,
+  );
+  expect(program.args.at(-1)!.split("\n")[2]).toBe(
+    "& 'C:\\Users\\it''s me\\.local\\bin\\claude.exe' 'update'",
+  );
+  expect(program.env).toBeUndefined();
+});
+
+test("on Windows an install names no Unix shell", () => {
+  expect(installEnvironment({ PATH: "C:\\none" }, "C:\\Users\\me", {}, true)).not.toHaveProperty(
+    "SHELL",
+  );
 });
 
 test("only Pi says what comes before its command, for an install and an update", () => {

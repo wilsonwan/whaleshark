@@ -1,3 +1,4 @@
+import { wingetAlone } from "./adapter.ts";
 import {
   contextTierSchema,
   agentModelSchema,
@@ -224,6 +225,7 @@ export const copilot: AcpHooks = {
       docs: "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
       update: ["update"],
       env: { PREFIX: "", VERSION: "" },
+      windows: { command: "winget install --id GitHub.Copilot --exact " + wingetAlone },
     },
     signIn: { args: ["login", "--device-code"] },
   },

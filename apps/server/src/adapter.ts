@@ -23,6 +23,10 @@ import type { OfferFolder } from "./folder-approvals.ts";
 import type { AnswerLimits } from "./requests.ts";
 import type { RequestContext } from "./request-words.ts";
 
+/** What lets `winget install` end without asking anything. */
+export const wingetAlone =
+  "--source winget --accept-source-agreements --accept-package-agreements --disable-interactivity";
+
 export interface AgentInstall {
   /** One line that is shown to people and run by Bash, or null when there is only documentation. */
   command: string | null;
@@ -35,6 +39,16 @@ export interface AgentInstall {
   before?: string;
   /** What `before` does, for people. Goes with `before`. */
   preparation?: string;
+  /**
+   * On a server that runs on Windows: the one line that is shown to people and run by Windows
+   * PowerShell in place of `command`, and its variables. Without it there is only documentation.
+   */
+  windows?: {
+    command: string;
+    env?: Readonly<Record<string, string>>;
+    /** A line of PowerShell that runs before the command and is not shown. */
+    before?: string;
+  };
 }
 
 /** What an adapter says itself. Whether its agent has side chats follows from the adapter. */

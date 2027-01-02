@@ -227,6 +227,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
         update: ["update"],
         // Claude Code 2.1.357's installer uninstalls the claude package of npm's global folder.
         env: { npm_config_prefix: "/nonexistent" },
+        windows: { command: "irm https://claude.ai/install.ps1 | iex" },
       },
       signIn: { program: options.locate, args: ["auth", "login"] },
     },

@@ -127,6 +127,10 @@ every app that is connected shows it. With more than one, the next waits for the
 needs Node.js. If the computer has none, or one that is too old, Whaleshark gets one that only Pi
 uses.
 
+On a computer with Windows, each agent is installed by its own command for Windows, which Windows
+PowerShell runs. OpenCode and Copilot CLI come from WinGet. Pi needs Node.js 22.19 or newer there
+before you press **Install**.
+
 **What will run** under an agent shows the command before you press **Install** or **Update**, and
 what Whaleshark gets first, if anything. Whaleshark saves the installer's script and then runs it, so
 that it cannot stop to ask something.

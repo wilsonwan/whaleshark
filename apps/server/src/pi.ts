@@ -51,6 +51,11 @@ export function piAdapter(
         update: ["update"],
         before: nodeForPi,
         preparation: nodeForPiWords,
+        // With its folder first on `PATH`, Pi's installer does not ask whether to add it.
+        windows: {
+          command: "irm https://pi.dev/install.ps1 | iex",
+          before: '$env:Path = "$env:USERPROFILE\\.pi\\agent\\bin;$env:Path"',
+        },
       },
       signIn: {
         program: locate,

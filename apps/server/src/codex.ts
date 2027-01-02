@@ -164,6 +164,10 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
         docs: "https://developers.openai.com/codex/cli/",
         update: ["update"],
         env: { CODEX_NON_INTERACTIVE: "1" },
+        windows: {
+          command: "irm https://chatgpt.com/codex/install.ps1 | iex",
+          env: { CODEX_NON_INTERACTIVE: "1" },
+        },
       },
       signIn: { program: options.locate, args: ["login", "--device-auth"] },
     },
