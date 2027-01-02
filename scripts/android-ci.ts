@@ -30,7 +30,8 @@ export const gradleTasks = {
     "--exclude-task",
     appTests,
   ],
-  lint: ["lint", "ktfmtCheck", "assembleDebug", ":app:downloadTestAndReleaseLibraries"],
+  lint: ["lint", "ktfmtCheck", ":app:downloadTestAndReleaseLibraries"],
+  debug: ["assembleDebug"],
 } as const;
 export type AndroidJob = keyof typeof gradleTasks;
 

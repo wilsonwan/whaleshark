@@ -338,7 +338,7 @@ fun partOfTestClass(fileName: String) =
         .mod(appTestParts) + 1
 
 tasks.withType<Test>().configureEach {
-    maxParallelForks = 2
+    maxParallelForks = 4
     appTestPart.orNull?.let { part ->
         check(part in 1..appTestParts) { "whaleshark.appTestPart is 1 to $appTestParts." }
         exclude { !it.isDirectory && partOfTestClass(it.name) != part }
